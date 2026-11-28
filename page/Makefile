@@ -5,11 +5,11 @@ WAYLAND_PROTOCOLS_DIR ?= $(shell $(PKG_CONFIG) --variable=pkgdatadir wayland-pro
 PREFIX ?= /usr/local
 BINDIR ?= $(PREFIX)/bin
 
-PACKAGES = wayland-client xkbcommon mupdf
+PACKAGES = wayland-client xkbcommon freetype2 fontconfig mupdf
 PKG_CFLAGS = $(shell $(PKG_CONFIG) --cflags $(PACKAGES))
 PKG_LIBS = $(shell $(PKG_CONFIG) --libs $(PACKAGES))
 CFLAGS ?= -O2
-PAGE_CFLAGS = -std=c11 -Wall -Wextra -Wpedantic -DDESK_WAYLAND -DDESK_WINDOW -DDESK_KEYBOARD -I$(BUILD) -I$(DESK)
+PAGE_CFLAGS = -std=c11 -pthread -Wall -Wextra -Wpedantic -DDESK_WAYLAND -DDESK_WINDOW -DDESK_KEYBOARD -DDESK_FONT -I$(BUILD) -I$(DESK)
 
 DESK = ../desk
 BUILD = .build
@@ -29,7 +29,7 @@ OBJECTS = $(BUILD)/page.o $(BUILD)/desk.o $(PROTOCOLS:.c=.o)
 all: page
 
 page: $(OBJECTS)
-	$(CC) $(LDFLAGS) -o $@ $(OBJECTS) $(PKG_LIBS) -lm $(LDLIBS)
+	$(CC) $(LDFLAGS) -pthread -o $@ $(OBJECTS) $(PKG_LIBS) -lm $(LDLIBS)
 
 $(BUILD)/page.o: page.c page.h $(HEADERS) $(DESK)/desk.h
 	$(CC) $(CPPFLAGS) $(PKG_CFLAGS) $(CFLAGS) $(PAGE_CFLAGS) -c -o $@ page.c

@@ -1,6 +1,6 @@
 # page roadmap
 
-Implementation plan for page, the document viewer (project 21 in [PLAN.md](../PLAN.md#the-30-projects)), from 0.1 to 1.0. It is pulled forward in Phase 5, right after `vol` and `blue`. 0.1 is built; its checks on dwl are pending.
+Implementation plan for page, the document viewer (project 21 in [PLAN.md](../PLAN.md#the-30-projects)), from 0.1 to 1.0. It is pulled forward in Phase 5, right after `vol` and `blue`. 0.1 and 0.2 are built; their checks on dwl are pending.
 
 ## Starting point (2026-11-28)
 
@@ -93,6 +93,20 @@ No file prints usage and exits 2. A file MuPDF can't open prints its message and
 - Rendering moves to a worker thread with its own cloned `fz_context`. Visible pages are rendered first, then one screen ahead and behind. A cache holds rendered pages at the current zoom, bounded in memory (oldest first out). While zooming, the old renders are scaled until the new ones arrive.
 - Display lists are cached per page, so re-rendering at a new zoom doesn't parse the page again.
 - A page counter in a corner (`12 / 340`) while scrolling, fading after a second.
+
+### As built
+
+- **Tiles, not whole pages.** Pages render in tiles of at most 1024×1024 buffer pixels, keyed by page, zoom and rectangle. At 3200% only what's on screen is rendered, so a render never needs more than 4 MiB, and 0.1's 256 MiB cap per page is gone. Tiles are copied straight into the buffer: MuPDF draws BGRA into memory page owns, which is XRGB8888 on little-endian.
+- **One worker owns the document.** The main thread opens it and bounds every page (16 ms for 5000 pages), then hands it to the worker and never touches it again. The worker has a cloned `fz_context` (the main one is made with pthread mutexes as MuPDF's locks), builds display lists with `fz_new_list_device`, keeps the last 16, and draws tiles from them. 0.3's outline and links will need the document on the main thread too: either a document lock or questions sent to the worker.
+- **The queue is replaced, not appended.** Each frame, page works out the missing tiles in priority order (on screen, a screen below, a screen above). When that list changed, it replaces the worker's queue. The tile in progress carries on if it's still wanted, and is stopped through `fz_cookie.abort` otherwise: on a test page of 300,000 curves that takes 2.4 s to render, jumping away showed the new page 10 ms later.
+- **The cache** holds 256 MiB or 1024 tiles, whichever comes first, dropping the least recently drawn; tiles drawn in the last frame are never dropped. Holding `j` through 600 pages peaked at 77 MiB.
+- **While zooming,** a page missing tiles at the new zoom shows white with the nearest other zoom's tiles scaled over it (nearest neighbour), and they're replaced as the new tiles arrive.
+- **Fitting uses the most common page size**, so a fold-out doesn't shrink every page; when every page differs, the first page's size. A document narrower than the window is centred; wider, it scrolls sideways (Shift+wheel, sideways swipes, `h`/`l`, middle drag, and Left/Right).
+- **The place is an anchor:** a page and a fraction of its size at a window point. Resizing keeps the point at the window's top; zooming keeps the one under the pointer, which the offline test checked to four decimals (except where the page is narrower than the window and centring wins).
+- **Zoom** is kept in logical pixels per point, so moving to an output with another scale keeps the same size on screen. 100% is 96 dpi. Steps are a cube root of 2 (three to a doubling), and Ctrl+touchpad zooms smoothly (×2 per 200 logical pixels). Range 10% (or the fit-page zoom, when smaller) to 3200%.
+- **Keys:** Page Down goes to the next page's top; Page Up to this page's top, or the previous one's when already there. Right and Left do the same unless the document is wider than the window. The side buttons do the same until 0.3. Home and End go to the document's start and end.
+- **The counter** uses desk's font layer (`sans-serif` at 13 logical pixels) and shows whenever the scroll or zoom changed in a frame, including the first one. After a second the run loop wakes and the counter fades over 300 ms, redrawing each frame.
+- Checked offline with a harness driving the real painting, actions and worker: the Libertinus samples, 600 and 5000 page documents, the extreme shapes, the slow page, zoom from 5% to 3200%, under ASan, UBSan and ThreadSanitizer with nothing reported. Paints take under 1.1 ms while scrolling, with the worker busy or not.
 
 ### Checks
 

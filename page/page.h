@@ -1,6 +1,7 @@
 #ifndef PAGE_H
 #define PAGE_H
 
+#include <pthread.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -14,7 +15,7 @@
 #include "viewporter-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
 
-#define PAGE_VERSION "0.1.0"
+#define PAGE_VERSION "0.2.0"
 
 /* Exit statuses. */
 enum {
@@ -23,42 +24,125 @@ enum {
     EXIT_USAGE = 2,
 };
 
-/* Where the page sits in the window, in buffer pixels, for one window size. */
-struct geometry {
-    double zoom;       /* Buffer pixels per PDF point. */
-    fz_irect box;      /* The page at that zoom, as MuPDF rounds it. */
-    int width, height; /* Of box. */
-    int gap;           /* Background around the page. */
-    int content;       /* height plus a gap above and below. */
-    int scroll_max;    /* How far the page scrolls; 0 when it fits. */
+/* Rendered pieces of a page are at most TILE × TILE buffer pixels. */
+#define TILE 1024
+/* Display lists the worker keeps, most recently used. */
+#define LIST_SLOTS 16
+
+struct page_info {
+    fz_rect bounds; /* In points, as fz_bound_page gives it. */
+    char *error;    /* Why the page can't be shown; NULL when it can. */
+};
+
+/* A piece of a page to render: rect is in the page's pixel space at zoom,
+   inside fz_round_rect of its bounds scaled by zoom. */
+struct job {
+    int page;
+    double zoom; /* Buffer pixels per point. */
+    fz_irect rect;
+};
+
+struct result {
+    struct job job;
+    uint32_t *pixels; /* XRGB8888, rows packed; NULL when it failed. */
+    char *error;      /* Why it failed. */
+};
+
+/* The rendering thread. After it starts, only it uses the document. */
+struct worker {
+    pthread_t thread;
+    pthread_mutex_t lock;
+    pthread_cond_t wake;
+    int event; /* eventfd: results are waiting. */
+    bool started;
+
+    /* Shared, under lock. */
+    struct job *jobs; /* A stack: the last is next. */
+    size_t job_count, job_capacity;
+    struct result *results;
+    size_t result_count, result_capacity;
+    bool busy;          /* Rendering current. */
+    struct job current;
+    fz_cookie cookie;   /* Its abort stops current early. */
+    bool quit;
+
+    /* The thread's own. */
+    fz_context *context; /* Cloned from the main one. */
+    fz_document *document;
+    const struct page_info *pages;
+    struct {
+        int page; /* -1 when free. */
+        fz_display_list *list;
+        uint64_t used;
+    } lists[LIST_SLOTS];
+    uint64_t tick;
+};
+
+/* A rendered piece of a page, kept until memory runs short. */
+struct tile {
+    struct job key;
+    uint32_t *pixels;
+    uint64_t used; /* The frame that last drew it. */
+};
+
+enum fit {
+    FIT_WIDTH,
+    FIT_PAGE,
+    FIT_NONE, /* zoom as set. */
+};
+
+/* A point of the document: a page and where in it, as a fraction of its
+   size, and the window point it should be at, in buffer pixels. */
+struct anchor {
+    int page;
+    double fx, fy;
+    double x, y;
 };
 
 struct reader {
     fz_context *context;
+    pthread_mutex_t mutexes[FZ_LOCK_MAX];
+    fz_locks_context locks;
     fz_document *document;
     unsigned char *stdin_data; /* Backs the document when it came from stdin. */
     const char *path;          /* As given; "-" is stdin. */
     int page_count;
+    struct page_info *pages;
+    double reference_width, reference_height; /* The most common page size, for fitting. */
 
-    /* The page on screen. page is NULL when it failed to load; then error
-       says why. A page that loads but fails to render keeps page and has
-       an error too. */
-    int index;
-    fz_page *page;
-    fz_rect bounds; /* In points, as fz_bound_page gives it. */
-    char error[256];
+    struct worker worker;
 
-    /* The page rendered for the current window, white and opaque, BGRA in
-       memory (XRGB8888 on little-endian). */
-    fz_pixmap *pixmap;
-    int pixmap_index;
-    double pixmap_zoom;
-    bool render_failed; /* For pixmap_index at pixmap_zoom: don't retry every frame. */
+    /* What's shown. zoom is logical pixels per point (96/72 is 100%). */
+    enum fit fit;
+    double zoom;
+    int start_page; /* Scrolled to on the first layout; -1 after. */
 
-    /* How far down the page is scrolled, 0 at its top and 1 at its bottom,
-       so a resize keeps the place. */
-    double position;
-    double overscroll; /* Touchpad scrolling past an edge, in logical pixels. */
+    /* The layout, for one window size and zoom, in buffer pixels: pages
+       stacked with gap between them and around them. */
+    bool laid_out;
+    int layout_width, layout_height;
+    double layout_zoom; /* Buffer pixels per point. */
+    fz_irect *boxes;    /* Each page at layout_zoom. */
+    int64_t *tops;      /* Where each page starts. */
+    int64_t document_height;
+    int document_width;
+    int gap;
+    double scroll_x, scroll_y; /* The window's top-left in the document. */
+
+    struct tile *tiles;
+    size_t tile_count, tile_capacity, tile_bytes;
+    uint64_t frame;
+    struct job *sent; /* The jobs last given to the worker, in order. */
+    size_t sent_count, sent_capacity;
+    struct job *wanted;
+    size_t wanted_count, wanted_capacity;
+
+    /* The page counter shown while moving, then faded out. */
+    DeskFont *font;
+    double font_scale;
+    int64_t counter_since; /* Monotonic milliseconds; 0 for hidden. */
+    double shown_scroll_y, shown_zoom;
+    int current; /* The page at the window's middle, for the title. */
 
     struct wl_display *display;
     struct wl_registry *registry;
@@ -75,10 +159,14 @@ struct reader {
     DeskKeyboard keyboard;
     DeskRepeat repeat;
 
+    /* Pointer, in logical surface coordinates. */
     uint32_t pointer_serial;
-    double axis_value;     /* Continuous vertical scroll this frame, logical pixels. */
-    int32_t axis_value120; /* Wheel scroll this frame, 120 per notch. */
-    bool axis_wheel;       /* axis_value120 arrived this frame. */
+    bool pointer_inside;
+    double pointer_x, pointer_y;
+    bool dragging; /* Middle button held. */
+    double axis_x, axis_y;       /* Continuous scroll this frame, logical pixels. */
+    int32_t axis_x120, axis_y120; /* Wheel scroll this frame, 120 per notch. */
+    bool axis_wheel;
 };
 
 #endif
