@@ -1,5 +1,5 @@
 #define _GNU_SOURCE
-#include "read.h"
+#include "page.h"
 
 #include <errno.h>
 #include <getopt.h>
@@ -30,7 +30,7 @@
 
 /* MuPDF */
 
-/* MuPDF reports errors through fz_try and fz_catch, and read prints them
+/* MuPDF reports errors through fz_try and fz_catch, and page prints them
    itself, so its error callback stays quiet. Warnings (repaired files,
    missing fonts) go to stderr. */
 static void quiet_error(void *user, const char *message)
@@ -42,7 +42,7 @@ static void quiet_error(void *user, const char *message)
 static void print_warning(void *user, const char *message)
 {
     (void)user;
-    fprintf(stderr, "read: warning: %s\n", message);
+    fprintf(stderr, "page: warning: %s\n", message);
 }
 
 /* Copy the caught exception's message and mark it handled. */
@@ -185,7 +185,7 @@ static bool open_document(struct reader *reader, char *error, size_t size)
     if (!reader->document)
         return false;
     if (fz_needs_password(context, reader->document) && !fz_authenticate_password(context, reader->document, "")) {
-        snprintf(error, size, "the document needs a password, which read doesn't support yet");
+        snprintf(error, size, "the document needs a password, which page doesn't support yet");
         return false;
     }
     reader->page_count = count_pages(context, reader->document, error, size);
@@ -498,7 +498,7 @@ static bool key_action(struct reader *reader, xkb_keysym_t sym)
 
 /* Window */
 
-/* When the compositor leaves the size to read (floating): most of the
+/* When the compositor leaves the size to page (floating): most of the
    output's height, as wide as the first page is at that height. */
 static void initial_size(void *data, DeskWindow *window, int *width, int *height)
 {
@@ -812,30 +812,30 @@ static bool open_window(struct reader *reader)
 {
     reader->display = wl_display_connect(NULL);
     if (!reader->display) {
-        fprintf(stderr, "read: cannot connect to the Wayland display\n");
+        fprintf(stderr, "page: cannot connect to the Wayland display\n");
         return false;
     }
     if (desk_keyboard_open(&reader->keyboard) != 0) {
-        fprintf(stderr, "read: out of memory\n");
+        fprintf(stderr, "page: out of memory\n");
         return false;
     }
     reader->registry = wl_display_get_registry(reader->display);
     wl_registry_add_listener(reader->registry, &registry_listener, reader);
     if (wl_display_roundtrip(reader->display) < 0) {
-        fprintf(stderr, "read: lost the Wayland connection\n");
+        fprintf(stderr, "page: lost the Wayland connection\n");
         return false;
     }
     const char *missing = desk_globals_missing(&reader->globals);
     if (missing) {
-        fprintf(stderr, "read: the compositor doesn't offer %s\n", missing);
+        fprintf(stderr, "page: the compositor doesn't offer %s\n", missing);
         return false;
     }
     /* The seat's capabilities may have arrived before the cursor shape manager. */
     if (reader->pointer && reader->cursor_shape_manager && !reader->cursor_shape)
         reader->cursor_shape = wp_cursor_shape_manager_v1_get_pointer(reader->cursor_shape_manager, reader->pointer);
 
-    if (!desk_window_open(&reader->window, &reader->globals, "read", &window_listener, reader)) {
-        fprintf(stderr, "read: out of memory\n");
+    if (!desk_window_open(&reader->window, &reader->globals, "page", &window_listener, reader)) {
+        fprintf(stderr, "page: out of memory\n");
         return false;
     }
     update_title(reader);
@@ -914,7 +914,7 @@ static bool run(struct reader *reader)
 
 static void usage(FILE *stream)
 {
-    fputs("Usage: read [-p PAGE] FILE\n"
+    fputs("Usage: page [-p PAGE] FILE\n"
           "Read a PDF. FILE \"-\" reads standard input.\n"
           "\n"
           "  -p, --page PAGE  Open on page PAGE (counting from 1)\n"
@@ -956,12 +956,12 @@ int main(int argc, char **argv)
         switch (option) {
         case 'p':
             if (!parse_page(optarg, &page)) {
-                fprintf(stderr, "read: -p needs a page number from 1, not %s\n", optarg);
+                fprintf(stderr, "page: -p needs a page number from 1, not %s\n", optarg);
                 return EXIT_USAGE;
             }
             break;
         case 'h': usage(stdout); return EXIT_CLOSED;
-        case 'v': puts("read " READ_VERSION); return EXIT_CLOSED;
+        case 'v': puts("page " PAGE_VERSION); return EXIT_CLOSED;
         default: usage(stderr); return EXIT_USAGE;
         }
     }
@@ -975,7 +975,7 @@ int main(int argc, char **argv)
     };
     reader.context = fz_new_context(NULL, NULL, FZ_STORE_DEFAULT);
     if (!reader.context) {
-        fprintf(stderr, "read: out of memory\n");
+        fprintf(stderr, "page: out of memory\n");
         return EXIT_FAILED;
     }
     fz_set_error_callback(reader.context, quiet_error, NULL);
@@ -983,7 +983,7 @@ int main(int argc, char **argv)
     int status = EXIT_CLOSED;
     char error[256];
     if (!open_document(&reader, error, sizeof error)) {
-        fprintf(stderr, "read: %s: %s\n", strcmp(reader.path, "-") == 0 ? "stdin" : reader.path, error);
+        fprintf(stderr, "page: %s: %s\n", strcmp(reader.path, "-") == 0 ? "stdin" : reader.path, error);
         status = EXIT_FAILED;
         goto done;
     }
@@ -991,11 +991,11 @@ int main(int argc, char **argv)
 
     int repeat_error = desk_repeat_open(&reader.repeat);
     if (repeat_error)
-        fprintf(stderr, "read: no key repeat: %s\n", strerror(repeat_error));
+        fprintf(stderr, "page: no key repeat: %s\n", strerror(repeat_error));
     if (!open_window(&reader)) {
         status = EXIT_FAILED;
     } else if (!run(&reader)) {
-        fprintf(stderr, "read: lost the Wayland connection\n");
+        fprintf(stderr, "page: lost the Wayland connection\n");
         status = EXIT_FAILED;
     }
     close_window(&reader);

@@ -19,7 +19,7 @@ builds generate bindings with `wayland-scanner`.
 | [lead](lead/README.md) | Modal terminal text editor installed as `editor` | `make -C lead` | C11 compiler and the system C library. |
 | [view](view/README.md) | Wayland image viewer for PNG, JPEG, GIF and WebP | `make -C view` | Wayland client, wayland-protocols, xkbcommon, libpng, libjpeg, libwebp. |
 | [mark](mark/README.md) | Markdown viewer for the terminal | `make -C mark` | C11 compiler and the system C library. `make check` uses `python3`. |
-| [read](read/README.md) | Wayland document viewer for PDFs | `make -C read` | Wayland client, wayland-protocols, xkbcommon, libmupdf. |
+| [page](page/README.md) | Wayland document viewer for PDFs | `make -C page` | Wayland client, wayland-protocols, xkbcommon, libmupdf. |
 
 `dwl`, `bar`, `run`, `wall`, and `net` install under `/usr/local` by default.
 `deal` and `lead` use `$HOME/.local`. Pass `PREFIX="$HOME/.local"` to install any

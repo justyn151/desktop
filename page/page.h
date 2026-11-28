@@ -1,5 +1,5 @@
-#ifndef READ_H
-#define READ_H
+#ifndef PAGE_H
+#define PAGE_H
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -14,7 +14,7 @@
 #include "viewporter-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
 
-#define READ_VERSION "0.1.0"
+#define PAGE_VERSION "0.1.0"
 
 /* Exit statuses. */
 enum {

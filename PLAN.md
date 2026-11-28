@@ -13,12 +13,12 @@ Ground rules that apply to every phase:
 
 ## Where things stand (2026-11-28)
 
-**Now:** the daily-driver basics are in. Bluetooth works (`rtkit` installed, headphones paired), and `blue` 0.3 manages it from a TUI and bar. Volume has keys in dwl, a bar module, and `vol` 0.4: the command line plus a mixer window built like files (`vol mixer`, opened from bar's click). Helium is installed as the browser. `files` 0.1 to 0.6 are in, with the file picker live through `xdg-desktop-portal`; files, `mark` and `view` all have their features in and 1.0 checks to go, alongside daily use. `read`, the document viewer, has started: 0.1 opens a PDF and turns pages, on libmupdf (installed). Details are in [docs/read-roadmap.md](docs/read-roadmap.md), [docs/sound-roadmap.md](docs/sound-roadmap.md), [docs/files-roadmap.md](docs/files-roadmap.md), [docs/view-roadmap.md](docs/view-roadmap.md) and [docs/mark-roadmap.md](docs/mark-roadmap.md).
+**Now:** the daily-driver basics are in. Bluetooth works (`rtkit` installed, headphones paired), and `blue` 0.3 manages it from a TUI and bar. Volume has keys in dwl, a bar module, and `vol` 0.4: the command line plus a mixer window built like files (`vol mixer`, opened from bar's click). Helium is installed as the browser. `files` 0.1 to 0.6 are in, with the file picker live through `xdg-desktop-portal`; files, `mark` and `view` all have their features in and 1.0 checks to go, alongside daily use. `page`, the document viewer (first called `read`, a shell builtin), has started: 0.1 opens a PDF and turns pages, on libmupdf (installed). Details are in [docs/page-roadmap.md](docs/page-roadmap.md), [docs/sound-roadmap.md](docs/sound-roadmap.md), [docs/files-roadmap.md](docs/files-roadmap.md), [docs/view-roadmap.md](docs/view-roadmap.md) and [docs/mark-roadmap.md](docs/mark-roadmap.md).
 
 **Next, in order:**
 
-1. `read`, the document viewer: PDF first, then EPUB, MOBI, FB2, XPS, CBZ, on libmupdf in a desk window. 0.1 (open a PDF, turn pages) is in, with its checks on dwl in `read/README.md`; next 0.2 (continuous scrolling, zoom, a worker thread), up to 0.6 (config, remembered place, default for documents), then 1.0. The plan is [docs/read-roadmap.md](docs/read-roadmap.md)
-2. Alongside `read`, `vol` and `blue` toward 1.0 (hands-on, see [docs/sound-roadmap.md](docs/sound-roadmap.md)):
+1. `page`, the document viewer: PDF first, then EPUB, MOBI, FB2, XPS, CBZ, on libmupdf in a desk window. 0.1 (open a PDF, turn pages) is in, with its checks on dwl in `page/README.md`; next 0.2 (continuous scrolling, zoom, a worker thread), up to 0.6 (config, remembered place, default for documents), then 1.0. The plan is [docs/page-roadmap.md](docs/page-roadmap.md)
+2. Alongside `page`, `vol` and `blue` toward 1.0 (hands-on, see [docs/sound-roadmap.md](docs/sound-roadmap.md)):
    - Restart dwl, then check the audio keys, scrolling and clicking bar's `Vol` (the mixer opens floating and centered) and `BT` (blue opens)
    - The open mixer checks: a browser tab's stream moved to headphones stays there, a headset switched to HFP adds its mic under Input, removing the default output moves its streams
    - A week of use: calls with a headset, HDMI out, suspend with headphones connected
@@ -38,7 +38,7 @@ Ground rules that apply to every phase:
 
 | What | Result |
 |---|---|
-| read 0.1 | `read [-p PAGE] FILE` on libmupdf: fit width, scrolling within the page that turns pages at its edges, Page Up/Down, Space, Home/End, the wheel and touchpad, stdin, errors per page in the title |
+| page 0.1 | `page [-p PAGE] FILE` on libmupdf: fit width, scrolling within the page that turns pages at its edges, Page Up/Down, Space, Home/End, the wheel and touchpad, stdin, errors per page in the title |
 | vol 0.4 | `[mixer] start_view` and `show_monitors`, one mixer window at a time, `vol.desktop`, dwl floats and centers app ID `vol`, bar's `[volume] click` defaults to `vol mixer` |
 | vol 0.3 | The mixer, first as a TUI and then rebuilt as a desk window like files (`vol mixer`): Output, Input, Playback and Devices tabs, sliders with live peak meters, mute buttons, the default dot, a stream's output and a card's profile as dropdowns. One libpulse main loop drives Wayland and the sound server |
 | vol 0.1 | `vol get/up/down/set/mute` and `--follow` over libpulse, replacing the `wpctl` stopgaps in dwl's keys and bar. 0.2, the popup, moved to `notify` |
@@ -232,7 +232,7 @@ Rough order, based on what gets touched most often day to day:
 2. `notify`
 3. `clip`
 4. `vol`, with `blue` beside it: both pulled forward after the browser; features done, 1.0 in progress (see [docs/sound-roadmap.md](docs/sound-roadmap.md))
-   - `read` follows them, pulled forward ahead of the rest of this list (see below)
+   - `page` follows them, pulled forward ahead of the rest of this list (see below)
 5. `power`
 6. `mount`
 7. `view`: pulled forward; features done, 1.0 in progress (see below)
@@ -254,9 +254,9 @@ The detailed plan is in [docs/view-roadmap.md](docs/view-roadmap.md). Built on d
 | 0.5 | Config, palette background, start directory, dwl float rule, desktop entry, shot's open-after-capture | Code done, live checks pending |
 | 1.0 | Live checks, a week of use, fuzzing the decoders, README, tag | In progress alongside `mark` |
 
-### read
+### page
 
-The detailed plan is in [docs/read-roadmap.md](docs/read-roadmap.md). A desk window over libmupdf, which parses and renders PDF, EPUB, MOBI, FB2, XPS, CBZ and SVG, so read never parses a document itself. It shares files' pieces: the pointer handling, the sidebar, the text field, the clipboard and a worker thread. The text field and clipboard move into desk when read needs them (0.4), the first real step toward the toolkit.
+The detailed plan is in [docs/page-roadmap.md](docs/page-roadmap.md). A desk window over libmupdf, which parses and renders PDF, EPUB, MOBI, FB2, XPS, CBZ and SVG, so page never parses a document itself. It shares files' pieces: the pointer handling, the sidebar, the text field, the clipboard and a worker thread. The text field and clipboard move into desk when page needs them (0.4), the first real step toward the toolkit.
 
 | Version | Milestone | Status |
 |---|---|---|
@@ -366,7 +366,7 @@ These are the pieces a laptop daily driver needs that aren't one of the 30 proje
 | 18 | `ctl` | Desktop configuration tool for fonts, theme and shared settings |
 | 19 | `music` | Local music player |
 | 20 | `video` | Video frontend, with mpv as the playback backend |
-| 21 | `read` | PDF and document reader on libmupdf (PDF, EPUB, MOBI, FB2, XPS, CBZ); next, roadmap in `docs/read-roadmap.md` |
+| 21 | `page` | PDF and document reader on libmupdf (PDF, EPUB, MOBI, FB2, XPS, CBZ); next, roadmap in `docs/page-roadmap.md` |
 | 22 | shell | Lightweight Fish-inspired command interpreter |
 | 23 | `login` | Login screen, as a greetd greeter |
 | 24 | `pkg` | Build and install tool for the desktop repo |

@@ -438,7 +438,7 @@ How applications pick up the portal (to confirm against the installed versions):
 - Drives that aren't mounted yet in the sidebar, mounted with a click through `mount` (#15) once it exists. Mounted ones are listed since 0.2.
 - Archives: browse `.zip` and `.tar.*` as directories through libarchive, which is installed.
 - Split panes, if tabs turn out not to be enough.
-- A preview pane, if it's missed: images and text from 0.2's first version (`14b4e7f`), PDF and video once `read` and `video` exist to borrow from.
+- A preview pane, if it's missed: images and text from 0.2's first version (`14b4e7f`), PDF and video once `page` and `video` exist to borrow from.
 - Bulk rename in `editor`: the names as lines of a file, renamed to whatever they are when it's saved.
 
 ## Milestone summary

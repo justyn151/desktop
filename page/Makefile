@@ -9,7 +9,7 @@ PACKAGES = wayland-client xkbcommon mupdf
 PKG_CFLAGS = $(shell $(PKG_CONFIG) --cflags $(PACKAGES))
 PKG_LIBS = $(shell $(PKG_CONFIG) --libs $(PACKAGES))
 CFLAGS ?= -O2
-READ_CFLAGS = -std=c11 -Wall -Wextra -Wpedantic -DDESK_WAYLAND -DDESK_WINDOW -DDESK_KEYBOARD -I$(BUILD) -I$(DESK)
+PAGE_CFLAGS = -std=c11 -Wall -Wextra -Wpedantic -DDESK_WAYLAND -DDESK_WINDOW -DDESK_KEYBOARD -I$(BUILD) -I$(DESK)
 
 DESK = ../desk
 BUILD = .build
@@ -24,18 +24,18 @@ TABLET_XML = $(P)/stable/tablet/tablet-v2.xml
 NAMES = xdg-shell viewporter fractional-scale-v1 cursor-shape-v1 tablet-v2
 HEADERS = $(NAMES:%=$(BUILD)/%-client-protocol.h)
 PROTOCOLS = $(NAMES:%=$(BUILD)/%-protocol.c)
-OBJECTS = $(BUILD)/read.o $(BUILD)/desk.o $(PROTOCOLS:.c=.o)
+OBJECTS = $(BUILD)/page.o $(BUILD)/desk.o $(PROTOCOLS:.c=.o)
 
-all: read
+all: page
 
-read: $(OBJECTS)
+page: $(OBJECTS)
 	$(CC) $(LDFLAGS) -o $@ $(OBJECTS) $(PKG_LIBS) -lm $(LDLIBS)
 
-$(BUILD)/read.o: read.c read.h $(HEADERS) $(DESK)/desk.h
-	$(CC) $(CPPFLAGS) $(PKG_CFLAGS) $(CFLAGS) $(READ_CFLAGS) -c -o $@ read.c
+$(BUILD)/page.o: page.c page.h $(HEADERS) $(DESK)/desk.h
+	$(CC) $(CPPFLAGS) $(PKG_CFLAGS) $(CFLAGS) $(PAGE_CFLAGS) -c -o $@ page.c
 
 $(BUILD)/desk.o: $(DESK)/desk.c $(DESK)/desk.h $(HEADERS) | $(BUILD)
-	$(CC) $(CPPFLAGS) $(PKG_CFLAGS) $(CFLAGS) $(READ_CFLAGS) -c -o $@ $(DESK)/desk.c
+	$(CC) $(CPPFLAGS) $(PKG_CFLAGS) $(CFLAGS) $(PAGE_CFLAGS) -c -o $@ $(DESK)/desk.c
 
 $(BUILD)/%-protocol.o: $(BUILD)/%-protocol.c
 	$(CC) $(CPPFLAGS) $(PKG_CFLAGS) $(CFLAGS) -std=c11 -c -o $@ $<
@@ -56,13 +56,13 @@ $(PROTOCOLS): | $(BUILD)
 	$(WAYLAND_SCANNER) private-code $< $@
 
 clean:
-	rm -f read
+	rm -f page
 	rm -rf $(BUILD)
 
-install: read
-	install -Dm755 read "$(DESTDIR)$(BINDIR)/read"
+install: page
+	install -Dm755 page "$(DESTDIR)$(BINDIR)/page"
 
 uninstall:
-	rm -f "$(DESTDIR)$(BINDIR)/read"
+	rm -f "$(DESTDIR)$(BINDIR)/page"
 
 .PHONY: all clean install uninstall

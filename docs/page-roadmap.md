@@ -1,24 +1,24 @@
-# read roadmap
+# page roadmap
 
-Implementation plan for read, the document viewer (project 21 in [PLAN.md](../PLAN.md#the-30-projects)), from 0.1 to 1.0. It is pulled forward in Phase 5, right after `vol` and `blue`. 0.1 is built; its checks on dwl are pending.
+Implementation plan for page, the document viewer (project 21 in [PLAN.md](../PLAN.md#the-30-projects)), from 0.1 to 1.0. It is pulled forward in Phase 5, right after `vol` and `blue`. 0.1 is built; its checks on dwl are pending.
 
 ## Starting point (2026-11-28)
 
-read is one `read.c` and one `read.h`, built on `desk/` like `view` and `files`: a normal xdg-shell window (app ID `read`), mouse first, with keys for everything. It opens PDFs first, then the other formats its library already understands.
+page is one `page.c` and one `page.h`, built on `desk/` like `view` and `files`: a normal xdg-shell window (app ID `page`), mouse first, with keys for everything. It opens PDFs first, then the other formats its library already understands.
 
 There is no document viewer on the system now. `application/pdf` has no default handler, so PDFs from the browser or files open nowhere, or in Helium.
 
 ### Decisions
 
 - **libmupdf for parsing and rendering, not poppler.** MuPDF is one C library with a plain C API. It renders a page straight into an RGB(A) pixmap we can copy into a desk canvas, and it covers PDF, XPS, EPUB, MOBI, FB2, CBZ and SVG with the same calls, so the other formats come almost free. poppler would bring cairo and either glib or a C++ API for PDF alone. libmupdf is in `extra` (1.28.6). It's large (about 56 MiB with tesseract and the other dependencies), but it's one package, and it parses and renders PDFs; we don't write a PDF parser. Revisit only if the package goes away.
-- **A window on desk, not a terminal viewer.** Pages are images, and terminal image protocols aren't worth it here. read uses the window, keyboard and font layers (`-DDESK_WAYLAND -DDESK_WINDOW -DDESK_KEYBOARD -DDESK_FONT`). The font is for read's own interface (page number, search field, outline). The documents carry their own fonts, which MuPDF renders.
+- **A window on desk, not a terminal viewer.** Pages are images, and terminal image protocols aren't worth it here. page uses the window, keyboard and font layers (`-DDESK_WAYLAND -DDESK_WINDOW -DDESK_KEYBOARD -DDESK_FONT`). The font is for page's own interface (page number, search field, outline). The documents carry their own fonts, which MuPDF renders.
 - **Rendering on a worker thread.** A heavy page (scanned, vector-dense maps) can take hundreds of milliseconds. The window shows the last good render scaled, or a blank page with its real size, while the thread works. MuPDF needs one `fz_context` per thread, cloned from the main one with lock callbacks (`fz_locks_context`). Pages are drawn through a display list, built once per page and then rendered at any zoom.
 - **Scale-correct like view.** Pages are rendered at physical pixels (zoom × output scale), so text is sharp at 1.25× and 1.5×.
-- **Reflowable formats are laid out, not paged.** EPUB, MOBI and FB2 have no fixed pages. MuPDF lays them out for a page size and font size we choose (`fz_layout_document`), and read keeps your place across relayouts with MuPDF's location bookmarks.
+- **Reflowable formats are laid out, not paged.** EPUB, MOBI and FB2 have no fixed pages. MuPDF lays them out for a page size and font size we choose (`fz_layout_document`), and page keeps your place across relayouts with MuPDF's location bookmarks.
 
 ### What already exists
 
-| Piece | Where | read uses it for |
+| Piece | Where | page uses it for |
 |---|---|---|
 | xdg-shell window, fractional scale, shm buffers | desk (`DeskWindow`, `DeskBuffer`) | Every frame (0.1) |
 | Keyboard, key repeat | desk (`DeskKeyboard`, `DeskRepeat`) | Keys and held scrolling (0.1, 0.2) |
@@ -29,7 +29,7 @@ There is no document viewer on the system now. `application/pdf` has no default 
 | Clipboard (`wl_data_device` source) | `files/files.c` (0.4) | Copying selected text (0.4) |
 | A worker thread handing results back to the loop | `files/files.c` (copy and folder sizes) | Page rendering (0.2) |
 | INI config, palette, file watch, state paths | desk | Config, dark mode, reload, last page per file (0.5, 0.6) |
-| Float rule and centering by exact app ID | dwl (`net`, `blue`, `vol`) | Not needed: read tiles like a browser. Opened from files, it already floats over it |
+| Float rule and centering by exact app ID | dwl (`net`, `blue`, `vol`) | Not needed: page tiles like a browser. Opened from files, it already floats over it |
 
 ### What desk gains
 
@@ -37,11 +37,11 @@ Only when a second app really shares it (desk's rule). Candidates:
 
 | Piece | Now in | Shared with |
 |---|---|---|
-| Clipboard source and offer | files | read (copy text), later `clip` and `note` |
-| Single-line text field (cursor, selection, editing keys) | files (path and search fields) | read (search, go to page). This is where the toolkit (project 25) starts |
-| Worker thread with an eventfd back to the main loop | files | read |
+| Clipboard source and offer | files | page (copy text), later `clip` and `note` |
+| Single-line text field (cursor, selection, editing keys) | files (path and search fields) | page (search, go to page). This is where the toolkit (project 25) starts |
+| Worker thread with an eventfd back to the main loop | files | page |
 
-The text field and clipboard are the first real pieces of the toolkit. read is the second app that needs them, so they move to desk when read 0.4 lands, not before.
+The text field and clipboard are the first real pieces of the toolkit. page is the second app that needs them, so they move to desk when page 0.4 lands, not before.
 
 ---
 
@@ -50,7 +50,7 @@ The text field and clipboard are the first real pieces of the toolkit. read is t
 ### Command line
 
 ```text
-read [-p PAGE] FILE
+page [-p PAGE] FILE
   FILE    PDF (the other formats come in 0.5). "-" reads stdin.
 ```
 
@@ -70,14 +70,14 @@ No file prints usage and exits 2. A file MuPDF can't open prints its message and
 - Pages are rendered with a draw device into a BGRA pixmap cleared to opaque white. On little-endian that is XRGB8888, so it's copied row by row into the buffer with no conversion. Only the current page's render is kept, rebuilt when the page or the zoom changes.
 - A render is capped at 256 MiB; a page that would need more is drawn at a smaller zoom.
 - A page that fails to load shows its error in the title and the background; one that fails to render gets a grey box of its size. Other pages still work.
-- MuPDF's error callback is silenced, since read reports errors itself; its warnings go to stderr as `read: warning: ...`. Each `fz_try` sits in a function of its own, so `-Wclobbered` stays quiet.
+- MuPDF's error callback is silenced, since page reports errors itself; its warnings go to stderr as `page: warning: ...`. Each `fz_try` sits in a function of its own, so `-Wclobbered` stays quiet.
 - stdin is read whole into memory (up to 1 GiB) and opened with `fz_open_document_with_stream`, `application/pdf` as the fallback type.
 - The other formats MuPDF registers (XPS, EPUB, CBZ and others) already open, at MuPDF's default layout. 0.5 makes them proper.
 - Encrypted documents that need a password are refused with a message (passwords come in 0.5).
 - The mouse's side buttons turn pages until 0.3 makes them back and forward.
 - Floating, the window starts at 90% of the output's height and the first page's width at that height.
-- No desk changes. read uses `DESK_WAYLAND`, `DESK_WINDOW` and `DESK_KEYBOARD`; the font layer waits for 0.2's page counter.
-- `read` is a shell builtin in bash, zsh and fish, so from a shell it runs as `command read FILE`. Launchers and desktop entries aren't affected. Decided 2026-11-28: keep the name for now.
+- No desk changes. page uses `DESK_WAYLAND`, `DESK_WINDOW` and `DESK_KEYBOARD`; the font layer waits for 0.2's page counter.
+- Renamed from `read` to `page` after 0.1: `read` is a shell builtin in bash, zsh and fish, so typing it in a shell never reached the program.
 - Checked offline: a harness painting frames to PNG through the real `paint` and scrolling code, on the Libertinus sample PDFs, a generated 600-page document, extreme page shapes (200×20000 pt, 14400×100 pt), stdin and a truncated file, under ASan and UBSan with no errors or leaks. Opening the 600-page document and going to its last page takes about 35 ms; a page renders in 1 to 4 ms.
 
 ### Checks
@@ -129,7 +129,7 @@ No file prints usage and exits 2. A file MuPDF can't open prints its message and
 
 - **Formats:** EPUB, MOBI, FB2, XPS, CBZ and SVG, all through MuPDF. Reflowable books get a font size (Ctrl+/- changes it instead of zooming) and a page width from the window; resizing relays out and keeps your place.
 - **Passwords:** an encrypted PDF asks for its password in the window.
-- **Reload:** when the file changes on disk (desk's file watch), read reloads it and keeps the page and zoom, for LaTeX and Typst workflows. A half-written file doesn't break it: the old document stays until the new one opens.
+- **Reload:** when the file changes on disk (desk's file watch), page reloads it and keeps the page and zoom, for LaTeX and Typst workflows. A half-written file doesn't break it: the old document stays until the new one opens.
 - **Dark reading:** `i` toggles a recolored mode, where page white becomes the palette background and black becomes the foreground, applied to the rendered pixmap (images can be left alone with MuPDF's tinting). Off by default.
 
 ### Checks
@@ -141,25 +141,25 @@ No file prints usage and exits 2. A file MuPDF can't open prints its message and
 
 ## 0.6: Config and integration
 
-- `~/.config/read/read.conf`: `[view] zoom` (fit-width, fit-page or a percent), `page_gap`, `dark` (off, on, follow), `background`; `[render] cache_mb`; `[outline] show`, `width`.
-- **Remembered place:** the last page and zoom per file, in `$XDG_STATE_HOME/read/places`, keyed by path and size and modification time. A file that changed opens on the same page if it still exists.
+- `~/.config/page/page.conf`: `[view] zoom` (fit-width, fit-page or a percent), `page_gap`, `dark` (off, on, follow), `background`; `[render] cache_mb`; `[outline] show`, `width`.
+- **Remembered place:** the last page and zoom per file, in `$XDG_STATE_HOME/page/places`, keyed by path and size and modification time. A file that changed opens on the same page if it still exists.
 - Colors from the wallpaper's palette, live.
-- `read.desktop` with the document MIME types, and `make default` setting it for `application/pdf`, `application/epub+zip` and the others in `mimeapps.list`, so files, Helium's downloads and `xdg-open` open them in read.
+- `page.desktop` with the document MIME types, and `make default` setting it for `application/pdf`, `application/epub+zip` and the others in `mimeapps.list`, so files, Helium's downloads and `xdg-open` open them in page.
 - files' right-click "Open with" already lists it through the desktop entry.
 
 ### Checks
 
 - [ ] Reopening a book returns to the last page
-- [ ] Double-clicking a PDF in files opens read floating over files
-- [ ] A PDF downloaded in Helium opens in read from the downloads list
+- [ ] Double-clicking a PDF in files opens page floating over files
+- [ ] A PDF downloaded in Helium opens in page from the downloads list
 
 ## 1.0: Daily driver
 
 - The checklists above in a fresh session.
-- A week as the only PDF and EPUB reader: papers, manuals, a long book, scanned forms. Annoyances go in `docs/read-papercuts.md`.
-- Fuzz read's own input: the places file, the command line, the go-to-page field. MuPDF's parsers are fuzzed upstream (OSS-Fuzz), so read's job is to survive its errors, with every `fz_try` in place and a broken page shown as an error box instead of a crash.
+- A week as the only PDF and EPUB reader: papers, manuals, a long book, scanned forms. Annoyances go in `docs/page-papercuts.md`.
+- Fuzz page's own input: the places file, the command line, the go-to-page field. MuPDF's parsers are fuzzed upstream (OSS-Fuzz), so page's job is to survive its errors, with every `fz_try` in place and a broken page shown as an error box instead of a crash.
 - ASan/UBSan run through the sample set, including the worker thread under ThreadSanitizer.
-- README, tag `read-1.0.0`.
+- README, tag `page-1.0.0`.
 
 ## After 1.0 (unscheduled)
 
