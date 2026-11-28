@@ -77,7 +77,7 @@ No file prints usage and exits 2. A file MuPDF can't open prints its message and
 - The mouse's side buttons turn pages until 0.3 makes them back and forward.
 - Floating, the window starts at 90% of the output's height and the first page's width at that height.
 - No desk changes. read uses `DESK_WAYLAND`, `DESK_WINDOW` and `DESK_KEYBOARD`; the font layer waits for 0.2's page counter.
-- `read` is a shell builtin in bash, zsh and fish, so from a shell it runs as `command read FILE`. Launchers and desktop entries aren't affected. Renaming the binary is an open question.
+- `read` is a shell builtin in bash, zsh and fish, so from a shell it runs as `command read FILE`. Launchers and desktop entries aren't affected. Decided 2026-11-28: keep the name for now.
 - Checked offline: a harness painting frames to PNG through the real `paint` and scrolling code, on the Libertinus sample PDFs, a generated 600-page document, extreme page shapes (200×20000 pt, 14400×100 pt), stdin and a truncated file, under ASan and UBSan with no errors or leaks. Opening the 600-page document and going to its last page takes about 35 ms; a page renders in 1 to 4 ms.
 
 ### Checks
