@@ -1,6 +1,6 @@
 # read roadmap
 
-Implementation plan for read, the document viewer (project 21 in [PLAN.md](../PLAN.md#the-30-projects)), from 0.1 to 1.0. It is pulled forward in Phase 5, right after `vol` and `blue`. Nothing here is built yet.
+Implementation plan for read, the document viewer (project 21 in [PLAN.md](../PLAN.md#the-30-projects)), from 0.1 to 1.0. It is pulled forward in Phase 5, right after `vol` and `blue`. 0.1 is built; its checks on dwl are pending.
 
 ## Starting point (2026-11-28)
 
@@ -62,6 +62,23 @@ No file prints usage and exits 2. A file MuPDF can't open prints its message and
 - Page Down/Page Up, Space/Shift+Space, Left/Right and the wheel turn pages. Home/End go to the first or last page.
 - The window title is `name — page N of M`.
 - Rendering happens on the main thread in this release. The worker thread comes in 0.2.
+
+### As built
+
+- **Scrolling within the page.** Fit width alone would cut off the bottom of a portrait page in a landscape window, so the page scrolls (Up/Down, `j`/`k`, wheel, touchpad) and scrolling on from its edge turns the page: at once for keys and wheel notches, after 120 logical pixels of push for a touchpad, so one swipe doesn't flip several pages. Space goes down a screen less 10% and then on, Shift+Space back to the previous page's bottom. Page Down/Up and Left/Right turn pages directly. 0.2's continuous scrolling replaces this.
+- The place is kept as a fraction of the page's scroll range, so a resize keeps it.
+- Pages are rendered with a draw device into a BGRA pixmap cleared to opaque white. On little-endian that is XRGB8888, so it's copied row by row into the buffer with no conversion. Only the current page's render is kept, rebuilt when the page or the zoom changes.
+- A render is capped at 256 MiB; a page that would need more is drawn at a smaller zoom.
+- A page that fails to load shows its error in the title and the background; one that fails to render gets a grey box of its size. Other pages still work.
+- MuPDF's error callback is silenced, since read reports errors itself; its warnings go to stderr as `read: warning: ...`. Each `fz_try` sits in a function of its own, so `-Wclobbered` stays quiet.
+- stdin is read whole into memory (up to 1 GiB) and opened with `fz_open_document_with_stream`, `application/pdf` as the fallback type.
+- The other formats MuPDF registers (XPS, EPUB, CBZ and others) already open, at MuPDF's default layout. 0.5 makes them proper.
+- Encrypted documents that need a password are refused with a message (passwords come in 0.5).
+- The mouse's side buttons turn pages until 0.3 makes them back and forward.
+- Floating, the window starts at 90% of the output's height and the first page's width at that height.
+- No desk changes. read uses `DESK_WAYLAND`, `DESK_WINDOW` and `DESK_KEYBOARD`; the font layer waits for 0.2's page counter.
+- `read` is a shell builtin in bash, zsh and fish, so from a shell it runs as `command read FILE`. Launchers and desktop entries aren't affected. Renaming the binary is an open question.
+- Checked offline: a harness painting frames to PNG through the real `paint` and scrolling code, on the Libertinus sample PDFs, a generated 600-page document, extreme page shapes (200×20000 pt, 14400×100 pt), stdin and a truncated file, under ASan and UBSan with no errors or leaks. Opening the 600-page document and going to its last page takes about 35 ms; a page renders in 1 to 4 ms.
 
 ### Checks
 

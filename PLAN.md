@@ -13,11 +13,11 @@ Ground rules that apply to every phase:
 
 ## Where things stand (2026-11-28)
 
-**Now:** the daily-driver basics are in. Bluetooth works (`rtkit` installed, headphones paired), and `blue` 0.3 manages it from a TUI and bar. Volume has keys in dwl, a bar module, and `vol` 0.4: the command line plus a mixer window built like files (`vol mixer`, opened from bar's click). Helium is installed as the browser. `files` 0.1 to 0.6 are in, with the file picker live through `xdg-desktop-portal`; files, `mark` and `view` all have their features in and 1.0 checks to go, alongside daily use. Next is a new app: `read`, the document viewer, since PDFs have nothing to open them. Details are in [docs/read-roadmap.md](docs/read-roadmap.md), [docs/sound-roadmap.md](docs/sound-roadmap.md), [docs/files-roadmap.md](docs/files-roadmap.md), [docs/view-roadmap.md](docs/view-roadmap.md) and [docs/mark-roadmap.md](docs/mark-roadmap.md).
+**Now:** the daily-driver basics are in. Bluetooth works (`rtkit` installed, headphones paired), and `blue` 0.3 manages it from a TUI and bar. Volume has keys in dwl, a bar module, and `vol` 0.4: the command line plus a mixer window built like files (`vol mixer`, opened from bar's click). Helium is installed as the browser. `files` 0.1 to 0.6 are in, with the file picker live through `xdg-desktop-portal`; files, `mark` and `view` all have their features in and 1.0 checks to go, alongside daily use. `read`, the document viewer, has started: 0.1 opens a PDF and turns pages, on libmupdf (installed). Details are in [docs/read-roadmap.md](docs/read-roadmap.md), [docs/sound-roadmap.md](docs/sound-roadmap.md), [docs/files-roadmap.md](docs/files-roadmap.md), [docs/view-roadmap.md](docs/view-roadmap.md) and [docs/mark-roadmap.md](docs/mark-roadmap.md).
 
 **Next, in order:**
 
-1. `read`, the document viewer: PDF first, then EPUB, MOBI, FB2, XPS, CBZ, on libmupdf in a desk window. 0.1 (open a PDF, turn pages) to 0.6 (config, remembered place, default for documents), then 1.0. Install `libmupdf` first. The plan is [docs/read-roadmap.md](docs/read-roadmap.md)
+1. `read`, the document viewer: PDF first, then EPUB, MOBI, FB2, XPS, CBZ, on libmupdf in a desk window. 0.1 (open a PDF, turn pages) is in, with its checks on dwl in `read/README.md`; next 0.2 (continuous scrolling, zoom, a worker thread), up to 0.6 (config, remembered place, default for documents), then 1.0. The plan is [docs/read-roadmap.md](docs/read-roadmap.md)
 2. Alongside `read`, `vol` and `blue` toward 1.0 (hands-on, see [docs/sound-roadmap.md](docs/sound-roadmap.md)):
    - Restart dwl, then check the audio keys, scrolling and clicking bar's `Vol` (the mixer opens floating and centered) and `BT` (blue opens)
    - The open mixer checks: a browser tab's stream moved to headphones stays there, a headset switched to HFP adds its mic under Input, removing the default output moves its streams
@@ -38,6 +38,7 @@ Ground rules that apply to every phase:
 
 | What | Result |
 |---|---|
+| read 0.1 | `read [-p PAGE] FILE` on libmupdf: fit width, scrolling within the page that turns pages at its edges, Page Up/Down, Space, Home/End, the wheel and touchpad, stdin, errors per page in the title |
 | vol 0.4 | `[mixer] start_view` and `show_monitors`, one mixer window at a time, `vol.desktop`, dwl floats and centers app ID `vol`, bar's `[volume] click` defaults to `vol mixer` |
 | vol 0.3 | The mixer, first as a TUI and then rebuilt as a desk window like files (`vol mixer`): Output, Input, Playback and Devices tabs, sliders with live peak meters, mute buttons, the default dot, a stream's output and a card's profile as dropdowns. One libpulse main loop drives Wayland and the sound server |
 | vol 0.1 | `vol get/up/down/set/mute` and `--follow` over libpulse, replacing the `wpctl` stopgaps in dwl's keys and bar. 0.2, the popup, moved to `notify` |
@@ -259,7 +260,7 @@ The detailed plan is in [docs/read-roadmap.md](docs/read-roadmap.md). A desk win
 
 | Version | Milestone | Status |
 |---|---|---|
-| 0.1 | One PDF, turn pages, fit width, sharp at any scale | Next |
+| 0.1 | One PDF, turn pages, fit width, sharp at any scale | Code done, checks on dwl pending |
 | 0.2 | Continuous scrolling, zoom around the pointer, rendering on a worker thread with a bounded cache | Planned |
 | 0.3 | Outline sidebar, go to page, links, back and forward | Planned |
 | 0.4 | Search with highlights, text selection and copy; text field and clipboard move into desk | Planned |
