@@ -34,6 +34,10 @@
 #define MAX_TILES 1024 /* So lookups stay quick when tiny pages fill the cache. */
 #define BACKGROUND 0xff1e1e1eu
 #define PAGE_WHITE 0xffffffffu  /* A page before its tiles arrive. */
+/* Dark reading without wall's palette. */
+#define DARK_PAPER 0x1f2023u
+#define DARK_INK 0xd8d8d8u
+#define RELOAD_DELAY 150 /* Milliseconds after the file changes, for writes in bursts. */
 #define FAILED_PAGE 0xff3a3a3au /* A page that can't be shown. */
 #define GAP 8                   /* Logical pixels between and around pages. */
 #define SCROLL_STEP 64          /* Logical pixels per arrow press. */
@@ -547,10 +551,15 @@ static unsigned char *run_mark(const char *path, size_t *length, char *error, si
     extern char **environ;
     char *const argv[] = { "mark", "--html", "--anchors", "--", (char *)path, NULL };
     pid_t child;
+    /* page ignores SIGCHLD for the detached xdg-open, which would leave
+       no status to wait for: on for mark's run. */
+    struct sigaction ignored, wait_for = { .sa_handler = SIG_DFL };
+    sigaction(SIGCHLD, &wait_for, &ignored);
     int spawned = posix_spawnp(&child, "mark", &actions, NULL, argv, environ);
     posix_spawn_file_actions_destroy(&actions);
     close(pipe_fds[1]);
     if (spawned != 0) {
+        sigaction(SIGCHLD, &ignored, NULL);
         close(pipe_fds[0]);
         snprintf(error, size, spawned == ENOENT ? "markdown is shown through mark, which isn't installed"
                                                 : "can't run mark: %s", strerror(spawned));
@@ -575,9 +584,13 @@ static unsigned char *run_mark(const char *path, size_t *length, char *error, si
             used += (size_t)got;
     }
     close(pipe_fds[0]);
-    int status;
-    while (waitpid(child, &status, 0) < 0 && errno == EINTR)
+    int status = 0;
+    pid_t waited;
+    while ((waited = waitpid(child, &status, 0)) < 0 && errno == EINTR)
         ;
+    sigaction(SIGCHLD, &ignored, NULL);
+    if (waited < 0)
+        status = 1 << 8; /* Unknown: as a failure. */
     if (!ok) {
         free(html);
         snprintf(error, size, "out of memory");
@@ -675,11 +688,11 @@ static void trim_sheet(struct reader *reader)
    MuPDF finds them), lay it out when it has no pages of its own, count its
    pages, bound and label them and read its outline. Return false with a
    message. */
+static bool finish_document(struct reader *reader, char *error, size_t size);
+
 static bool open_document(struct reader *reader, char *error, size_t size)
 {
     fz_context *context = reader->context;
-    if (!register_handlers(context, error, size))
-        return false;
     if (strcmp(reader->path, "-") == 0) {
         if (isatty(STDIN_FILENO)) {
             snprintf(error, size, "refusing to read a document from a terminal");
@@ -719,10 +732,19 @@ static bool open_document(struct reader *reader, char *error, size_t size)
     }
     if (!reader->document)
         return false;
-    if (fz_needs_password(context, reader->document) && !fz_authenticate_password(context, reader->document, "")) {
-        snprintf(error, size, "the document needs a password, which page doesn't support yet");
-        return false;
+    if (fz_needs_password(context, reader->document) && !fz_authenticate_password(context, reader->document, "") &&
+        !(reader->password && fz_authenticate_password(context, reader->document, reader->password))) {
+        reader->locked = true; /* The window asks. */
+        return true;
     }
+    return finish_document(reader, error, size);
+}
+
+/* Style and lay it out, count, bound and label its pages and read its
+   outline, once it's open and unlocked. */
+static bool finish_document(struct reader *reader, char *error, size_t size)
+{
+    fz_context *context = reader->context;
     if (reader->kind == KIND_SHEET) {
         fz_try(context) {
             fz_style_document(context, reader->document, 1, markdown_css);
@@ -1406,6 +1428,34 @@ static void insert_tile(struct reader *reader, const struct job *key, uint32_t *
     evict(reader);
 }
 
+static int clamp_byte(int v)
+{
+    return v < 0 ? 0 : v > 255 ? 255 : v;
+}
+
+/* Dark reading's tint, applied to tiles as they arrive. A pixel's
+   brightness goes from ink (black) to paper (white), and its difference
+   from grey is kept, so grey text takes the palette's colors while red
+   stays red and blue links stay blue. */
+static void tint_pixels(const struct reader *reader, uint32_t *pixels, size_t count)
+{
+    for (size_t i = 0; i < count; ++i) {
+        uint32_t p = pixels[i];
+        int r = (int)(p >> 16) & 0xff, g = (int)(p >> 8) & 0xff, b = (int)p & 0xff;
+        int y = (r * 77 + g * 150 + b * 29) >> 8;
+        pixels[i] = 0xff000000u | (uint32_t)clamp_byte(reader->tint[0][y] + r - y) << 16 |
+                    (uint32_t)clamp_byte(reader->tint[1][y] + g - y) << 8 | (uint32_t)clamp_byte(reader->tint[2][y] + b - y);
+    }
+}
+
+static void clear_tiles(struct reader *reader)
+{
+    for (size_t i = 0; i < reader->tile_count; ++i)
+        free(reader->tiles[i].pixels);
+    reader->tile_count = 0;
+    reader->tile_bytes = 0;
+}
+
 static void set_page_error(struct reader *reader, int page, char *error)
 {
     if (reader->pages[page].error || !error) {
@@ -1477,6 +1527,8 @@ static void take_results(struct reader *reader)
             keep_text(reader, result->job.page, result->text);
             continue;
         }
+        if (results[i].pixels && reader->dark)
+            tint_pixels(reader, results[i].pixels, job_bytes(&results[i].job) / 4);
         if (results[i].pixels)
             insert_tile(reader, &results[i].job, results[i].pixels);
         else
@@ -1662,7 +1714,7 @@ static void paint_page(struct reader *reader, uint32_t *pixels, int stride, int 
     if (!complete) {
         /* White until the tiles arrive, with the nearest other zoom's
            tiles scaled meanwhile. */
-        fill(pixels, stride, cx0, cy0, cx1, cy1, PAGE_WHITE);
+        fill(pixels, stride, cx0, cy0, cx1, cy1, reader->dark ? 0xff000000u | reader->paper : PAGE_WHITE);
         double best = 0;
         for (size_t i = 0; i < reader->tile_count; ++i) {
             const struct tile *tile = &reader->tiles[i];
@@ -1958,7 +2010,7 @@ static void paint_field(struct reader *reader, DeskCanvas *canvas, int x0, int x
     double scale = window_scale(reader);
     DeskFontMetrics metrics = desk_font_metrics(font);
     int pad = (int)lround(8 * scale), margin = (int)lround(12 * scale);
-    const char *prompt = reader->asking == ASK_FIND ? "Find" : "Go to page";
+    const char *prompt = reader->asking == ASK_FIND ? "Find" : reader->asking == ASK_PASSWORD ? "Password" : "Go to page";
     char after[64] = "";
     bool wrong = reader->field_error;
     if (reader->asking == ASK_FIND) {
@@ -1973,35 +2025,65 @@ static void paint_field(struct reader *reader, DeskCanvas *canvas, int x0, int x
         else
             snprintf(after, sizeof after, "%d of %zu%s", reader->match + 1, reader->match_count,
                      reader->search_done ? "" : "\u2026");
+    } else if (reader->asking == ASK_PASSWORD) {
+        if (reader->field_error)
+            snprintf(after, sizeof after, "wrong password");
     } else if (reader->field_error) {
         snprintf(after, sizeof after, "no such page");
     } else {
         snprintf(after, sizeof after, "of %d", reader->page_count);
     }
+    /* A password shows as a dot per character. */
+    size_t shown_length = reader->field.length, shown_cursor = reader->field.cursor, start, end;
+    bool selection = desk_text_selection(&reader->field, &start, &end);
+    char *masked = NULL;
+    const char *shown = reader->field.text;
+    if (reader->asking == ASK_PASSWORD) {
+        size_t characters = 0;
+        for (size_t i = 0; i < reader->field.length; ++i)
+            characters += ((unsigned char)reader->field.text[i] & 0xc0) != 0x80;
+        masked = malloc(characters * 3 + 1);
+        if (!masked)
+            return;
+        for (size_t i = 0; i < characters; ++i)
+            memcpy(masked + 3 * i, "\u2022", 3);
+        masked[characters * 3] = 0;
+        size_t *ends[] = { &shown_cursor, &start, &end };
+        for (int k = 0; k < 3; ++k) {
+            size_t before = 0;
+            for (size_t i = 0; i < *ends[k]; ++i)
+                before += ((unsigned char)reader->field.text[i] & 0xc0) != 0x80;
+            *ends[k] = before * 3;
+        }
+        shown = masked;
+        shown_length = characters * 3;
+    }
     int prompt_w = desk_text_width(font, prompt, strlen(prompt));
     int after_w = desk_text_width(font, after, strlen(after));
-    int text_w = desk_text_width(font, reader->field.text, reader->field.length);
+    int text_w = desk_text_width(font, shown, shown_length);
     int field_w = text_w > (int)lround(80 * scale) ? text_w : (int)lround(80 * scale);
     int box_w = prompt_w + field_w + after_w + 4 * pad, box_h = metrics.height + 2 * pad;
     if (box_w > x1 - x0 - 2 * margin)
         box_w = x1 - x0 - 2 * margin;
-    if (box_w <= 0)
+    if (box_w <= 0) {
+        free(masked);
         return;
+    }
     int x = x0 + (x1 - x0 - box_w) / 2, y = margin, baseline = y + pad + metrics.ascent;
     desk_canvas_clip(canvas, x, y, x + box_w, y + box_h);
     desk_canvas_fill(canvas, x, y, box_w, box_h, 0xf0000000u | PANEL);
     int cx = desk_text_draw(font, canvas, x + pad, baseline, prompt, strlen(prompt), 0xff000000u | MUTED) + pad;
     /* The entry, its selection and its cursor. */
     desk_canvas_fill(canvas, cx - pad / 2, y + pad / 2, field_w + pad, box_h - pad, 0xff1b1b1bu);
-    size_t start, end;
-    if (desk_text_selection(&reader->field, &start, &end)) {
-        int sx = cx + desk_text_width(font, reader->field.text, start);
-        int sw = desk_text_width(font, reader->field.text + start, end - start);
+    if (selection) {
+        int sx = cx + desk_text_width(font, shown, start);
+        int sw = desk_text_width(font, shown + start, end - start);
         desk_canvas_fill(canvas, sx, y + pad, sw, metrics.height, SELECTION);
     }
-    desk_text_draw(font, canvas, cx, baseline, reader->field.text, reader->field.length,
+    desk_text_draw(font, canvas, cx, baseline, shown, shown_length,
                    0xff000000u | (wrong && reader->asking == ASK_PAGE ? WRONG : TEXT));
-    int cursor_x = cx + desk_text_width(font, reader->field.text, reader->field.cursor);
+    int cursor_x = cx + desk_text_width(font, shown, shown_cursor);
+    free(masked);
     desk_canvas_fill(canvas, cursor_x, y + pad, scale >= 2 ? (int)scale : 1, metrics.height, 0xff000000u | TEXT);
     desk_text_draw(font, canvas, cx + field_w + pad, baseline, after, strlen(after),
                    0xff000000u | (wrong ? WRONG : MUTED));
@@ -2168,6 +2250,26 @@ static void follow_section(struct reader *reader, int height)
         reader->sidebar_scroll = y + rows.height + rows.top - height;
 }
 
+/* Around the pages: darker than dark pages, so their edges show. */
+static uint32_t surround(const struct reader *reader)
+{
+    if (!reader->dark)
+        return BACKGROUND;
+    uint32_t c = reader->paper, out = 0xff000000u;
+    for (int shift = 0; shift <= 16; shift += 8)
+        out |= (((c >> shift) & 0xff) * 6 / 10) << shift;
+    return out;
+}
+
+/* A locked document: only the password field. */
+static void paint_field(struct reader *reader, DeskCanvas *canvas, int x0, int x1);
+static void paint_locked(struct reader *reader, uint32_t *pixels, int width, int height)
+{
+    fill(pixels, width, 0, 0, width, height, BACKGROUND);
+    DeskCanvas canvas = desk_canvas(pixels, width, height);
+    paint_field(reader, &canvas, 0, width);
+}
+
 /* The sidebar on the left, the pages beside it, and the field and notes
    over them. */
 static void paint(struct reader *reader, uint32_t *pixels, int width, int height)
@@ -2175,7 +2277,7 @@ static void paint(struct reader *reader, uint32_t *pixels, int width, int height
     ++reader->frame;
     int side = sidebar_pixels(reader, width), view = width - side;
     uint32_t *pages = pixels + side;
-    fill(pixels, width, side, 0, width, height, BACKGROUND);
+    fill(pixels, width, side, 0, width, height, surround(reader));
     if (!relayout(reader, view, height, NULL))
         return;
     int64_t scroll_y = llround(reader->scroll_y);
@@ -2242,6 +2344,11 @@ static const char *base_name(const char *path)
 static void update_title(struct reader *reader)
 {
     char title[512];
+    if (reader->locked) {
+        snprintf(title, sizeof title, "%s — locked", base_name(reader->path));
+        desk_window_set_title(&reader->window, title);
+        return;
+    }
     const char *label = reader->pages[reader->current].label;
     int length = reader->kind == KIND_SHEET
                      ? snprintf(title, sizeof title, "%s — %.0f%%", base_name(reader->path), reader->zoom / ACTUAL_SIZE * 100)
@@ -2264,7 +2371,10 @@ static void draw(void *data, DeskWindow *window)
     DeskBuffer *buffer = desk_window_buffer(window, WL_SHM_FORMAT_XRGB8888);
     if (!buffer)
         return; /* Both busy: retried after a release. */
-    paint(reader, buffer->pixels, buffer->width, buffer->height);
+    if (reader->locked)
+        paint_locked(reader, buffer->pixels, buffer->width, buffer->height);
+    else
+        paint(reader, buffer->pixels, buffer->width, buffer->height);
     update_title(reader);
     desk_window_commit(window, buffer);
     /* What's under the pointer may have moved or gained links: shown on
@@ -2639,6 +2749,7 @@ static void start_search(struct reader *reader, const char *needle)
 {
     free(reader->needle);
     reader->needle = needle && needle[0] ? strdup(needle) : NULL;
+    reader->search_quiet = false;
     reader->match_count = reader->quad_count = 0;
     reader->match = -1;
     reader->search_done = false;
@@ -2668,7 +2779,7 @@ static void found(struct reader *reader, struct result *result)
     }
     if (result->job.page < 0) {
         reader->search_done = true;
-        if (reader->match < 0 && reader->match_count)
+        if (!reader->search_quiet && reader->match < 0 && reader->match_count)
             first_found(reader, 0); /* Only before where it started: wrapped. */
         desk_window_redraw(&reader->window);
         return;
@@ -2695,7 +2806,7 @@ static void found(struct reader *reader, struct result *result)
         reader->match_count += (size_t)count;
         if (reader->match >= (int)at)
             reader->match += count;
-        for (size_t i = at; reader->match < 0 && i < at + (size_t)count; ++i)
+        for (size_t i = at; !reader->search_quiet && reader->match < 0 && i < at + (size_t)count; ++i)
             if (match_after(reader, &reader->matches[i], &reader->search_from))
                 first_found(reader, (int)i);
     }
@@ -2848,6 +2959,229 @@ static void submit_field(struct reader *reader)
     jump(reader, index, NAN, NAN);
 }
 
+/* Opening, unlocking and reloading */
+
+/* Pages, outline and text: what a reload replaces. */
+static void drop_document(struct reader *reader)
+{
+    for (int i = 0; reader->pages && i < reader->page_count; ++i) {
+        free(reader->pages[i].error);
+        free(reader->pages[i].label);
+        free_links(reader->pages[i].links, reader->pages[i].link_count);
+    }
+    free(reader->pages);
+    reader->pages = NULL;
+    reader->page_count = 0;
+    for (int i = 0; i < TEXT_SLOTS; ++i) {
+        fz_drop_stext_page(reader->context, reader->texts[i].text);
+        reader->texts[i].text = NULL;
+        reader->texts[i].page = -1;
+    }
+    for (int i = 0; i < reader->outline_count; ++i)
+        free(reader->outline[i].title);
+    free(reader->outline);
+    free(reader->rows);
+    reader->outline = NULL;
+    reader->rows = NULL;
+    reader->outline_count = reader->row_count = 0;
+    reader->outline_capacity = 0;
+    fz_drop_document(reader->context, reader->document);
+    reader->document = NULL;
+    free(reader->stdin_data);
+    free(reader->directory);
+    reader->stdin_data = NULL;
+    reader->directory = NULL;
+}
+
+/* With the document open and unlocked: the fit, the first page, the
+   worker and the outline's rows. */
+static bool start_reading(struct reader *reader)
+{
+    if (reader->kind != KIND_FIXED)
+        reader->fit = FIT_READING;
+    reader->start_page = reader->open_at > reader->page_count ? reader->page_count - 1 : (int)reader->open_at - 1;
+    reader->current = reader->start_page;
+    if (!worker_start(&reader->worker, reader->context, reader->document, reader->page_count)) {
+        fprintf(stderr, "page: can't start the rendering thread\n");
+        return false;
+    }
+    list_rows(reader);
+    return true;
+}
+
+static void ask_password(struct reader *reader)
+{
+    desk_text_set(&reader->field, "");
+    reader->asking = ASK_PASSWORD;
+    reader->field_error = false;
+    desk_window_redraw(&reader->window);
+}
+
+static int authenticate(fz_context *context, fz_document *document, const char *password)
+{
+    int result = 0;
+    fz_var(result);
+    fz_try(context) {
+        result = fz_authenticate_password(context, document, password);
+    }
+    fz_catch(context) {
+        fz_report_error(context);
+    }
+    return result;
+}
+
+static void submit_password(struct reader *reader)
+{
+    if (!authenticate(reader->context, reader->document, reader->field.text)) {
+        reader->field_error = true;
+        desk_text_select_all(&reader->field);
+        desk_window_redraw(&reader->window);
+        return;
+    }
+    free(reader->password);
+    reader->password = strdup(reader->field.text);
+    desk_text_set(&reader->field, "");
+    reader->asking = ASK_NONE;
+    reader->field_error = false;
+    reader->locked = false;
+    char error[256];
+    if (!finish_document(reader, error, sizeof error)) {
+        fprintf(stderr, "page: %s: %s\n", base_name(reader->path), error);
+        reader->locked = true; /* Nothing to show. */
+        reader->running = false;
+        return;
+    }
+    if (!start_reading(reader)) {
+        reader->locked = true;
+        reader->running = false;
+        return;
+    }
+    desk_window_redraw(&reader->window);
+}
+
+/* Whether MuPDF had to repair a PDF to open it, as it does a file cut off
+   mid-write. */
+static bool repaired(const struct reader *reader)
+{
+    pdf_document *pdf = pdf_specifics(reader->context, reader->document);
+    return pdf && pdf_was_repaired(reader->context, pdf);
+}
+
+/* Open the file again after it changed and swap it in, keeping the place,
+   the zoom and the search. When it can't be opened (half written, or
+   gone) the old one stays and a note says why. */
+static void reload(struct reader *reader)
+{
+    reader->reload_at = 0;
+    if (reader->locked)
+        return;
+    struct reader fresh = { .context = reader->context, .path = reader->path, .password = reader->password };
+    for (int i = 0; i < TEXT_SLOTS; ++i)
+        fresh.texts[i].page = -1;
+    char error[256];
+    bool opened = open_document(&fresh, error, sizeof error);
+    if (opened && !fresh.locked && repaired(&fresh) && !repaired(reader)) {
+        /* Most likely caught mid-write: the next write brings it. */
+        opened = false;
+        snprintf(error, sizeof error, "it looks half written");
+    }
+    if (!opened || fresh.locked) {
+        say(reader, "Not reloaded: %s", opened ? "it needs a different password" : error);
+        drop_document(&fresh);
+        return;
+    }
+    bool placed = reader->laid_out;
+    struct anchor place = { 0 };
+    if (placed) {
+        place = anchor_at(reader, reader->layout_width / 2.0, 0);
+        place.x = reader->layout_width / 2.0;
+    }
+
+    worker_stop(&reader->worker);
+    reader->worker = (struct worker){ .event = -1 };
+    clear_tiles(reader);
+    reader->sent_count = reader->wanted_count = 0;
+    free(reader->boxes);
+    free(reader->tops);
+    reader->boxes = NULL;
+    reader->tops = NULL;
+    reader->laid_out = false;
+    drop_document(reader);
+    reader->document = fresh.document;
+    reader->stdin_data = fresh.stdin_data;
+    reader->directory = fresh.directory;
+    reader->kind = fresh.kind;
+    reader->page_count = fresh.page_count;
+    reader->pages = fresh.pages;
+    reader->reference_width = fresh.reference_width;
+    reader->reference_height = fresh.reference_height;
+    reader->outline = fresh.outline;
+    reader->outline_count = fresh.outline_count;
+    reader->outline_capacity = fresh.outline_capacity;
+    reader->rows = fresh.rows;
+
+    /* Places that pointed past the new end go to its last page. */
+    int last = reader->page_count - 1;
+    for (int i = 0; i < reader->back_count; ++i)
+        if (reader->back[i].page > last)
+            reader->back[i].page = last;
+    for (int i = 0; i < reader->forward_count; ++i)
+        if (reader->forward[i].page > last)
+            reader->forward[i].page = last;
+    reader->selected = reader->selecting = false;
+    reader->hover_page = reader->hover_link = reader->press_page = reader->press_link = -1;
+    reader->hover_row = reader->section = -1;
+    reader->match_count = reader->quad_count = 0;
+    reader->match = -1;
+    reader->current = reader->current > last ? last : reader->current;
+
+    if (!worker_start(&reader->worker, reader->context, reader->document, reader->page_count)) {
+        fprintf(stderr, "page: can't start the rendering thread\n");
+        reader->running = false;
+        return;
+    }
+    list_rows(reader);
+    if (placed) {
+        if (place.page > last) {
+            place.page = last;
+            place.fy = 1;
+        }
+        relayout(reader, reader->layout_width, reader->layout_height, &place);
+    }
+    if (reader->needle) {
+        char *needle = strdup(reader->needle);
+        start_search(reader, needle);
+        free(needle);
+        reader->search_quiet = true;
+    }
+    desk_window_redraw(&reader->window);
+}
+
+/* Dark reading, in wall's palette when there is one. */
+static void toggle_dark(struct reader *reader)
+{
+    reader->dark = !reader->dark;
+    if (reader->dark) {
+        reader->paper = DARK_PAPER;
+        reader->ink = DARK_INK;
+        char *path = desk_palette_path();
+        DeskPalette palette;
+        if (path && desk_palette_load(path, &palette) == 0) {
+            reader->paper = palette.rgb[DESK_BACKGROUND];
+            reader->ink = palette.rgb[DESK_FOREGROUND];
+        }
+        free(path);
+        for (int c = 0; c < 3; ++c) {
+            int shift = 16 - 8 * c;
+            int paper = (int)(reader->paper >> shift) & 0xff, ink = (int)(reader->ink >> shift) & 0xff;
+            for (int v = 0; v < 256; ++v)
+                reader->tint[c][v] = (uint8_t)(ink + ((paper - ink) * v + (paper >= ink ? 127 : -127)) / 255);
+        }
+    }
+    clear_tiles(reader);
+    desk_window_redraw(&reader->window);
+}
+
 /* A key for the field. Return whether it repeats; *used false lets the
    key through to the pages (Page Down and the like). */
 static bool field_key(struct reader *reader, xkb_keysym_t sym, const char *utf8, bool *used)
@@ -2855,11 +3189,16 @@ static bool field_key(struct reader *reader, xkb_keysym_t sym, const char *utf8,
     *used = true;
     switch (sym) {
     case XKB_KEY_Escape:
-        stop_asking(reader);
+        if (reader->locked)
+            reader->running = false;
+        else
+            stop_asking(reader);
         return false;
     case XKB_KEY_Return:
     case XKB_KEY_KP_Enter:
-        if (reader->asking == ASK_PAGE)
+        if (reader->asking == ASK_PASSWORD)
+            submit_password(reader);
+        else if (reader->asking == ASK_PAGE)
             submit_field(reader);
         else if (!reader->field.length)
             stop_asking(reader);
@@ -3070,6 +3409,9 @@ static bool key_action(struct reader *reader, xkb_keysym_t sym)
     case XKB_KEY_w:
         set_fit(reader, FIT_WIDTH);
         return false;
+    case XKB_KEY_i:
+        toggle_dark(reader);
+        return false;
     case XKB_KEY_z:
         set_fit(reader, FIT_PAGE);
         return false;
@@ -3092,9 +3434,11 @@ static bool key_press(struct reader *reader, uint32_t key)
         int length = xkb_state_key_get_utf8(reader->keyboard.state, key + 8, utf8, sizeof utf8);
         bool used;
         bool repeats = field_key(reader, sym, length > 0 && (unsigned char)utf8[0] >= 0x20 ? utf8 : NULL, &used);
-        if (used)
+        if (used || reader->locked)
             return repeats;
     }
+    if (reader->locked)
+        return false;
     return key_action(reader, sym);
 }
 
@@ -3241,6 +3585,10 @@ static void update_pointer(struct reader *reader)
 {
     if (!reader->pointer_inside)
         return;
+    if (reader->locked) {
+        set_cursor(reader, WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT);
+        return;
+    }
     double x, y;
     enum place place = pointer_place(reader, &x, &y);
     int page = -1, link = -1, row = -1;
@@ -3303,6 +3651,8 @@ static void pointer_motion(void *data, struct wl_pointer *pointer, uint32_t time
     (void)time;
     struct reader *reader = data;
     double new_x = wl_fixed_to_double(x), new_y = wl_fixed_to_double(y);
+    if (reader->locked)
+        return;
     if (reader->dragging) {
         double units = buffer_units(reader);
         /* The document follows the pointer. */
@@ -3362,6 +3712,8 @@ static void pointer_button(void *data, struct wl_pointer *pointer, uint32_t seri
     struct reader *reader = data;
     bool pressed = state == WL_POINTER_BUTTON_STATE_PRESSED;
     reader->button_serial = serial;
+    if (reader->locked)
+        return;
     if (button == BTN_MIDDLE) {
         reader->dragging = pressed;
         update_pointer(reader);
@@ -3434,6 +3786,12 @@ static void pointer_frame(void *data, struct wl_pointer *pointer)
 {
     (void)pointer;
     struct reader *reader = data;
+    if (reader->locked) {
+        reader->axis_x = reader->axis_y = 0;
+        reader->axis_x120 = reader->axis_y120 = 0;
+        reader->axis_wheel = false;
+        return;
+    }
     double dx, dy;
     if (reader->axis_wheel) {
         dx = reader->axis_x120 / 120.0 * WHEEL_STEP;
@@ -3671,12 +4029,18 @@ static bool run(struct reader *reader)
         int64_t now = now_ms();
         if (reader->counter_since && now < reader->counter_since + COUNTER_HOLD)
             timeout = (int)(reader->counter_since + COUNTER_HOLD - now) + 1;
-        struct pollfd fds[3] = {
+        if (reader->reload_at) {
+            int wait = reader->reload_at > now ? (int)(reader->reload_at - now) + 1 : 0;
+            if (timeout < 0 || wait < timeout)
+                timeout = wait;
+        }
+        struct pollfd fds[4] = {
             { .fd = wl_display_get_fd(display), .events = POLLIN },
             { .fd = reader->repeat.fd, .events = POLLIN },
             { .fd = reader->worker.event, .events = POLLIN },
+            { .fd = reader->watch.fd, .events = POLLIN },
         };
-        int ready = poll(fds, 3, timeout);
+        int ready = poll(fds, 4, timeout);
         if (ready < 0) {
             wl_display_cancel_read(display);
             if (errno == EINTR)
@@ -3703,6 +4067,10 @@ static bool run(struct reader *reader)
         }
         if (fds[2].revents & POLLIN)
             take_results(reader);
+        if (fds[3].revents && desk_watch_changed(&reader->watch, fds[3].revents))
+            reader->reload_at = now_ms() + RELOAD_DELAY;
+        if (reader->reload_at && now_ms() >= reader->reload_at)
+            reload(reader);
         if (ready == 0 && timeout >= 0)
             desk_window_redraw(&reader->window);
         /* A buffer may have been released since a skipped draw. */
@@ -3731,6 +4099,7 @@ static void usage(FILE *stream)
           "  Home, End          Start, end of the document\n"
           "  + = -              Zoom in or out (also Ctrl+wheel, around the pointer)\n"
           "  w, z, 0            Fit width, fit page, 100%\n"
+          "  i                  Dark reading, in the wallpaper's colors\n"
           "  F9, o              Show or hide the outline\n"
           "  g, Ctrl+G          Go to a page, by number or label\n"
           "  Alt+Left/Right     Back, forward across jumps (also Backspace, the side buttons)\n"
@@ -3740,7 +4109,8 @@ static void usage(FILE *stream)
           "\n"
           "Click a link to follow it; web and mail links open with xdg-open. Drag to\n"
           "select text, double-click a word, triple-click a line; the selection is\n"
-          "also the primary selection, pasted with a middle click.\n",
+          "also the primary selection, pasted with a middle click. The document\n"
+          "reloads when its file changes, keeping the place.\n",
           stream);
 }
 
@@ -3767,26 +4137,14 @@ static void free_reader(struct reader *reader)
     free(reader->tops);
     if (reader->font)
         desk_font_close(reader->font);
-    for (int i = 0; reader->pages && i < reader->page_count; ++i) {
-        free(reader->pages[i].error);
-        free(reader->pages[i].label);
-        free_links(reader->pages[i].links, reader->pages[i].link_count);
-    }
-    free(reader->pages);
-    for (int i = 0; i < TEXT_SLOTS; ++i)
-        fz_drop_stext_page(reader->context, reader->texts[i].text);
+    drop_document(reader);
     free(reader->matches);
     free(reader->quads);
     free(reader->needle);
-    for (int i = 0; i < reader->outline_count; ++i)
-        free(reader->outline[i].title);
-    free(reader->outline);
-    free(reader->rows);
+    free(reader->password);
     desk_text_free(&reader->field);
-    fz_drop_document(reader->context, reader->document);
+    desk_watch_close(&reader->watch);
     fz_drop_context(reader->context);
-    free(reader->stdin_data);
-    free(reader->directory);
     for (int i = 0; i < FZ_LOCK_MAX; ++i)
         pthread_mutex_destroy(&reader->mutexes[i]);
 }
@@ -3801,6 +4159,11 @@ static bool new_context(struct reader *reader)
     if (!reader->context)
         return false;
     fz_set_error_callback(reader->context, quiet_error, NULL);
+    char error[256];
+    if (!register_handlers(reader->context, error, sizeof error)) {
+        fprintf(stderr, "page: %s\n", error);
+        return false;
+    }
     fz_set_warning_callback(reader->context, print_warning, NULL);
     return true;
 }
@@ -3837,6 +4200,7 @@ int main(int argc, char **argv)
         .path = argv[optind], .repeat = { .fd = -1 }, .worker = { .event = -1 }, .running = true,
         .fit = FIT_WIDTH, .zoom = ACTUAL_SIZE, .sidebar_width = SIDEBAR_WIDTH, .section = -1, .hover_row = -1,
         .hover_page = -1, .hover_link = -1, .press_page = -1, .press_link = -1, .cursor = -1, .match = -1,
+        .open_at = page, .watch = { .fd = -1 },
     };
     for (int i = 0; i < TEXT_SLOTS; ++i)
         reader.texts[i].page = -1;
@@ -3852,16 +4216,21 @@ int main(int argc, char **argv)
         free_reader(&reader);
         return EXIT_FAILED;
     }
-    if (reader.kind != KIND_FIXED)
-        reader.fit = FIT_READING;
-    reader.start_page = page > reader.page_count ? reader.page_count - 1 : (int)page - 1;
-    reader.current = reader.start_page;
-    if (!worker_start(&reader.worker, reader.context, reader.document, reader.page_count)) {
-        fprintf(stderr, "page: can't start the rendering thread\n");
+    if (reader.locked) {
+        /* The window asks; floating, it's a usual page's shape. */
+        reader.reference_width = 595;
+        reader.reference_height = 842;
+        ask_password(&reader);
+    } else if (!start_reading(&reader)) {
         free_reader(&reader);
         return EXIT_FAILED;
     }
-    list_rows(&reader);
+    if (strcmp(reader.path, "-") != 0) {
+        char *real = realpath(reader.path, NULL);
+        if (!real || !desk_watch_open(&reader.watch, real))
+            fprintf(stderr, "page: won't reload when the file changes\n");
+        free(real);
+    }
     reader.font = desk_font_open("sans-serif", FONT_SIZE, error, sizeof error);
     reader.font_scale = 1;
     if (!reader.font)

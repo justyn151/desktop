@@ -1,6 +1,6 @@
 # page
 
-`page` is a document viewer for dwl. Version 0.4 opens one PDF as a continuous scroll of pages, zooms, navigates (an outline sidebar, go to page, links, back and forward), searches, and selects and copies text. The first part of 0.5 is in: EPUB, Word (.docx), OpenDocument (.odt) and markdown, through mark, which makes page the default for markdown files. What's left is in [docs/page-roadmap.md](../docs/page-roadmap.md).
+`page` is a document viewer for dwl. Version 0.5 opens PDF, EPUB, Word (.docx), OpenDocument (.odt) and markdown (through mark) as a continuous scroll of pages, zooms, navigates (an outline sidebar, go to page, links, back and forward), searches, selects and copies text, asks for passwords, reloads when the file changes, and has a dark reading mode. It's the default for markdown and the other formats after `make default`. What's left is in [docs/page-roadmap.md](../docs/page-roadmap.md).
 
 It's a normal xdg-shell window with app ID `page`, so dwl tiles or floats it like any other client. Pages are parsed and rendered by [MuPDF](https://mupdf.com/) (libmupdf) on a thread of their own, so a heavy page never holds up scrolling. page draws them at the output's physical resolution through `wp-viewporter` and `wp-fractional-scale-v1`, so text stays sharp at fractional scales, and uses `cursor-shape-v1` for its cursors. It's built on [desk](../desk/README.md): the window, keyboard, font (for the page counter, the outline and the go-to field), the text field's editing, detached launching (for links), the clipboard, shm buffers and key repeat.
 
@@ -61,6 +61,7 @@ The pages are stacked top to bottom with a small gap, and the window scrolls thr
 | `+` or `=`, `-` | Zoom in or out, three steps to a doubling, around the pointer (the window's centre when the pointer is elsewhere) |
 | Ctrl+wheel, Ctrl+touchpad | Zoom around the pointer |
 | `w`, `z` | Fit the width, fit the whole page |
+| `i` | Dark reading on or off |
 | `0` | 100%: a page at its printed size on a 96 dpi screen |
 | F9, `o` | Show or hide the outline |
 | `g`, Ctrl+G | Go to a page, by label or number |
@@ -98,7 +99,15 @@ A page's text is extracted when it comes on screen (when 16 or fewer pages are),
 
 A page that can't be loaded or rendered is drawn as a grey box, with its error in the title when it's the current page; the other pages can still be read.
 
-MuPDF's warnings about damaged files are printed to standard error as `page: warning: ...`. Encrypted documents that need a password aren't supported yet and are refused.
+MuPDF's warnings about damaged files are printed to standard error as `page: warning: ...`.
+
+## Passwords, reloading and dark reading
+
+A PDF locked with a password opens a window with a Password field, shown as dots. Enter tries it; a wrong one says so and stays selected for another try, and Escape closes the window. A PDF that only has an owner password (one that restricts printing and the like) opens straight away.
+
+page watches the file and reloads it 150 ms after it changes, whether it's rewritten in place (LaTeX) or replaced (Typst, editors that save atomically). The new version is opened beside the old one and swapped in only when it opens: the view stays at the same place on the same page, at the same zoom, the search runs again without moving the view, and back and forward keep their places (on the last page when they pointed past the new end). A PDF that MuPDF has to repair, when the old one didn't need it, is taken for one caught mid-write and skipped until the next write; so is a file that's gone or won't open, with a note in the corner, and the old one stays. A locked PDF reloads with the password it was opened with. For markdown, mark runs again, so page is a live preview beside an editor. Standard input isn't watched.
+
+`i` turns dark reading on: each page's brightness is mapped from black to the palette's foreground and from white to its background (wall's `colors.conf`; a dark grey and light grey without one), and each pixel keeps its difference from grey, so colors keep their hue: red stays red and blue links stay blue, only lighter. Photos get the same mapping, so they look like negatives in brightness but not in color. The pages are rendered again for it, from the worker's cached display lists. It's off at start until 0.6's config.
 
 ## Exit status
 
@@ -137,7 +146,11 @@ MuPDF's warnings about damaged files are printed to standard error as `page: war
 - [ ] A paper's citation links jump, and Alt+Left, Backspace or the back side button returns to the same spot
 - [ ] The pointer becomes a hand over links, and a web link opens in the browser
 
-0.5 (formats):
+0.5:
+
+- [ ] A locked PDF asks for its password, refuses a wrong one, opens with the right one
+- [ ] Recompiling a LaTeX paper while it's open reloads it on the same page; saving a markdown file in lead updates page beside it
+- [ ] `i` on a paper and on a page with photos: text in the palette's colors, figures still readable
 
 - [ ] A real EPUB book: chapters in the outline, text sharp, search and copy work
 - [ ] A DOCX from Word or Google Docs, and an ODT from LibreOffice, open with their tables and images

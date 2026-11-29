@@ -186,6 +186,13 @@ No file prints usage and exits 2. A file MuPDF can't open prints its message and
 - **Links to files.** A link MuPDF can't resolve inside the document, and that isn't `#` alone, is a relative path: one to a document page shows opens a new `page` window (detached), others get a note.
 - `page.desktop` and `make default` came forward from 0.6, with PDF, EPUB, DOCX, ODT and markdown.
 
+### As built (passwords, reload, dark reading, 2026-11-29)
+
+- **Passwords.** `open_document` stops after `fz_authenticate_password` fails with the empty password and sets the reader locked; the rest of opening (layout, pages, outline) moved to `finish_document`, which runs after the right password. While locked, the window paints only the field (a new `ASK_PASSWORD`, drawn as a dot per character) and ignores the pointer; Escape closes. The password is kept for reloads. MuPDF's handlers are now registered once, when the context is made.
+- **Reload.** desk's `DeskWatch` on the real path (it sees in-place writes through `IN_CLOSE_WRITE` and replacements through `IN_MOVED_TO`), then 150 ms of quiet. The new version is opened into a scratch reader with the shared context; only when it opens does page stop the worker, drop tiles, layout, text and the old document, move the new one in, restart the worker and lay out around the anchor at the top of the view. History clamps to the new page count; the search restarts with a new flag, `search_quiet`, so its first match doesn't move the view. A truncated PDF opens through MuPDF's repair as a broken document, so a repaired reload (`pdf_was_repaired`) of a document that opened clean is refused as half written.
+- **mark and SIGCHLD.** page ignores SIGCHLD for the detached `xdg-open`, which made `waitpid` on mark fail; `run_mark` sets the default action around its run.
+- **Dark reading** tints tiles on the main thread as they arrive, not in the worker: brightness (Rec. 601 luma) maps through a table from ink to paper and each channel keeps its offset from that grey, so hues survive (a per-channel tint turned red images cyan and blue links yellow). Toggling drops the tile cache; the worker's display lists make the re-render quick. Around the pages goes 40% darker than the paper so their edges show. MuPDF's own tinting of text only (leaving images) wasn't used: it needs a render-time option per job, and the luma mapping kept figures readable.
+
 ## 0.6: Config and integration
 
 - `~/.config/page/page.conf`: `[view] zoom` (fit-width, fit-page or a percent), `page_gap`, `dark` (off, on, follow), `background`; `[render] cache_mb`; `[outline] show`, `width`.

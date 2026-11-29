@@ -8,6 +8,7 @@
 #include <wayland-client.h>
 #include <xkbcommon/xkbcommon.h>
 #include <mupdf/fitz.h>
+#include <mupdf/pdf.h>
 
 #include "desk.h"
 #include "cursor-shape-v1-client-protocol.h"
@@ -16,7 +17,7 @@
 #include "viewporter-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
 
-#define PAGE_VERSION "0.4.0"
+#define PAGE_VERSION "0.5.0"
 
 /* Exit statuses. */
 enum {
@@ -60,6 +61,7 @@ enum ask {
     ASK_NONE,
     ASK_PAGE, /* The go-to-page field. */
     ASK_FIND, /* The search field. */
+    ASK_PASSWORD, /* A locked document's password. */
 };
 
 /* An outline entry, flattened: entries follow in reading order, each after
@@ -204,6 +206,18 @@ struct reader {
     const char *path;          /* As given; "-" is stdin. */
     char *directory;           /* The document's, for links to files; NULL for stdin. */
     enum kind kind;
+    bool locked;               /* Waiting for its password; nothing else is set up. */
+    char *password;            /* The one that opened it, for reloads. */
+    long open_at;              /* -p, counting from 1. */
+
+    /* Reloading when the file changes. */
+    DeskWatch watch;
+    int64_t reload_at; /* Monotonic milliseconds; 0 for none due. */
+
+    /* Dark reading: pages tinted from paper (white) to ink (black). */
+    bool dark;
+    uint32_t paper, ink; /* 0xRRGGBB */
+    uint8_t tint[3][256]; /* Red, green, blue. */
     int page_count;
     struct page_info *pages;
     double reference_width, reference_height; /* The most common page size, for fitting. */
@@ -277,6 +291,7 @@ struct reader {
     int searched;      /* Pages searched. */
     struct spot search_from; /* The view's top when it started: the first match is after it. */
     bool search_remembered;  /* Back returns to before this field's first jump. */
+    bool search_quiet;       /* Found matches don't move the view: a reload's search. */
 
     /* Pages of text, for the selection. */
     struct {
