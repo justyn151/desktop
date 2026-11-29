@@ -1,6 +1,6 @@
 # page
 
-`page` is a document viewer for dwl. Version 0.5 opens PDF, EPUB, Word (.docx), OpenDocument (.odt) and markdown (through mark) as a continuous scroll of pages, zooms, navigates (an outline sidebar, go to page, links, back and forward), searches, selects and copies text, asks for passwords, reloads when the file changes, and has a dark reading mode. It's the default for markdown and the other formats after `make default`. What's left is in [docs/page-roadmap.md](../docs/page-roadmap.md).
+`page` is a document viewer for dwl. Version 0.6 opens PDF, EPUB, Word (.docx), OpenDocument (.odt) and markdown (through mark) as a continuous scroll of pages, zooms, navigates (an outline sidebar, go to page, links, back and forward), searches, selects and copies text, asks for passwords, reloads when the file changes, has a dark reading mode, reopens each file where it was left, and takes its colors from the wallpaper. Settings are in `~/.config/page/page.conf`. It's the default for markdown and the other formats after `make default`. What's left is in [docs/page-roadmap.md](../docs/page-roadmap.md).
 
 It's a normal xdg-shell window with app ID `page`. The integrated dwl has a rule for it: it opens floating and centred, over whatever has focus (over the files window when opened from files). Pages are parsed and rendered by [MuPDF](https://mupdf.com/) (libmupdf) on a thread of their own, so a heavy page never holds up scrolling. page draws them at the output's physical resolution through `wp-viewporter` and `wp-fractional-scale-v1`, so text stays sharp at fractional scales, and uses `cursor-shape-v1` for its cursors. It's built on [desk](../desk/README.md): the window, keyboard, font (for the page counter, the outline and the go-to field), the text field's editing, detached launching (for links), the clipboard, shm buffers and key repeat.
 
@@ -26,7 +26,7 @@ page [-p PAGE] FILE
 
 | Option | Meaning |
 |---|---|
-| `-p`, `--page PAGE` | Open at the top of page PAGE, counting from 1. A page past the end opens the last one |
+| `-p`, `--page PAGE` | Open at the top of page PAGE, counting from 1, over the remembered place. A page past the end opens the last one |
 | `-h`, `--help` | Show help |
 | `-v`, `--version` | Show the version |
 
@@ -108,9 +108,31 @@ MuPDF's warnings about damaged files are printed to standard error as `page: war
 
 A PDF locked with a password opens a window with a Password field, shown as dots. Enter tries it; a wrong one says so and stays selected for another try, and Escape closes the window. A PDF that only has an owner password (one that restricts printing and the like) opens straight away.
 
-page watches the file and reloads it 150 ms after it changes, whether it's rewritten in place (LaTeX) or replaced (Typst, editors that save atomically). The new version is opened beside the old one and swapped in only when it opens: the view stays at the same place on the same page, at the same zoom, the search runs again without moving the view, and back and forward keep their places (on the last page when they pointed past the new end). A PDF that MuPDF has to repair, when the old one didn't need it, is taken for one caught mid-write and skipped until the next write; so is a file that's gone or won't open, with a note in the corner, and the old one stays. A locked PDF reloads with the password it was opened with. For markdown, mark runs again, so page is a live preview beside an editor. Standard input isn't watched.
+page watches the file and reloads it 150 ms after it changes, whether it's rewritten in place (LaTeX) or replaced (Typst, editors that save atomically). The new version is opened beside the old one and swapped in only when it opens: the view stays at the same place on the same page, at the same zoom, the search runs again without moving the view, and back and forward keep their places (on the last page when they pointed past the new end). A PDF that doesn't end with `%%EOF`, or that MuPDF has to repair when the old one didn't need it, is taken for one caught mid-write and skipped until the next write (MuPDF 1.28.6's repair of some cut-off PDFs crashes, so they aren't even tried); so is a file that's gone or won't open, with a note in the corner, and the old one stays. A locked PDF reloads with the password it was opened with. For markdown, mark runs again, so page is a live preview beside an editor. Standard input isn't watched.
 
-`i` turns dark reading on: each page's brightness is mapped from black to the palette's foreground and from white to its background (wall's `colors.conf`; a dark grey and light grey without one), and each pixel keeps its difference from grey, so colors keep their hue: red stays red and blue links stay blue, only lighter. Photos get the same mapping, so they look like negatives in brightness but not in color. The pages are rendered again for it, from the worker's cached display lists. It's off at start until 0.6's config.
+`i` turns dark reading on: each page's brightness is mapped from black to the palette's foreground and from white to its background (wall's `colors.conf`; a dark grey and light grey without one), and each pixel keeps its difference from grey, so colors keep their hue: red stays red and blue links stay blue, only lighter. Photos get the same mapping, so they look like negatives in brightness but not in color. The pages are rendered again for it, from the worker's cached display lists. `[view] dark` in the config turns it on at start, or makes it follow the wallpaper (on while the palette's background is dark).
+
+## Configuration
+
+page reads `~/.config/page/page.conf` (or under `$XDG_CONFIG_HOME`) when it starts, and writes the commented default there the first time. A key that's unknown or a value that doesn't parse is reported on standard error and in the window's corner, and the default stays.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `[view] zoom` | `fit-width` | How PDFs open: `fit-width`, `fit-page` or a percent (`125`). Books, Word files and markdown fit the width up to 100% |
+| `[view] page_gap` | `8` | Logical pixels between and around pages, 0 to 100 |
+| `[view] dark` | `off` | Dark reading at start: `off`, `on`, or `follow` the wallpaper |
+| `[colors] source` | `palette` | `palette` takes the interface's and dark reading's colors from wall's palette, following the wallpaper live; `builtin` keeps page's greys |
+| `[colors] background` | `auto` | Around the pages: `auto` or `#RRGGBB` |
+| `[outline] show` | `false` | Open with the outline shown, when the document has one |
+| `[outline] width` | `260` | The outline's width at first, in logical pixels |
+| `[places] remember` | `true` | Reopen files where they were left |
+| `[render] cache_mb` | `256` | Megabytes of rendered pages kept, 16 to 16384; those on screen always stay |
+
+With the palette, the outline, the fields and the notes take wall's background, foreground, muted, accent, border and selection colors, and dark reading its background and foreground. When wall writes a new palette, an open window changes with it; with `dark = follow` it also turns dark reading on or off. A light palette's background is darkened a little around the pages, so white pages keep their edges.
+
+### Remembered places
+
+When a window closes, and when a link takes it to another file, page writes where the file was left to `~/.local/state/page/places` (or under `$XDG_STATE_HOME`): the page, the spot on it, the fit and the zoom, keyed by the file's real path. The next time the file opens it opens there. A file that changed since (its size or modification time) opens at the top of the same page, and the first page when it has fewer pages now. `-p` wins over it. The newest 1000 files are kept; several windows closing at once merge their places rather than overwrite each other's. Standard input isn't remembered.
 
 ## Exit status
 
@@ -157,7 +179,7 @@ page watches the file and reloads it 150 ms after it changes, whether it's rewri
 
 - [ ] A real EPUB book: chapters in the outline, text sharp, search and copy work
 - [ ] A DOCX from Word or Google Docs, and an ODT from LibreOffice, open with their tables and images
-- [ ] A README with images, tables and code opens from files with a double click after `make default`; links to other markdown files open them in the same window and Alt+Left returns, Ctrl+click opens a new window, `#anchor` links jump
+- [ ] A README with images, tables and code opens from files with a double click after `make default`, floating over files; links to other markdown files open them in the same window and Alt+Left returns, Ctrl+click opens a new window, `#anchor` links jump
 - [ ] A long markdown file (a spec) scrolls smoothly with no visible seams between its pages
 
 0.4:
@@ -166,3 +188,11 @@ page watches the file and reloads it 150 ms after it changes, whether it's rewri
 - [ ] A two-column paper copies in reading order, not across columns
 - [ ] Double-click and triple-click select a word and a line
 - [ ] Copied text pastes into deal, lead and Helium with Ctrl+V, and the selection with a middle click
+
+0.6:
+
+- [ ] Reopening a book returns to the last page, at the same zoom; `-p 1` still opens page 1
+- [ ] Changing the wallpaper in wall recolors the outline and the fields of an open window; with `dark = follow`, a light wallpaper turns dark reading off
+- [ ] A mistake in `page.conf` shows in the window's corner
+- [ ] Double-clicking a PDF in files opens page floating over files
+- [ ] A PDF downloaded in Helium opens in page from the downloads list

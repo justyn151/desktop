@@ -33,7 +33,7 @@ all: page
 page: $(OBJECTS)
 	$(CC) $(LDFLAGS) -pthread -o $@ $(OBJECTS) $(PKG_LIBS) -lm $(LDLIBS)
 
-$(BUILD)/page.o: page.c page.h $(HEADERS) $(DESK)/desk.h
+$(BUILD)/page.o: page.c page.h $(HEADERS) $(DESK)/desk.h $(BUILD)/default-config.h
 	$(CC) $(CPPFLAGS) $(PKG_CFLAGS) $(CFLAGS) $(PAGE_CFLAGS) -c -o $@ page.c
 
 $(BUILD)/desk.o: $(DESK)/desk.c $(DESK)/desk.h $(HEADERS) | $(BUILD)
@@ -44,6 +44,11 @@ $(BUILD)/%-protocol.o: $(BUILD)/%-protocol.c
 
 $(BUILD):
 	mkdir -p $@
+
+# The sample config, embedded so page can write it when the user has none.
+$(BUILD)/default-config.h: page.conf | $(BUILD)
+	LC_ALL=C od -An -v -tu1 page.conf | awk '{ for (i = 1; i <= NF; ++i) printf "%s,", $$i; print "" }' > "$@.tmp"
+	mv -f "$@.tmp" "$@"
 
 $(BUILD)/xdg-shell-client-protocol.h $(BUILD)/xdg-shell-protocol.c: $(XDG_SHELL_XML)
 $(BUILD)/viewporter-client-protocol.h $(BUILD)/viewporter-protocol.c: $(VIEWPORTER_XML)

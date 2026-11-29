@@ -19,6 +19,7 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/eventfd.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -29,17 +30,13 @@
 #define LAYOUT_HEIGHT 700.0f   /* Their pages' height. */
 #define LAYOUT_EM 12.0f
 #define SHEET_MARGIN 24.0f     /* Below the last of the sheet's content. */
-/* Rendered tiles are dropped, oldest first, past this. Those on screen stay. */
-#define TILE_BUDGET ((size_t)256 << 20)
 #define MAX_TILES 1024 /* So lookups stay quick when tiny pages fill the cache. */
-#define BACKGROUND 0xff1e1e1eu
 #define PAGE_WHITE 0xffffffffu  /* A page before its tiles arrive. */
 /* Dark reading without wall's palette. */
 #define DARK_PAPER 0x1f2023u
 #define DARK_INK 0xd8d8d8u
 #define RELOAD_DELAY 150 /* Milliseconds after the file changes, for writes in bursts. */
 #define FAILED_PAGE 0xff3a3a3au /* A page that can't be shown. */
-#define GAP 8                   /* Logical pixels between and around pages. */
 #define SCROLL_STEP 64          /* Logical pixels per arrow press. */
 #define WHEEL_STEP 80           /* Logical pixels per wheel notch. */
 #define SCREEN_OVERLAP 0.1      /* Of the window kept on screen by Space. */
@@ -54,19 +51,9 @@
 #define COUNTER_HOLD 1000       /* Milliseconds shown after the last move. */
 #define MESSAGE_HOLD 2500
 #define FADE 300
-#define PANEL 0x2a2a2au         /* The counter's and the field's background. */
-#define TEXT 0xe6e6e6u
-#define MUTED 0x8c8c8cu
-#define WRONG 0xff7a7au         /* Text naming no page. */
-#define SIDEBAR_BACKGROUND 0xff232323u
-#define SIDEBAR_HOVER 0xff2e2e2eu
-#define SIDEBAR_SECTION 0xff33445au /* The section being read. */
-#define DIVIDER 0xff383838u
-#define SELECTION 0xff3d5a80u
 #define MATCH_MARK 0x66ffd23fu  /* Search matches over a page. */
 #define CURRENT_MARK 0x99ff8c00u
 #define SELECTED_MARK 0x553d8bffu /* Selected text. */
-#define SIDEBAR_WIDTH 260.0     /* Logical pixels, at first. */
 #define MIN_SIDEBAR 120.0
 #define EDGE_GRAB 4.0           /* Logical pixels either side of the sidebar's edge. */
 #define MAX_DEPTH 32            /* Deeper outline entries are left out. */
@@ -1315,7 +1302,7 @@ static void apply_anchor(struct reader *reader, const struct anchor *anchor)
 static bool relayout(struct reader *reader, int width, int height, const struct anchor *anchor)
 {
     double scale = window_scale(reader);
-    int gap = (int)lround(GAP * scale);
+    int gap = (int)lround(reader->config.gap * scale);
     double zoom = reader->fit == FIT_NONE ? reader->zoom * scale : fit_zoom(reader, width, height, gap, reader->fit);
     if (reader->laid_out && zoom == reader->layout_zoom && width == reader->layout_width &&
         height == reader->layout_height && gap == reader->gap)
@@ -1351,7 +1338,11 @@ static bool relayout(struct reader *reader, int width, int height, const struct 
     reader->layout_width = width;
     reader->layout_height = height;
     reader->laid_out = true;
-    if (reader->start_page >= 0) {
+    if (reader->start_page >= 0 && reader->start_exact) {
+        reader->start_page = -1;
+        reader->start_exact = false;
+        apply_anchor(reader, &reader->start_anchor);
+    } else if (reader->start_page >= 0) {
         reader->scroll_y = (double)(reader->tops[reader->start_page] - gap);
         reader->scroll_x = (reader->document_width - width) / 2.0;
         reader->start_page = -1;
@@ -1403,7 +1394,7 @@ static size_t job_bytes(const struct job *job)
    until the cache is within its budget and count. */
 static void evict(struct reader *reader)
 {
-    while (reader->tile_bytes > TILE_BUDGET || reader->tile_count > MAX_TILES) {
+    while (reader->tile_bytes > reader->config.cache_bytes || reader->tile_count > MAX_TILES) {
         size_t oldest = SIZE_MAX;
         for (size_t i = 0; i < reader->tile_count; ++i)
             if (reader->tiles[i].used < reader->frame &&
@@ -1830,8 +1821,8 @@ static void paint_note(struct reader *reader, DeskCanvas *canvas, int x0, int x1
     int text_w = desk_text_width(font, text, strlen(text));
     int box_w = (text_w < room ? text_w : room) + 2 * pad_x, box_h = metrics.height + 2 * pad_y;
     int x = right ? x1 - box_w - margin : x0 + margin, y = height - box_h - margin;
-    desk_canvas_fill(canvas, x, y, box_w, box_h, with_alpha(PANEL, alpha * 0.85));
-    draw_fitted(font, canvas, x + pad_x, y + pad_y + metrics.ascent, text, room, with_alpha(TEXT, alpha));
+    desk_canvas_fill(canvas, x, y, box_w, box_h, with_alpha(reader->colors.panel, alpha * 0.85));
+    draw_fitted(font, canvas, x + pad_x, y + pad_y + metrics.ascent, text, room, with_alpha(reader->colors.text, alpha));
 }
 
 /* "12 / 340", or "iv (4 / 340)" with labels, in the bottom-right corner. */
@@ -1955,9 +1946,9 @@ static int section_row(const struct reader *reader)
 static void paint_sidebar(struct reader *reader, DeskCanvas *canvas, int width, int height)
 {
     desk_canvas_clip(canvas, 0, 0, width - 1, height);
-    desk_canvas_fill(canvas, 0, 0, width, height, SIDEBAR_BACKGROUND);
+    desk_canvas_fill(canvas, 0, 0, width, height, 0xff000000u | reader->colors.sidebar);
     desk_canvas_clip(canvas, 0, 0, width, height);
-    desk_canvas_fill(canvas, width - 1, 0, 1, height, DIVIDER);
+    desk_canvas_fill(canvas, width - 1, 0, 1, height, 0xff000000u | reader->colors.divider);
     desk_canvas_clip(canvas, 0, 0, width - 1, height);
     DeskFont *font = ui_font(reader);
     if (!font)
@@ -1966,7 +1957,7 @@ static void paint_sidebar(struct reader *reader, DeskCanvas *canvas, int width, 
     DeskFontMetrics metrics = desk_font_metrics(font);
     int baseline = (rows.height - metrics.height) / 2 + metrics.ascent;
     if (!reader->outline_count) {
-        desk_text_draw(font, canvas, rows.pad, rows.top + baseline, "No outline", 10, 0xff000000u | MUTED);
+        desk_text_draw(font, canvas, rows.pad, rows.top + baseline, "No outline", 10, 0xff000000u | reader->colors.muted);
         return;
     }
     clamp_sidebar(reader, &rows, height);
@@ -1977,14 +1968,14 @@ static void paint_sidebar(struct reader *reader, DeskCanvas *canvas, int width, 
             break;
         const struct entry *entry = &reader->outline[reader->rows[row]];
         if (row == reader->section)
-            desk_canvas_fill(canvas, 0, y, width, rows.height, SIDEBAR_SECTION);
+            desk_canvas_fill(canvas, 0, y, width, rows.height, 0xff000000u | reader->colors.section);
         else if (row == reader->hover_row)
-            desk_canvas_fill(canvas, 0, y, width, rows.height, SIDEBAR_HOVER);
+            desk_canvas_fill(canvas, 0, y, width, rows.height, 0xff000000u | reader->colors.hover);
         int x = rows.pad + entry->depth * rows.indent;
-        uint32_t color = 0xff000000u | (entry->page >= 0 ? TEXT : MUTED);
+        uint32_t color = 0xff000000u | (entry->page >= 0 ? reader->colors.text : reader->colors.muted);
         if (entry->children) {
             const char *arrow = entry->open ? "▾" : "▸";
-            desk_text_draw(font, canvas, x, y + baseline, arrow, strlen(arrow), 0xff000000u | MUTED);
+            desk_text_draw(font, canvas, x, y + baseline, arrow, strlen(arrow), 0xff000000u | reader->colors.muted);
         }
         x += rows.arrow;
         int right = width - 1 - rows.pad;
@@ -1993,7 +1984,7 @@ static void paint_sidebar(struct reader *reader, DeskCanvas *canvas, int width, 
             const char *name = page_name(reader, entry->page, number, sizeof number);
             int name_w = desk_text_width(font, name, strlen(name));
             if (right - name_w - rows.pad > x + rows.arrow) {
-                desk_text_draw(font, canvas, right - name_w, y + baseline, name, strlen(name), 0xff000000u | MUTED);
+                desk_text_draw(font, canvas, right - name_w, y + baseline, name, strlen(name), 0xff000000u | reader->colors.muted);
                 right -= name_w + rows.pad;
             }
         }
@@ -2072,22 +2063,22 @@ static void paint_field(struct reader *reader, DeskCanvas *canvas, int x0, int x
     }
     int x = x0 + (x1 - x0 - box_w) / 2, y = margin, baseline = y + pad + metrics.ascent;
     desk_canvas_clip(canvas, x, y, x + box_w, y + box_h);
-    desk_canvas_fill(canvas, x, y, box_w, box_h, 0xf0000000u | PANEL);
-    int cx = desk_text_draw(font, canvas, x + pad, baseline, prompt, strlen(prompt), 0xff000000u | MUTED) + pad;
+    desk_canvas_fill(canvas, x, y, box_w, box_h, 0xf0000000u | reader->colors.panel);
+    int cx = desk_text_draw(font, canvas, x + pad, baseline, prompt, strlen(prompt), 0xff000000u | reader->colors.muted) + pad;
     /* The entry, its selection and its cursor. */
-    desk_canvas_fill(canvas, cx - pad / 2, y + pad / 2, field_w + pad, box_h - pad, 0xff1b1b1bu);
+    desk_canvas_fill(canvas, cx - pad / 2, y + pad / 2, field_w + pad, box_h - pad, 0xff000000u | reader->colors.field);
     if (selection) {
         int sx = cx + desk_text_width(font, shown, start);
         int sw = desk_text_width(font, shown + start, end - start);
-        desk_canvas_fill(canvas, sx, y + pad, sw, metrics.height, SELECTION);
+        desk_canvas_fill(canvas, sx, y + pad, sw, metrics.height, 0xff000000u | reader->colors.selection);
     }
     desk_text_draw(font, canvas, cx, baseline, shown, shown_length,
-                   0xff000000u | (wrong && reader->asking == ASK_PAGE ? WRONG : TEXT));
+                   0xff000000u | (wrong && reader->asking == ASK_PAGE ? reader->colors.wrong : reader->colors.text));
     int cursor_x = cx + desk_text_width(font, shown, shown_cursor);
     free(masked);
-    desk_canvas_fill(canvas, cursor_x, y + pad, scale >= 2 ? (int)scale : 1, metrics.height, 0xff000000u | TEXT);
+    desk_canvas_fill(canvas, cursor_x, y + pad, scale >= 2 ? (int)scale : 1, metrics.height, 0xff000000u | reader->colors.text);
     desk_text_draw(font, canvas, cx + field_w + pad, baseline, after, strlen(after),
-                   0xff000000u | (wrong ? WRONG : MUTED));
+                   0xff000000u | (wrong ? reader->colors.wrong : reader->colors.muted));
     desk_canvas_clip(canvas, 0, 0, canvas->width, canvas->height);
 }
 
@@ -2254,8 +2245,8 @@ static void follow_section(struct reader *reader, int height)
 /* Around the pages: darker than dark pages, so their edges show. */
 static uint32_t surround(const struct reader *reader)
 {
-    if (!reader->dark)
-        return BACKGROUND;
+    if (!reader->dark || reader->config.background_set)
+        return 0xff000000u | reader->colors.background;
     uint32_t c = reader->paper, out = 0xff000000u;
     for (int shift = 0; shift <= 16; shift += 8)
         out |= (((c >> shift) & 0xff) * 6 / 10) << shift;
@@ -2266,7 +2257,7 @@ static uint32_t surround(const struct reader *reader)
 static void paint_field(struct reader *reader, DeskCanvas *canvas, int x0, int x1);
 static void paint_locked(struct reader *reader, uint32_t *pixels, int width, int height)
 {
-    fill(pixels, width, 0, 0, width, height, BACKGROUND);
+    fill(pixels, width, 0, 0, width, height, (0xff000000u | reader->colors.background));
     DeskCanvas canvas = desk_canvas(pixels, width, height);
     paint_field(reader, &canvas, 0, width);
 }
@@ -3023,6 +3014,203 @@ static void submit_field(struct reader *reader)
     jump(reader, index, NAN, NAN);
 }
 
+/* Remembered places */
+
+#define MAX_PLACES 1000
+
+/* $XDG_STATE_HOME/page/places, or ~/.local/state/page/places. */
+static char *places_path(void)
+{
+    const char *state = getenv("XDG_STATE_HOME"), *home = getenv("HOME");
+    char path[PATH_MAX];
+    int length;
+    if (state && state[0] == '/')
+        length = snprintf(path, sizeof path, "%s/page/places", state);
+    else if (home && home[0])
+        length = snprintf(path, sizeof path, "%s/.local/state/page/places", home);
+    else
+        return NULL;
+    return length > 0 && (size_t)length < sizeof path ? strdup(path) : NULL;
+}
+
+static const char *const fit_names[] = { [FIT_WIDTH] = "width", [FIT_PAGE] = "page", [FIT_READING] = "reading",
+                                         [FIT_NONE] = "none" };
+
+static void free_places(struct left *places, size_t count)
+{
+    for (size_t i = 0; i < count; ++i)
+        free(places[i].path);
+    free(places);
+}
+
+/* One place a line: used, size, mtime, page, fx, fy, fit, zoom and the
+   path, tab-separated. Lines that don't parse are skipped. */
+static bool read_places(const char *path, struct left **places, size_t *count, size_t *capacity)
+{
+    *places = NULL;
+    *count = *capacity = 0;
+    FILE *file = path ? fopen(path, "r") : NULL;
+    if (!file)
+        return true;
+    char *line = NULL;
+    size_t line_size = 0;
+    ssize_t length;
+    bool ok = true;
+    while (ok && (length = getline(&line, &line_size, file)) > 0) {
+        if (line[length - 1] == '\n')
+            line[--length] = 0;
+        struct left place = { 0 };
+        long long used, size, mtime;
+        int page, offset = 0;
+        char fit[16];
+        if (sscanf(line, "%lld\t%lld\t%lld\t%d\t%lf\t%lf\t%15[a-z]\t%lf\t%n", &used, &size, &mtime, &page, &place.fx,
+                   &place.fy, fit, &place.zoom, &offset) != 8 || !offset || line[offset] != '/' || page < 0 ||
+            !isfinite(place.fx) || !isfinite(place.fy) || !(place.zoom > 0 && place.zoom <= MAX_ZOOM * ACTUAL_SIZE))
+            continue;
+        int f = -1;
+        for (int i = 0; i < (int)(sizeof fit_names / sizeof *fit_names); ++i)
+            if (strcmp(fit, fit_names[i]) == 0)
+                f = i;
+        if (f < 0)
+            continue;
+        place = (struct left){ .size = size, .mtime = mtime, .page = page, .fx = place.fx, .fy = place.fy,
+                                .fit = (enum fit)f, .zoom = place.zoom, .used = used };
+        place.path = strdup(line + offset);
+        ok = place.path && reserve((void **)places, capacity, *count + 1, sizeof **places);
+        if (ok)
+            (*places)[(*count)++] = place;
+        else
+            free(place.path);
+    }
+    free(line);
+    fclose(file);
+    return ok;
+}
+
+static struct left *find_place(struct left *places, size_t count, const char *path)
+{
+    for (size_t i = 0; i < count; ++i)
+        if (strcmp(places[i].path, path) == 0)
+            return &places[i];
+    return NULL;
+}
+
+static int newest_first(const void *a, const void *b)
+{
+    const struct left *x = a, *y = b;
+    return (x->used < y->used) - (x->used > y->used);
+}
+
+/* Keep where the current file is, for the next time it opens. */
+static void remember_place(struct reader *reader)
+{
+    const char *real = reader->files ? reader->files[reader->file].real : NULL;
+    struct stat info;
+    if (!reader->config.remember || !real || reader->locked || !reader->laid_out || stat(real, &info) != 0)
+        return;
+    struct anchor at = anchor_at(reader, 0, 0);
+    struct left *place = find_place(reader->places, reader->place_count, real);
+    if (!place) {
+        char *copy = strdup(real);
+        if (!copy || !reserve((void **)&reader->places, &reader->place_capacity, reader->place_count + 1,
+                              sizeof *reader->places)) {
+            free(copy);
+            return;
+        }
+        place = &reader->places[reader->place_count++];
+        *place = (struct left){ .path = copy };
+    }
+    place->size = info.st_size;
+    place->mtime = info.st_mtime;
+    place->page = at.page;
+    place->fx = at.fx;
+    place->fy = at.fy;
+    place->fit = reader->fit;
+    place->zoom = reader->zoom;
+    place->used = time(NULL);
+    place->touched = true;
+}
+
+/* Write the places this window changed into the file, over what other
+   windows wrote meanwhile, newest first. */
+static void save_places(struct reader *reader)
+{
+    bool any = false;
+    for (size_t i = 0; i < reader->place_count; ++i)
+        any |= reader->places[i].touched;
+    char *path = any ? places_path() : NULL;
+    if (!path)
+        return;
+    struct left *places;
+    size_t count, capacity;
+    bool ok = read_places(path, &places, &count, &capacity);
+    for (size_t i = 0; ok && i < reader->place_count; ++i) {
+        const struct left *mine = &reader->places[i];
+        if (!mine->touched)
+            continue;
+        struct left *theirs = find_place(places, count, mine->path);
+        if (!theirs) {
+            ok = reserve((void **)&places, &capacity, count + 1, sizeof *places);
+            if (!ok)
+                break;
+            theirs = &places[count++];
+            *theirs = (struct left){ .path = strdup(mine->path) };
+            ok = theirs->path != NULL;
+        }
+        char *keep = theirs->path;
+        *theirs = *mine;
+        theirs->path = keep;
+    }
+    if (ok) {
+        qsort(places, count, sizeof *places, newest_first);
+        char *slash = strrchr(path, '/');
+        *slash = 0;
+        int error = desk_mkdirs(path, 0700);
+        *slash = '/';
+        DeskAtomic atomic;
+        if (!error)
+            error = desk_atomic_open(&atomic, path, 0600);
+        if (!error) {
+            for (size_t i = 0; i < count && i < MAX_PLACES; ++i) {
+                const struct left *p = &places[i];
+                if (strchr(p->path, '\n'))
+                    continue;
+                fprintf(atomic.file, "%lld\t%lld\t%lld\t%d\t%.6f\t%.6f\t%s\t%.6f\t%s\n", (long long)p->used,
+                        (long long)p->size, (long long)p->mtime, p->page, p->fx, p->fy, fit_names[p->fit], p->zoom,
+                        p->path);
+            }
+            error = desk_atomic_commit(&atomic, true);
+            if (error)
+                desk_atomic_abort(&atomic);
+        }
+        if (error)
+            fprintf(stderr, "page: can't save the places in %s: %s\n", path, strerror(error));
+        for (size_t i = 0; i < reader->place_count; ++i)
+            reader->places[i].touched = false;
+    }
+    free_places(places, count);
+    free(path);
+}
+
+/* Where the file at real was left, if it was: the place and zoom when it
+   hasn't changed since, else the top of the same page, while it has one.
+   Sets start_page, start_exact and start_anchor, and the fit and zoom. */
+static bool use_place(struct reader *reader, const char *real)
+{
+    struct stat info;
+    const struct left *place = reader->config.remember && real
+                                    ? find_place(reader->places, reader->place_count, real) : NULL;
+    if (!place || place->page >= reader->page_count || stat(real, &info) != 0)
+        return false;
+    reader->start_page = place->page;
+    reader->start_exact = info.st_size == place->size && info.st_mtime == place->mtime;
+    reader->start_anchor = (struct anchor){ .file = reader->file, .page = place->page, .fx = place->fx,
+                                            .fy = place->fy };
+    reader->fit = place->fit;
+    reader->zoom = place->zoom;
+    return true;
+}
+
 /* Opening, unlocking and reloading */
 
 /* Pages, outline and text: what a reload replaces. */
@@ -3061,9 +3249,14 @@ static void drop_document(struct reader *reader)
    worker and the outline's rows. */
 static bool start_reading(struct reader *reader)
 {
-    if (reader->kind != KIND_FIXED)
-        reader->fit = FIT_READING;
+    reader->fit = reader->kind == KIND_FIXED ? reader->config.fit : FIT_READING;
+    reader->zoom = reader->kind == KIND_FIXED && reader->config.fit == FIT_NONE ? reader->config.zoom : ACTUAL_SIZE;
     reader->start_page = reader->open_at > reader->page_count ? reader->page_count - 1 : (int)reader->open_at - 1;
+    reader->start_exact = false;
+    if (!reader->page_given)
+        use_place(reader, reader->files ? reader->files[reader->file].real : NULL);
+    if (reader->config.outline && reader->outline_count)
+        reader->sidebar = true;
     reader->current = reader->start_page;
     if (!worker_start(&reader->worker, reader->context, reader->document, reader->page_count)) {
         fprintf(stderr, "page: can't start the rendering thread\n");
@@ -3189,6 +3382,29 @@ static bool open_fresh(struct reader *reader, struct reader *fresh, const char *
     return false;
 }
 
+/* Whether a file that's a PDF ends with %%EOF, as a whole one does. One
+   cut off mid-write doesn't, and MuPDF 1.28's repair of some cut-off files
+   frees memory twice and crashes, so a reload doesn't try it. Other files
+   pass. */
+static bool pdf_complete(const char *path)
+{
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return true; /* Opening says why. */
+    char head[5], tail[1024];
+    bool complete = true;
+    if (read(fd, head, sizeof head) == (ssize_t)sizeof head && memcmp(head, "%PDF-", 5) == 0) {
+        off_t end = lseek(fd, 0, SEEK_END);
+        off_t from = end > (off_t)sizeof tail ? end - (off_t)sizeof tail : 0;
+        ssize_t length = from >= 0 ? pread(fd, tail, sizeof tail, from) : -1;
+        complete = false;
+        for (ssize_t i = 0; i + 5 <= length && !complete; ++i)
+            complete = memcmp(tail + i, "%%EOF", 5) == 0;
+    }
+    close(fd);
+    return complete;
+}
+
 /* Open the file again after it changed and swap it in, keeping the place,
    the zoom and the search. When it can't be opened (half written, or
    gone) the old one stays and a note says why. */
@@ -3199,6 +3415,10 @@ static void reload(struct reader *reader)
         return;
     struct reader fresh;
     char error[256];
+    if (!pdf_complete(reader->path)) {
+        say(reader, "Not reloaded: it looks half written");
+        return; /* The rest of it is another write, and another reload. */
+    }
     bool opened = open_fresh(reader, &fresh, reader->path, reader->password, error, sizeof error);
     if (opened && !fresh.locked && repaired(&fresh) && !repaired(reader)) {
         /* Most likely caught mid-write: the next write brings it. */
@@ -3286,6 +3506,7 @@ static enum switched switch_file(struct reader *reader, int file, const struct a
         drop_document(&fresh);
         return SWITCH_LOCKED;
     }
+    remember_place(reader);
     struct visited *from = &reader->files[reader->file];
     from->seen = true;
     from->fit = reader->fit;
@@ -3308,9 +3529,10 @@ static enum switched switch_file(struct reader *reader, int file, const struct a
         reader->fit = to->fit;
         reader->zoom = to->zoom;
     } else {
-        reader->fit = reader->kind == KIND_FIXED ? FIT_WIDTH : FIT_READING;
-        reader->zoom = ACTUAL_SIZE;
+        reader->fit = reader->kind == KIND_FIXED ? reader->config.fit : FIT_READING;
+        reader->zoom = reader->kind == KIND_FIXED && reader->config.fit == FIT_NONE ? reader->config.zoom : ACTUAL_SIZE;
     }
+    reader->start_exact = false;
     reader->sidebar_scroll = 0;
     reader->current = 0;
 
@@ -3330,38 +3552,122 @@ static enum switched switch_file(struct reader *reader, int file, const struct a
         relayout(reader, width, height, &target);
     } else {
         reader->start_page = 0;
+        if (!fragment && !to->seen)
+            use_place(reader, to->real);
         relayout(reader, width, height, NULL);
         if (fragment && resolve_link(reader->context, reader->document, fragment, &page, &x, &y))
             scroll_to_point(reader, page, x, y);
     }
     reader->current = top_page(reader);
+    save_places(reader);
     desk_window_redraw(&reader->window);
     return SWITCHED;
 }
 
 /* Dark reading, in wall's palette when there is one. */
-static void toggle_dark(struct reader *reader)
+/* a moved amount/256 of the way to b, per channel. */
+static uint32_t mix_rgb(uint32_t a, uint32_t b, unsigned amount)
 {
-    reader->dark = !reader->dark;
-    if (reader->dark) {
-        reader->paper = DARK_PAPER;
-        reader->ink = DARK_INK;
-        char *path = desk_palette_path();
-        DeskPalette palette;
-        if (path && desk_palette_load(path, &palette) == 0) {
-            reader->paper = palette.rgb[DESK_BACKGROUND];
-            reader->ink = palette.rgb[DESK_FOREGROUND];
-        }
-        free(path);
-        for (int c = 0; c < 3; ++c) {
-            int shift = 16 - 8 * c;
-            int paper = (int)(reader->paper >> shift) & 0xff, ink = (int)(reader->ink >> shift) & 0xff;
-            for (int v = 0; v < 256; ++v)
-                reader->tint[c][v] = (uint8_t)(ink + ((paper - ink) * v + (paper >= ink ? 127 : -127)) / 255);
-        }
+    uint32_t out = 0;
+    for (int shift = 0; shift < 24; shift += 8) {
+        unsigned x = a >> shift & 0xff, y = b >> shift & 0xff;
+        out |= ((x * (256 - amount) + y * amount) >> 8) << shift;
     }
+    return out;
+}
+
+static int luma(uint32_t rgb)
+{
+    return (int)(((rgb >> 16 & 0xff) * 77 + (rgb >> 8 & 0xff) * 150 + (rgb & 0xff) * 29) >> 8);
+}
+
+/* The interface's colors: page's greys, or the palette's with [colors]
+   source = palette and a palette from wall. */
+static void set_colors(struct reader *reader)
+{
+    struct colors c = {
+        .background = 0x1e1e1e, .panel = 0x2a2a2a, .field = 0x1b1b1b, .text = 0xe6e6e6, .muted = 0x8c8c8c,
+        .wrong = 0xff7a7a, .sidebar = 0x232323, .hover = 0x2e2e2e, .section = 0x33445a, .divider = 0x383838,
+        .selection = 0x3d5a80, .paper = DARK_PAPER, .ink = DARK_INK,
+    };
+    if (reader->config.palette && reader->has_palette) {
+        const uint32_t *p = reader->palette.rgb;
+        uint32_t bg = p[DESK_BACKGROUND], fg = p[DESK_FOREGROUND];
+        c = (struct colors){
+            /* A light palette's background is darkened, so white pages
+               keep their edges. */
+            .background = luma(bg) >= 160 ? mix_rgb(bg, 0, 40) : bg,
+            .panel = mix_rgb(bg, fg, 24),
+            .field = mix_rgb(bg, 0, 40),
+            .text = fg,
+            .muted = p[DESK_MUTED],
+            .wrong = p[DESK_URGENT],
+            .sidebar = mix_rgb(bg, fg, 12),
+            .hover = mix_rgb(bg, fg, 32),
+            .section = mix_rgb(bg, p[DESK_ACCENT], 80),
+            .divider = p[DESK_BORDER_INACTIVE],
+            .selection = p[DESK_SELECTION_BACKGROUND],
+            .paper = bg,
+            .ink = fg,
+        };
+    }
+    if (reader->config.background_set)
+        c.background = reader->config.background;
+    reader->colors = c;
+}
+
+/* Dark reading's table, from the colors' paper and ink. */
+static void build_tint(struct reader *reader)
+{
+    reader->paper = reader->colors.paper;
+    reader->ink = reader->colors.ink;
+    for (int c = 0; c < 3; ++c) {
+        int shift = 16 - 8 * c;
+        int paper = (int)(reader->paper >> shift) & 0xff, ink = (int)(reader->ink >> shift) & 0xff;
+        for (int v = 0; v < 256; ++v)
+            reader->tint[c][v] = (uint8_t)(ink + ((paper - ink) * v + (paper >= ink ? 127 : -127)) / 255);
+    }
+}
+
+static void set_dark(struct reader *reader, bool dark)
+{
+    reader->dark = dark;
+    if (dark)
+        build_tint(reader);
     clear_tiles(reader);
     desk_window_redraw(&reader->window);
+}
+
+static void toggle_dark(struct reader *reader)
+{
+    set_dark(reader, !reader->dark);
+}
+
+/* Whether [view] dark = follow means dark now: the palette's background
+   is dark. */
+static bool palette_dark(const struct reader *reader)
+{
+    return reader->has_palette && luma(reader->palette.rgb[DESK_BACKGROUND]) < 128;
+}
+
+static void load_palette(struct reader *reader)
+{
+    reader->has_palette = reader->palette_path && desk_palette_load(reader->palette_path, &reader->palette) == 0;
+}
+
+/* wall wrote a new palette: the interface and dark reading take it. */
+static void palette_changed(struct reader *reader)
+{
+    if (!reader->config.palette && reader->config.dark != DARK_FOLLOW)
+        return;
+    uint32_t paper = reader->colors.paper, ink = reader->colors.ink;
+    load_palette(reader);
+    set_colors(reader);
+    bool dark = reader->config.dark == DARK_FOLLOW ? palette_dark(reader) : reader->dark;
+    if (dark != reader->dark || (dark && (paper != reader->colors.paper || ink != reader->colors.ink)))
+        set_dark(reader, dark);
+    else
+        desk_window_redraw(&reader->window);
 }
 
 /* A key for the field. Return whether it repeats; *used false lets the
@@ -3634,7 +3940,7 @@ static void initial_size(void *data, DeskWindow *window, int *width, int *height
     int bound_width = window->bounds_width, bound_height = window->bounds_height;
     *height = (int)lround((bound_height > 0 ? bound_height : FALLBACK_HEIGHT) * INITIAL_SHARE);
     double aspect = reader->reference_width / reader->reference_height;
-    *width = (int)lround((*height - 2 * GAP) * aspect) + 2 * GAP;
+    *width = (int)lround((*height - 2 * reader->config.gap) * aspect) + 2 * reader->config.gap;
     if (bound_width > 0 && *width > bound_width * INITIAL_SHARE)
         *width = (int)lround(bound_width * INITIAL_SHARE);
     if (*width < 200)
@@ -4217,13 +4523,14 @@ static bool run(struct reader *reader)
             if (timeout < 0 || wait < timeout)
                 timeout = wait;
         }
-        struct pollfd fds[4] = {
+        struct pollfd fds[5] = {
             { .fd = wl_display_get_fd(display), .events = POLLIN },
             { .fd = reader->repeat.fd, .events = POLLIN },
             { .fd = reader->worker.event, .events = POLLIN },
             { .fd = reader->watch.fd, .events = POLLIN },
+            { .fd = reader->palette_watch.fd, .events = POLLIN },
         };
-        int ready = poll(fds, 4, timeout);
+        int ready = poll(fds, 5, timeout);
         if (ready < 0) {
             wl_display_cancel_read(display);
             if (errno == EINTR)
@@ -4254,12 +4561,154 @@ static bool run(struct reader *reader)
             reader->reload_at = now_ms() + RELOAD_DELAY;
         if (reader->reload_at && now_ms() >= reader->reload_at)
             reload(reader);
+        if (fds[4].revents && desk_watch_changed(&reader->palette_watch, fds[4].revents))
+            palette_changed(reader);
         if (ready == 0 && timeout >= 0)
             desk_window_redraw(&reader->window);
         /* A buffer may have been released since a skipped draw. */
         desk_window_update(&reader->window);
     }
     return true;
+}
+
+/* Configuration */
+
+static const unsigned char default_config[] = {
+#include "default-config.h"
+};
+
+struct config_parse {
+    struct reader *reader;
+    const char *label;
+};
+
+static void config_problem(struct config_parse *parse, int line, const char *format, ...)
+    __attribute__((format(printf, 3, 4)));
+static void config_problem(struct config_parse *parse, int line, const char *format, ...)
+{
+    char text[256];
+    va_list args;
+    va_start(args, format);
+    vsnprintf(text, sizeof text, format, args);
+    va_end(args);
+    fprintf(stderr, "page: %s:%d: %s\n", parse->label, line, text);
+    struct reader *reader = parse->reader;
+    if (!reader->config_warning[0]) {
+        const char *slash = strrchr(parse->label, '/');
+        snprintf(reader->config_warning, sizeof reader->config_warning, "%.40s:%d: %.200s", slash ? slash + 1 : parse->label,
+                 line, text);
+    }
+}
+
+static bool config_number(const char *text, double low, double high, double *out)
+{
+    char *end;
+    errno = 0;
+    double value = strtod(text, &end);
+    if (errno || end == text || *end || !(value >= low && value <= high))
+        return false;
+    *out = value;
+    return true;
+}
+
+static void config_entry(void *data, const char *section, const char *key, const char *value, int line)
+{
+    struct config_parse *parse = data;
+    struct config *config = &parse->reader->config;
+    if (!key) {
+        config_problem(parse, line, "not a [section] or key = value line");
+        return;
+    }
+    bool known = true, valid = true;
+    double number;
+    if (strcmp(section, "view") == 0 && strcmp(key, "zoom") == 0) {
+        size_t length = strlen(value);
+        char percent[32];
+        if (strcmp(value, "fit-width") == 0) {
+            config->fit = FIT_WIDTH;
+        } else if (strcmp(value, "fit-page") == 0) {
+            config->fit = FIT_PAGE;
+        } else if (length && length < sizeof percent) {
+            /* 125 or 125% */
+            memcpy(percent, value, length + 1);
+            if (percent[length - 1] == '%')
+                percent[length - 1] = 0;
+            valid = config_number(percent, MIN_ZOOM * 100, MAX_ZOOM * 100, &number);
+            if (valid) {
+                config->fit = FIT_NONE;
+                config->zoom = number / 100 * ACTUAL_SIZE;
+            }
+        } else {
+            valid = false;
+        }
+    } else if (strcmp(section, "view") == 0 && strcmp(key, "page_gap") == 0) {
+        valid = config_number(value, 0, 100, &number) && number == floor(number);
+        if (valid)
+            config->gap = (int)number;
+    } else if (strcmp(section, "view") == 0 && strcmp(key, "dark") == 0) {
+        if (strcmp(value, "off") == 0)
+            config->dark = DARK_OFF;
+        else if (strcmp(value, "on") == 0)
+            config->dark = DARK_ON;
+        else if (strcmp(value, "follow") == 0)
+            config->dark = DARK_FOLLOW;
+        else
+            valid = false;
+    } else if (strcmp(section, "colors") == 0 && strcmp(key, "source") == 0) {
+        if (strcmp(value, "palette") == 0)
+            config->palette = true;
+        else if (strcmp(value, "builtin") == 0)
+            config->palette = false;
+        else
+            valid = false;
+    } else if (strcmp(section, "colors") == 0 && strcmp(key, "background") == 0) {
+        if (strcmp(value, "auto") == 0)
+            config->background_set = false;
+        else
+            valid = config->background_set = desk_parse_rgb(value, &config->background);
+    } else if (strcmp(section, "outline") == 0 && strcmp(key, "show") == 0) {
+        valid = desk_parse_bool(value, &config->outline);
+    } else if (strcmp(section, "outline") == 0 && strcmp(key, "width") == 0) {
+        valid = config_number(value, MIN_SIDEBAR, 2000, &config->outline_width);
+    } else if (strcmp(section, "places") == 0 && strcmp(key, "remember") == 0) {
+        valid = desk_parse_bool(value, &config->remember);
+    } else if (strcmp(section, "render") == 0 && strcmp(key, "cache_mb") == 0) {
+        valid = config_number(value, 16, 16384, &number) && number == floor(number);
+        if (valid)
+            config->cache_bytes = (size_t)number << 20;
+    } else {
+        known = false;
+    }
+    if (!known)
+        config_problem(parse, line, "unknown key %s in [%s]", key, section);
+    else if (!valid)
+        config_problem(parse, line, "invalid value for %s, keeping the default", key);
+}
+
+/* The built-in defaults, then with user true the user's file, created when
+   it's missing so there's always one to edit. Problems are reported and
+   the defaults stay. */
+static void load_config(struct reader *reader, bool user)
+{
+    struct config_parse parse = { .reader = reader, .label = "built-in config" };
+    desk_ini_parse((const char *)default_config, sizeof default_config, config_entry, &parse);
+    if (!user)
+        return;
+    char *path = desk_config_path("page");
+    if (!path)
+        return;
+    int error = desk_write_default(path, default_config, sizeof default_config);
+    if (error == 0) {
+        fprintf(stderr, "page: created %s\n", path);
+    } else if (error != EEXIST) {
+        fprintf(stderr, "page: can't create %s: %s\n", path, strerror(error));
+    } else {
+        parse.label = path;
+        error = desk_ini_load(path, config_entry, &parse);
+        if (error != 0 && error != ENOENT)
+            fprintf(stderr, "page: can't read %s: %s\n", path, strerror(error));
+    }
+    free(path);
 }
 
 /* Main */
@@ -4294,7 +4743,8 @@ static void usage(FILE *stream)
           "document opens in the window (Alt+Left returns; Ctrl+click: a new window). Drag to\n"
           "select text, double-click a word, triple-click a line; the selection is\n"
           "also the primary selection, pasted with a middle click. The document\n"
-          "reloads when its file changes, keeping the place.\n",
+          "reloads when its file changes, keeping the place, and reopens where it\n"
+          "was left. Settings: ~/.config/page/page.conf.\n",
           stream);
 }
 
@@ -4332,6 +4782,9 @@ static void free_reader(struct reader *reader)
         free(reader->files[i].password);
     }
     free(reader->files);
+    free_places(reader->places, reader->place_count);
+    free(reader->palette_path);
+    desk_watch_close(&reader->palette_watch);
     desk_text_free(&reader->field);
     desk_watch_close(&reader->watch);
     fz_drop_context(reader->context);
@@ -4367,6 +4820,7 @@ int main(int argc, char **argv)
         {0},
     };
     long page = 1;
+    bool page_given = false;
     int option;
     while ((option = getopt_long(argc, argv, "p:hv", options, NULL)) != -1) {
         switch (option) {
@@ -4375,6 +4829,7 @@ int main(int argc, char **argv)
                 fprintf(stderr, "page: -p needs a page number from 1, not %s\n", optarg);
                 return EXIT_USAGE;
             }
+            page_given = true;
             break;
         case 'h': usage(stdout); return EXIT_CLOSED;
         case 'v': puts("page " PAGE_VERSION); return EXIT_CLOSED;
@@ -4388,10 +4843,29 @@ int main(int argc, char **argv)
 
     struct reader reader = {
         .path = argv[optind], .repeat = { .fd = -1 }, .worker = { .event = -1 }, .running = true,
-        .fit = FIT_WIDTH, .zoom = ACTUAL_SIZE, .sidebar_width = SIDEBAR_WIDTH, .section = -1, .hover_row = -1,
+        .fit = FIT_WIDTH, .zoom = ACTUAL_SIZE, .section = -1, .hover_row = -1,
         .hover_page = -1, .hover_link = -1, .press_page = -1, .press_link = -1, .cursor = -1, .match = -1,
-        .open_at = page, .watch = { .fd = -1 },
+        .open_at = page, .watch = { .fd = -1 }, .palette_watch = { .fd = -1 }, .page_given = page_given,
     };
+    load_config(&reader, true);
+    reader.sidebar_width = reader.config.outline_width;
+    if (reader.config.palette || reader.config.dark == DARK_FOLLOW) {
+        reader.palette_path = desk_palette_path();
+        load_palette(&reader);
+        if (reader.palette_path)
+            desk_watch_open(&reader.palette_watch, reader.palette_path);
+    }
+    set_colors(&reader);
+    if (reader.config.dark == DARK_ON || (reader.config.dark == DARK_FOLLOW && palette_dark(&reader))) {
+        reader.dark = true;
+        build_tint(&reader);
+    }
+    if (reader.config.remember) {
+        char *places = places_path();
+        if (!read_places(places, &reader.places, &reader.place_count, &reader.place_capacity))
+            fprintf(stderr, "page: out of memory reading the places\n");
+        free(places);
+    }
     for (int i = 0; i < TEXT_SLOTS; ++i)
         reader.texts[i].page = -1;
     if (!new_context(&reader) || add_file(&reader, argv[optind]) != 0) {
@@ -4432,9 +4906,15 @@ int main(int argc, char **argv)
         fprintf(stderr, "page: no key repeat: %s\n", strerror(repeat_error));
     if (!open_window(&reader)) {
         status = EXIT_FAILED;
-    } else if (!run(&reader)) {
-        fprintf(stderr, "page: lost the Wayland connection\n");
-        status = EXIT_FAILED;
+    } else {
+        if (reader.config_warning[0])
+            say(&reader, "%s", reader.config_warning);
+        if (!run(&reader)) {
+            fprintf(stderr, "page: lost the Wayland connection\n");
+            status = EXIT_FAILED;
+        }
+        remember_place(&reader);
+        save_places(&reader);
     }
     close_window(&reader);
     desk_repeat_close(&reader.repeat);

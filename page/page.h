@@ -17,7 +17,7 @@
 #include "viewporter-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
 
-#define PAGE_VERSION "0.5.0"
+#define PAGE_VERSION "0.6.0"
 
 /* Exit statuses. */
 enum {
@@ -209,6 +209,42 @@ struct visited {
     double zoom;
 };
 
+/* page.conf, after the built-in defaults. */
+enum dark_start { DARK_OFF, DARK_ON, DARK_FOLLOW };
+struct config {
+    enum fit fit;        /* [view] zoom, for documents with pages of their own. */
+    double zoom;         /* With FIT_NONE: logical pixels per point. */
+    int gap;             /* [view] page_gap, logical pixels. */
+    enum dark_start dark;
+    bool palette;        /* [colors] source = palette. */
+    bool background_set; /* [colors] background = #RRGGBB, not auto. */
+    uint32_t background;
+    bool outline;        /* [outline] show */
+    double outline_width;
+    bool remember;       /* [places] remember */
+    size_t cache_bytes;  /* [render] cache_mb */
+};
+
+/* The interface's colors, 0xRRGGBB: page's greys, or from the palette. */
+struct colors {
+    uint32_t background; /* Around the pages. */
+    uint32_t panel, field, text, muted, wrong;
+    uint32_t sidebar, hover, section, divider, selection;
+    uint32_t paper, ink; /* Dark reading's white and black. */
+};
+
+/* Where a file was left, from $XDG_STATE_HOME/page/places. */
+struct left {
+    char *path;          /* Real path. */
+    int64_t size, mtime; /* The file's then, to tell whether it changed. */
+    int page;
+    double fx, fy;
+    enum fit fit;
+    double zoom;
+    int64_t used;        /* Seconds since the epoch; the newest are kept. */
+    bool touched;        /* Changed by this window, to be written. */
+};
+
 struct reader {
     fz_context *context;
     pthread_mutex_t mutexes[FZ_LOCK_MAX];
@@ -228,6 +264,21 @@ struct reader {
     /* Reloading when the file changes. */
     DeskWatch watch;
     int64_t reload_at; /* Monotonic milliseconds; 0 for none due. */
+
+    struct config config;
+    char config_warning[256]; /* The config's first problem, shown once the window opens. */
+    struct colors colors;
+    char *palette_path;
+    DeskWatch palette_watch;
+    bool has_palette;
+    DeskPalette palette;
+
+    /* Remembered places, and where the first layout puts the view. */
+    struct left *places;
+    size_t place_count, place_capacity;
+    bool page_given;     /* -p: it wins over the remembered place. */
+    bool start_exact;    /* start_anchor, not start_page's top. */
+    struct anchor start_anchor;
 
     /* Dark reading: pages tinted from paper (white) to ink (black). */
     bool dark;

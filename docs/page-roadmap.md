@@ -212,6 +212,13 @@ No file prints usage and exits 2. A file MuPDF can't open prints its message and
 - [ ] Double-clicking a PDF in files opens page floating over files
 - [ ] A PDF downloaded in Helium opens in page from the downloads list
 
+### As built (2026-11-29)
+
+- **Config.** `page.conf` is embedded at build time (as mark does) and parsed first as the defaults, then the user's file, which is written when missing. Keys: `[view] zoom`, `page_gap`, `dark` (`off`, `on`, `follow`); `[colors] source` (`palette`, `builtin`), `background` (`auto` or `#RRGGBB`); `[outline] show`, `width`; `[places] remember`; `[render] cache_mb`. The first problem shows in the window's corner as well as on stderr.
+- **Colors.** The interface's fixed greys became `struct colors`, filled from page's greys or from the palette (background, foreground, muted, urgent, accent mixed into the section highlight, border, selection). A `DeskWatch` on wall's `colors.conf` recolors open windows; `dark = follow` switches dark reading with the palette's lightness. A light palette's background is darkened 15% around the pages.
+- **Places.** `$XDG_STATE_HOME/page/places`, one tab-separated line per file (time used, size, mtime, page, spot, fit, zoom, real path), newest 1000 kept. Written on close and when a link switches files, by re-reading the file and merging this window's entries, then an atomic replace. An unchanged file opens at the exact spot; a changed one at the top of the same page. `-p` wins.
+- **Cut-off PDFs.** MuPDF 1.28.6 frees memory twice repairing some truncated PDFs (found under ASan; a plain build segfaults or aborts). A reload now checks for `%%EOF` in the last kilobyte first and waits for the next write when it's missing. Opening a truncated file directly can still crash in MuPDF.
+
 ## 1.0: Daily driver
 
 - The checklists above in a fresh session.

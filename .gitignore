@@ -38,6 +38,7 @@ build/
 !/shot/shot.conf
 !/view/view.conf
 !/mark/mark.conf
+!/page/page.conf
 *.local
 *.local.*
 
