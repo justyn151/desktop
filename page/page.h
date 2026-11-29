@@ -189,6 +189,7 @@ enum kind {
 /* A point of the document: a page and where in it, as a fraction of its
    size, and the window point it should be at, in buffer pixels. */
 struct anchor {
+    int file; /* Into reader.files. */
     int page;
     double fx, fy;
     double x, y;
@@ -197,13 +198,27 @@ struct anchor {
 /* Places to go back and forward to. */
 #define HISTORY 64
 
+/* A file shown in the window, for going back to it: the current one, or
+   one a link left. */
+struct visited {
+    char *path;     /* As given or linked. */
+    char *real;     /* realpath, to know it again; NULL for stdin. */
+    char *password; /* While it isn't the current one. */
+    bool seen;      /* fit and zoom are its own. */
+    enum fit fit;
+    double zoom;
+};
+
 struct reader {
     fz_context *context;
     pthread_mutex_t mutexes[FZ_LOCK_MAX];
     fz_locks_context locks;
     fz_document *document;
     unsigned char *stdin_data; /* Backs the document when it came from stdin or mark. */
-    const char *path;          /* As given; "-" is stdin. */
+    const char *path;          /* As given; "-" is stdin. files[file].path. */
+    struct visited *files;
+    int file, file_count;
+    size_t file_capacity;
     char *directory;           /* The document's, for links to files; NULL for stdin. */
     enum kind kind;
     bool locked;               /* Waiting for its password; nothing else is set up. */

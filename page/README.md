@@ -2,7 +2,7 @@
 
 `page` is a document viewer for dwl. Version 0.5 opens PDF, EPUB, Word (.docx), OpenDocument (.odt) and markdown (through mark) as a continuous scroll of pages, zooms, navigates (an outline sidebar, go to page, links, back and forward), searches, selects and copies text, asks for passwords, reloads when the file changes, and has a dark reading mode. It's the default for markdown and the other formats after `make default`. What's left is in [docs/page-roadmap.md](../docs/page-roadmap.md).
 
-It's a normal xdg-shell window with app ID `page`, so dwl tiles or floats it like any other client. Pages are parsed and rendered by [MuPDF](https://mupdf.com/) (libmupdf) on a thread of their own, so a heavy page never holds up scrolling. page draws them at the output's physical resolution through `wp-viewporter` and `wp-fractional-scale-v1`, so text stays sharp at fractional scales, and uses `cursor-shape-v1` for its cursors. It's built on [desk](../desk/README.md): the window, keyboard, font (for the page counter, the outline and the go-to field), the text field's editing, detached launching (for links), the clipboard, shm buffers and key repeat.
+It's a normal xdg-shell window with app ID `page`. The integrated dwl has a rule for it: it opens floating and centred, over whatever has focus (over the files window when opened from files). Pages are parsed and rendered by [MuPDF](https://mupdf.com/) (libmupdf) on a thread of their own, so a heavy page never holds up scrolling. page draws them at the output's physical resolution through `wp-viewporter` and `wp-fractional-scale-v1`, so text stays sharp at fractional scales, and uses `cursor-shape-v1` for its cursors. It's built on [desk](../desk/README.md): the window, keyboard, font (for the page counter, the outline and the go-to field), the text field's editing, detached launching (for links), the clipboard, shm buffers and key repeat.
 
 The project was first called `read`, which is a shell builtin, so it was renamed after 0.1.
 
@@ -42,7 +42,7 @@ page [-p PAGE] FILE
 
 Laid-out documents open at the reading fit: the window's width, but no more than 100%, so a wide window doesn't make the text huge. `w` still fits the full width, and zoom works as for a PDF. MuPDF lays them out once at the fixed width, so resizing zooms rather than rewrapping, and the place stays put.
 
-Markdown is laid out in 700-point pages, the way MuPDF works, but they're drawn joined with no gap, and the page counter and page numbers in the title are left out. The sheet ends a little below the last line. Headings become the outline. Images load relative to the file. Links to `#anchors` jump (GitHub's ids, as mark's pager uses), web links open in the browser, and links to another document page shows (markdown, PDF, EPUB, DOCX, ODT) open it in a new page window; other files only get a note. A markdown file that mark can't read, or a missing mark, says why and exits 1.
+Markdown is laid out in 700-point pages, the way MuPDF works, but they're drawn joined with no gap, and the page counter and page numbers in the title are left out. The sheet ends a little below the last line. Headings become the outline. Images load relative to the file. Links to `#anchors` jump (GitHub's ids, as mark's pager uses), web links open in the browser, and links to another document page shows (markdown, PDF, EPUB, DOCX, ODT) open it in the same window, Back returning (Ctrl+click opens a new window instead); other files only get a note. A markdown file that mark can't read, or a missing mark, says why and exits 1.
 
 Other formats MuPDF knows (XPS, MOBI, FB2, CBZ and others) may open by content, but aren't registered or tested.
 
@@ -65,9 +65,10 @@ The pages are stacked top to bottom with a small gap, and the window scrolls thr
 | `0` | 100%: a page at its printed size on a 96 dpi screen |
 | F9, `o` | Show or hide the outline |
 | `g`, Ctrl+G | Go to a page, by label or number |
-| Alt+Left, Alt+Right | Back, forward across jumps |
+| Alt+Left, Alt+Right | Back, forward across jumps, and across files a link opened |
 | Backspace, mouse side buttons | Back; the forward side button goes forward |
-| Click a link | Follow it |
+| Click a link | Follow it; a link to another document opens it in the window |
+| Ctrl+click a link | Open a linked document in a new window |
 | `/`, Ctrl+F | Find |
 | `n`, `N` | Next, previous match |
 | Drag, double-click, triple-click | Select text, a word, a line |
@@ -88,6 +89,8 @@ F9 or `o` shows the document's outline (its table of contents) in a sidebar on t
 Links come with a page's first render, so they work as soon as it's on screen. Over a link the pointer becomes a hand and the bottom-left corner shows where it goes: a URL, or `Page 12`. Clicking a link inside the document jumps to its destination, just below the window's top. A link outside it opens with `xdg-open`, detached, when it's `http:`, `https:` or `mailto:`; others (`file:` and the like) only show a note, since they could start anything.
 
 Jumps (links, the outline, the go-to field, Home and End) are remembered, up to 64 back and forward. Back and forward return to the same spot on the page, at the current zoom.
+
+A link to another document (markdown, PDF, EPUB, DOCX, ODT) opens it in the same window, at the link's `#anchor` when it has one. The file is one more stop in the history: Alt+Left or Backspace goes back to the one before at the place you left it, and Alt+Right forward again. Each file keeps its own fit and zoom, and its password once given; the window watches whichever file it shows. Ctrl+click opens the link in a new window. A locked document opens in a window of its own, which asks for the password; so does any link when the first document came from standard input.
 
 ## Search, selection and copying
 
@@ -154,7 +157,7 @@ page watches the file and reloads it 150 ms after it changes, whether it's rewri
 
 - [ ] A real EPUB book: chapters in the outline, text sharp, search and copy work
 - [ ] A DOCX from Word or Google Docs, and an ODT from LibreOffice, open with their tables and images
-- [ ] A README with images, tables and code opens from files with a double click after `make default`; links to other markdown files open them in a new window, `#anchor` links jump
+- [ ] A README with images, tables and code opens from files with a double click after `make default`; links to other markdown files open them in the same window and Alt+Left returns, Ctrl+click opens a new window, `#anchor` links jump
 - [ ] A long markdown file (a spec) scrolls smoothly with no visible seams between its pages
 
 0.4:

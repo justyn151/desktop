@@ -1284,6 +1284,7 @@ static struct anchor anchor_at(const struct reader *reader, double x, double y)
     const fz_irect *box = &reader->boxes[index];
     double document_x = x + reader->scroll_x;
     return (struct anchor){
+        .file = reader->file,
         .page = index,
         .fx = (document_x - page_left(reader, index)) / box_width(box),
         .fy = (document_y - reader->tops[index]) / box_height(box),
@@ -2511,7 +2512,7 @@ static bool wider_than_window(const struct reader *reader)
 
 static bool same_place(const struct anchor *a, const struct anchor *b)
 {
-    return a->page == b->page && fabs(a->fy - b->fy) < 1e-4 && fabs(a->fx - b->fx) < 1e-4;
+    return a->file == b->file && a->page == b->page && fabs(a->fy - b->fy) < 1e-4 && fabs(a->fx - b->fx) < 1e-4;
 }
 
 static void push_place(struct anchor *stack, int *count, const struct anchor *place)
@@ -2539,7 +2540,11 @@ static void remember(struct reader *reader)
     reader->forward_count = 0;
 }
 
-/* Back (direction < 0) or forward across jumps. */
+enum switched { SWITCHED, SWITCH_FAILED, SWITCH_LOCKED };
+static enum switched switch_file(struct reader *reader, int file, const struct anchor *place, const char *fragment);
+static const char *base_name(const char *path);
+
+/* Back (direction < 0) or forward across jumps, and across files. */
 static void go_back(struct reader *reader, int direction)
 {
     if (!ensure_layout(reader))
@@ -2553,20 +2558,38 @@ static void go_back(struct reader *reader, int direction)
         return;
     }
     struct anchor place = here(reader);
-    push_place(to, to_count, &place);
     struct anchor target = from[--*from_count];
     target.x = target.y = 0;
+    if (target.file != reader->file) {
+        enum switched result = switch_file(reader, target.file, &target, NULL);
+        if (result != SWITCHED) {
+            if (result == SWITCH_LOCKED)
+                say(reader, "%s is locked again: open it from its link", base_name(reader->files[target.file].path));
+            return; /* The place is dropped; the next one is tried next time. */
+        }
+        push_place(to, to_count, &place);
+        return;
+    }
+    push_place(to, to_count, &place);
     apply_anchor(reader, &target);
     desk_window_redraw(&reader->window);
 }
 
 /* Jump to a place on page index: x, y in points, or NAN for its top-left.
    The place lands just below the window's top; Back returns. */
+static void scroll_to_point(struct reader *reader, int index, double x, double y);
 static void jump(struct reader *reader, int index, double x, double y)
 {
     if (!ensure_layout(reader) || index < 0 || index >= reader->page_count)
         return;
     remember(reader);
+    scroll_to_point(reader, index, x, y);
+}
+
+/* Show a place on page index (x, y in points, or NAN) just below the
+   window's top. */
+static void scroll_to_point(struct reader *reader, int index, double x, double y)
+{
     const fz_irect *box = &reader->boxes[index];
     double page_y = isnan(y) ? 0 : fmin(fmax(y * reader->layout_zoom - box->y0, 0), box_height(box));
     reader->scroll_y = (double)reader->tops[index] + page_y + offset_y(reader) - reader->gap;
@@ -2616,9 +2639,22 @@ static void decode_percent(char *s)
     *out = 0;
 }
 
-/* A document page shows opens in another page window; other files only
-   get a note, as other link schemes do. */
-static void open_file(struct reader *reader, const char *uri)
+static void open_window_for(struct reader *reader, const char *path, const char *uri)
+{
+    char *const argv[] = { "page", "--", (char *)path, NULL };
+    int error = desk_spawn(argv, NULL, NULL);
+    if (error)
+        say(reader, "Can't start page: %s", strerror(error));
+    else
+        say(reader, "Opening %s", uri);
+}
+
+static int add_file(struct reader *reader, const char *path);
+
+/* A document page shows opens in its place, Back returning (or in another
+   window, with new_window or when it's locked); other files only get a
+   note, as other link schemes do. */
+static void open_file(struct reader *reader, const char *uri, bool new_window)
 {
     static const char *const shown[] = { "pdf", "epub", "docx", "odt", "md", "markdown", "mdown", "mkd", "mkdn", NULL };
     char path[PATH_MAX];
@@ -2628,7 +2664,14 @@ static void open_file(struct reader *reader, const char *uri)
         say(reader, "The link's path is too long");
         return;
     }
-    path[strcspn(path, "#?")] = 0;
+    char fragment[PATH_MAX] = "";
+    size_t cut = strcspn(path, "#?");
+    if (path[cut] == '#') {
+        snprintf(fragment, sizeof fragment, "%s", path + cut);
+        fragment[strcspn(fragment, "?")] = 0;
+        decode_percent(fragment);
+    }
+    path[cut] = 0;
     decode_percent(path);
     if (!has_extension(path, shown)) {
         say(reader, "Only documents open: %s", uri);
@@ -2638,18 +2681,39 @@ static void open_file(struct reader *reader, const char *uri)
         say(reader, "Can't open %s: %s", uri, strerror(errno));
         return;
     }
-    char *const argv[] = { "page", "--", path, NULL };
-    int error = desk_spawn(argv, NULL, NULL);
-    if (error)
-        say(reader, "Can't start page: %s", strerror(error));
-    else
-        say(reader, "Opening %s", uri);
+    if (new_window || strcmp(reader->path, "-") == 0 || !ensure_layout(reader)) {
+        open_window_for(reader, path, uri);
+        return;
+    }
+    int file = add_file(reader, path);
+    if (file < 0) {
+        say(reader, "Out of memory");
+        return;
+    }
+    if (file == reader->file) {
+        /* A link to itself: only its fragment moves. */
+        int page;
+        float x, y;
+        if (fragment[0] && resolve_link(reader->context, reader->document, fragment, &page, &x, &y))
+            jump(reader, page, x, y);
+        return;
+    }
+    struct anchor place = here(reader);
+    enum switched result = switch_file(reader, file, NULL, fragment[0] ? fragment : NULL);
+    if (result == SWITCH_LOCKED) {
+        open_window_for(reader, path, uri); /* It asks for its password there. */
+        return;
+    }
+    if (result != SWITCHED)
+        return;
+    push_place(reader->back, &reader->back_count, &place);
+    reader->forward_count = 0;
 }
 
-static void follow_link(struct reader *reader, const struct link *link)
+static void follow_link(struct reader *reader, const struct link *link, bool new_window)
 {
     if (link->file)
-        open_file(reader, link->uri);
+        open_file(reader, link->uri, new_window);
     else if (link->uri)
         open_uri(reader, link->uri);
     else
@@ -3067,36 +3131,10 @@ static bool repaired(const struct reader *reader)
     return pdf && pdf_was_repaired(reader->context, pdf);
 }
 
-/* Open the file again after it changed and swap it in, keeping the place,
-   the zoom and the search. When it can't be opened (half written, or
-   gone) the old one stays and a note says why. */
-static void reload(struct reader *reader)
+/* Put fresh's document in place of the reader's, dropping the layout,
+   the tiles, the selection and what's under the pointer. */
+static bool adopt(struct reader *reader, struct reader *fresh)
 {
-    reader->reload_at = 0;
-    if (reader->locked)
-        return;
-    struct reader fresh = { .context = reader->context, .path = reader->path, .password = reader->password };
-    for (int i = 0; i < TEXT_SLOTS; ++i)
-        fresh.texts[i].page = -1;
-    char error[256];
-    bool opened = open_document(&fresh, error, sizeof error);
-    if (opened && !fresh.locked && repaired(&fresh) && !repaired(reader)) {
-        /* Most likely caught mid-write: the next write brings it. */
-        opened = false;
-        snprintf(error, sizeof error, "it looks half written");
-    }
-    if (!opened || fresh.locked) {
-        say(reader, "Not reloaded: %s", opened ? "it needs a different password" : error);
-        drop_document(&fresh);
-        return;
-    }
-    bool placed = reader->laid_out;
-    struct anchor place = { 0 };
-    if (placed) {
-        place = anchor_at(reader, reader->layout_width / 2.0, 0);
-        place.x = reader->layout_width / 2.0;
-    }
-
     worker_stop(&reader->worker);
     reader->worker = (struct worker){ .event = -1 };
     clear_tiles(reader);
@@ -3107,27 +3145,20 @@ static void reload(struct reader *reader)
     reader->tops = NULL;
     reader->laid_out = false;
     drop_document(reader);
-    reader->document = fresh.document;
-    reader->stdin_data = fresh.stdin_data;
-    reader->directory = fresh.directory;
-    reader->kind = fresh.kind;
-    reader->page_count = fresh.page_count;
-    reader->pages = fresh.pages;
-    reader->reference_width = fresh.reference_width;
-    reader->reference_height = fresh.reference_height;
-    reader->outline = fresh.outline;
-    reader->outline_count = fresh.outline_count;
-    reader->outline_capacity = fresh.outline_capacity;
-    reader->rows = fresh.rows;
+    reader->document = fresh->document;
+    reader->stdin_data = fresh->stdin_data;
+    reader->directory = fresh->directory;
+    reader->kind = fresh->kind;
+    reader->page_count = fresh->page_count;
+    reader->pages = fresh->pages;
+    reader->reference_width = fresh->reference_width;
+    reader->reference_height = fresh->reference_height;
+    reader->outline = fresh->outline;
+    reader->outline_count = fresh->outline_count;
+    reader->outline_capacity = fresh->outline_capacity;
+    reader->rows = fresh->rows;
 
-    /* Places that pointed past the new end go to its last page. */
     int last = reader->page_count - 1;
-    for (int i = 0; i < reader->back_count; ++i)
-        if (reader->back[i].page > last)
-            reader->back[i].page = last;
-    for (int i = 0; i < reader->forward_count; ++i)
-        if (reader->forward[i].page > last)
-            reader->forward[i].page = last;
     reader->selected = reader->selecting = false;
     reader->hover_page = reader->hover_link = reader->press_page = reader->press_link = -1;
     reader->hover_row = reader->section = -1;
@@ -3138,9 +3169,66 @@ static void reload(struct reader *reader)
     if (!worker_start(&reader->worker, reader->context, reader->document, reader->page_count)) {
         fprintf(stderr, "page: can't start the rendering thread\n");
         reader->running = false;
-        return;
+        return false;
     }
     list_rows(reader);
+    return true;
+}
+
+/* Open path the way the reader's own document was opened; false with the
+   reason in error. */
+static bool open_fresh(struct reader *reader, struct reader *fresh, const char *path, const char *password,
+                       char *error, size_t size)
+{
+    *fresh = (struct reader){ .context = reader->context, .path = path, .password = (char *)password };
+    for (int i = 0; i < TEXT_SLOTS; ++i)
+        fresh->texts[i].page = -1;
+    if (open_document(fresh, error, size))
+        return true;
+    drop_document(fresh);
+    return false;
+}
+
+/* Open the file again after it changed and swap it in, keeping the place,
+   the zoom and the search. When it can't be opened (half written, or
+   gone) the old one stays and a note says why. */
+static void reload(struct reader *reader)
+{
+    reader->reload_at = 0;
+    if (reader->locked)
+        return;
+    struct reader fresh;
+    char error[256];
+    bool opened = open_fresh(reader, &fresh, reader->path, reader->password, error, sizeof error);
+    if (opened && !fresh.locked && repaired(&fresh) && !repaired(reader)) {
+        /* Most likely caught mid-write: the next write brings it. */
+        opened = false;
+        snprintf(error, sizeof error, "it looks half written");
+        drop_document(&fresh);
+    }
+    if (!opened || fresh.locked) {
+        say(reader, "Not reloaded: %s", opened ? "it needs a different password" : error);
+        if (opened)
+            drop_document(&fresh);
+        return;
+    }
+    bool placed = reader->laid_out;
+    struct anchor place = { 0 };
+    if (placed) {
+        place = anchor_at(reader, reader->layout_width / 2.0, 0);
+        place.x = reader->layout_width / 2.0;
+    }
+    if (!adopt(reader, &fresh))
+        return;
+
+    /* This file's places that pointed past the new end go to its last page. */
+    int last = reader->page_count - 1;
+    for (int i = 0; i < reader->back_count; ++i)
+        if (reader->back[i].file == reader->file && reader->back[i].page > last)
+            reader->back[i].page = last;
+    for (int i = 0; i < reader->forward_count; ++i)
+        if (reader->forward[i].file == reader->file && reader->forward[i].page > last)
+            reader->forward[i].page = last;
     if (placed) {
         if (place.page > last) {
             place.page = last;
@@ -3155,6 +3243,100 @@ static void reload(struct reader *reader)
         reader->search_quiet = true;
     }
     desk_window_redraw(&reader->window);
+}
+
+/* The file's place in reader.files, added when it's new; -1 when out of
+   memory. */
+static int add_file(struct reader *reader, const char *path)
+{
+    char *real = strcmp(path, "-") == 0 ? NULL : realpath(path, NULL);
+    for (int i = 0; real && i < reader->file_count; ++i) {
+        if (reader->files[i].real && strcmp(reader->files[i].real, real) == 0) {
+            free(real);
+            return i;
+        }
+    }
+    char *copy = strdup(path);
+    if (!copy || !reserve((void **)&reader->files, &reader->file_capacity, (size_t)reader->file_count + 1,
+                          sizeof *reader->files)) {
+        free(copy);
+        free(real);
+        return -1;
+    }
+    reader->files[reader->file_count] = (struct visited){ .path = copy, .real = real };
+    return reader->file_count++;
+}
+
+/* Show another file in the window: at place (one of its own), at a link
+   fragment in it, or else at its start, in its own fit and zoom. The
+   current one's are kept for coming back. SWITCH_LOCKED leaves the
+   window as it was: its password is asked in a window of its own. */
+static enum switched switch_file(struct reader *reader, int file, const struct anchor *place, const char *fragment)
+{
+    if (!ensure_layout(reader))
+        return SWITCH_FAILED;
+    struct visited *to = &reader->files[file];
+    struct reader fresh;
+    char error[256];
+    if (!open_fresh(reader, &fresh, to->path, to->password, error, sizeof error)) {
+        say(reader, "Can't open %s: %s", base_name(to->path), error);
+        return SWITCH_FAILED;
+    }
+    if (fresh.locked) {
+        drop_document(&fresh);
+        return SWITCH_LOCKED;
+    }
+    struct visited *from = &reader->files[reader->file];
+    from->seen = true;
+    from->fit = reader->fit;
+    from->zoom = reader->zoom;
+    free(from->password);
+    from->password = reader->password;
+    reader->password = to->password;
+    to->password = NULL;
+
+    int width = reader->layout_width, height = reader->layout_height;
+    if (reader->asking != ASK_NONE)
+        stop_asking(reader);
+    start_search(reader, NULL);
+    reader->reload_at = 0;
+    if (!adopt(reader, &fresh))
+        return SWITCH_FAILED;
+    reader->file = file;
+    reader->path = to->path;
+    if (to->seen) {
+        reader->fit = to->fit;
+        reader->zoom = to->zoom;
+    } else {
+        reader->fit = reader->kind == KIND_FIXED ? FIT_WIDTH : FIT_READING;
+        reader->zoom = ACTUAL_SIZE;
+    }
+    reader->sidebar_scroll = 0;
+    reader->current = 0;
+
+    desk_watch_close(&reader->watch);
+    if (!to->real || !desk_watch_open(&reader->watch, to->real))
+        reader->watch = (DeskWatch){ .fd = -1 };
+
+    int page = -1;
+    float x = NAN, y = NAN;
+    if (place) {
+        struct anchor target = *place;
+        if (target.page >= reader->page_count) {
+            target.page = reader->page_count - 1;
+            target.fy = 1;
+        }
+        reader->start_page = -1;
+        relayout(reader, width, height, &target);
+    } else {
+        reader->start_page = 0;
+        relayout(reader, width, height, NULL);
+        if (fragment && resolve_link(reader->context, reader->document, fragment, &page, &x, &y))
+            scroll_to_point(reader, page, x, y);
+    }
+    reader->current = top_page(reader);
+    desk_window_redraw(&reader->window);
+    return SWITCHED;
 }
 
 /* Dark reading, in wall's palette when there is one. */
@@ -3734,7 +3916,8 @@ static void pointer_button(void *data, struct wl_pointer *pointer, uint32_t seri
         }
         if (reader->press_link >= 0 && place == OVER_PAGES && link_at(reader, x, y, &page, &link) &&
             page == reader->press_page && link == reader->press_link)
-            follow_link(reader, &reader->pages[page].links[link]);
+            follow_link(reader, &reader->pages[page].links[link],
+                        desk_keyboard_mods(&reader->keyboard) & DESK_MOD_CTRL);
         reader->press_link = -1;
         reader->resizing = false;
         update_pointer(reader);
@@ -4102,12 +4285,13 @@ static void usage(FILE *stream)
           "  i                  Dark reading, in the wallpaper's colors\n"
           "  F9, o              Show or hide the outline\n"
           "  g, Ctrl+G          Go to a page, by number or label\n"
-          "  Alt+Left/Right     Back, forward across jumps (also Backspace, the side buttons)\n"
+          "  Alt+Left/Right     Back, forward across jumps and files (also Backspace, side buttons)\n"
           "  /, Ctrl+F          Find; then Enter, n next and Shift+Enter, N previous\n"
           "  Ctrl+C             Copy the selection\n"
           "  q, Escape          Close (Escape first clears the selection, then the search)\n"
           "\n"
-          "Click a link to follow it; web and mail links open with xdg-open. Drag to\n"
+          "Click a link to follow it; web and mail links open with xdg-open, and a\n"
+          "document opens in the window (Alt+Left returns; Ctrl+click: a new window). Drag to\n"
           "select text, double-click a word, triple-click a line; the selection is\n"
           "also the primary selection, pasted with a middle click. The document\n"
           "reloads when its file changes, keeping the place.\n",
@@ -4142,6 +4326,12 @@ static void free_reader(struct reader *reader)
     free(reader->quads);
     free(reader->needle);
     free(reader->password);
+    for (int i = 0; i < reader->file_count; ++i) {
+        free(reader->files[i].path);
+        free(reader->files[i].real);
+        free(reader->files[i].password);
+    }
+    free(reader->files);
     desk_text_free(&reader->field);
     desk_watch_close(&reader->watch);
     fz_drop_context(reader->context);
@@ -4204,11 +4394,12 @@ int main(int argc, char **argv)
     };
     for (int i = 0; i < TEXT_SLOTS; ++i)
         reader.texts[i].page = -1;
-    if (!new_context(&reader)) {
+    if (!new_context(&reader) || add_file(&reader, argv[optind]) != 0) {
         fprintf(stderr, "page: out of memory\n");
         free_reader(&reader);
         return EXIT_FAILED;
     }
+    reader.path = reader.files[0].path;
     int status = EXIT_CLOSED;
     char error[256];
     if (!open_document(&reader, error, sizeof error)) {
@@ -4225,12 +4416,8 @@ int main(int argc, char **argv)
         free_reader(&reader);
         return EXIT_FAILED;
     }
-    if (strcmp(reader.path, "-") != 0) {
-        char *real = realpath(reader.path, NULL);
-        if (!real || !desk_watch_open(&reader.watch, real))
-            fprintf(stderr, "page: won't reload when the file changes\n");
-        free(real);
-    }
+    if (strcmp(reader.path, "-") != 0 && (!reader.files[0].real || !desk_watch_open(&reader.watch, reader.files[0].real)))
+        fprintf(stderr, "page: won't reload when the file changes\n");
     reader.font = desk_font_open("sans-serif", FONT_SIZE, error, sizeof error);
     reader.font_scale = 1;
     if (!reader.font)
