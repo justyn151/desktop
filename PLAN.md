@@ -13,11 +13,11 @@ Ground rules that apply to every phase:
 
 ## Where things stand (2026-11-28)
 
-**Now:** the daily-driver basics are in. Bluetooth works (`rtkit` installed, headphones paired), and `blue` 0.3 manages it from a TUI and bar. Volume has keys in dwl, a bar module, and `vol` 0.4: the command line plus a mixer window built like files (`vol mixer`, opened from bar's click). Helium is installed as the browser. `files` 0.1 to 0.6 are in, with the file picker live through `xdg-desktop-portal`; files, `mark` and `view` all have their features in and 1.0 checks to go, alongside daily use. `page`, the document viewer (first called `read`, a shell builtin), is at 0.2: one PDF as a continuous scroll, zoom, rendering on a worker thread, on libmupdf (installed). Details are in [docs/page-roadmap.md](docs/page-roadmap.md), [docs/sound-roadmap.md](docs/sound-roadmap.md), [docs/files-roadmap.md](docs/files-roadmap.md), [docs/view-roadmap.md](docs/view-roadmap.md) and [docs/mark-roadmap.md](docs/mark-roadmap.md).
+**Now:** the daily-driver basics are in. Bluetooth works (`rtkit` installed, headphones paired), and `blue` 0.3 manages it from a TUI and bar. Volume has keys in dwl, a bar module, and `vol` 0.4: the command line plus a mixer window built like files (`vol mixer`, opened from bar's click). Helium is installed as the browser. `files` 0.1 to 0.6 are in, with the file picker live through `xdg-desktop-portal`; files, `mark` and `view` all have their features in and 1.0 checks to go, alongside daily use. `page`, the document viewer (first called `read`, a shell builtin), is at 0.3: one PDF as a continuous scroll, zoom, rendering on a worker thread, an outline sidebar, go to page, links and back and forward, on libmupdf (installed). Details are in [docs/page-roadmap.md](docs/page-roadmap.md), [docs/sound-roadmap.md](docs/sound-roadmap.md), [docs/files-roadmap.md](docs/files-roadmap.md), [docs/view-roadmap.md](docs/view-roadmap.md) and [docs/mark-roadmap.md](docs/mark-roadmap.md).
 
 **Next, in order:**
 
-1. `page`, the document viewer: PDF first, then EPUB, MOBI, FB2, XPS, CBZ, on libmupdf in a desk window. 0.1 (open a PDF, turn pages) and 0.2 (continuous scrolling, zoom, a worker thread) are in, with their checks on dwl in `page/README.md`; next 0.3 (outline, go to page, links, back and forward), up to 0.6 (config, remembered place, default for documents), then 1.0. The plan is [docs/page-roadmap.md](docs/page-roadmap.md)
+1. `page`, the document viewer: PDF first, then EPUB, MOBI, FB2, XPS, CBZ, on libmupdf in a desk window. 0.1 (open a PDF, turn pages), 0.2 (continuous scrolling, zoom, a worker thread) and 0.3 (outline, go to page, links, back and forward) are in, with their checks on dwl in `page/README.md`; next 0.4 (search, select, copy), up to 0.6 (config, remembered place, default for documents), then 1.0. The plan is [docs/page-roadmap.md](docs/page-roadmap.md)
 2. Alongside `page`, `vol` and `blue` toward 1.0 (hands-on, see [docs/sound-roadmap.md](docs/sound-roadmap.md)):
    - Restart dwl, then check the audio keys, scrolling and clicking bar's `Vol` (the mixer opens floating and centered) and `BT` (blue opens)
    - The open mixer checks: a browser tab's stream moved to headphones stays there, a headset switched to HFP adds its mic under Input, removing the default output moves its streams
@@ -38,6 +38,7 @@ Ground rules that apply to every phase:
 
 | What | Result |
 |---|---|
+| page 0.3 | An outline sidebar (F9, `o`) that follows the section being read, folds and resizes; go to page by label or number (`g`); links that jump or open with `xdg-open` (web and mail only), with a hand cursor and the target shown; back and forward across jumps (Alt+Left/Right, Backspace, side buttons). Outline and labels read at startup, links sent by the worker |
 | page 0.2 | Continuous pages, zoom around the pointer (keys, Ctrl+wheel, touchpad), fit width and fit page, 100%, sideways scrolling and middle drag; rendering in tiles on a worker thread with a 256 MiB cache and cancelling; a fading page counter. `read` was renamed `page`, as `read` is a shell builtin |
 | page 0.1 | `page [-p PAGE] FILE` on libmupdf: fit width, scrolling within the page that turns pages at its edges, Page Up/Down, Space, Home/End, the wheel and touchpad, stdin, errors per page in the title |
 | vol 0.4 | `[mixer] start_view` and `show_monitors`, one mixer window at a time, `vol.desktop`, dwl floats and centers app ID `vol`, bar's `[volume] click` defaults to `vol mixer` |
@@ -263,7 +264,7 @@ The detailed plan is in [docs/page-roadmap.md](docs/page-roadmap.md). A desk win
 |---|---|---|
 | 0.1 | One PDF, turn pages, fit width, sharp at any scale | Code done, checks on dwl pending |
 | 0.2 | Continuous scrolling, zoom around the pointer, rendering on a worker thread with a bounded cache | Code done, checks on dwl pending |
-| 0.3 | Outline sidebar, go to page, links, back and forward | Planned |
+| 0.3 | Outline sidebar, go to page, links, back and forward | Code done, checks on dwl pending |
 | 0.4 | Search with highlights, text selection and copy; text field and clipboard move into desk | Planned |
 | 0.5 | EPUB, MOBI, FB2, XPS, CBZ, SVG with reflow; passwords; reload on change; dark reading | Planned |
 | 0.6 | Config, remembered place per file, palette, desktop entry and default for documents | Planned |

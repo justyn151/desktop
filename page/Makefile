@@ -9,7 +9,7 @@ PACKAGES = wayland-client xkbcommon freetype2 fontconfig mupdf
 PKG_CFLAGS = $(shell $(PKG_CONFIG) --cflags $(PACKAGES))
 PKG_LIBS = $(shell $(PKG_CONFIG) --libs $(PACKAGES))
 CFLAGS ?= -O2
-PAGE_CFLAGS = -std=c11 -pthread -Wall -Wextra -Wpedantic -DDESK_WAYLAND -DDESK_WINDOW -DDESK_KEYBOARD -DDESK_FONT -I$(BUILD) -I$(DESK)
+PAGE_CFLAGS = -std=c11 -pthread -Wall -Wextra -Wpedantic -DDESK_WAYLAND -DDESK_WINDOW -DDESK_KEYBOARD -DDESK_FONT -DDESK_APPS -I$(BUILD) -I$(DESK)
 
 DESK = ../desk
 BUILD = .build

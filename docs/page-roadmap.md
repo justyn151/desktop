@@ -1,6 +1,6 @@
 # page roadmap
 
-Implementation plan for page, the document viewer (project 21 in [PLAN.md](../PLAN.md#the-30-projects)), from 0.1 to 1.0. It is pulled forward in Phase 5, right after `vol` and `blue`. 0.1 and 0.2 are built; their checks on dwl are pending.
+Implementation plan for page, the document viewer (project 21 in [PLAN.md](../PLAN.md#the-30-projects)), from 0.1 to 1.0. It is pulled forward in Phase 5, right after `vol` and `blue`. 0.1 to 0.3 are built; their checks on dwl are pending.
 
 ## Starting point (2026-11-28)
 
@@ -121,6 +121,17 @@ No file prints usage and exits 2. A file MuPDF can't open prints its message and
 - **Links:** internal links jump; external ones open with `xdg-open`. The pointer turns into a hand over links.
 - **History:** Alt+Left/Right and the mouse's side buttons go back and forward across jumps, as in files.
 
+### As built
+
+- **The worker still owns the document; a lock would have frozen the window.** A display list for a heavy page takes seconds to build, and a lock held through that would stall the main thread whenever it asked anything. Instead, what 0.3 needs is read in the two places that already touch the document. At startup, before the worker starts, the main thread reads the outline and every page's label along with its size (5000 pages in 20 ms, up from 16). The worker loads a page's links when it builds its display list, resolves them (`fz_resolve_link_dest`, named destinations included), and sends them with the page's first result. A page's links are known by the time it's on screen.
+- **The outline** is flattened in reading order with each entry's depth, parent, page and place, which makes the sidebar's rows a filter over one array. Entries deeper than 32 are left out, and titles lose control characters. The section being read is the entry starting last above a quarter of the way down the view, or its nearest shown parent when folded away; the sidebar scrolls to keep it in sight only when it changes, so scrolling the sidebar by hand isn't undone.
+- **The sidebar** takes its width from the window (at most half), and the pages are laid out in what's left, so fit width refits when it opens, closes or is dragged. Pages are drawn into the buffer at an offset with the buffer's stride. There's no toolbar, so it opens with F9 (as in files) and `o` (as in mark).
+- **Go to page** uses desk's `DeskText` (the editing moved to desk with files already), with a label first and then a number, so in a book `5` is the page printed 5. Labels come from `fz_page_label`, kept only when they differ from the number.
+- **Links outside the document** run `xdg-open` through `desk_spawn` (`-DDESK_APPS`), detached in their own session, with SIGCHLD ignored. Only `http:`, `https:` and `mailto:` open; a `file:` link in a PDF could otherwise start a program. A link opens on release over the link it was pressed on.
+- **History** keeps up to 64 places back and forward as anchors (a page and a fraction of its size at the window's top-left), so they survive zoom and resizing. Links, outline entries, the go-to field, Home and End are jumps; scrolling and Page Down aren't. Backspace goes back too, as in mark; the side buttons now go back and forward instead of turning pages.
+- **Notes** in the bottom-left corner show a hovered link's target, and briefly what happened (opening a link, nothing to go back to), fading like the counter.
+- Checked offline with the harness on a generated 40-page book (labels i–iv, 1–32, A-1–A-4, a three-level outline with a folded chapter of 20 sections, explicit and named destinations, a citation, a web and a `file:` link) and xdg-open replaced by a logging script: every outline entry, link and label lands where it should, Back and Forward return to the same fraction, folding and sidebar scrolling clamp, the edge stops at half the window, and the 0.2 checks still hold. ASan, UBSan and ThreadSanitizer report nothing.
+
 ### Checks
 
 - [ ] A book with a deep outline: clicking entries jumps there, the current section follows scrolling
@@ -131,7 +142,7 @@ No file prints usage and exits 2. A file MuPDF can't open prints its message and
 
 - **Search:** Ctrl+F or `/` opens a field. Matches are highlighted on every rendered page in the accent color, Enter/n and Shift+Enter/N step through them, and the count shows (`3 of 41`). Search runs on the worker thread page by page, so a long document doesn't freeze, and results appear as they're found.
 - **Select:** dragging selects text in reading order (`fz_stext_page`), double-click a word, triple-click a line. Ctrl+C copies it, and the primary selection is set too, like deal.
-- The text field and clipboard code move from files to desk here (see above).
+- The clipboard code moves from files to desk here (see above); the text field's editing (`DeskText`) is already there, and the go-to field uses it.
 
 ### Checks
 

@@ -7,9 +7,12 @@
 #include <linux/input-event-codes.h>
 #include <math.h>
 #include <poll.h>
+#include <signal.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/eventfd.h>
 #include <time.h>
 #include <unistd.h>
@@ -31,12 +34,24 @@
 #define ZOOM_STEP 1.2599210498948732 /* Three steps double. */
 #define SMOOTH_ZOOM 200.0       /* Touchpad scroll, in logical pixels, that doubles or halves the zoom. */
 #define MAX_REPEATS 8           /* Repeats handled at once after a stall. */
-/* The page counter. */
-#define COUNTER_SIZE 13.0       /* Logical pixels. */
+/* The interface: the page counter, the outline, the go-to field. */
+#define FONT_SIZE 13.0          /* Logical pixels. */
 #define COUNTER_HOLD 1000       /* Milliseconds shown after the last move. */
-#define COUNTER_FADE 300
-#define COUNTER_BACKGROUND 0x2a2a2au
-#define COUNTER_TEXT 0xe6e6e6u
+#define MESSAGE_HOLD 2500
+#define FADE 300
+#define PANEL 0x2a2a2au         /* The counter's and the field's background. */
+#define TEXT 0xe6e6e6u
+#define MUTED 0x8c8c8cu
+#define WRONG 0xff7a7au         /* Text naming no page. */
+#define SIDEBAR_BACKGROUND 0xff232323u
+#define SIDEBAR_HOVER 0xff2e2e2eu
+#define SIDEBAR_SECTION 0xff33445au /* The section being read. */
+#define DIVIDER 0xff383838u
+#define SELECTION 0xff3d5a80u
+#define SIDEBAR_WIDTH 260.0     /* Logical pixels, at first. */
+#define MIN_SIDEBAR 120.0
+#define EDGE_GRAB 4.0           /* Logical pixels either side of the sidebar's edge. */
+#define MAX_DEPTH 32            /* Deeper outline entries are left out. */
 /* A floating window starts this share of the output tall. */
 #define INITIAL_SHARE 0.9
 #define FALLBACK_HEIGHT 1000
@@ -215,14 +230,16 @@ static int count_pages(fz_context *context, fz_document *document, char *error, 
     return count;
 }
 
-static bool bound_page(fz_context *context, fz_document *document, int index, fz_rect *bounds, char *error,
-                       size_t size)
+static bool bound_page(fz_context *context, fz_document *document, int index, fz_rect *bounds, char *label,
+                       int label_size, char *error, size_t size)
 {
     fz_page *page = NULL;
     fz_var(page);
+    label[0] = 0;
     fz_try(context) {
         page = fz_load_page(context, document, index);
         *bounds = fz_bound_page(context, page);
+        fz_page_label(context, page, label, label_size);
     }
     fz_always(context) {
         fz_drop_page(context, page);
@@ -244,9 +261,9 @@ static int compare_sizes(const void *a, const void *b)
     return x[0] != y[0] ? (x[0] > y[0]) - (x[0] < y[0]) : (x[1] > y[1]) - (x[1] < y[1]);
 }
 
-/* Bound every page (about 3 µs each for a PDF) and pick the most common
-   size, which fitting uses so one odd page doesn't set the zoom. A page
-   that won't load takes the size of the one before it. */
+/* Bound and label every page (about 3 µs each for a PDF) and pick the most
+   common size, which fitting uses so one odd page doesn't set the zoom. A
+   page that won't load takes the size of the one before it. */
 static bool bound_pages(struct reader *reader, char *error, size_t size)
 {
     reader->pages = calloc((size_t)reader->page_count, sizeof *reader->pages);
@@ -258,10 +275,17 @@ static bool bound_pages(struct reader *reader, char *error, size_t size)
     }
     fz_rect last = { 0, 0, 595, 842 }; /* A4 */
     for (int i = 0; i < reader->page_count; ++i) {
-        char message[256];
+        char message[256], label[64], number[16];
         struct page_info *page = &reader->pages[i];
-        if (bound_page(reader->context, reader->document, i, &page->bounds, message, sizeof message)) {
+        if (bound_page(reader->context, reader->document, i, &page->bounds, label, sizeof label, message,
+                       sizeof message)) {
             last = page->bounds;
+            snprintf(number, sizeof number, "%d", i + 1);
+            if (label[0] && strcmp(label, number) != 0 && !(page->label = strdup(label))) {
+                free(sizes);
+                snprintf(error, size, "out of memory");
+                return false;
+            }
         } else {
             page->bounds = last;
             page->error = strdup(message);
@@ -295,8 +319,169 @@ static bool bound_pages(struct reader *reader, char *error, size_t size)
     return true;
 }
 
-/* Open the document, count its pages and bound them. Return false with a
-   message. */
+/* The page index of a location, or -1. */
+static int location_page(fz_context *context, fz_document *document, fz_location location)
+{
+    int page = -1;
+    fz_var(page);
+    fz_try(context) {
+        page = fz_page_number_from_location(context, document, location);
+    }
+    fz_catch(context) {
+        fz_report_error(context);
+        return -1;
+    }
+    return page;
+}
+
+/* Where a link inside the document goes: a page, and a place on it or NAN.
+   Return false when it goes nowhere. */
+static bool resolve_link(fz_context *context, fz_document *document, const char *uri, int *page, float *x,
+                         float *y)
+{
+    fz_link_dest destination = fz_make_link_dest_none();
+    fz_var(destination);
+    fz_try(context) {
+        destination = fz_resolve_link_dest(context, document, uri);
+    }
+    fz_catch(context) {
+        fz_report_error(context);
+        return false;
+    }
+    *page = destination.loc.page < 0 ? -1 : location_page(context, document, destination.loc);
+    *x = destination.x;
+    *y = destination.y;
+    return *page >= 0;
+}
+
+static void free_links(struct link *links, int count)
+{
+    for (int i = 0; i < count; ++i)
+        free(links[i].uri);
+    free(links);
+}
+
+/* A page's links, resolved, and the count in *count. NULL when it has none
+   or they won't load. */
+static struct link *page_links(fz_context *context, fz_document *document, fz_page *page, int index, int *count)
+{
+    *count = 0;
+    fz_link *head = NULL;
+    fz_var(head);
+    fz_try(context) {
+        head = fz_load_links(context, page);
+    }
+    fz_catch(context) {
+        fprintf(stderr, "page: warning: the links of page %d: %s\n", index + 1, fz_caught_message(context));
+        fz_report_error(context);
+        return NULL;
+    }
+    int total = 0;
+    for (fz_link *link = head; link; link = link->next)
+        ++total;
+    struct link *links = total ? calloc((size_t)total, sizeof *links) : NULL;
+    for (fz_link *link = head; links && link; link = link->next) {
+        struct link *out = &links[*count];
+        *out = (struct link){ .rect = link->rect, .page = -1, .x = NAN, .y = NAN };
+        if (!link->uri || fz_is_empty_rect(link->rect))
+            continue;
+        if (fz_is_external_link(context, link->uri)) {
+            if (!(out->uri = strdup(link->uri)))
+                continue;
+        } else if (!resolve_link(context, document, link->uri, &out->page, &out->x, &out->y)) {
+            continue;
+        }
+        ++*count;
+    }
+    fz_drop_link(context, head);
+    if (links && !*count) {
+        free(links);
+        links = NULL;
+    }
+    return links;
+}
+
+static fz_outline *load_outline(fz_context *context, fz_document *document)
+{
+    fz_outline *outline = NULL;
+    fz_var(outline);
+    fz_try(context) {
+        outline = fz_load_outline(context, document);
+    }
+    fz_catch(context) {
+        fprintf(stderr, "page: warning: the outline: %s\n", fz_caught_message(context));
+        fz_report_error(context);
+        return NULL;
+    }
+    return outline;
+}
+
+/* A title on one line: control characters become spaces. */
+static char *clean_title(const char *title)
+{
+    char *copy = strdup(title ? title : "");
+    for (char *c = copy; c && *c; ++c)
+        if ((unsigned char)*c < 0x20 || *c == 0x7f)
+            *c = ' ';
+    return copy;
+}
+
+/* Append node and the ones after it, with their children, to the outline. */
+static bool add_entries(struct reader *reader, fz_outline *node, int depth, int parent)
+{
+    fz_context *context = reader->context;
+    for (; node; node = node->next) {
+        if (!reserve((void **)&reader->outline, &reader->outline_capacity, (size_t)reader->outline_count + 1,
+                     sizeof *reader->outline))
+            return false;
+        int index = reader->outline_count;
+        struct entry entry = {
+            .title = clean_title(node->title), .depth = depth, .parent = parent, .page = -1, .x = NAN, .y = NAN,
+            .open = node->is_open, .children = node->down && depth + 1 < MAX_DEPTH,
+        };
+        if (!entry.title)
+            return false;
+        entry.page = location_page(context, reader->document, node->page);
+        if (entry.page >= 0) {
+            entry.x = node->x;
+            entry.y = node->y;
+        } else if (node->uri && !fz_is_external_link(context, node->uri)) {
+            resolve_link(context, reader->document, node->uri, &entry.page, &entry.x, &entry.y);
+        }
+        if (entry.page >= reader->page_count)
+            entry.page = -1;
+        reader->outline[index] = entry;
+        ++reader->outline_count;
+        if (entry.children && !add_entries(reader, node->down, depth + 1, index))
+            return false;
+    }
+    return true;
+}
+
+/* Flatten the document's outline, if it has one. A lone top entry starts
+   open. */
+static bool read_outline(struct reader *reader)
+{
+    fz_outline *outline = load_outline(reader->context, reader->document);
+    if (!outline)
+        return true;
+    bool ok = add_entries(reader, outline, 0, -1);
+    fz_drop_outline(reader->context, outline);
+    if (!ok)
+        return false;
+    if (reader->outline_count && reader->outline[0].children) {
+        bool lone = true;
+        for (int i = 1; lone && i < reader->outline_count; ++i)
+            lone = reader->outline[i].depth > 0;
+        if (lone)
+            reader->outline[0].open = true;
+    }
+    reader->rows = malloc(((size_t)reader->outline_count + 1) * sizeof *reader->rows);
+    return reader->rows != NULL;
+}
+
+/* Open the document, count its pages, bound and label them and read its
+   outline. Return false with a message. */
 static bool open_document(struct reader *reader, char *error, size_t size)
 {
     fz_context *context = reader->context;
@@ -324,17 +509,21 @@ static bool open_document(struct reader *reader, char *error, size_t size)
         return false;
     }
     reader->page_count = count_pages(context, reader->document, error, size);
-    if (reader->page_count <= 0)
+    if (reader->page_count <= 0 || !bound_pages(reader, error, size))
         return false;
-    return bound_pages(reader, error, size);
+    if (!read_outline(reader)) {
+        snprintf(error, size, "out of memory");
+        return false;
+    }
+    return true;
 }
 
 /* Worker */
 
 /* Record a page's display list: everything on it, ready to be drawn at any
-   zoom without parsing the page again. */
+   zoom without parsing the page again. Its links come with it. */
 static fz_display_list *build_list(fz_context *context, fz_document *document, int index, fz_cookie *cookie,
-                                   char *error, size_t size)
+                                   struct link **links, int *link_count, char *error, size_t size)
 {
     fz_page *page = NULL;
     fz_display_list *list = NULL;
@@ -348,6 +537,7 @@ static fz_display_list *build_list(fz_context *context, fz_document *document, i
         device = fz_new_list_device(context, list);
         fz_run_page(context, page, device, fz_identity, cookie);
         fz_close_device(context, device);
+        *links = page_links(context, document, page, index, link_count);
     }
     fz_always(context) {
         fz_drop_device(context, device);
@@ -398,49 +588,69 @@ static bool aborted(struct worker *worker)
     return abort;
 }
 
-/* The page's display list, from the cache or built and cached. NULL with
-   error, or with error empty when the job was cancelled. */
-static fz_display_list *worker_list(struct worker *worker, int page, char *error, size_t size)
+/* The slot with the page's display list, from the cache or built and
+   cached. NULL with error, or with error empty when the job was cancelled. */
+static struct slot *worker_list(struct worker *worker, int page, char *error, size_t size)
 {
     int oldest = 0;
     for (int i = 0; i < LIST_SLOTS; ++i) {
         if (worker->lists[i].page == page) {
             worker->lists[i].used = ++worker->tick;
-            return worker->lists[i].list;
+            return &worker->lists[i];
         }
         if (worker->lists[i].used < worker->lists[oldest].used)
             oldest = i;
     }
-    fz_display_list *list = build_list(worker->context, worker->document, page, &worker->cookie, error, size);
+    struct link *links = NULL;
+    int link_count = 0;
+    fz_display_list *list = build_list(worker->context, worker->document, page, &worker->cookie, &links,
+                                       &link_count, error, size);
     if (aborted(worker)) {
         fz_drop_display_list(worker->context, list); /* Possibly incomplete. */
+        free_links(links, link_count);
         error[0] = 0;
         return NULL;
     }
     if (!list)
         return NULL;
-    fz_drop_display_list(worker->context, worker->lists[oldest].list);
-    worker->lists[oldest].page = page;
-    worker->lists[oldest].list = list;
-    worker->lists[oldest].used = ++worker->tick;
-    return list;
+    struct slot *slot = &worker->lists[oldest];
+    fz_drop_display_list(worker->context, slot->list);
+    free_links(slot->links, slot->link_count);
+    *slot = (struct slot){ .page = page, .list = list, .links = links, .link_count = link_count,
+                           .used = ++worker->tick };
+    return slot;
+}
+
+/* The first result for a page takes its links along. */
+static void attach_links(struct worker *worker, struct slot *slot, struct result *result)
+{
+    if (worker->links_sent[slot->page])
+        return;
+    worker->links_sent[slot->page] = true;
+    result->has_links = true;
+    result->links = slot->links;
+    result->link_count = slot->link_count;
+    slot->links = NULL;
+    slot->link_count = 0;
 }
 
 /* Render a job. Return false when it was cancelled. */
 static bool worker_run(struct worker *worker, const struct job *job, struct result *result)
 {
     char error[256] = "";
-    fz_display_list *list = worker_list(worker, job->page, error, sizeof error);
-    if (!list) {
+    struct slot *slot = worker_list(worker, job->page, error, sizeof error);
+    if (!slot) {
         if (!error[0])
             return false;
         result->error = strdup(error);
         return true;
     }
+    fz_display_list *list = slot->list;
     size_t width = (size_t)(job->rect.x1 - job->rect.x0), height = (size_t)(job->rect.y1 - job->rect.y0);
     uint32_t *pixels = malloc(width * height * sizeof *pixels);
     if (!pixels) {
         result->error = strdup("out of memory");
+        attach_links(worker, slot, result);
         return true;
     }
     bool ok = draw_list(worker->context, list, job, pixels, &worker->cookie, error, sizeof error);
@@ -451,9 +661,10 @@ static bool worker_run(struct worker *worker, const struct job *job, struct resu
     if (!ok) {
         free(pixels);
         result->error = strdup(error);
-        return true;
+    } else {
+        result->pixels = pixels;
     }
-    result->pixels = pixels;
+    attach_links(worker, slot, result);
     return true;
 }
 
@@ -481,6 +692,7 @@ static void *worker_main(void *data)
                               sizeof *worker->results)) {
             free(result.pixels);
             free(result.error);
+            free_links(result.links, result.link_count);
             continue;
         }
         worker->results[worker->result_count++] = result;
@@ -488,28 +700,34 @@ static void *worker_main(void *data)
         (void)!write(worker->event, &one, sizeof one);
     }
     pthread_mutex_unlock(&worker->lock);
-    for (int i = 0; i < LIST_SLOTS; ++i)
+    for (int i = 0; i < LIST_SLOTS; ++i) {
         fz_drop_display_list(worker->context, worker->lists[i].list);
+        free_links(worker->lists[i].links, worker->lists[i].link_count);
+    }
     return NULL;
 }
 
 /* Hand the document to a new thread. The main thread doesn't touch the
    document after this. */
-static bool worker_start(struct worker *worker, fz_context *context, fz_document *document,
-                         const struct page_info *pages)
+static bool worker_start(struct worker *worker, fz_context *context, fz_document *document, int page_count)
 {
-    worker->context = fz_clone_context(context);
-    if (!worker->context)
+    worker->links_sent = calloc((size_t)page_count, sizeof *worker->links_sent);
+    if (!worker->links_sent)
         return false;
+    worker->context = fz_clone_context(context);
+    if (!worker->context) {
+        free(worker->links_sent);
+        return false;
+    }
     fz_set_error_callback(worker->context, quiet_error, NULL);
     fz_set_warning_callback(worker->context, print_warning, NULL);
     worker->document = document;
-    worker->pages = pages;
     for (int i = 0; i < LIST_SLOTS; ++i)
         worker->lists[i].page = -1;
     worker->event = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
     if (worker->event < 0) {
         fz_drop_context(worker->context);
+        free(worker->links_sent);
         return false;
     }
     pthread_mutex_init(&worker->lock, NULL);
@@ -519,6 +737,7 @@ static bool worker_start(struct worker *worker, fz_context *context, fz_document
         pthread_mutex_destroy(&worker->lock);
         pthread_cond_destroy(&worker->wake);
         fz_drop_context(worker->context);
+        free(worker->links_sent);
         return false;
     }
     worker->started = true;
@@ -530,6 +749,7 @@ static void free_results(struct result *results, size_t count)
     for (size_t i = 0; i < count; ++i) {
         free(results[i].pixels);
         free(results[i].error);
+        free_links(results[i].links, results[i].link_count);
     }
 }
 
@@ -547,6 +767,7 @@ static void worker_stop(struct worker *worker)
     free(worker->jobs);
     free_results(worker->results, worker->result_count);
     free(worker->results);
+    free(worker->links_sent);
     close(worker->event);
     pthread_mutex_destroy(&worker->lock);
     pthread_cond_destroy(&worker->wake);
@@ -695,14 +916,24 @@ static bool relayout(struct reader *reader, int width, int height, const struct 
     return true;
 }
 
-/* The layout for the window's current size. */
+/* How much of a buffer width wide the sidebar takes, its edge included:
+   at most half. */
+static int sidebar_pixels(const struct reader *reader, int width)
+{
+    if (!reader->sidebar)
+        return 0;
+    double scale = window_scale(reader);
+    return (int)lround(fmin(reader->sidebar_width * scale, width / 2.0));
+}
+
+/* The layout for the window's current size, beside the sidebar. */
 static bool ensure_layout(struct reader *reader)
 {
     if (!reader->window.configured)
         return false;
     int width, height;
     desk_window_buffer_size(&reader->window, &width, &height);
-    return relayout(reader, width, height, NULL);
+    return relayout(reader, width - sidebar_pixels(reader, width), height, NULL);
 }
 
 /* Tiles */
@@ -778,6 +1009,14 @@ static void take_results(struct reader *reader)
             set_page_error(reader, results[i].job.page, results[i].error ? results[i].error : strdup("can't render"));
         if (results[i].pixels)
             free(results[i].error);
+        struct page_info *page = &reader->pages[results[i].job.page];
+        if (results[i].has_links && !page->links_known) {
+            page->links = results[i].links;
+            page->link_count = results[i].link_count;
+            page->links_known = true;
+        } else {
+            free_links(results[i].links, results[i].link_count);
+        }
     }
     free(results);
     desk_window_redraw(&reader->window);
@@ -923,8 +1162,10 @@ static void draw_scaled(uint32_t *pixels, int width, const struct tile *tile, do
     free(columns);
 }
 
-/* Draw page index with its box's corner at x, y, clipped to the window. */
-static void paint_page(struct reader *reader, uint32_t *pixels, int width, int height, int index, int x, int y)
+/* Draw page index with its box's corner at x, y, clipped to width × height
+   of pixels, whose rows are stride apart. */
+static void paint_page(struct reader *reader, uint32_t *pixels, int stride, int width, int height, int index, int x,
+                       int y)
 {
     const fz_irect *box = &reader->boxes[index];
     int cx0 = x > 0 ? x : 0, cy0 = y > 0 ? y : 0;
@@ -933,7 +1174,7 @@ static void paint_page(struct reader *reader, uint32_t *pixels, int width, int h
     if (cx0 >= cx1 || cy0 >= cy1)
         return;
     if (reader->pages[index].error) {
-        fill(pixels, width, cx0, cy0, cx1, cy1, FAILED_PAGE);
+        fill(pixels, stride, cx0, cy0, cx1, cy1, FAILED_PAGE);
         return;
     }
     int first_column = (cx0 - x) / TILE, last_column = (cx1 - 1 - x) / TILE;
@@ -947,7 +1188,7 @@ static void paint_page(struct reader *reader, uint32_t *pixels, int width, int h
     if (!complete) {
         /* White until the tiles arrive, with the nearest other zoom's
            tiles scaled meanwhile. */
-        fill(pixels, width, cx0, cy0, cx1, cy1, PAGE_WHITE);
+        fill(pixels, stride, cx0, cy0, cx1, cy1, PAGE_WHITE);
         double best = 0;
         for (size_t i = 0; i < reader->tile_count; ++i) {
             const struct tile *tile = &reader->tiles[i];
@@ -958,7 +1199,7 @@ static void paint_page(struct reader *reader, uint32_t *pixels, int width, int h
         for (size_t i = 0; best != 0 && i < reader->tile_count; ++i) {
             struct tile *tile = &reader->tiles[i];
             if (tile->key.page == index && tile->key.zoom == best) {
-                draw_scaled(pixels, width, tile, reader->layout_zoom / best, box, x, y, cx0, cy0, cx1, cy1);
+                draw_scaled(pixels, stride, tile, reader->layout_zoom / best, box, x, y, cx0, cy0, cx1, cy1);
                 tile->used = reader->frame;
             }
         }
@@ -969,25 +1210,36 @@ static void paint_page(struct reader *reader, uint32_t *pixels, int width, int h
             struct tile *tile = find_tile(reader, &key);
             if (!tile)
                 continue;
-            copy_tile(pixels, width, tile, x + key.rect.x0 - box->x0, y + key.rect.y0 - box->y0, cx0, cy0, cx1,
+            copy_tile(pixels, stride, tile, x + key.rect.x0 - box->x0, y + key.rect.y0 - box->y0, cx0, cy0, cx1,
                       cy1);
             tile->used = reader->frame;
         }
     }
 }
 
-/* How opaque the page counter is now: fully for a while after the last
-   move, then fading. */
+/* How opaque something shown at since (0 for never) is now: fully for
+   hold milliseconds, then fading. */
+static double fade_alpha(int64_t since, int hold, int64_t now)
+{
+    if (!since)
+        return 0;
+    int64_t age = now - since;
+    if (age < hold)
+        return 1;
+    if (age < hold + FADE)
+        return 1 - (double)(age - hold) / FADE;
+    return 0;
+}
+
 static double counter_alpha(const struct reader *reader, int64_t now)
 {
-    if (!reader->counter_since)
-        return 0;
-    int64_t age = now - reader->counter_since;
-    if (age < COUNTER_HOLD)
-        return 1;
-    if (age < COUNTER_HOLD + COUNTER_FADE)
-        return 1 - (double)(age - COUNTER_HOLD) / COUNTER_FADE;
-    return 0;
+    return fade_alpha(reader->counter_since, COUNTER_HOLD, now);
+}
+
+/* The hovered link's target shows without fading. */
+static double message_alpha(const struct reader *reader, int64_t now)
+{
+    return reader->hover_link >= 0 ? 1 : fade_alpha(reader->message_since, MESSAGE_HOLD, now);
 }
 
 static uint32_t with_alpha(uint32_t rgb, double alpha)
@@ -995,54 +1247,329 @@ static uint32_t with_alpha(uint32_t rgb, double alpha)
     return (uint32_t)lround(alpha * 255) << 24 | rgb;
 }
 
-/* "12 / 340" in the bottom-right corner. */
-static void paint_counter(struct reader *reader, uint32_t *pixels, int width, int height, double alpha)
+/* The font at the window's scale; NULL when there is none. */
+static DeskFont *ui_font(struct reader *reader)
 {
     double scale = window_scale(reader);
     if (reader->font && reader->font_scale != scale) {
-        if (desk_font_resize(reader->font, COUNTER_SIZE * scale) != 0) {
+        if (desk_font_resize(reader->font, FONT_SIZE * scale) != 0) {
             desk_font_close(reader->font);
             reader->font = NULL;
         }
         reader->font_scale = scale;
     }
-    if (!reader->font)
-        return;
-    char text[64];
-    int length = snprintf(text, sizeof text, "%d / %d", reader->current + 1, reader->page_count);
-    DeskFontMetrics metrics = desk_font_metrics(reader->font);
-    int pad_x = (int)lround(8 * scale), pad_y = (int)lround(4 * scale), margin = (int)lround(12 * scale);
-    int box_w = desk_text_width(reader->font, text, (size_t)length) + 2 * pad_x;
-    int box_h = metrics.height + 2 * pad_y;
-    int x = width - box_w - margin, y = height - box_h - margin;
-    DeskCanvas canvas = desk_canvas(pixels, width, height);
-    desk_canvas_fill(&canvas, x, y, box_w, box_h, with_alpha(COUNTER_BACKGROUND, alpha * 0.85));
-    desk_text_draw(reader->font, &canvas, x + pad_x, y + pad_y + metrics.ascent, text, (size_t)length,
-                   with_alpha(COUNTER_TEXT, alpha));
+    return reader->font;
 }
 
+/* Draw text in max pixels, cut short with an ellipsis when it's wider. */
+static void draw_fitted(DeskFont *font, DeskCanvas *canvas, int x, int baseline, const char *text, int max,
+                        uint32_t color)
+{
+    size_t length = strlen(text);
+    if (desk_text_width(font, text, length) <= max) {
+        desk_text_draw(font, canvas, x, baseline, text, length, color);
+        return;
+    }
+    static const char ellipsis[] = "…";
+    int room = max - desk_text_width(font, ellipsis, sizeof ellipsis - 1);
+    size_t fits = room > 0 ? desk_text_fit(font, text, length, room) : 0;
+    x = desk_text_draw(font, canvas, x, baseline, text, fits, color);
+    desk_text_draw(font, canvas, x, baseline, ellipsis, sizeof ellipsis - 1, color);
+}
+
+/* A page's label, or its number. */
+static const char *page_name(const struct reader *reader, int index, char *buffer, size_t size)
+{
+    if (reader->pages[index].label)
+        return reader->pages[index].label;
+    snprintf(buffer, size, "%d", index + 1);
+    return buffer;
+}
+
+/* Text on a panel in a corner of the view (x0..x1 × 0..height), right or
+   left aligned. */
+static void paint_note(struct reader *reader, DeskCanvas *canvas, int x0, int x1, int height, const char *text,
+                       bool right, double alpha)
+{
+    DeskFont *font = ui_font(reader);
+    if (!font)
+        return;
+    double scale = window_scale(reader);
+    DeskFontMetrics metrics = desk_font_metrics(font);
+    int pad_x = (int)lround(8 * scale), pad_y = (int)lround(4 * scale), margin = (int)lround(12 * scale);
+    int room = x1 - x0 - 2 * margin - 2 * pad_x;
+    if (room <= 0)
+        return;
+    int text_w = desk_text_width(font, text, strlen(text));
+    int box_w = (text_w < room ? text_w : room) + 2 * pad_x, box_h = metrics.height + 2 * pad_y;
+    int x = right ? x1 - box_w - margin : x0 + margin, y = height - box_h - margin;
+    desk_canvas_fill(canvas, x, y, box_w, box_h, with_alpha(PANEL, alpha * 0.85));
+    draw_fitted(font, canvas, x + pad_x, y + pad_y + metrics.ascent, text, room, with_alpha(TEXT, alpha));
+}
+
+/* "12 / 340", or "iv (4 / 340)" with labels, in the bottom-right corner. */
+static void paint_counter(struct reader *reader, DeskCanvas *canvas, int x0, int x1, int height, double alpha)
+{
+    char text[128];
+    if (reader->pages[reader->current].label)
+        snprintf(text, sizeof text, "%s (%d / %d)", reader->pages[reader->current].label, reader->current + 1,
+                 reader->page_count);
+    else
+        snprintf(text, sizeof text, "%d / %d", reader->current + 1, reader->page_count);
+    paint_note(reader, canvas, x0, x1, height, text, true, alpha);
+}
+
+/* Where a hovered link goes, or the last message, in the bottom-left. */
+static void paint_message(struct reader *reader, DeskCanvas *canvas, int x0, int x1, int height, double alpha)
+{
+    char text[600];
+    if (reader->hover_link >= 0) {
+        const struct link *link = &reader->pages[reader->hover_page].links[reader->hover_link];
+        char number[16];
+        if (link->uri)
+            snprintf(text, sizeof text, "%s", link->uri);
+        else
+            snprintf(text, sizeof text, "Page %s", page_name(reader, link->page, number, sizeof number));
+    } else {
+        snprintf(text, sizeof text, "%s", reader->message);
+    }
+    paint_note(reader, canvas, x0, x1, height, text, false, alpha);
+}
+
+/* Show a note for a while. */
+static void say(struct reader *reader, const char *format, ...)
+    __attribute__((format(printf, 2, 3)));
+static void say(struct reader *reader, const char *format, ...)
+{
+    va_list arguments;
+    va_start(arguments, format);
+    vsnprintf(reader->message, sizeof reader->message, format, arguments);
+    va_end(arguments);
+    reader->message_since = now_ms();
+    desk_window_redraw(&reader->window);
+}
+
+/* The outline sidebar */
+
+/* Row sizes, in buffer pixels. */
+struct rows {
+    int height, top, pad, indent, arrow;
+};
+
+static struct rows row_metrics(struct reader *reader, DeskFont *font)
+{
+    double scale = window_scale(reader);
+    return (struct rows){
+        .height = desk_font_metrics(font).height + 2 * (int)lround(5 * scale),
+        .top = (int)lround(6 * scale),
+        .pad = (int)lround(8 * scale),
+        .indent = (int)lround(14 * scale),
+        .arrow = (int)lround(16 * scale),
+    };
+}
+
+/* List the entries whose parents are all open. */
+static void list_rows(struct reader *reader)
+{
+    reader->row_count = 0;
+    for (int i = 0; i < reader->outline_count; ++i) {
+        struct entry *entry = &reader->outline[i];
+        const struct entry *parent = entry->parent >= 0 ? &reader->outline[entry->parent] : NULL;
+        entry->visible = !parent || (parent->visible && parent->open);
+        if (entry->visible)
+            reader->rows[reader->row_count++] = i;
+    }
+}
+
+static int row_of(const struct reader *reader, int entry)
+{
+    for (int i = 0; i < reader->row_count; ++i)
+        if (reader->rows[i] == entry)
+            return i;
+    return -1;
+}
+
+static void clamp_sidebar(struct reader *reader, const struct rows *rows, int height)
+{
+    double most = fmax(rows->top * 2.0 + (double)reader->row_count * rows->height - height, 0);
+    reader->sidebar_scroll = fmin(fmax(reader->sidebar_scroll, 0), most);
+}
+
+/* Where an entry points, in document pixels. */
+static double entry_y(const struct reader *reader, const struct entry *entry)
+{
+    const fz_irect *box = &reader->boxes[entry->page];
+    double y = isnan(entry->y) ? box->y0 : fmin(fmax(entry->y * reader->layout_zoom, box->y0), box->y1);
+    return (double)reader->tops[entry->page] + y - box->y0;
+}
+
+/* The row of the section being read: the entry starting last at or above
+   a quarter of the way down the view, or its nearest shown parent. */
+static int section_row(const struct reader *reader)
+{
+    double line = reader->scroll_y - offset_y(reader) + reader->layout_height / 4.0;
+    int best = -1;
+    double best_y = -INFINITY;
+    for (int i = 0; i < reader->outline_count; ++i) {
+        const struct entry *entry = &reader->outline[i];
+        if (entry->page < 0)
+            continue;
+        double y = entry_y(reader, entry);
+        if (y <= line && y >= best_y) {
+            best = i;
+            best_y = y;
+        }
+    }
+    while (best >= 0 && !reader->outline[best].visible)
+        best = reader->outline[best].parent;
+    return best >= 0 ? row_of(reader, best) : -1;
+}
+
+static void paint_sidebar(struct reader *reader, DeskCanvas *canvas, int width, int height)
+{
+    desk_canvas_clip(canvas, 0, 0, width - 1, height);
+    desk_canvas_fill(canvas, 0, 0, width, height, SIDEBAR_BACKGROUND);
+    desk_canvas_clip(canvas, 0, 0, width, height);
+    desk_canvas_fill(canvas, width - 1, 0, 1, height, DIVIDER);
+    desk_canvas_clip(canvas, 0, 0, width - 1, height);
+    DeskFont *font = ui_font(reader);
+    if (!font)
+        return;
+    struct rows rows = row_metrics(reader, font);
+    DeskFontMetrics metrics = desk_font_metrics(font);
+    int baseline = (rows.height - metrics.height) / 2 + metrics.ascent;
+    if (!reader->outline_count) {
+        desk_text_draw(font, canvas, rows.pad, rows.top + baseline, "No outline", 10, 0xff000000u | MUTED);
+        return;
+    }
+    clamp_sidebar(reader, &rows, height);
+    int first = (int)((reader->sidebar_scroll - rows.top) / rows.height);
+    for (int row = first > 0 ? first : 0; row < reader->row_count; ++row) {
+        int y = rows.top + row * rows.height - (int)lround(reader->sidebar_scroll);
+        if (y >= height)
+            break;
+        const struct entry *entry = &reader->outline[reader->rows[row]];
+        if (row == reader->section)
+            desk_canvas_fill(canvas, 0, y, width, rows.height, SIDEBAR_SECTION);
+        else if (row == reader->hover_row)
+            desk_canvas_fill(canvas, 0, y, width, rows.height, SIDEBAR_HOVER);
+        int x = rows.pad + entry->depth * rows.indent;
+        uint32_t color = 0xff000000u | (entry->page >= 0 ? TEXT : MUTED);
+        if (entry->children) {
+            const char *arrow = entry->open ? "▾" : "▸";
+            desk_text_draw(font, canvas, x, y + baseline, arrow, strlen(arrow), 0xff000000u | MUTED);
+        }
+        x += rows.arrow;
+        int right = width - 1 - rows.pad;
+        if (entry->page >= 0) {
+            char number[16];
+            const char *name = page_name(reader, entry->page, number, sizeof number);
+            int name_w = desk_text_width(font, name, strlen(name));
+            if (right - name_w - rows.pad > x + rows.arrow) {
+                desk_text_draw(font, canvas, right - name_w, y + baseline, name, strlen(name), 0xff000000u | MUTED);
+                right -= name_w + rows.pad;
+            }
+        }
+        if (right > x)
+            draw_fitted(font, canvas, x, y + baseline, entry->title, right - x, color);
+    }
+}
+
+/* The go-to-page field, at the top of the view (x0..x1). */
+static void paint_field(struct reader *reader, DeskCanvas *canvas, int x0, int x1)
+{
+    DeskFont *font = ui_font(reader);
+    if (!font)
+        return;
+    double scale = window_scale(reader);
+    DeskFontMetrics metrics = desk_font_metrics(font);
+    int pad = (int)lround(8 * scale), margin = (int)lround(12 * scale);
+    static const char prompt[] = "Go to page";
+    char after[64];
+    if (reader->field_error)
+        snprintf(after, sizeof after, "no such page");
+    else
+        snprintf(after, sizeof after, "of %d", reader->page_count);
+    int prompt_w = desk_text_width(font, prompt, sizeof prompt - 1);
+    int after_w = desk_text_width(font, after, strlen(after));
+    int text_w = desk_text_width(font, reader->field.text, reader->field.length);
+    int field_w = text_w > (int)lround(80 * scale) ? text_w : (int)lround(80 * scale);
+    int box_w = prompt_w + field_w + after_w + 4 * pad, box_h = metrics.height + 2 * pad;
+    if (box_w > x1 - x0 - 2 * margin)
+        box_w = x1 - x0 - 2 * margin;
+    if (box_w <= 0)
+        return;
+    int x = x0 + (x1 - x0 - box_w) / 2, y = margin, baseline = y + pad + metrics.ascent;
+    desk_canvas_clip(canvas, x, y, x + box_w, y + box_h);
+    desk_canvas_fill(canvas, x, y, box_w, box_h, 0xf0000000u | PANEL);
+    int cx = desk_text_draw(font, canvas, x + pad, baseline, prompt, sizeof prompt - 1, 0xff000000u | MUTED) + pad;
+    /* The entry, its selection and its cursor. */
+    desk_canvas_fill(canvas, cx - pad / 2, y + pad / 2, field_w + pad, box_h - pad, 0xff1b1b1bu);
+    size_t start, end;
+    if (desk_text_selection(&reader->field, &start, &end)) {
+        int sx = cx + desk_text_width(font, reader->field.text, start);
+        int sw = desk_text_width(font, reader->field.text + start, end - start);
+        desk_canvas_fill(canvas, sx, y + pad, sw, metrics.height, SELECTION);
+    }
+    desk_text_draw(font, canvas, cx, baseline, reader->field.text, reader->field.length,
+                   0xff000000u | (reader->field_error ? WRONG : TEXT));
+    int cursor_x = cx + desk_text_width(font, reader->field.text, reader->field.cursor);
+    desk_canvas_fill(canvas, cursor_x, y + pad, scale >= 2 ? (int)scale : 1, metrics.height, 0xff000000u | TEXT);
+    desk_text_draw(font, canvas, cx + field_w + pad, baseline, after, strlen(after),
+                   0xff000000u | (reader->field_error ? WRONG : MUTED));
+    desk_canvas_clip(canvas, 0, 0, canvas->width, canvas->height);
+}
+
+/* Keep the section's row in sight when reading moves it. */
+static void follow_section(struct reader *reader, int height)
+{
+    int section = section_row(reader);
+    if (section == reader->section)
+        return;
+    reader->section = section;
+    DeskFont *font = ui_font(reader);
+    if (section < 0 || !font)
+        return;
+    struct rows rows = row_metrics(reader, font);
+    double y = rows.top + (double)section * rows.height;
+    if (y < reader->sidebar_scroll)
+        reader->sidebar_scroll = y - rows.top;
+    else if (y + rows.height > reader->sidebar_scroll + height)
+        reader->sidebar_scroll = y + rows.height + rows.top - height;
+}
+
+/* The sidebar on the left, the pages beside it, and the field and notes
+   over them. */
 static void paint(struct reader *reader, uint32_t *pixels, int width, int height)
 {
     ++reader->frame;
-    fill(pixels, width, 0, 0, width, height, BACKGROUND);
-    if (!relayout(reader, width, height, NULL))
+    int side = sidebar_pixels(reader, width), view = width - side;
+    uint32_t *pages = pixels + side;
+    fill(pixels, width, side, 0, width, height, BACKGROUND);
+    if (!relayout(reader, view, height, NULL))
         return;
     int64_t scroll_y = llround(reader->scroll_y);
     int scroll_x = (int)lround(reader->scroll_x), offset = offset_y(reader);
     for (int i = page_at(reader, (double)scroll_y - offset);
          i < reader->page_count && reader->tops[i] - scroll_y + offset < height; ++i)
-        paint_page(reader, pixels, width, height, i, page_left(reader, i) - scroll_x,
+        paint_page(reader, pages, width, view, height, i, page_left(reader, i) - scroll_x,
                    (int)(reader->tops[i] - scroll_y + offset));
     reader->current = page_at(reader, (double)scroll_y - offset + height / 2.0);
 
     /* What's on screen first, then a screen ahead, then a screen behind. */
     double top = (double)scroll_y - offset, left = scroll_x;
     reader->wanted_count = 0;
-    want_area(reader, left, top, left + width, top + height);
-    want_area(reader, left, top + height, left + width, top + 2.0 * height);
-    want_area(reader, left, top - height, left + width, top);
+    want_area(reader, left, top, left + view, top + height);
+    want_area(reader, left, top + height, left + view, top + 2.0 * height);
+    want_area(reader, left, top - height, left + view, top);
     submit(reader);
 
+    DeskCanvas canvas = desk_canvas(pixels, width, height);
+    if (side > 0) {
+        follow_section(reader, height);
+        paint_sidebar(reader, &canvas, side, height);
+        desk_canvas_clip(&canvas, 0, 0, width, height);
+    }
     int64_t now = now_ms();
     if (reader->scroll_y != reader->shown_scroll_y || reader->layout_zoom != reader->shown_zoom) {
         reader->counter_since = now;
@@ -1051,9 +1578,16 @@ static void paint(struct reader *reader, uint32_t *pixels, int width, int height
     }
     double alpha = counter_alpha(reader, now);
     if (alpha > 0)
-        paint_counter(reader, pixels, width, height, alpha);
+        paint_counter(reader, &canvas, side, width, height, alpha);
     else
         reader->counter_since = 0;
+    alpha = message_alpha(reader, now);
+    if (alpha > 0)
+        paint_message(reader, &canvas, side, width, height, alpha);
+    else
+        reader->message_since = 0;
+    if (reader->asking)
+        paint_field(reader, &canvas, side, width);
 }
 
 static const char *base_name(const char *path)
@@ -1064,17 +1598,23 @@ static const char *base_name(const char *path)
     return slash && slash[1] ? slash + 1 : path;
 }
 
-/* "name — page N of M — 125%", with the page's error after it. */
+/* "name — page N of M — 125%" or "name — page iv (4 of M) — 125%", with
+   the page's error after it. */
 static void update_title(struct reader *reader)
 {
     char title[512];
-    int length = snprintf(title, sizeof title, "%s — page %d of %d — %.0f%%", base_name(reader->path),
-                          reader->current + 1, reader->page_count, reader->zoom / ACTUAL_SIZE * 100);
+    const char *label = reader->pages[reader->current].label;
+    int length = label ? snprintf(title, sizeof title, "%s — page %s (%d of %d) — %.0f%%", base_name(reader->path),
+                                  label, reader->current + 1, reader->page_count, reader->zoom / ACTUAL_SIZE * 100)
+                       : snprintf(title, sizeof title, "%s — page %d of %d — %.0f%%", base_name(reader->path),
+                                  reader->current + 1, reader->page_count, reader->zoom / ACTUAL_SIZE * 100);
     const char *error = reader->pages[reader->current].error;
     if (error && length > 0 && (size_t)length < sizeof title)
         snprintf(title + length, sizeof title - (size_t)length, " — %s", error);
     desk_window_set_title(&reader->window, title);
 }
+
+static void update_pointer(struct reader *reader);
 
 /* DeskWindow's draw: paint into a free buffer and commit it. */
 static void draw(void *data, DeskWindow *window)
@@ -1086,9 +1626,13 @@ static void draw(void *data, DeskWindow *window)
     paint(reader, buffer->pixels, buffer->width, buffer->height);
     update_title(reader);
     desk_window_commit(window, buffer);
-    /* While the counter fades, draw every frame. */
-    double alpha = counter_alpha(reader, now_ms());
-    if (alpha > 0 && alpha < 1)
+    /* What's under the pointer may have moved or gained links: shown on
+       the next frame if so. */
+    update_pointer(reader);
+    /* While the counter or a note fades, draw every frame. */
+    int64_t now = now_ms();
+    double counter = counter_alpha(reader, now), message = message_alpha(reader, now);
+    if ((counter > 0 && counter < 1) || (message > 0 && message < 1))
         desk_window_redraw(window);
 }
 
@@ -1140,14 +1684,35 @@ static double buffer_units(const struct reader *reader)
     return reader->window.width > 0 ? (double)width / reader->window.width : 1;
 }
 
-/* Around the pointer when it's over the window, else the window's centre. */
+/* Where the pointer is over, in buffer pixels. */
+enum place { OVER_PAGES, OVER_SIDEBAR, OVER_EDGE };
+
+static enum place pointer_place(const struct reader *reader, double *x, double *y)
+{
+    double units = buffer_units(reader);
+    int width, height;
+    desk_window_buffer_size(&reader->window, &width, &height);
+    int side = sidebar_pixels(reader, width);
+    *x = reader->pointer_x * units;
+    *y = reader->pointer_y * units;
+    if (side > 0 && fabs(*x - side) <= EDGE_GRAB * window_scale(reader))
+        return OVER_EDGE;
+    if (*x < side)
+        return OVER_SIDEBAR;
+    *x -= side;
+    return OVER_PAGES;
+}
+
+/* Around the pointer when it's over the pages, else the view's centre. */
 static void zoom_step(struct reader *reader, double factor)
 {
     if (!ensure_layout(reader))
         return;
-    double units = buffer_units(reader);
-    double x = reader->pointer_inside ? reader->pointer_x * units : reader->layout_width / 2.0;
-    double y = reader->pointer_inside ? reader->pointer_y * units : reader->layout_height / 2.0;
+    double x, y;
+    if (!reader->pointer_inside || pointer_place(reader, &x, &y) != OVER_PAGES) {
+        x = reader->layout_width / 2.0;
+        y = reader->layout_height / 2.0;
+    }
     zoom_at(reader, reader->zoom * factor, x, y);
 }
 
@@ -1191,14 +1756,293 @@ static bool wider_than_window(const struct reader *reader)
     return reader->document_width > reader->layout_width;
 }
 
+/* History */
+
+static bool same_place(const struct anchor *a, const struct anchor *b)
+{
+    return a->page == b->page && fabs(a->fy - b->fy) < 1e-4 && fabs(a->fx - b->fx) < 1e-4;
+}
+
+static void push_place(struct anchor *stack, int *count, const struct anchor *place)
+{
+    if (*count > 0 && same_place(&stack[*count - 1], place))
+        return;
+    if (*count == HISTORY) {
+        memmove(stack, stack + 1, (HISTORY - 1) * sizeof *stack);
+        --*count;
+    }
+    stack[(*count)++] = *place;
+}
+
+/* The place now: the window's top-left corner. */
+static struct anchor here(const struct reader *reader)
+{
+    return anchor_at(reader, 0, 0);
+}
+
+/* Before a jump, so Back returns here. */
+static void remember(struct reader *reader)
+{
+    struct anchor place = here(reader);
+    push_place(reader->back, &reader->back_count, &place);
+    reader->forward_count = 0;
+}
+
+/* Back (direction < 0) or forward across jumps. */
+static void go_back(struct reader *reader, int direction)
+{
+    if (!ensure_layout(reader))
+        return;
+    struct anchor *from = direction < 0 ? reader->back : reader->forward;
+    struct anchor *to = direction < 0 ? reader->forward : reader->back;
+    int *from_count = direction < 0 ? &reader->back_count : &reader->forward_count;
+    int *to_count = direction < 0 ? &reader->forward_count : &reader->back_count;
+    if (!*from_count) {
+        say(reader, direction < 0 ? "Nothing to go back to" : "Nothing to go forward to");
+        return;
+    }
+    struct anchor place = here(reader);
+    push_place(to, to_count, &place);
+    struct anchor target = from[--*from_count];
+    target.x = target.y = 0;
+    apply_anchor(reader, &target);
+    desk_window_redraw(&reader->window);
+}
+
+/* Jump to a place on page index: x, y in points, or NAN for its top-left.
+   The place lands just below the window's top; Back returns. */
+static void jump(struct reader *reader, int index, double x, double y)
+{
+    if (!ensure_layout(reader) || index < 0 || index >= reader->page_count)
+        return;
+    remember(reader);
+    const fz_irect *box = &reader->boxes[index];
+    double page_y = isnan(y) ? 0 : fmin(fmax(y * reader->layout_zoom - box->y0, 0), box_height(box));
+    reader->scroll_y = (double)reader->tops[index] + page_y + offset_y(reader) - reader->gap;
+    if (!isnan(x) && wider_than_window(reader)) {
+        double page_x = fmin(fmax(x * reader->layout_zoom - box->x0, 0), box_width(box));
+        reader->scroll_x = page_left(reader, index) + page_x - reader->gap;
+    }
+    clamp_scroll(reader);
+    desk_window_redraw(&reader->window);
+}
+
+/* Links */
+
+/* Hand a link outside the document to xdg-open: web and mail links only,
+   since a file: or other link could start anything. */
+static void open_uri(struct reader *reader, const char *uri)
+{
+    static const char *const schemes[] = { "http://", "https://", "mailto:" };
+    bool allowed = false;
+    for (size_t i = 0; !allowed && i < sizeof schemes / sizeof *schemes; ++i)
+        allowed = strncasecmp(uri, schemes[i], strlen(schemes[i])) == 0;
+    if (!allowed) {
+        say(reader, "Only web and mail links open: %s", uri);
+        return;
+    }
+    char *const argv[] = { "xdg-open", (char *)uri, NULL };
+    int error = desk_spawn(argv, NULL, NULL);
+    if (error)
+        say(reader, "Can't start xdg-open: %s", strerror(error));
+    else
+        say(reader, "Opening %s", uri);
+}
+
+static void follow_link(struct reader *reader, const struct link *link)
+{
+    if (link->uri)
+        open_uri(reader, link->uri);
+    else
+        jump(reader, link->page, link->x, link->y);
+}
+
+/* The link at view point x, y (buffer pixels); false when there is none. */
+static bool link_at(const struct reader *reader, double x, double y, int *page, int *index)
+{
+    if (!reader->laid_out || x < 0 || x >= reader->layout_width || y < 0 || y >= reader->layout_height)
+        return false;
+    double document_y = y + reader->scroll_y - offset_y(reader);
+    int p = page_at(reader, document_y);
+    const fz_irect *box = &reader->boxes[p];
+    double px = (x + reader->scroll_x - page_left(reader, p) + box->x0) / reader->layout_zoom;
+    double py = (document_y - (double)reader->tops[p] + box->y0) / reader->layout_zoom;
+    const struct page_info *info = &reader->pages[p];
+    for (int i = info->link_count; i-- > 0;) {
+        const fz_rect *rect = &info->links[i].rect;
+        if (px >= rect->x0 && px < rect->x1 && py >= rect->y0 && py < rect->y1) {
+            *page = p;
+            *index = i;
+            return true;
+        }
+    }
+    return false;
+}
+
+/* The go-to-page field */
+
+static void ask_page(struct reader *reader)
+{
+    char number[16];
+    if (!desk_text_set(&reader->field, page_name(reader, reader->current, number, sizeof number)))
+        return;
+    desk_text_select_all(&reader->field);
+    reader->asking = true;
+    reader->field_error = false;
+    desk_window_redraw(&reader->window);
+}
+
+static void stop_asking(struct reader *reader)
+{
+    reader->asking = false;
+    desk_window_redraw(&reader->window);
+}
+
+/* The page text names: a label first (so "5" is the page printed 5), then
+   a number. -1 for none. */
+static int find_page(const struct reader *reader, const char *text)
+{
+    while (*text == ' ')
+        ++text;
+    size_t length = strlen(text);
+    while (length && text[length - 1] == ' ')
+        --length;
+    if (!length)
+        return -1;
+    for (int i = 0; i < reader->page_count; ++i) {
+        const char *label = reader->pages[i].label;
+        if (label && strlen(label) == length && strncasecmp(label, text, length) == 0)
+            return i;
+    }
+    long number = 0;
+    for (size_t i = 0; i < length; ++i) {
+        if (text[i] < '0' || text[i] > '9' || number > reader->page_count)
+            return -1;
+        number = number * 10 + (text[i] - '0');
+    }
+    return number >= 1 && number <= reader->page_count ? (int)number - 1 : -1;
+}
+
+static void submit_field(struct reader *reader)
+{
+    int index = find_page(reader, reader->field.text);
+    if (index < 0) {
+        reader->field_error = true;
+        desk_window_redraw(&reader->window);
+        return;
+    }
+    stop_asking(reader);
+    jump(reader, index, NAN, NAN);
+}
+
+/* A key for the field. Return whether it repeats; *used false lets the
+   key through to the pages (Page Down and the like). */
+static bool field_key(struct reader *reader, xkb_keysym_t sym, const char *utf8, bool *used)
+{
+    *used = true;
+    switch (sym) {
+    case XKB_KEY_Escape:
+        stop_asking(reader);
+        return false;
+    case XKB_KEY_Return:
+    case XKB_KEY_KP_Enter:
+        submit_field(reader);
+        return false;
+    default:
+        break;
+    }
+    int done = desk_text_key(&reader->field, sym, desk_keyboard_mods(&reader->keyboard), utf8);
+    if (done == DESK_TEXT_IGNORED) {
+        *used = false;
+        return false;
+    }
+    if (done == DESK_TEXT_CHANGED)
+        reader->field_error = false;
+    desk_window_redraw(&reader->window);
+    return true;
+}
+
+/* The sidebar */
+
+static void toggle_sidebar(struct reader *reader)
+{
+    reader->sidebar = !reader->sidebar;
+    reader->hover_row = -1;
+    reader->section = -1; /* Found and followed on the next paint. */
+    ensure_layout(reader);
+    desk_window_redraw(&reader->window);
+}
+
+/* Open or close an entry's children, keeping the rows above still. */
+static void fold(struct reader *reader, int entry)
+{
+    reader->outline[entry].open = !reader->outline[entry].open;
+    list_rows(reader);
+    if (reader->laid_out)
+        reader->section = section_row(reader);
+    desk_window_redraw(&reader->window);
+}
+
+/* Sidebar point x, y in buffer pixels: the row there, or -1. */
+static int sidebar_row(struct reader *reader, double y)
+{
+    DeskFont *font = ui_font(reader);
+    if (!font)
+        return -1;
+    struct rows rows = row_metrics(reader, font);
+    double offset = y + reader->sidebar_scroll - rows.top;
+    if (offset < 0)
+        return -1;
+    int row = (int)(offset / rows.height);
+    return row < reader->row_count ? row : -1;
+}
+
+/* A click in the sidebar: the arrow folds, the rest goes there. */
+static void sidebar_click(struct reader *reader, double x, double y)
+{
+    int row = sidebar_row(reader, y);
+    if (row < 0)
+        return;
+    int index = reader->rows[row];
+    const struct entry *entry = &reader->outline[index];
+    struct rows rows = row_metrics(reader, ui_font(reader));
+    int arrow = rows.pad + entry->depth * rows.indent;
+    if (entry->children && (x < arrow + rows.arrow || entry->page < 0))
+        fold(reader, index);
+    else if (entry->page >= 0)
+        jump(reader, entry->page, entry->x, entry->y);
+}
+
+static void scroll_sidebar(struct reader *reader, double dy)
+{
+    DeskFont *font = ui_font(reader);
+    if (!font)
+        return;
+    int width, height;
+    desk_window_buffer_size(&reader->window, &width, &height);
+    struct rows rows = row_metrics(reader, font);
+    reader->sidebar_scroll += dy;
+    clamp_sidebar(reader, &rows, height);
+    desk_window_redraw(&reader->window);
+}
+
 /* Handle a key press. Return whether holding it should repeat. */
 static bool key_action(struct reader *reader, xkb_keysym_t sym)
 {
     if (!ensure_layout(reader))
         return false;
-    bool shift = desk_keyboard_mods(&reader->keyboard) & DESK_MOD_SHIFT;
+    unsigned mods = desk_keyboard_mods(&reader->keyboard);
+    bool shift = mods & DESK_MOD_SHIFT;
     double scale = window_scale(reader);
     double step = SCROLL_STEP * scale;
+    if (mods & DESK_MOD_ALT && (sym == XKB_KEY_Left || sym == XKB_KEY_Right)) {
+        go_back(reader, sym == XKB_KEY_Left ? -1 : 1);
+        return false;
+    }
+    if (mods & DESK_MOD_CTRL && (sym == XKB_KEY_g || sym == XKB_KEY_G)) {
+        ask_page(reader);
+        return false;
+    }
     switch (sym) {
     case XKB_KEY_q:
     case XKB_KEY_Escape:
@@ -1243,11 +2087,23 @@ static bool key_action(struct reader *reader, xkb_keysym_t sym)
         return true;
     case XKB_KEY_Home:
     case XKB_KEY_KP_Home:
+        remember(reader);
         scroll_to(reader, 0);
         return false;
     case XKB_KEY_End:
     case XKB_KEY_KP_End:
+        remember(reader);
         scroll_to(reader, (double)reader->document_height);
+        return false;
+    case XKB_KEY_g:
+        ask_page(reader);
+        return false;
+    case XKB_KEY_F9:
+    case XKB_KEY_o:
+        toggle_sidebar(reader);
+        return false;
+    case XKB_KEY_BackSpace:
+        go_back(reader, -1);
         return false;
     case XKB_KEY_plus:
     case XKB_KEY_equal:
@@ -1271,6 +2127,22 @@ static bool key_action(struct reader *reader, xkb_keysym_t sym)
     default:
         return false;
     }
+}
+
+/* A key by evdev code: to the field while it's open, else an action.
+   Return whether holding it should repeat. */
+static bool key_press(struct reader *reader, uint32_t key)
+{
+    xkb_keysym_t sym = desk_keyboard_sym(&reader->keyboard, key);
+    if (reader->asking) {
+        char utf8[16];
+        int length = xkb_state_key_get_utf8(reader->keyboard.state, key + 8, utf8, sizeof utf8);
+        bool used;
+        bool repeats = field_key(reader, sym, length > 0 && (unsigned char)utf8[0] >= 0x20 ? utf8 : NULL, &used);
+        if (used)
+            return repeats;
+    }
+    return key_action(reader, sym);
 }
 
 /* Window */
@@ -1344,7 +2216,7 @@ static void keyboard_key(void *data, struct wl_keyboard *keyboard, uint32_t seri
     }
     if (!reader->keyboard.state)
         return;
-    bool repeats = key_action(reader, desk_keyboard_sym(&reader->keyboard, key));
+    bool repeats = key_press(reader, key);
     if (repeats && desk_keyboard_repeats(&reader->keyboard, key))
         desk_repeat_start(&reader->repeat, key);
     else
@@ -1380,8 +2252,37 @@ static const struct wl_keyboard_listener keyboard_listener = {
 
 static void set_cursor(struct reader *reader, enum wp_cursor_shape_device_v1_shape shape)
 {
-    if (reader->cursor_shape)
+    if (reader->cursor_shape && reader->cursor != (int)shape)
         wp_cursor_shape_device_v1_set_shape(reader->cursor_shape, reader->pointer_serial, shape);
+    reader->cursor = (int)shape;
+}
+
+/* Find what's under the pointer and show it: the cursor, a hovered row or
+   a link's target. */
+static void update_pointer(struct reader *reader)
+{
+    if (!reader->pointer_inside)
+        return;
+    double x, y;
+    enum place place = pointer_place(reader, &x, &y);
+    int page = -1, link = -1, row = -1;
+    if (reader->dragging) {
+        set_cursor(reader, WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_GRABBING);
+    } else if (reader->resizing || place == OVER_EDGE) {
+        set_cursor(reader, WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_COL_RESIZE);
+    } else if (place == OVER_SIDEBAR) {
+        row = sidebar_row(reader, y);
+        set_cursor(reader, WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT);
+    } else {
+        bool over = link_at(reader, x, y, &page, &link);
+        set_cursor(reader, over ? WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_POINTER : WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT);
+    }
+    if (row != reader->hover_row || page != reader->hover_page || link != reader->hover_link) {
+        reader->hover_row = row;
+        reader->hover_page = page;
+        reader->hover_link = link;
+        desk_window_redraw(&reader->window);
+    }
 }
 
 static void pointer_enter(void *data, struct wl_pointer *pointer, uint32_t serial, struct wl_surface *surface,
@@ -1394,8 +2295,8 @@ static void pointer_enter(void *data, struct wl_pointer *pointer, uint32_t seria
     reader->pointer_inside = true;
     reader->pointer_x = wl_fixed_to_double(x);
     reader->pointer_y = wl_fixed_to_double(y);
-    set_cursor(reader, reader->dragging ? WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_GRABBING
-                                        : WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT);
+    reader->cursor = -1;
+    update_pointer(reader);
 }
 
 static void pointer_leave(void *data, struct wl_pointer *pointer, uint32_t serial, struct wl_surface *surface)
@@ -1406,6 +2307,12 @@ static void pointer_leave(void *data, struct wl_pointer *pointer, uint32_t seria
     struct reader *reader = data;
     reader->pointer_inside = false;
     reader->dragging = false;
+    reader->resizing = false;
+    reader->press_link = -1;
+    if (reader->hover_row >= 0 || reader->hover_link >= 0) {
+        reader->hover_row = reader->hover_link = reader->hover_page = -1;
+        desk_window_redraw(&reader->window);
+    }
 }
 
 static void pointer_motion(void *data, struct wl_pointer *pointer, uint32_t time, wl_fixed_t x, wl_fixed_t y)
@@ -1421,6 +2328,13 @@ static void pointer_motion(void *data, struct wl_pointer *pointer, uint32_t time
     }
     reader->pointer_x = new_x;
     reader->pointer_y = new_y;
+    if (reader->resizing) {
+        double most = reader->window.width / 2.0;
+        reader->sidebar_width = fmax(fmin(new_x, most), fmin(MIN_SIDEBAR, most));
+        ensure_layout(reader);
+        desk_window_redraw(&reader->window);
+    }
+    update_pointer(reader);
 }
 
 static void pointer_button(void *data, struct wl_pointer *pointer, uint32_t serial, uint32_t time,
@@ -1433,17 +2347,38 @@ static void pointer_button(void *data, struct wl_pointer *pointer, uint32_t seri
     bool pressed = state == WL_POINTER_BUTTON_STATE_PRESSED;
     if (button == BTN_MIDDLE) {
         reader->dragging = pressed;
-        set_cursor(reader, pressed ? WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_GRABBING
-                                   : WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT);
+        update_pointer(reader);
         return;
     }
-    if (!pressed || !ensure_layout(reader))
+    if (!ensure_layout(reader))
         return;
-    /* The side buttons turn pages until 0.3 makes them back and forward. */
-    if (button == BTN_EXTRA || button == BTN_FORWARD)
-        go_to_page(reader, top_page(reader) + 1);
-    else if (button == BTN_SIDE || button == BTN_BACK)
-        page_up(reader);
+    double x, y;
+    enum place place = pointer_place(reader, &x, &y);
+    if (button == BTN_LEFT && !pressed) {
+        int page, link;
+        if (reader->press_link >= 0 && place == OVER_PAGES && link_at(reader, x, y, &page, &link) &&
+            page == reader->press_page && link == reader->press_link)
+            follow_link(reader, &reader->pages[page].links[link]);
+        reader->press_link = -1;
+        reader->resizing = false;
+        update_pointer(reader);
+        return;
+    }
+    if (!pressed)
+        return;
+    if (button == BTN_LEFT) {
+        if (place == OVER_EDGE)
+            reader->resizing = true;
+        else if (place == OVER_SIDEBAR)
+            sidebar_click(reader, x, y);
+        else if (!link_at(reader, x, y, &reader->press_page, &reader->press_link))
+            reader->press_link = -1;
+        update_pointer(reader);
+    } else if (button == BTN_SIDE || button == BTN_BACK) {
+        go_back(reader, -1);
+    } else if (button == BTN_EXTRA || button == BTN_FORWARD) {
+        go_back(reader, 1);
+    }
 }
 
 static void pointer_axis(void *data, struct wl_pointer *pointer, uint32_t time, uint32_t axis, wl_fixed_t value)
@@ -1491,16 +2426,21 @@ static void pointer_frame(void *data, struct wl_pointer *pointer)
         return;
     unsigned mods = desk_keyboard_mods(&reader->keyboard);
     double units = buffer_units(reader);
-    if (mods & DESK_MOD_CTRL) {
+    double x, y;
+    enum place place = pointer_place(reader, &x, &y);
+    if (place != OVER_PAGES) {
+        scroll_sidebar(reader, dy * units);
+    } else if (mods & DESK_MOD_CTRL) {
         double factor = wheel ? pow(ZOOM_STEP, -dy / WHEEL_STEP) : pow(2, -dy / SMOOTH_ZOOM);
-        zoom_at(reader, reader->zoom * factor, reader->pointer_x * units, reader->pointer_y * units);
-        return;
+        zoom_at(reader, reader->zoom * factor, x, y);
+    } else {
+        if (mods & DESK_MOD_SHIFT && dx == 0) {
+            dx = dy;
+            dy = 0;
+        }
+        scroll_by(reader, dx * units, dy * units);
     }
-    if (mods & DESK_MOD_SHIFT && dx == 0) {
-        dx = dy;
-        dy = 0;
-    }
-    scroll_by(reader, dx * units, dy * units);
+    update_pointer(reader);
 }
 
 static void pointer_axis_source(void *data, struct wl_pointer *pointer, uint32_t source)
@@ -1730,7 +2670,7 @@ static bool run(struct reader *reader)
             if (count > MAX_REPEATS)
                 count = MAX_REPEATS;
             for (unsigned i = 0; i < count && reader->repeat.active && reader->keyboard.state; ++i)
-                key_action(reader, desk_keyboard_sym(&reader->keyboard, reader->repeat.key));
+                key_press(reader, reader->repeat.key);
         }
         if (fds[2].revents & POLLIN)
             take_results(reader);
@@ -1761,7 +2701,12 @@ static void usage(FILE *stream)
           "  Home, End          Start, end of the document\n"
           "  + = -              Zoom in or out (also Ctrl+wheel, around the pointer)\n"
           "  w, z, 0            Fit width, fit page, 100%\n"
-          "  q, Escape          Close\n",
+          "  F9, o              Show or hide the outline\n"
+          "  g, Ctrl+G          Go to a page, by number or label\n"
+          "  Alt+Left/Right     Back, forward across jumps (also Backspace, the side buttons)\n"
+          "  q, Escape          Close\n"
+          "\n"
+          "Click a link to follow it; web and mail links open with xdg-open.\n",
           stream);
 }
 
@@ -1788,9 +2733,17 @@ static void free_reader(struct reader *reader)
     free(reader->tops);
     if (reader->font)
         desk_font_close(reader->font);
-    for (int i = 0; reader->pages && i < reader->page_count; ++i)
+    for (int i = 0; reader->pages && i < reader->page_count; ++i) {
         free(reader->pages[i].error);
+        free(reader->pages[i].label);
+        free_links(reader->pages[i].links, reader->pages[i].link_count);
+    }
     free(reader->pages);
+    for (int i = 0; i < reader->outline_count; ++i)
+        free(reader->outline[i].title);
+    free(reader->outline);
+    free(reader->rows);
+    desk_text_free(&reader->field);
     fz_drop_document(reader->context, reader->document);
     fz_drop_context(reader->context);
     free(reader->stdin_data);
@@ -1842,7 +2795,8 @@ int main(int argc, char **argv)
 
     struct reader reader = {
         .path = argv[optind], .repeat = { .fd = -1 }, .worker = { .event = -1 }, .running = true,
-        .fit = FIT_WIDTH, .zoom = ACTUAL_SIZE,
+        .fit = FIT_WIDTH, .zoom = ACTUAL_SIZE, .sidebar_width = SIDEBAR_WIDTH, .section = -1, .hover_row = -1,
+        .hover_page = -1, .hover_link = -1, .press_page = -1, .press_link = -1, .cursor = -1,
     };
     if (!new_context(&reader)) {
         fprintf(stderr, "page: out of memory\n");
@@ -1858,15 +2812,18 @@ int main(int argc, char **argv)
     }
     reader.start_page = page > reader.page_count ? reader.page_count - 1 : (int)page - 1;
     reader.current = reader.start_page;
-    if (!worker_start(&reader.worker, reader.context, reader.document, reader.pages)) {
+    if (!worker_start(&reader.worker, reader.context, reader.document, reader.page_count)) {
         fprintf(stderr, "page: can't start the rendering thread\n");
         free_reader(&reader);
         return EXIT_FAILED;
     }
-    reader.font = desk_font_open("sans-serif", COUNTER_SIZE, error, sizeof error);
+    list_rows(&reader);
+    reader.font = desk_font_open("sans-serif", FONT_SIZE, error, sizeof error);
     reader.font_scale = 1;
     if (!reader.font)
-        fprintf(stderr, "page: no page counter: %s\n", error);
+        fprintf(stderr, "page: no page counter, outline or go-to field: %s\n", error);
+    /* xdg-open runs detached; its exit needn't be waited for. */
+    signal(SIGCHLD, SIG_IGN);
 
     int repeat_error = desk_repeat_open(&reader.repeat);
     if (repeat_error)

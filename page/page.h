@@ -15,7 +15,7 @@
 #include "viewporter-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
 
-#define PAGE_VERSION "0.2.0"
+#define PAGE_VERSION "0.3.0"
 
 /* Exit statuses. */
 enum {
@@ -29,9 +29,34 @@ enum {
 /* Display lists the worker keeps, most recently used. */
 #define LIST_SLOTS 16
 
+/* A link on a page. */
+struct link {
+    fz_rect rect; /* On the page, in points. */
+    char *uri;    /* Outside the document; NULL for a link inside it. */
+    int page;     /* Where a link inside goes; -1 when it can't be resolved. */
+    float x, y;   /* The place on that page in points; NAN when unsaid. */
+};
+
 struct page_info {
     fz_rect bounds; /* In points, as fz_bound_page gives it. */
     char *error;    /* Why the page can't be shown; NULL when it can. */
+    char *label;    /* The printed label (iv, A-3) when it isn't the number; else NULL. */
+    struct link *links; /* Known once the worker first renders the page. */
+    int link_count;
+    bool links_known;
+};
+
+/* An outline entry, flattened: entries follow in reading order, each after
+   its parent. */
+struct entry {
+    char *title;
+    int depth;
+    int parent;    /* -1 at the top. */
+    int page;      /* -1 when it goes nowhere. */
+    float x, y;    /* In points; NAN when unsaid. */
+    bool children; /* Followed by deeper entries. */
+    bool open;     /* Its children show. */
+    bool visible;  /* Every parent is open. */
 };
 
 /* A piece of a page to render: rect is in the page's pixel space at zoom,
@@ -46,6 +71,9 @@ struct result {
     struct job job;
     uint32_t *pixels; /* XRGB8888, rows packed; NULL when it failed. */
     char *error;      /* Why it failed. */
+    bool has_links;   /* The page's links, sent once per page. */
+    struct link *links;
+    int link_count;
 };
 
 /* The rendering thread. After it starts, only it uses the document. */
@@ -69,10 +97,12 @@ struct worker {
     /* The thread's own. */
     fz_context *context; /* Cloned from the main one. */
     fz_document *document;
-    const struct page_info *pages;
-    struct {
+    bool *links_sent; /* By page. */
+    struct slot {
         int page; /* -1 when free. */
         fz_display_list *list;
+        struct link *links; /* Until sent with a result. */
+        int link_count;
         uint64_t used;
     } lists[LIST_SLOTS];
     uint64_t tick;
@@ -99,6 +129,9 @@ struct anchor {
     double x, y;
 };
 
+/* Places to go back and forward to. */
+#define HISTORY 64
+
 struct reader {
     fz_context *context;
     pthread_mutex_t mutexes[FZ_LOCK_MAX];
@@ -111,6 +144,12 @@ struct reader {
     double reference_width, reference_height; /* The most common page size, for fitting. */
 
     struct worker worker;
+
+    struct entry *outline;
+    int outline_count;
+    size_t outline_capacity;
+    int *rows; /* The visible entries, in order. */
+    int row_count;
 
     /* What's shown. zoom is logical pixels per point (96/72 is 100%). */
     enum fit fit;
@@ -144,6 +183,31 @@ struct reader {
     double shown_scroll_y, shown_zoom;
     int current; /* The page at the window's middle, for the title. */
 
+    /* The outline sidebar, on the left. */
+    bool sidebar;
+    double sidebar_width;  /* Logical pixels. */
+    double sidebar_scroll; /* Buffer pixels. */
+    int section;           /* The row of the section being read; -1 for none. */
+    int hover_row;         /* -1 for none. */
+    bool resizing;         /* Dragging its edge. */
+
+    /* Jumps to go back and forward across, oldest first. */
+    struct anchor back[HISTORY], forward[HISTORY];
+    int back_count, forward_count;
+
+    /* The go-to-page field. */
+    bool asking;
+    DeskText field;
+    bool field_error; /* What was entered names no page. */
+
+    /* Links under the pointer and under a press, -1 for none. */
+    int hover_page, hover_link;
+    int press_page, press_link;
+
+    /* A note in the bottom-left corner, faded out like the counter. */
+    char message[512];
+    int64_t message_since;
+
     struct wl_display *display;
     struct wl_registry *registry;
     DeskGlobals globals;
@@ -152,6 +216,7 @@ struct reader {
     struct wl_keyboard *wl_keyboard;
     struct wl_pointer *pointer;
     struct wp_cursor_shape_device_v1 *cursor_shape;
+    int cursor; /* The shape set, -1 after the pointer enters. */
 
     DeskWindow window;
     bool running;

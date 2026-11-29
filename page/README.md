@@ -1,8 +1,8 @@
 # page
 
-`page` is a document viewer for dwl. Version 0.2 opens one PDF as a continuous scroll of pages and zooms. What's left is in [docs/page-roadmap.md](../docs/page-roadmap.md).
+`page` is a document viewer for dwl. Version 0.3 opens one PDF as a continuous scroll of pages, zooms, and navigates: an outline sidebar, go to page, links, and back and forward. What's left is in [docs/page-roadmap.md](../docs/page-roadmap.md).
 
-It's a normal xdg-shell window with app ID `page`, so dwl tiles or floats it like any other client. Pages are parsed and rendered by [MuPDF](https://mupdf.com/) (libmupdf) on a thread of their own, so a heavy page never holds up scrolling. page draws them at the output's physical resolution through `wp-viewporter` and `wp-fractional-scale-v1`, so text stays sharp at fractional scales, and uses `cursor-shape-v1` for the drag cursor. It's built on [desk](../desk/README.md): the window, keyboard, font (for the page counter), shm buffers and key repeat.
+It's a normal xdg-shell window with app ID `page`, so dwl tiles or floats it like any other client. Pages are parsed and rendered by [MuPDF](https://mupdf.com/) (libmupdf) on a thread of their own, so a heavy page never holds up scrolling. page draws them at the output's physical resolution through `wp-viewporter` and `wp-fractional-scale-v1`, so text stays sharp at fractional scales, and uses `cursor-shape-v1` for its cursors. It's built on [desk](../desk/README.md): the window, keyboard, font (for the page counter, the outline and the go-to field), the text field's editing, detached launching (for links), shm buffers and key repeat.
 
 The project was first called `read`, which is a shell builtin, so it was renamed after 0.1.
 
@@ -29,7 +29,7 @@ page [-p PAGE] FILE
 
 `FILE` `-` reads the document from standard input (`curl -s URL | page -`), and page refuses when standard input is a terminal. MuPDF detects the type by content; page is meant for PDFs in this version, though the other formats MuPDF knows (XPS, EPUB, CBZ and others) open too, laid out at MuPDF's default size.
 
-The pages are stacked top to bottom with a small gap, and the window scrolls through them as one long sheet. They open fitted to the window's width; the width used is the most common page size in the document, so one odd page (a fold-out) doesn't change the zoom. A page wider than the window scrolls sideways. Resizing keeps the place. The window title is `name — page N of M — zoom`, where N is the page at the window's middle. A page counter (`12 / 340`) shows in the bottom-right corner while the view moves and fades out a second after it stops.
+The pages are stacked top to bottom with a small gap, and the window scrolls through them as one long sheet. They open fitted to the window's width; the width used is the most common page size in the document, so one odd page (a fold-out) doesn't change the zoom. A page wider than the window scrolls sideways. Resizing keeps the place. The window title is `name — page N of M — zoom`, where N is the page at the window's middle, or `name — page iv (4 of M) — zoom` when the document labels its pages. A page counter (`12 / 340`, or `iv (4 / 340)`) shows in the bottom-right corner while the view moves and fades out a second after it stops.
 
 | Input | Action |
 |---|---|
@@ -40,17 +40,31 @@ The pages are stacked top to bottom with a small gap, and the window scrolls thr
 | Page Down, Page Up | To the top of the next page; to the top of this page, or the previous one when already there |
 | Right, Left | Like Page Down and Page Up, or sideways when the document is wider than the window |
 | `l`, `h` | Sideways |
-| Home, End | Start, end of the document |
+| Home, End | Start, end of the document (Back returns) |
 | `+` or `=`, `-` | Zoom in or out, three steps to a doubling, around the pointer (the window's centre when the pointer is elsewhere) |
 | Ctrl+wheel, Ctrl+touchpad | Zoom around the pointer |
 | `w`, `z` | Fit the width, fit the whole page |
 | `0` | 100%: a page at its printed size on a 96 dpi screen |
-| Mouse side buttons | Next, previous page |
-| `q`, Escape | Close |
+| F9, `o` | Show or hide the outline |
+| `g`, Ctrl+G | Go to a page, by label or number |
+| Alt+Left, Alt+Right | Back, forward across jumps |
+| Backspace, mouse side buttons | Back; the forward side button goes forward |
+| Click a link | Follow it |
+| `q`, Escape | Close (Escape closes the go-to field first) |
 
 Held keys repeat at the compositor's rate. Zoom goes from 10% (less if fitting a page needs it) to 3200%, and the fit modes follow the window's size until the zoom is changed by hand.
 
 Rendering happens on a worker thread, in tiles of at most 1024×1024 pixels, so even 3200% only renders what's on screen. Visible tiles come first, then a screen ahead and a screen behind. While new tiles are on their way, a page shows white, or its tiles from the previous zoom scaled up or down. A tile the view has left behind is abandoned mid-render. Rendered tiles are kept up to 256 MiB (and 1024 tiles), dropping the ones drawn least recently; the worker also keeps the display lists of the last 16 pages, so zooming doesn't parse a page again.
+
+## Outline, links and history
+
+F9 or `o` shows the document's outline (its table of contents) in a sidebar on the left, with each entry's page label on the right. Clicking an entry goes there; clicking its arrow, or an entry that goes nowhere, folds or unfolds its children. Entries start folded as the document says, and a lone top entry starts open. The section being read (the entry starting last above a quarter of the way down the view) is highlighted, and the sidebar scrolls to keep it in sight. The wheel scrolls the sidebar when the pointer is over it, and its edge can be dragged, from 120 logical pixels to half the window. A document without an outline shows "No outline".
+
+`g` or Ctrl+G opens a field at the top with the current page's label selected. It takes a page label (`iv`, `A-3`, any case) or a number; a label wins, so `5` is the page printed 5. Enter goes there; a page that doesn't exist turns the text red and leaves the field open, and Escape closes it.
+
+Links come with a page's first render, so they work as soon as it's on screen. Over a link the pointer becomes a hand and the bottom-left corner shows where it goes: a URL, or `Page 12`. Clicking a link inside the document jumps to its destination, just below the window's top. A link outside it opens with `xdg-open`, detached, when it's `http:`, `https:` or `mailto:`; others (`file:` and the like) only show a note, since they could start anything.
+
+Jumps (links, the outline, the go-to field, Home and End) are remembered, up to 64 back and forward. Back and forward return to the same spot on the page, at the current zoom.
 
 A page that can't be loaded or rendered is drawn as a grey box, with its error in the title when it's the current page; the other pages can still be read.
 
@@ -84,3 +98,11 @@ MuPDF's warnings about damaged files are printed to standard error as `page: war
 - [ ] `w`, `z` and `0`; resizing in fit width or fit page refits, and keeps the place
 - [ ] Middle-button drag, Shift+wheel and `h`/`l` move sideways when zoomed in
 - [ ] The page counter appears while scrolling and fades about a second after
+
+0.3:
+
+- [ ] A book with a deep outline: F9 shows it, clicking entries jumps there, arrows fold, the highlighted section follows scrolling
+- [ ] Dragging the sidebar's edge resizes it, and fit width refits the pages
+- [ ] `g`, a label (`iv`) or number, Enter; a page that doesn't exist turns red
+- [ ] A paper's citation links jump, and Alt+Left, Backspace or the back side button returns to the same spot
+- [ ] The pointer becomes a hand over links, and a web link opens in the browser
