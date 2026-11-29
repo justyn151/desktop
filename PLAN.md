@@ -360,7 +360,7 @@ These are the pieces a laptop daily driver needs that aren't one of the 30 proje
 | 9 | `shot` | Screenshots: region, monitor, window; to file and clipboard |
 | 10 | `lock` | Screen locker on `ext-session-lock-v1` |
 | 11 | `notify` | Notification daemon (`org.freedesktop.Notifications`), also the volume and brightness popups |
-| 12 | `clip` | Clipboard manager and history |
+| 12 | `clip` | Clipboard manager and history. It also keeps a copy alive after the app it came from closes, which page (and files) don't do themselves |
 | 13 | `vol` | Audio and volume control: command line and mixer over libpulse (0.4 done), its popup through `notify`; roadmap in `docs/sound-roadmap.md` |
 | 14 | `power` | Session and power controls: logout, suspend, reboot, shutdown |
 | 15 | `mount` | Storage and removable-device manager (udisks2) |
