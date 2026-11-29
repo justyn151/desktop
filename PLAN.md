@@ -17,22 +17,23 @@ Ground rules that apply to every phase:
 
 **Next, in order:**
 
-1. `page` toward 1.0: its features (0.1 to 0.6) are in. Left: restart dwl (the float rule and brightness keys), the checks on dwl in `page/README.md`, a week as the only PDF and EPUB reader, fuzzing its own input (the places file, the config, the go-to field), README, tag `page-1.0.0`. One known crash is outside page: MuPDF 1.28.6's repair of some cut-off PDFs frees memory twice; reloads avoid it, opening such a file directly doesn't. The plan is [docs/page-roadmap.md](docs/page-roadmap.md)
-2. Alongside `page`, `vol` and `blue` toward 1.0 (hands-on, see [docs/sound-roadmap.md](docs/sound-roadmap.md)):
+1. `notify`, the notification daemon and the volume and brightness popups, pulled forward ahead of `lock` (see its section in Phase 5). Start with 0.1: the daemon on D-Bus and plain popups
+2. Alongside `notify`, `page` toward 1.0: its features (0.1 to 0.6) are in. Left: restart dwl (the float rule and brightness keys), the checks on dwl in `page/README.md`, a week as the only PDF and EPUB reader, fuzzing its own input (the places file, the config, the go-to field), README, tag `page-1.0.0`. One known crash is outside page: MuPDF 1.28.6's repair of some cut-off PDFs frees memory twice; reloads avoid it, opening such a file directly doesn't. The plan is [docs/page-roadmap.md](docs/page-roadmap.md)
+3. Alongside `page`, `vol` and `blue` toward 1.0 (hands-on, see [docs/sound-roadmap.md](docs/sound-roadmap.md)):
    - Restart dwl, then check the audio keys, scrolling and clicking bar's `Vol` (the mixer opens floating and centered) and `BT` (blue opens)
    - The open mixer checks: a browser tab's stream moved to headphones stays there, a headset switched to HFP adds its mic under Input, removing the default output moves its streams
    - A week of use: calls with a headset, HDMI out, suspend with headphones connected
    - READMEs, tags `vol-1.0.0` and `blue-1.0.0`
-3. The browser's last steps: check Helium is the default for `http`, `https` and `text/html` in `mimeapps.list`, and that its upload and download dialogs come up as files through the portal (the reason for files 0.6)
-4. `files` toward 1.0: live checks, a week of daily use, fuzzing the listing and the portal input, final README, tag `files-1.0.0`. After 1.0: dialogs as windows of their own that can be dragged. files is a mouse-first explorer, not a keyboard-first one.
-5. Alongside `files`, `mark` toward 1.0: the 0.1 to 0.5 live checks in deal (`mark/README.md`), a week of daily use, fuzzing the parser and the pager's input, final README, tag `mark-1.0.0`
-6. Alongside `files`, `view` toward 1.0:
+4. The browser's last steps: check Helium is the default for `http`, `https` and `text/html` in `mimeapps.list`, and that its upload and download dialogs come up as files through the portal (the reason for files 0.6)
+5. `files` toward 1.0: live checks, a week of daily use, fuzzing the listing and the portal input, final README, tag `files-1.0.0`. After 1.0: dialogs as windows of their own that can be dragged. files is a mouse-first explorer, not a keyboard-first one.
+6. Alongside `files`, `mark` toward 1.0: the 0.1 to 0.5 live checks in deal (`mark/README.md`), a week of daily use, fuzzing the parser and the pager's input, final README, tag `mark-1.0.0`
+7. Alongside `files`, `view` toward 1.0:
    - 0.5 live checks: `make -C view install`, `make -C dwl install`, restart dwl, then the four checks in `view/README.md` (floating, `run`, wallpaper recolor; `xdg-open` waits for xdg-utils)
    - 0.4 live checks once there are sample files: a portrait phone photo, a WebP, an animated GIF
    - A week as the default image viewer, with annoyances in `docs/view-papercuts.md`
    - Fuzz `desk_image_load` (PNG, JPEG, GIF, WebP, EXIF) under ASan/UBSan for a few hours, especially the hand-written GIF decoder
    - Final README pass and tag `view-1.0.0`
-7. Back to the open items: deal 0.10.4 and 0.11.0 (Phase 1), the week on deal and removing foot (Phase 1.4), shot 0.5 and 1.0 (Phase 4), then Phase 3
+8. Back to the open items: deal 0.10.4 and 0.11.0 (Phase 1), the week on deal and removing foot (Phase 1.4), shot 0.5 and 1.0 (Phase 4), then Phase 3
 
 **Recently finished:**
 
@@ -236,7 +237,7 @@ Notes:
 Rough order, based on what gets touched most often day to day:
 
 1. `lock`
-2. `notify`
+2. `notify`: pulled forward next (2026-11-29), ahead of `lock`, because the volume and brightness keys have no feedback without it
 3. `clip`
 4. `vol`, with `blue` beside it: both pulled forward after the browser; features done, 1.0 in progress (see [docs/sound-roadmap.md](docs/sound-roadmap.md))
    - `page` follows them, pulled forward ahead of the rest of this list (see below)
@@ -274,6 +275,20 @@ The detailed plan is in [docs/page-roadmap.md](docs/page-roadmap.md). A desk win
 | 0.5 | EPUB, DOCX, ODT and markdown; passwords; reload on change; dark reading | Code done, checks on dwl pending |
 | 0.6 | Config, remembered place per file, palette, desktop entry and default for documents | Code done, checks on dwl pending |
 | 1.0 | Checks, a week of use, fuzzing and sanitizers, README, tag | Next |
+
+### notify
+
+The notification daemon (`org.freedesktop.Notifications`) and the desktop's popups, chosen 2026-11-29 as the next app. Volume and brightness keys change things silently today, browsers and other apps expect a notification server, and page, files and shot can report through it. Built on desk (fonts, palette, INI config, shm buffers, the file watch) with sd-bus as bar and files already use it, drawn on a layer-shell surface so it floats above windows without taking focus.
+
+| Version | Milestone | Status |
+|---|---|---|
+| 0.1 | The daemon: `Notify`, `CloseNotification`, `GetCapabilities`, `GetServerInformation` and the `NotificationClosed` signal over sd-bus; popups stacked in the top-right corner of the focused output with the app name, summary and body; expiry (the app's timeout, or a default), a click to dismiss; `replaces_id`; D-Bus activation through a `.service` file so it starts on first use. `notify-send` works against it | Next |
+| 0.2 | Richer popups: the body markup subset (`<b>`, `<i>`, `<u>`, `<a>`), icons from `image-data` and `image-path` (desk's image decoding; named icons fall back to a Nerd Font glyph, as files has no icon theme either), urgency (critical stays until dismissed, with the palette's urgent border), actions as buttons with `ActionInvoked`, palette colors that follow the wallpaper | Planned |
+| 0.3 | The OSD: a level popup (an icon and a bar, centered low on the screen) for the `value` hint with a synchronous tag, so repeats replace it in place. `vol` sends its level after each change (its old 0.2 popup); dwl's brightness keys send theirs (`notify osd brightness N`, a small command mode beside the daemon) | Planned |
+| 0.4 | `notify.conf` (corner, width, default timeout, how many show at once, font), do not disturb (critical ones still show), a history of recent notifications, and a bar module with the unread count and DND that opens the history | Planned |
+| 1.0 | Checks (Helium's notifications, `notify-send` options, many at once, a crashed sender, outputs coming and going), a week of use, fuzzing the D-Bus input and the markup, README, tag | Planned |
+
+Open questions: whether the history is a popup from bar or a window of its own; and how `lock` shows (or hides) notifications on the lock screen.
 
 ### files
 
@@ -386,7 +401,7 @@ These are the pieces a laptop daily driver needs that aren't one of the 30 proje
 | 8 | `desk` | Shared library: config, palette, paths, buffers, fonts, keyboard |
 | 9 | `shot` | Screenshots: region, monitor, window; to file and clipboard |
 | 10 | `lock` | Screen locker on `ext-session-lock-v1` |
-| 11 | `notify` | Notification daemon (`org.freedesktop.Notifications`), also the volume and brightness popups |
+| 11 | `notify` | Notification daemon (`org.freedesktop.Notifications`), also the volume and brightness popups; next, plan in Phase 5 |
 | 12 | `clip` | Clipboard manager and history. It also keeps a copy alive after the app it came from closes, which page (and files) don't do themselves |
 | 13 | `vol` | Audio and volume control: command line and mixer over libpulse (0.4 done), its popup through `notify`; roadmap in `docs/sound-roadmap.md` |
 | 14 | `power` | Session and power controls: logout, suspend, reboot, shutdown |
