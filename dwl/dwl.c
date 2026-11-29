@@ -2,6 +2,7 @@
  * See LICENSE file for copyright and license details.
  */
 #include <ctype.h>
+#include <dirent.h>
 #include <errno.h>
 #include <getopt.h>
 #include <libinput.h>
@@ -397,6 +398,7 @@ static void setup(void);
 static struct wlr_scene_node *snapshot(struct wlr_scene_node *node,
 		struct wlr_scene_tree *parent, void *data);
 static void spawn(const Arg *arg);
+static void backlight(const Arg *arg);
 static void spawnwallbrowser(const Arg *arg);
 static void startdrag(struct wl_listener *listener, void *data);
 static void swapdirection(const Arg *arg);
@@ -4500,6 +4502,60 @@ spawn(const Arg *arg)
 		setsid();
 		execvp(((char **)arg->v)[0], (char **)arg->v);
 		die("dwl: execvp %s failed:", ((char **)arg->v)[0]);
+	}
+}
+
+/* Read a number from a file in a backlight's directory; -1 on failure. */
+static long
+backlightread(const char *name, const char *file)
+{
+	char path[PATH_MAX];
+	FILE *f;
+	long value = -1;
+
+	snprintf(path, sizeof(path), "/sys/class/backlight/%s/%s", name, file);
+	if (!(f = fopen(path, "r")))
+		return -1;
+	if (fscanf(f, "%ld", &value) != 1)
+		value = -1;
+	fclose(f);
+	return value;
+}
+
+/* Brightness up (arg->i > 0) or down by arg->i percent, through logind's
+   SetBrightness, so no root or udev rule is needed. Below 10% it moves a
+   percent at a time, and it never goes dark. */
+void
+backlight(const Arg *arg)
+{
+	DIR *dir;
+	struct dirent *entry;
+	char name[NAME_MAX + 1] = "", value[32];
+	long cur, max, step, next;
+	int low;
+
+	if (!(dir = opendir("/sys/class/backlight")))
+		return;
+	while ((entry = readdir(dir))) {
+		if (entry->d_name[0] != '.') {
+			snprintf(name, sizeof(name), "%s", entry->d_name);
+			break;
+		}
+	}
+	closedir(dir);
+	if (!name[0] || (max = backlightread(name, "max_brightness")) <= 0
+			|| (cur = backlightread(name, "brightness")) < 0)
+		return;
+	low = arg->i > 0 ? cur * 100 < max * 10 : cur * 100 <= max * 10;
+	step = MAX(low ? max / 100 : max * abs(arg->i) / 100, 1);
+	next = cur + (arg->i > 0 ? step : -step);
+	next = MAX(MAX(max / 100, 1), MIN(next, max));
+	snprintf(value, sizeof(value), "%ld", next);
+	{
+		const char *argv[] = { "busctl", "call", "org.freedesktop.login1",
+			"/org/freedesktop/login1/session/auto", "org.freedesktop.login1.Session",
+			"SetBrightness", "ssu", "backlight", name, value, NULL };
+		spawn(&(Arg){.v = argv});
 	}
 }
 

@@ -182,6 +182,7 @@ and that the wallpaper utility’s `--colors` command prints the palette.
 | Volume Up/Down | Raise or lower the default output by `vol`'s step, 5% by default, stopping at 100%; held keys repeat |
 | Mute | Toggle mute on the default output |
 | Mic Mute | Toggle mute on the default input |
+| Brightness Up/Down | Raise or lower the screen backlight by 5%, a percent at a time below 10%, never fully dark; through logind's `SetBrightness`, so no root or udev rule is needed |
 
 Directional focus includes tiled and floating windows. It prefers windows that
 overlap along the perpendicular axis and stops at the current monitor and tags.

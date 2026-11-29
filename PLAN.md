@@ -11,13 +11,13 @@ Ground rules that apply to every phase:
 
 ---
 
-## Where things stand (2026-11-28)
+## Where things stand (2026-11-29)
 
-**Now:** the daily-driver basics are in. Bluetooth works (`rtkit` installed, headphones paired), and `blue` 0.3 manages it from a TUI and bar. Volume has keys in dwl, a bar module, and `vol` 0.4: the command line plus a mixer window built like files (`vol mixer`, opened from bar's click). Helium is installed as the browser. `files` 0.1 to 0.6 are in, with the file picker live through `xdg-desktop-portal`; files, `mark` and `view` all have their features in and 1.0 checks to go, alongside daily use. `page`, the document viewer (first called `read`, a shell builtin), is at 0.6: PDF, EPUB, DOCX, ODT and markdown (through `mark --html`) as a continuous scroll, zoom, rendering on a worker thread, an outline sidebar, go to page, links, back and forward, search, text selection and copying, passwords, reload on change, dark reading, a config, remembered places and the palette's colors, on libmupdf (installed), and the default for markdown. Details are in [docs/page-roadmap.md](docs/page-roadmap.md), [docs/sound-roadmap.md](docs/sound-roadmap.md), [docs/files-roadmap.md](docs/files-roadmap.md), [docs/view-roadmap.md](docs/view-roadmap.md) and [docs/mark-roadmap.md](docs/mark-roadmap.md).
+**Now:** the daily-driver basics are in. Bluetooth works (`rtkit` installed, headphones paired), and `blue` 0.3 manages it from a TUI and bar. Volume has keys in dwl, a bar module, and `vol` 0.4, and the brightness keys work through logind: the command line plus a mixer window built like files (`vol mixer`, opened from bar's click). Helium is installed as the browser. `files` 0.1 to 0.6 are in, with the file picker live through `xdg-desktop-portal`; files, `mark` and `view` all have their features in and 1.0 checks to go, alongside daily use. `page`, the document viewer (first called `read`, a shell builtin), is at 0.6: PDF, EPUB, DOCX, ODT and markdown (through `mark --html`) as a continuous scroll, zoom, rendering on a worker thread, an outline sidebar, go to page, links, back and forward, search, text selection and copying, passwords, reload on change, dark reading, a config, remembered places and the palette's colors, on libmupdf (installed), and the default for documents and markdown. It floats over the focused window in dwl, and links to other documents open in the same window. Details are in [docs/page-roadmap.md](docs/page-roadmap.md), [docs/sound-roadmap.md](docs/sound-roadmap.md), [docs/files-roadmap.md](docs/files-roadmap.md), [docs/view-roadmap.md](docs/view-roadmap.md) and [docs/mark-roadmap.md](docs/mark-roadmap.md).
 
 **Next, in order:**
 
-1. `page`, the document viewer: PDF first, then EPUB, DOCX, ODT and markdown (through mark), on libmupdf in a desk window. 0.1 (open a PDF, turn pages), 0.2 (continuous scrolling, zoom, a worker thread), 0.3 (outline, go to page, links, back and forward) and 0.4 (search, select, copy) are in, with their checks on dwl in `page/README.md`; 0.5 (EPUB, DOCX, ODT and markdown, passwords, reload, dark reading) and 0.6 (config, remembered places, palette colors, linked documents in the same window, floating in dwl) are in; next 1.0: the checks on dwl, a week of use, fuzzing. The plan is [docs/page-roadmap.md](docs/page-roadmap.md)
+1. `page` toward 1.0: its features (0.1 to 0.6) are in. Left: restart dwl (the float rule and brightness keys), the checks on dwl in `page/README.md`, a week as the only PDF and EPUB reader, fuzzing its own input (the places file, the config, the go-to field), README, tag `page-1.0.0`. One known crash is outside page: MuPDF 1.28.6's repair of some cut-off PDFs frees memory twice; reloads avoid it, opening such a file directly doesn't. The plan is [docs/page-roadmap.md](docs/page-roadmap.md)
 2. Alongside `page`, `vol` and `blue` toward 1.0 (hands-on, see [docs/sound-roadmap.md](docs/sound-roadmap.md)):
    - Restart dwl, then check the audio keys, scrolling and clicking bar's `Vol` (the mixer opens floating and centered) and `BT` (blue opens)
    - The open mixer checks: a browser tab's stream moved to headphones stays there, a headset switched to HFP adds its mic under Input, removing the default output moves its streams
@@ -38,8 +38,10 @@ Ground rules that apply to every phase:
 
 | What | Result |
 |---|---|
+| dwl brightness keys | XF86MonBrightnessUp/Down change the backlight by 5% (a percent at a time below 10%, never dark) through logind's `SetBrightness` via `busctl`, so no root, udev rule or `brightnessctl`. The popup waits for `notify` |
+| dwl page rule | page floats centred over the focused window, or over files when opened from it |
 | page 0.6 | `page.conf` (zoom, page gap, dark at start or following the wallpaper, colors, outline, places, cache); places remembered per file in `$XDG_STATE_HOME/page/places`; the interface in the palette's colors, live; linked documents open in the same window with Back across files; dwl floats page centred; reloads skip cut-off PDFs, which crash MuPDF's repair |
-| page 0.5 | EPUB, DOCX and ODT laid out by MuPDF at a fixed reading width; markdown through `mark --html --anchors` as one joined sheet, with links to other files opening new windows; a desktop entry and `make default` (markdown included); a password field for locked PDFs; reload on change that keeps the place and skips half-written files; dark reading in the palette's colors that keeps hues |
+| page 0.5 | EPUB, DOCX and ODT laid out by MuPDF at a fixed reading width; markdown through `mark --html --anchors` as one joined sheet, with links to other files opening new windows (the same window since 0.6); a desktop entry and `make default` (markdown included); a password field for locked PDFs; reload on change that keeps the place and skips half-written files; dark reading in the palette's colors that keeps hues |
 | page 0.4 | Search as you type on the worker thread between renders, with highlights painted over the tiles, a count and `n`/`N`; text selection in reading order by drag, word or line; Ctrl+C and the primary selection through desk's new `DeskClipboard` |
 | page 0.3 | An outline sidebar (F9, `o`) that follows the section being read, folds and resizes; go to page by label or number (`g`); links that jump or open with `xdg-open` (web and mail only), with a hand cursor and the target shown; back and forward across jumps (Alt+Left/Right, Backspace, side buttons). Outline and labels read at startup, links sent by the worker |
 | page 0.2 | Continuous pages, zoom around the pointer (keys, Ctrl+wheel, touchpad), fit width and fit page, 100%, sideways scrolling and middle drag; rendering in tiles on a worker thread with a 256 MiB cache and cancelling; a fading page counter. `read` was renamed `page`, as `read` is a shell builtin |
@@ -261,7 +263,7 @@ The detailed plan is in [docs/view-roadmap.md](docs/view-roadmap.md). Built on d
 
 ### page
 
-The detailed plan is in [docs/page-roadmap.md](docs/page-roadmap.md). A desk window over libmupdf, which parses and renders PDF, EPUB, MOBI, FB2, XPS, CBZ and SVG, so page never parses a document itself. It shares files' pieces: the pointer handling, the sidebar, the text field, the clipboard and a worker thread. The text field and clipboard move into desk when page needs them (0.4), the first real step toward the toolkit.
+The detailed plan is in [docs/page-roadmap.md](docs/page-roadmap.md). A desk window over libmupdf, which parses and renders PDF, EPUB, DOCX and ODT (markdown comes through `mark --html`), so page never parses a document itself. MOBI, FB2, XPS, CBZ and SVG were dropped: they wouldn't be used often. It shares files' pieces: the pointer handling, the sidebar, the text field, the clipboard and a worker thread. The text field and clipboard move into desk when page needs them (0.4), the first real step toward the toolkit.
 
 | Version | Milestone | Status |
 |---|---|---|
@@ -271,7 +273,7 @@ The detailed plan is in [docs/page-roadmap.md](docs/page-roadmap.md). A desk win
 | 0.4 | Search with highlights, text selection and copy; text field and clipboard move into desk | Code done, checks on dwl pending |
 | 0.5 | EPUB, DOCX, ODT and markdown; passwords; reload on change; dark reading | Code done, checks on dwl pending |
 | 0.6 | Config, remembered place per file, palette, desktop entry and default for documents | Code done, checks on dwl pending |
-| 1.0 | Checks, a week of use, fuzzing and sanitizers, README, tag | Planned |
+| 1.0 | Checks, a week of use, fuzzing and sanitizers, README, tag | Next |
 
 ### files
 
@@ -321,6 +323,29 @@ Noted 2026-11-28. Two separate apps, connected later. No roadmaps yet, and no pl
 
 ---
 
+## dwl: compositor effects (planned)
+
+Noted 2026-11-29: animations and blur, nothing more for now (rounded corners and shadows could come later, almost free with the same library). Not yet in the order above; a good point to start is after page 1.0, before `lock` and `notify`, since both of those are surfaces that would want to fade in.
+
+dwl draws with wlroots' scene graph (`wlr_scene`), which has positions, sizes and opacity per node but no blur or custom shaders. The two pieces need different routes:
+
+- **Animations** fit `wlr_scene` as it is. They're timed by the output's frame callback and done by moving, resizing and fading scene nodes over a few frames.
+- **Blur** needs a renderer that can sample what's behind a surface. [scenefx](https://github.com/wlrfx/scenefx) is a drop-in replacement for `wlr_scene` (the one SwayFX uses) with blur, shadows and rounded corners. It's packaged in Arch's extra (0.5) and built against wlroots 0.20, the version dwl uses. Writing a blur pass into wlroots' renderer ourselves would mean a renderer of our own, too much for one effect.
+
+| Step | What | Notes |
+|---|---|---|
+| 1 | Animation core | A small tween list in dwl.c: per client, a start and end box and opacity, a start time, a duration; advanced on each output frame with an ease-out curve, scheduling frames only while something moves. Durations and an `enabled` switch in `dwl.conf` (`[animation]`), so it can be turned off entirely |
+| 2 | Windows opening and closing | Fade and scale in from 90% on map; on unmap keep a snapshot of the last buffer (`wlr_scene` buffer copy) fading out, since the client's surface is gone |
+| 3 | Layout changes | When tiling moves windows (open, close, swap, gaps, master size), each slides from its old box to its new one. Resizing a client mid-slide shows its old buffer scaled until it commits the new size, then snaps |
+| 4 | Tags and floating | Switching tags slides or fades the outgoing and incoming sets; floating windows moved by keys glide. Fullscreen and interactive drags stay instant |
+| 5 | Move to scenefx | Swap `wlr_scene` for scenefx's API (mostly renames), behind a build option at first so a plain-wlroots build stays possible. Check the IPC, screenshots (shot's capture paths) and the cursor still work |
+| 6 | Blur | Blur behind translucent windows (deal's `[window] opacity`, files' 0.8 background, wall's browser) and the layer surfaces (bar, run, notify later). Per-rule on or off by app ID, the radius and passes in `dwl.conf`. scenefx's blur is dual Kawase with an optimized mode that blurs the wallpaper once, which matters on battery |
+| 7 | Checks | No dropped frames at 60 Hz on the laptop's iGPU with several windows sliding; power draw idle and while animating; everything still instant with `[animation] enabled = false` |
+
+Open questions: whether scenefx's API covers dwl's patches (the IPC, gaps, directional focus) without conflicts; the cost of blur on the Intel iGPU; and whether app opacity should move to the compositor once blur is there (the opacity note in Phase 3 chose apps, because compositor opacity fades text too).
+
+---
+
 ## Phase 6: Gaps (last)
 
 These are the pieces a laptop daily driver needs that aren't one of the 30 projects. They come after the core apps exist.
@@ -330,7 +355,7 @@ These are the pieces a laptop daily driver needs that aren't one of the 30 proje
 | Volume keys | Bound to `vol` in dwl, level shown in bar, mixer from bar's click (`vol` 0.4); the popup comes with `notify` | `vol` + XF86Audio bindings in dwl, plan in [docs/sound-roadmap.md](docs/sound-roadmap.md). Stopgap: bind `wpctl` in `config.h` |
 | Bluetooth | `blue` 0.3: lists, searches, pairs, connects; bar shows it and opens blue; floats in dwl | `bluetoothctl` to start, then `blue` and a bar module ([docs/sound-roadmap.md](docs/sound-roadmap.md)) |
 | Browser | Helium installed; default and portal dialogs to check | Default for web links, file dialogs through the portal |
-| Brightness keys + OSD | Missing | backlight via logind `SetBrightness`, the popup through `notify` (shared with volume) |
+| Brightness keys + OSD | Keys done in dwl (logind `SetBrightness`, 2026-11-29); no popup yet | The popup through `notify` (shared with volume); a `[brightness]` bar module could show the level meanwhile |
 | Idle dim/lock/suspend | Missing | `ext-idle-notify-v1` (dwl supports it) → `lock` |
 | Polkit agent | Missing (net's README notes one may be needed) | polkit over D-Bus (sd-bus) |
 | Portals | `xdg-desktop-portal` running with files as the FileChooser (files 0.6) | `xdg-desktop-portal-wlr` for screen sharing |
@@ -371,7 +396,7 @@ These are the pieces a laptop daily driver needs that aren't one of the 30 proje
 | 18 | `ctl` | Desktop configuration tool for fonts, theme and shared settings |
 | 19 | `music` | Local music player |
 | 20 | `video` | Video frontend, with mpv as the playback backend |
-| 21 | `page` | PDF and document reader on libmupdf (PDF, EPUB, MOBI, FB2, XPS, CBZ); next, roadmap in `docs/page-roadmap.md` |
+| 21 | `page` | PDF and document reader on libmupdf (PDF, EPUB, DOCX, ODT, and markdown through mark); 0.6 done, 1.0 next; roadmap in `docs/page-roadmap.md` |
 | 22 | shell | Lightweight Fish-inspired command interpreter |
 | 23 | `login` | Login screen, as a greetd greeter |
 | 24 | `pkg` | Build and install tool for the desktop repo |
