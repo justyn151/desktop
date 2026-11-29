@@ -17,7 +17,7 @@ Ground rules that apply to every phase:
 
 **Next, in order:**
 
-1. `notify`, the notification daemon and the volume and brightness popups, pulled forward ahead of `lock` (see its section in Phase 5). Start with 0.1: the daemon on D-Bus and plain popups
+1. `notify`, the notification daemon and the volume and brightness popups, pulled forward ahead of `lock` (see its section in Phase 5). Start with 0.1: the daemon on D-Bus and plain popups. The plan is [docs/notify-roadmap.md](docs/notify-roadmap.md)
 2. Alongside `notify`, `page` toward 1.0: its features (0.1 to 0.6) are in. Left: restart dwl (the float rule and brightness keys), the checks on dwl in `page/README.md`, a week as the only PDF and EPUB reader, fuzzing its own input (the places file, the config, the go-to field), README, tag `page-1.0.0`. One known crash is outside page: MuPDF 1.28.6's repair of some cut-off PDFs frees memory twice; reloads avoid it, opening such a file directly doesn't. The plan is [docs/page-roadmap.md](docs/page-roadmap.md)
 3. Alongside `page`, `vol` and `blue` toward 1.0 (hands-on, see [docs/sound-roadmap.md](docs/sound-roadmap.md)):
    - Restart dwl, then check the audio keys, scrolling and clicking bar's `Vol` (the mixer opens floating and centered) and `BT` (blue opens)
@@ -288,7 +288,7 @@ The notification daemon (`org.freedesktop.Notifications`) and the desktop's popu
 | 0.4 | `notify.conf` (corner, width, default timeout, how many show at once, font), do not disturb (critical ones still show), a history of recent notifications, and a bar module with the unread count and DND that opens the history | Planned |
 | 1.0 | Checks (Helium's notifications, `notify-send` options, many at once, a crashed sender, outputs coming and going), a week of use, fuzzing the D-Bus input and the markup, README, tag | Planned |
 
-Open questions: whether the history of past notifications (not the clipboard's, which is `clip`'s) is a popup from bar or a window of its own; and how `lock` shows (or hides) notifications on the lock screen.
+The detailed plan is in [docs/notify-roadmap.md](docs/notify-roadmap.md). It settles the history question (a panel notify draws itself, toggled from a `[notify]` bar module) and how volume reaches the OSD (vol sends it after each change). Still open: how `lock` shows (or hides) notifications on the lock screen.
 
 ### clip (decided 2026-11-29, not scheduled)
 

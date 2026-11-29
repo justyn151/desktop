@@ -1,0 +1,199 @@
+# notify roadmap
+
+Implementation plan for notify, the notification daemon and the desktop's popups (project 11 in [PLAN.md](../PLAN.md#the-30-projects)), from 0.1 to 1.0. It was pulled forward on 2026-11-29, ahead of `lock`, because the volume and brightness keys have no feedback without it. Nothing is built yet.
+
+## Starting point (2026-11-29)
+
+There is no notification server on the system. No daemon owns `org.freedesktop.Notifications`; mako, dunst and swaync aren't installed, and neither is libnotify, so there's no `notify-send` either. Apps that notify (Helium, anything using libnotify or GNotification) get an error from the bus and drop the notification.
+
+The keys work without feedback. dwl's volume keys run `vol up/down/mute`, and bar's `Vol 30%` changes. dwl's brightness keys change the backlight through logind's `SetBrightness` (`backlight()` in `dwl/dwl.c`) and nothing shows at all.
+
+notify is one `notify.c` and one `notify.h` on desk, like the other apps.
+
+### Decisions
+
+- **One daemon draws every popup.** Notifications, the volume level and the brightness level all go through notify, so there's one place that knows the corner, the palette and do-not-disturb. Decided for volume in the sound roadmap (vol 0.2 was skipped for this), and brightness follows.
+- **The OSD is a notification, not a second protocol.** vol and dwl send an ordinary `Notify` call with the `value` and `x-canonical-private-synchronous` hints, which is how other volume OSDs already talk to mako and dunst. notify draws those as the level popup instead of a card. Anything that speaks the spec can drive it, and a test is one `busctl` line.
+- **sd-bus, not libdbus or GDBus.** bar, blue, net and files' portal already use libsystemd's sd-bus, and its vtables make the four methods short. No new library.
+- **Layer shell, overlay layer, no keyboard focus.** Popups float above windows (fullscreen ones included) and never take focus. The pointer works on them: click, hover, scroll.
+- **One surface for the stack, one for the OSD.** The cards are drawn into a single surface anchored top-right, sized to the stack, with the input region set to the cards so the gaps between them pass clicks through. The OSD is its own surface anchored bottom-centre, since it has a different place and lifetime. Each surface is created with no output, so dwl puts it on the focused output, and destroyed when it empties, so the next popup lands wherever focus is then.
+- **One `poll` loop, no threads.** The bus fd, the Wayland fd, one timerfd for the next expiry and the palette watch. Nothing notify does is slow; images are small and decoded on arrival.
+- **Started by D-Bus activation, and by dwl.** `org.freedesktop.Notifications.service` in `~/.local/share/dbus-1/services` (as files' portal does) starts it on first use. dwl already runs `dbus-update-activation-environment` at startup, so the activated daemon gets `WAYLAND_DISPLAY`. If the first notification arrives before dwl has exported the environment, notify fails to connect to Wayland and exits; the next call starts it again.
+- **A small command mode beside the daemon.** `notify` is also the sender, so scripts, vol and dwl need neither libnotify nor a shell-quoted `busctl` line. It makes the same `Notify` call any app would.
+
+### What already exists
+
+| Piece | Where | notify uses it for |
+|---|---|---|
+| shm buffer pool, `desk_shm_open` | desk (`-DDESK_WAYLAND`) | Every frame (0.1) |
+| Fonts with Nerd Font fallback, text width, fitting, canvas fill and blit | desk (`-DDESK_FONT`) | App name, summary, body (0.1); glyph icons (0.2) |
+| Palette load and watch | desk | Colors that follow the wallpaper (0.1, live) |
+| INI config, config paths, `desk_write_default` | desk | `notify.conf` (0.4) |
+| Image decoding (PNG, JPEG, optional GIF and WebP) | desk (`-DDESK_IMAGE`) | `image-path` icons (0.2) |
+| A glyph's ink bounds (`desk_char_ink`) | desk | Centering icon glyphs (0.2, 0.3) |
+| Detached launching (`desk_spawn`) | desk (`-DDESK_APPS`) | Opening `<a href>` links (0.2) |
+| Layer-shell setup (anchor, margins, exclusive zone, keyboard interactivity) | bar, run and wall, each its own copy | Both surfaces (0.1) |
+| sd-bus object vtables, signals, name requests | bar, blue, net, `files/portal.c` | The daemon (0.1); notify's own interface (0.4) |
+| `.service` file installed by `make install` | `files/portal.c` | Activation (0.1) |
+| `dbus-update-activation-environment` at startup | dwl | Activation finds the display (0.1) |
+| The brightness level after a change | `backlight()` in dwl | The brightness OSD (0.3) |
+| `vol --follow` and the default sink's level | vol | The volume OSD (0.3) |
+
+### What desk gains
+
+Only when a second app really shares it (desk's rule). notify is the fourth app with layer-shell surfaces, so this is the moment for that part of Phase 3 step 4:
+
+| Piece | Now in | Shared with |
+|---|---|---|
+| Layer-shell surface setup and configure handling (`desk_layer_open`) | bar, run, wall | notify first; bar, run and wall move onto it as Phase 3 step 4, each checked against its README |
+| A pointer on a layer surface (enter, motion, buttons, axis, cursor shape) | files, view, page on xdg-shell windows | notify. Probably already general enough; move it only if notify would copy it |
+
+notify uses the layer-shell piece from 0.1. Moving bar, run and wall onto it isn't part of notify's roadmap; it waits for their own turn so a notify release never changes the bar.
+
+---
+
+## 0.1: The daemon and plain popups
+
+### Command line
+
+```text
+notify                              run the daemon (what the .service starts)
+notify send [-a APP] [-u low|normal|critical] [-t MS] [-r ID] SUMMARY [BODY]
+                                    send one notification, print its ID
+notify close ID                     close one
+notify -v                           print the version
+```
+
+`notify send` exits 1 if no server answers within a second. The daemon exits 1 if another server already owns the name, with a message saying which.
+
+### Work
+
+- Own `org.freedesktop.Notifications` on the session bus and export `/org/freedesktop/Notifications` with:
+  - `Notify(susssasa{sv}i) → u`: app name, `replaces_id`, icon, summary, body, actions, hints, expiry.
+  - `CloseNotification(u)`, emitting `NotificationClosed` with reason 3.
+  - `GetCapabilities() → as`: `body` only in 0.1. Each later release adds what it draws (`body-markup`, `body-hyperlinks`, `icon-static`, `actions`, `persistence`), and nothing is listed before it works.
+  - `GetServerInformation() → ssss`: `notify`, `desktop`, the version, spec `1.2`.
+  - `NotificationClosed(uu)`: 1 expired, 2 dismissed, 3 closed by call, 4 undefined (the daemon shutting down).
+- IDs start at 1, never 0, and never repeat while the daemon runs. `replaces_id` of a live notification updates it in place and keeps its ID and position; of a gone one, it's treated as new with a new ID (as the spec says).
+- Cards stacked top-right with a margin, newest on top: app name small and dim, the summary in the foreground color, the body below it wrapped to the card's width, clipped to five lines with an ellipsis. Markup in the body is stripped to its text in 0.1 (the tags are drawn in 0.2), so `<b>` never shows literally.
+- Expiry: the app's timeout, or 5 s for `-1`, or never for `0`. One timerfd is armed for the nearest expiry. The pointer over the stack pauses every card's timer, and leaving restarts them with a second added.
+- Left click dismisses a card (reason 2). Right click dismisses all of them.
+- Colors from the palette (`background`, `foreground`, `selection_background` for the border), reloaded live when wall writes a new one.
+- At most five cards show. Further ones wait in order and appear as cards leave. A flood is bounded: past 256 waiting, the oldest waiting ones are closed with reason 4.
+- Every string from the bus is checked as UTF-8 (invalid bytes become U+FFFD) and capped (summary 1 KiB, body 16 KiB, app name 256 bytes) before anything else reads it.
+- `make install` puts the binary in `~/.local/bin` and `org.freedesktop.Notifications.service` in `~/.local/share/dbus-1/services`.
+
+### Checks
+
+- [ ] `notify send hi there` shows a card on the focused output and prints its ID
+- [ ] `busctl --user call org.freedesktop.Notifications /org/freedesktop/Notifications org.freedesktop.Notifications GetServerInformation` answers
+- [ ] With the daemon not running, the first `notify send` starts it through activation
+- [ ] `-r ID` replaces the text in place; a timeout of 0 stays until clicked
+- [ ] Hovering the stack holds it; leaving lets it expire
+- [ ] A second `notify` daemon refuses to start and says why
+- [ ] Helium's site notifications appear (a test page calling `new Notification(...)`)
+
+## 0.2: Richer popups
+
+- **Markup.** The subset the spec allows: `<b>`, `<i>`, `<u>`, `<a href="...">`, `<br>` and the five entities. Unknown tags are dropped and their text kept; unbalanced ones close at the end of the body. Bold and italic use desk's font faces, underline is a line under the run. Advertises `body-markup` and `body-hyperlinks`.
+- **Links.** A click on a link opens it with `xdg-open` through `desk_spawn`, for `http:`, `https:` and `mailto:` only (the same rule as page), and doesn't dismiss the card.
+- **Icons.** In the spec's order of precedence: the `image-data` hint (`(iiibiiay)`, width, height, rowstride, alpha, bits, channels, bytes, converted to premultiplied ARGB and scaled down to 48 logical pixels, checked against its own sizes before any byte is read); then `image-path` or the icon argument as a `file://` URI or absolute path, decoded by desk's image layer; then a named icon, mapped to a Nerd Font glyph by a small table (`dialog-information`, `dialog-warning`, `dialog-error`, `audio-volume-*`, `display-brightness`, `bluetooth`, `network-*`, `battery-*`), falling back to the app's first letter. There's no icon theme on the system, as in files. Advertises `icon-static`.
+- **Urgency.** Low: the dim border, shorter default timeout (3 s). Normal: as 0.1. Critical: the palette's urgent color for the border and the summary, and no expiry unless the app gave one; it stays until dismissed.
+- **Actions.** Up to three as buttons under the body, in the order sent. A click emits `ActionInvoked(id, key)` and then closes the card with reason 2 (unless the `resident` hint is set). The `default` action isn't a button: a left click on the card invokes it instead of only dismissing. Advertises `actions`. Before `ActionInvoked`, emit `ActivationToken` only if dwl's xdg-activation can make one for us; otherwise leave it out (focus stealing prevention isn't something dwl does yet).
+- **Hints read:** `urgency`, `category`, `desktop-entry` (its `Name` for the app name when the app sent none, and its `Icon` when there's no other icon), `transient`, `resident`, `image-data`, `image-path`. `sound-file`, `sound-name` and `suppress-sound` are accepted and ignored: notify makes no sound.
+
+### Checks
+
+- [ ] `notify-send` (install `libnotify` for the checks only) with `<b>bold</b> <i>it</i> <a href="https://archlinux.org">link</a>` draws the styles and the link opens
+- [ ] A notification with an `image-data` icon from Helium and one with `-i /path/to/a.png` both show the image
+- [ ] `-u critical` stays and uses the urgent color
+- [ ] `notify-send -A yes=Yes -A no=No` returns the clicked key on stdout
+- [ ] A malformed `image-data` (rowstride too small, bytes too short) shows no icon and doesn't crash
+
+## 0.3: The OSD (volume and brightness)
+
+The level popup planned as vol 0.2, moved here.
+
+- **The trigger.** A `Notify` call with an `int:value` hint (0 to 100, larger values clamped) is drawn as the OSD instead of a card. With `x-canonical-private-synchronous` (or `synchronous`) set to a tag, a newer one with the same tag replaces the shown one in place and restarts its timer, so a held key never stacks.
+- **The look.** Bottom centre of the focused output, an icon glyph on the left, a bar for the level and the percent on the right, about 300 logical pixels wide. It disappears 1.5 s after the last change. Muted (the `muted` hint, or the `audio-volume-muted` icon) draws the bar and icon in bar's muted color. No pointer input: the surface's input region is empty.
+- **Command mode:** `notify osd volume N [--muted]` and `notify osd brightness N` send exactly that call with the tags `volume` and `brightness`, so callers don't build hints.
+- **Volume.** vol sends the OSD after each change it makes (`up`, `down`, `set`, `mute`), which covers the keys and bar's scroll and middle click, since both run vol. Changes from other tools (another mixer, a headset's buttons) don't show; if that's missed in use, a `vol --follow --osd` watcher can be added later, started by dwl. Decided here, closing the question the sound roadmap left open. vol talks to the bus itself through sd-bus rather than spawning `notify`, so a held key isn't a process per repeat.
+- **Brightness.** dwl's `backlight()` already knows the value it set; after `SetBrightness` it spawns `notify osd brightness N` (dwl spawns for this already, through `busctl`).
+- **Do-not-disturb doesn't hide the OSD** (0.4): it's feedback for a key you pressed, not an interruption.
+
+### Checks
+
+- [ ] Holding volume up shows one popup moving smoothly, gone 1.5 s after release
+- [ ] Mute shows the muted color; unmute shows the level again
+- [ ] The brightness keys show the level, including the 1% steps below 10%
+- [ ] Bar's scroll on the volume module shows the OSD too
+- [ ] Notifications and the OSD at the same time don't overlap or steal each other's clicks
+
+## 0.4: Config, do-not-disturb, history and the bar
+
+### Config
+
+`~/.config/notify/notify.conf`, written with defaults on first run by `desk_write_default`, reloaded when it changes:
+
+```ini
+[popup]
+corner = top-right        # top-left, top-right, bottom-left, bottom-right
+width = 360
+margin = 12
+gap = 8
+max_visible = 5
+timeout = 5000            # ms for -1; low gets 60% of it
+max_body_lines = 5
+
+[osd]
+position = bottom         # top, center, bottom
+width = 300
+timeout = 1500
+
+[font]
+family = sans-serif
+size = 13
+
+[history]
+size = 100
+```
+
+Colors stay the palette's; `desktop.conf`'s `[font]` and `[theme]` apply under notify's own, as for every app.
+
+### Do-not-disturb
+
+While on, normal and low notifications go straight to history without a card; critical ones still show, and so does the OSD. `notify dnd on|off|toggle` and the bar's click switch it. It's kept across restarts in `$XDG_STATE_HOME/notify/state`.
+
+### History
+
+- The last `size` notifications that closed for any reason other than `CloseNotification` (the app taking one back means it's no longer true), plus everything that arrived during DND, newest first, in memory. Advertises `persistence`.
+- **Where it shows: a panel drawn by notify itself**, a layer surface under bar on the right, toggled by `notify history`. This settles the open question in PLAN.md: notify owns the data, so drawing it there avoids a second copy in bar or a window of its own. Each entry is a card as it was (actions included, while the sender is still on the bus); a click invokes the default action, the panel's Clear empties it. Escape or a click outside closes it; for that the panel takes keyboard focus (on-demand interactivity) while open.
+- Not written to disk: notifications can hold private text, and a reboot clearing them is the safer default. Revisit if it's missed.
+
+### notify's own interface, and bar
+
+- notify exports `/org/desk/Notify` with interface `org.desk.Notify`: properties `Unread` (u) and `Dnd` (b), with `PropertiesChanged`, and methods `SetDnd(b)`, `ToggleHistory()`, `Clear()`. The command mode uses it.
+- Unread counts what went to history unseen (during DND, or expired without a click); opening the panel resets it.
+- A `[notify]` bar module subscribes over sd-bus (bar already has the bus open): a bell glyph, the count when non-zero, a crossed bell during DND. Click runs `notify history`, middle click `notify dnd toggle`. When notify isn't running, the module shows nothing.
+
+### Checks
+
+- [ ] Changing `corner` and `width` in the config moves the next popups without a restart
+- [ ] DND on: `notify send` shows nothing, the count goes up, critical still shows, the OSD still shows
+- [ ] The history panel lists them newest first; a click on an entry with a default action invokes it
+- [ ] Bar's module follows the count and DND live, and disappears when the daemon is stopped
+
+## 1.0
+
+- **Checks on real senders:** Helium (site notifications, its download notices), `notify-send` with every option (`-a`, `-u`, `-t`, `-i`, `-c`, `-h`, `-r`, `-A`, `-w`, `-p`), `gdbus` and `busctl` calls, many at once (a loop of 1000), a sender that crashes after sending one with actions, outputs coming and going (unplugging the monitor with a card and the OSD shown), dwl restarting under the daemon (notify reconnects, or exits and is activated again).
+- **Senders in this desktop**, now that there's a server: blue ("Headphones connected, 80% battery", low battery), shot (saved, with the file as the image; its `--delay`), files (a long copy finished), page (a file that failed to reload). Each goes in that app's own roadmap; notify only has to be ready.
+- **Fuzzing** the inputs that come from other processes: the markup parser, the `image-data` decoder, the hints dictionary, and `notify.conf`, each with a libFuzzer harness under ASan and UBSan.
+- A week as the only notification server, with the OSD on the keys.
+- README with the command line, the config, the capabilities and the checks; tag `notify-1.0.0`.
+
+## Later, not scheduled
+
+- **Fading in and out** belongs to dwl's compositor effects: step 2 fades windows on map and unmap, and extending it to layer surfaces gives notify's cards and OSD the same for free. The blur behind them is step 6. notify itself stays still.
+- **The lock screen.** How `lock` shows or hides notifications is lock's question. The likely answer: notify learns of the lock through the session-lock protocol or logind's `LockedHint`, and while locked shows only a count, with the text kept until unlock.
+- **Reminders** for `todo` and `cal`, once those exist, as ordinary notifications they send.
+- **Grouping** cards from the same app when more than `max_visible` arrive at once, if floods turn out to be common in use.
