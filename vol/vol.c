@@ -27,6 +27,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/file.h>
+#include <systemd/sd-bus.h>
 #include <unistd.h>
 #include <wayland-client.h>
 #include <xkbcommon/xkbcommon-keysyms.h>
@@ -54,6 +55,9 @@ struct app {
     enum mute_change mute;
     bool source;    /* The default input instead of the default output. */
     int amount;     /* Percent for up, down and set; -1 means the configured step. */
+    bool quiet;     /* No popup after a change. */
+    int osd_value;  /* The level and mute state a change leaves, for the popup. */
+    bool osd_muted;
 
     pa_mainloop *loop;
     pa_mainloop_api *api;
@@ -209,6 +213,43 @@ static int target_percent(const struct app *app, int now)
     }
 }
 
+/* The popup */
+
+/* Tell notify the new level: a notification with the value hint and a
+   synchronous tag, so repeats replace it in place. Sent without waiting for
+   an answer, so a held key never waits on the bus; without a server it's
+   silently lost. */
+static void send_osd(const struct app *app)
+{
+    const char *kind = app->source ? "microphone" : "volume";
+    const char *icon;
+    if (app->source)
+        icon = app->osd_muted ? "audio-input-microphone-muted" : "audio-input-microphone";
+    else if (app->osd_muted || app->osd_value == 0)
+        icon = "audio-volume-muted";
+    else
+        icon = app->osd_value < 34 ? "audio-volume-low" : app->osd_value < 67 ? "audio-volume-medium"
+                                                                             : "audio-volume-high";
+    sd_bus *bus = NULL;
+    sd_bus_message *m = NULL;
+    int r = sd_bus_open_user(&bus);
+    if (r >= 0)
+        r = sd_bus_message_new_method_call(bus, &m, "org.freedesktop.Notifications", "/org/freedesktop/Notifications",
+                                           "org.freedesktop.Notifications", "Notify");
+    if (r >= 0)
+        r = sd_bus_message_append(m, "susssasa{sv}i", "vol", 0, icon, app->source ? "Microphone" : "Volume", "", 0,
+                                  4, "value", "i", (int32_t)app->osd_value, "x-canonical-private-synchronous", "s",
+                                  kind, "muted", "b", app->osd_muted, "transient", "b", 1, -1);
+    if (r >= 0)
+        r = sd_bus_message_set_expect_reply(m, 0);
+    if (r >= 0)
+        r = sd_bus_send(bus, m, NULL);
+    if (r >= 0)
+        sd_bus_flush(bus);
+    sd_bus_message_unref(m);
+    sd_bus_flush_close_unref(bus);
+}
+
 /* Server queries */
 
 static void query(struct app *app);
@@ -217,10 +258,13 @@ static void changed(pa_context *context, int success, void *data)
 {
     (void)context;
     struct app *app = data;
-    if (!success)
+    if (!success) {
         fail(app, "the sound server refused the change");
-    else
-        finish(app, EXIT_OK);
+        return;
+    }
+    if (!app->quiet)
+        send_osd(app);
+    finish(app, EXIT_OK);
 }
 
 static void act(struct app *app)
@@ -239,8 +283,11 @@ static void act(struct app *app)
     case ACTION_DOWN:
     case ACTION_SET: {
         pa_cvolume volume = device->volume;
+        int target = target_percent(app, percent_of(pa_cvolume_max(&volume)));
+        app->osd_value = target;
+        app->osd_muted = device->muted;
         /* Scaling keeps the balance between channels. */
-        pa_cvolume_scale(&volume, volume_of(target_percent(app, percent_of(pa_cvolume_max(&volume)))));
+        pa_cvolume_scale(&volume, volume_of(target));
         operation = app->source ?
             pa_context_set_source_volume_by_name(app->context, device->name, &volume, changed, app) :
             pa_context_set_sink_volume_by_name(app->context, device->name, &volume, changed, app);
@@ -248,6 +295,8 @@ static void act(struct app *app)
     }
     case ACTION_MUTE: {
         int mute = app->mute == MUTE_TOGGLE ? !device->muted : app->mute == MUTE_ON;
+        app->osd_value = percent_of(pa_cvolume_max(&device->volume));
+        app->osd_muted = mute;
         operation = app->source ?
             pa_context_set_source_mute_by_name(app->context, device->name, mute, changed, app) :
             pa_context_set_sink_mute_by_name(app->context, device->name, mute, changed, app);
@@ -2553,6 +2602,7 @@ static void usage(FILE *out)
           "Options:\n"
           "  -s, --source             the default input (the mic) instead of the output\n"
           "  -f, --follow             print the level again on every change, until killed\n"
+          "  -q, --quiet              change it without the popup\n"
           "  -h, --help               show this help\n"
           "  -v, --version            show the version\n"
           "\n"
@@ -2616,6 +2666,7 @@ int main(int argc, char **argv)
     static const struct option options[] = {
         {"source", no_argument, NULL, 's'},
         {"follow", no_argument, NULL, 'f'},
+        {"quiet", no_argument, NULL, 'q'},
         {"help", no_argument, NULL, 'h'},
         {"version", no_argument, NULL, 'v'},
         {0},
@@ -2624,13 +2675,16 @@ int main(int argc, char **argv)
     bool follow = false;
     int option;
     /* "+" stops at the first command word, so "vol down 5" isn't read as options. */
-    while ((option = getopt_long(argc, argv, "+sfhv", options, NULL)) != -1) {
+    while ((option = getopt_long(argc, argv, "+sfqhv", options, NULL)) != -1) {
         switch (option) {
         case 's':
             app.source = true;
             break;
         case 'f':
             follow = true;
+            break;
+        case 'q':
+            app.quiet = true;
             break;
         case 'h':
             usage(stdout);

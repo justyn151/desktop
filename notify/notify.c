@@ -94,6 +94,17 @@ struct note {
     size_t hit_count, hit_capacity;
 };
 
+/* The level popup: one at a time, replaced in place by its tag. */
+struct osd {
+    bool active;
+    uint32_t id;
+    char tag[MAX_TAG];
+    int value;          /* Percent; the bar stops at 100. */
+    bool muted;
+    uint32_t glyph;
+    int64_t deadline;
+};
+
 /* Fonts by style (bold | italic), the app name's and the icon glyphs'. */
 enum { FONT_SMALL = 4, FONT_ICON, FONT_COUNT };
 
@@ -110,6 +121,9 @@ struct notify {
 
     DeskWindow stack;
     bool stack_open, stack_closed;
+    DeskWindow osd_window;
+    bool osd_open, osd_closed;
+    struct osd osd;
     uint32_t last_fraction;
     int last_buffer_scale;
 
@@ -145,6 +159,7 @@ struct notify {
 
 static void stack_update(struct notify *n);
 static void timer_arm(struct notify *n);
+static void osd_update(struct notify *n);
 
 static int64_t now_ms(void)
 {
@@ -680,6 +695,10 @@ static const struct {
     {"audio-volume-medium", 0xf027},
     {"audio-volume-high", 0xf028},
     {"audio-volume*", 0xf028},
+    {"audio-input-microphone-muted", 0xf131},
+    {"microphone-sensitivity-muted", 0xf131},
+    {"audio-input-microphone*", 0xf130},
+    {"microphone*", 0xf130},
     {"display-brightness*", 0xf185},
     {"brightness*", 0xf185},
     {"bluetooth*", 0xf293},
@@ -855,6 +874,8 @@ static void timer_arm(struct notify *n)
                 next = note->deadline;
         }
     }
+    if (n->osd.active && (!next || n->osd.deadline < next))
+        next = n->osd.deadline;
     struct itimerspec spec = {0};
     if (next) {
         if (next < 1)
@@ -870,9 +891,16 @@ static void timer_fired(struct notify *n)
     uint64_t expirations;
     if (read(n->timer_fd, &expirations, sizeof expirations) < 0 && errno != EAGAIN)
         return;
-    if (n->paused)
-        return;
     int64_t now = now_ms();
+    if (n->osd.active && n->osd.deadline <= now) {
+        n->osd.active = false;
+        emit_closed(n, n->osd.id, CLOSE_EXPIRED);
+        osd_update(n);
+    }
+    if (n->paused) {
+        timer_arm(n);
+        return;
+    }
     bool closed = false;
     for (size_t i = 0; i < n->count;) {
         struct note *note = n->notes[i];
@@ -1405,6 +1433,157 @@ static void stack_update(struct notify *n)
     n->stack_open = true;
 }
 
+/* The OSD */
+
+static uint32_t next_id(struct notify *n)
+{
+    uint32_t id;
+    do
+        id = ++n->next_id;
+    while (!id || note_find(n, id) || (n->osd.active && n->osd.id == id));
+    return id;
+}
+
+static void osd_draw(void *data, DeskWindow *window)
+{
+    struct notify *n = data;
+    double scale = desk_window_scale(window);
+    if (!fonts_at(n, scale)) {
+        n->quit = true;
+        n->exit_status = EXIT_FAILED;
+        return;
+    }
+    DeskBuffer *buffer = desk_window_buffer(window, WL_SHM_FORMAT_ARGB8888);
+    if (!buffer)
+        return;
+    DeskCanvas canvas = desk_canvas(buffer->pixels, buffer->width, buffer->height);
+    int width = buffer->width, height = buffer->height;
+    int border = px(CARD_BORDER, scale) > 0 ? px(CARD_BORDER, scale) : 1;
+    int pad = px(OSD_PADDING, scale);
+    const struct osd *osd = &n->osd;
+    uint32_t ink = osd->muted ? color(n, DESK_MUTED) : color(n, DESK_ACCENT);
+    uint32_t text_ink = osd->muted ? color(n, DESK_MUTED) : color(n, DESK_FOREGROUND);
+
+    desk_canvas_fill(&canvas, 0, 0, width, height, color(n, osd->muted ? DESK_BORDER_INACTIVE : DESK_BORDER_ACTIVE));
+    desk_canvas_fill(&canvas, border, border, width - 2 * border, height - 2 * border, color(n, DESK_BACKGROUND));
+
+    int x = pad;
+    if (osd->glyph) {
+        DeskFont *font = n->fonts[FONT_ICON];
+        int box = px(OSD_ICON, scale), above, below;
+        desk_char_ink(font, osd->glyph, &above, &below);
+        char text[4];
+        size_t length = 0;
+        put_utf8(text, &length, osd->glyph);
+        int gx = x + (box - desk_char_width(font, osd->glyph)) / 2;
+        int baseline = (height - (above + below)) / 2 + above;
+        desk_text_draw(font, &canvas, gx, baseline, text, length, ink);
+        x += box + px(12, scale);
+    }
+
+    char percent[8];
+    snprintf(percent, sizeof percent, "%d%%", osd->value);
+    DeskFont *font = n->fonts[0];
+    DeskFontMetrics metrics = desk_font_metrics(font);
+    int reserve = desk_text_width(font, "100%", 4);
+    int text_width = desk_text_width(font, percent, strlen(percent));
+    desk_text_draw(font, &canvas, width - pad - text_width, (height - metrics.height) / 2 + metrics.ascent, percent,
+                   strlen(percent), text_ink);
+
+    int bar_right = width - pad - reserve - px(12, scale);
+    int bar_height = px(OSD_BAR, scale) > 0 ? px(OSD_BAR, scale) : 1;
+    int bar_top = (height - bar_height) / 2;
+    if (bar_right > x) {
+        int full = bar_right - x;
+        int level = osd->value > 100 ? 100 : osd->value < 0 ? 0 : osd->value;
+        desk_canvas_fill(&canvas, x, bar_top, full, bar_height, 0x33000000u | n->palette.rgb[DESK_FOREGROUND]);
+        desk_canvas_fill(&canvas, x, bar_top, (int)lround((double)full * level / 100), bar_height, ink);
+    }
+
+    /* It never takes the pointer. */
+    struct wl_region *region = wl_compositor_create_region(n->globals.compositor);
+    wl_surface_set_input_region(window->surface, region);
+    wl_region_destroy(region);
+    desk_window_commit(window, buffer);
+}
+
+static void osd_close_event(void *data, DeskWindow *window)
+{
+    (void)window;
+    struct notify *n = data;
+    n->osd_closed = true;
+}
+
+static const DeskWindowListener osd_listener = {
+    .draw = osd_draw,
+    .close = osd_close_event,
+};
+
+static void osd_window_close(struct notify *n)
+{
+    if (!n->osd_open)
+        return;
+    if (n->osd_window.fraction)
+        n->last_fraction = n->osd_window.fraction;
+    n->last_buffer_scale = n->osd_window.buffer_scale;
+    desk_window_close(&n->osd_window);
+    n->osd_open = false;
+}
+
+/* Open, redraw or close the OSD's surface to match the slot. */
+static void osd_update(struct notify *n)
+{
+    if (!n->osd.active) {
+        osd_window_close(n);
+        return;
+    }
+    if (n->osd_open) {
+        desk_window_redraw(&n->osd_window);
+        return;
+    }
+    DeskLayerConfig config = {
+        .layer = ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY,
+        .anchor = ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM,
+        .width = OSD_WIDTH,
+        .height = OSD_HEIGHT,
+        .margin_bottom = OSD_MARGIN,
+        .exclusive_zone = 0,
+        .keyboard = ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE,
+    };
+    if (!desk_layer_open(&n->osd_window, &n->globals, n->layer_shell, NULL, "notify-osd", &config, &osd_listener,
+                         n)) {
+        fprintf(stderr, "notify: can't create the OSD surface\n");
+        return;
+    }
+    n->osd_window.fraction = n->last_fraction;
+    n->osd_window.buffer_scale = n->last_buffer_scale;
+    n->osd_open = true;
+}
+
+/* A notification with a value hint: the level popup. The same tag (or
+   replacing its ID) updates it in place and restarts its timer; another
+   tag takes the slot over. Return its ID. */
+static uint32_t osd_notify(struct notify *n, const char *icon, uint32_t replaces, const char *sync, int64_t value,
+                           bool muted, int32_t timeout)
+{
+    struct osd *osd = &n->osd;
+    const char *tag = sync ? sync : "";
+    bool same = osd->active && ((replaces && replaces == osd->id) || (tag[0] && strcmp(tag, osd->tag) == 0));
+    if (osd->active && !same)
+        emit_closed(n, osd->id, CLOSE_UNDEFINED);
+    if (!same)
+        osd->id = next_id(n);
+    osd->active = true;
+    snprintf(osd->tag, sizeof osd->tag, "%s", tag);
+    osd->value = value < 0 ? 0 : value > MAX_OSD_VALUE ? MAX_OSD_VALUE : (int)value;
+    osd->glyph = icon[0] && !strchr(icon, '/') ? glyph_for(icon) : 0;
+    osd->muted = muted || (icon[0] && strstr(icon, "muted"));
+    osd->deadline = now_ms() + (timeout > 0 ? timeout : OSD_TIMEOUT);
+    osd_update(n);
+    timer_arm(n);
+    return osd->id;
+}
+
 /* Actions */
 
 static void open_link(const char *url)
@@ -1458,6 +1637,9 @@ struct hints {
     bool resident, transient;
     struct icon image_data, icon_data; /* image-data (or image_data), and the old icon_data. */
     char *image_path, *desktop_entry;
+    bool has_value, muted;
+    int64_t value;
+    char *sync; /* x-canonical-private-synchronous and its kin: the OSD's tag. */
 };
 
 static void hints_free(struct hints *hints)
@@ -1466,6 +1648,7 @@ static void hints_free(struct hints *hints)
     icon_free(&hints->icon_data);
     free(hints->image_path);
     free(hints->desktop_entry);
+    free(hints->sync);
 }
 
 static int read_number(sd_bus_message *m, const char *type, int64_t *value)
@@ -1567,6 +1750,28 @@ static int read_hint(sd_bus_message *m, const char *key, const char *type, struc
             *(key[0] == 'r' ? &hints->resident : &hints->transient) = number != 0;
         return r;
     }
+    if (strcmp(key, "value") == 0 && is_number(type)) {
+        int r = read_number(m, type, &hints->value);
+        if (r >= 0)
+            hints->has_value = true;
+        return r;
+    }
+    if (strcmp(key, "muted") == 0 && is_number(type)) {
+        int r = read_number(m, type, &number);
+        if (r >= 0)
+            hints->muted = number != 0;
+        return r;
+    }
+    if ((strcmp(key, "x-canonical-private-synchronous") == 0 || strcmp(key, "synchronous") == 0 ||
+         strcmp(key, "private-synchronous") == 0 || strcmp(key, "x-dunst-stack-tag") == 0) &&
+        strcmp(type, "s") == 0) {
+        int r = sd_bus_message_read_basic(m, 's', &text);
+        if (r < 0)
+            return r;
+        free(hints->sync);
+        hints->sync = clean(text, MAX_TAG - 1, false);
+        return r;
+    }
     if ((strcmp(key, "image-data") == 0 || strcmp(key, "image_data") == 0) && strcmp(type, "(iiibiiay)") == 0)
         return read_image(m, &hints->image_data);
     if (strcmp(key, "icon_data") == 0 && strcmp(type, "(iiibiiay)") == 0)
@@ -1581,7 +1786,7 @@ static int read_hint(sd_bus_message *m, const char *key, const char *type, struc
         *slot = clean(text, MAX_PATH_BYTES, false);
         return r;
     }
-    /* category, sound-file, sound-name, suppress-sound, value, x-* and the rest. */
+    /* category, sound-file, sound-name, suppress-sound, x-* and the rest. */
     return sd_bus_message_skip(m, type);
 }
 
@@ -1718,6 +1923,14 @@ static int method_notify(sd_bus_message *m, void *data, sd_bus_error *error)
         r = read_hints(m, &hints);
     if (r >= 0)
         r = sd_bus_message_read_basic(m, 'i', &timeout);
+    if (r >= 0 && hints.has_value) {
+        uint32_t id = osd_notify(n, icon, replaces, hints.sync, hints.value, hints.muted, timeout);
+        hints_free(&hints);
+        for (size_t i = 0; actions && actions[i]; ++i)
+            free(actions[i]);
+        free(actions);
+        return sd_bus_reply_method_return(m, "u", id);
+    }
     struct note *note = NULL;
     if (r >= 0) {
         note = calloc(1, sizeof *note);
@@ -1758,9 +1971,7 @@ static int method_notify(sd_bus_message *m, void *data, sd_bus_error *error)
             return -ENOMEM;
         }
         n->notes = notes;
-        do
-            note->id = ++n->next_id;
-        while (!note->id || note_find(n, note->id));
+        note->id = next_id(n);
         n->notes[n->count++] = note;
         promote(n);
         /* A flood is bounded: the oldest waiting ones go. */
@@ -1793,6 +2004,12 @@ static int method_close(sd_bus_message *m, void *data, sd_bus_error *error)
     struct note *note = note_find(n, id);
     if (note)
         note_close(n, note, CLOSE_CALLED, true);
+    else if (n->osd.active && n->osd.id == id) {
+        n->osd.active = false;
+        emit_closed(n, id, CLOSE_CALLED);
+        osd_update(n);
+        timer_arm(n);
+    }
     return sd_bus_reply_method_return(m, "");
 }
 
@@ -2125,8 +2342,15 @@ static void daemon_loop(struct notify *n)
             stack_close(n);
             stack_update(n); /* On another output, if any are still shown. */
         }
+        if (n->osd_closed) {
+            n->osd_closed = false;
+            osd_window_close(n);
+            osd_update(n);
+        }
         if (n->stack_open)
             desk_window_update(&n->stack);
+        if (n->osd_open)
+            desk_window_update(&n->osd_window);
         if (n->quit)
             break;
 
@@ -2203,10 +2427,14 @@ static void daemon_finish(struct notify *n)
             emit_closed(n, note->id, CLOSE_UNDEFINED);
             note_free(note);
         }
+        if (n->osd.active)
+            emit_closed(n, n->osd.id, CLOSE_UNDEFINED);
+        n->osd.active = false;
         sd_bus_flush_close_unref(n->bus);
     }
     free(n->notes);
     stack_close(n);
+    osd_window_close(n);
     fonts_close(n);
     if (n->cursor)
         wp_cursor_shape_device_v1_destroy(n->cursor);
@@ -2253,6 +2481,7 @@ static void usage(FILE *out)
     fputs("usage: notify                 run the notification daemon\n"
           "       notify send [-a APP] [-i ICON] [-u low|normal|critical] [-t MS] [-r ID] SUMMARY [BODY]\n"
           "       notify close ID\n"
+          "       notify osd volume|microphone|brightness|KIND PERCENT [--muted]\n"
           "       notify -v | --version\n",
           out);
 }
@@ -2386,6 +2615,58 @@ static int run_close(int argc, char **argv)
     return r < 0 ? EXIT_FAILED : EXIT_OK;
 }
 
+/* The icon name for an OSD of a kind at a level. */
+static const char *osd_icon(const char *kind, int value, bool muted)
+{
+    if (strcmp(kind, "volume") == 0) {
+        if (muted || value == 0)
+            return "audio-volume-muted";
+        return value < 34 ? "audio-volume-low" : value < 67 ? "audio-volume-medium" : "audio-volume-high";
+    }
+    if (strcmp(kind, "microphone") == 0)
+        return muted ? "audio-input-microphone-muted" : "audio-input-microphone";
+    if (strcmp(kind, "brightness") == 0)
+        return "display-brightness";
+    return kind;
+}
+
+/* notify osd: the level popup, sent without waiting for an answer, so a
+   held key never waits on the bus. */
+static int run_osd(int argc, char **argv)
+{
+    bool muted = argc == 5 && strcmp(argv[4], "--muted") == 0;
+    uint32_t value;
+    if ((argc != 4 && !muted) || !argv[2][0] || !parse_u32(argv[3], &value) || value > MAX_OSD_VALUE) {
+        usage(stderr);
+        return EXIT_USAGE;
+    }
+    const char *kind = argv[2];
+    char summary[MAX_TAG];
+    snprintf(summary, sizeof summary, "%s", kind);
+    summary[0] = (char)toupper((unsigned char)summary[0]);
+
+    sd_bus *bus;
+    if (client_bus(&bus))
+        return EXIT_FAILED;
+    sd_bus_message *m = NULL;
+    int r = sd_bus_message_new_method_call(bus, &m, NOTIFY_NAME, NOTIFY_PATH, NOTIFY_INTERFACE, "Notify");
+    if (r >= 0)
+        r = sd_bus_message_append(m, "susssasa{sv}i", "notify", 0, osd_icon(kind, (int)value, muted), summary, "", 0,
+                                  4, "value", "i", (int32_t)value, "x-canonical-private-synchronous", "s", kind,
+                                  "muted", "b", muted, "transient", "b", 1, -1);
+    if (r >= 0)
+        r = sd_bus_message_set_expect_reply(m, 0);
+    if (r >= 0)
+        r = sd_bus_send(bus, m, NULL);
+    if (r >= 0)
+        r = sd_bus_flush(bus);
+    if (r < 0)
+        fprintf(stderr, "notify: can't send the OSD: %s\n", strerror(-r));
+    sd_bus_message_unref(m);
+    sd_bus_flush_close_unref(bus);
+    return r < 0 ? EXIT_FAILED : EXIT_OK;
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 1)
@@ -2394,6 +2675,8 @@ int main(int argc, char **argv)
         return run_send(argc, argv);
     if (strcmp(argv[1], "close") == 0)
         return run_close(argc, argv);
+    if (strcmp(argv[1], "osd") == 0)
+        return run_osd(argc, argv);
     if (argc == 2 && (strcmp(argv[1], "-v") == 0 || strcmp(argv[1], "--version") == 0)) {
         puts("notify " NOTIFY_VERSION);
         return EXIT_OK;

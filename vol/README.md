@@ -2,7 +2,7 @@
 
 Audio and volume control: a command line that reads and changes the default
 output or input and follows it for bar, and a mixer window for every output,
-input, playing stream and sound card. The popup comes with `notify`. The plan is in
+input, playing stream and sound card. Each change shows the level popup through `notify`. The plan is in
 [docs/sound-roadmap.md](../docs/sound-roadmap.md).
 
 vol talks to PipeWire through `pipewire-pulse` with libpulse. Changes go to
@@ -25,6 +25,7 @@ vol [-s] --follow
 
   -s, --source           the default input (the mic) instead of the output
   -f, --follow           print the level again on every change, until killed
+  -q, --quiet            change it without the popup
 ```
 
 `N` may end in `%`. `up` stops at `[volume] max` and never lowers a level

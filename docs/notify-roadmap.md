@@ -1,6 +1,6 @@
 # notify roadmap
 
-Implementation plan for notify, the notification daemon and the desktop's popups (project 11 in [PLAN.md](../PLAN.md#the-30-projects)), from 0.1 to 1.0. It was pulled forward on 2026-11-29, ahead of `lock`, because the volume and brightness keys have no feedback without it. 0.1 and 0.2 are built and installed (2026-11-29); their pointer checks are pending.
+Implementation plan for notify, the notification daemon and the desktop's popups (project 11 in [PLAN.md](../PLAN.md#the-30-projects)), from 0.1 to 1.0. It was pulled forward on 2026-11-29, ahead of `lock`, because the volume and brightness keys have no feedback without it. 0.1 to 0.3 are built and installed (2026-11-29); their hands-on checks are pending.
 
 ## Starting point (2026-11-29)
 
@@ -148,13 +148,23 @@ The level popup planned as vol 0.2, moved here.
 - **Brightness.** dwl's `backlight()` already knows the value it set; after `SetBrightness` it spawns `notify osd brightness N` (dwl spawns for this already, through `busctl`).
 - **Do-not-disturb doesn't hide the OSD** (0.4): it's feedback for a key you pressed, not an interruption.
 
+### As built
+
+- **The slot.** One OSD at a time, kept apart from the cards: it gets an ID, answers `CloseNotification` and sends `NotificationClosed` like any notification, but never waits and never takes a card's place. The same tag, or a `replaces_id` of its ID, updates it in place with the same ID and restarts its 1.5 s (or the sender's timeout). Another tag takes the slot over and the old one is closed with reason 4. Tags come from `x-canonical-private-synchronous`, `synchronous`, `private-synchronous` or `x-dunst-stack-tag`.
+- **The surface** is a second layer surface (`notify-osd`), overlay, anchored to the bottom with a 120-pixel margin, 300×56, with an empty input region. Like the stack, it's destroyed when it hides, so the next one opens on the focused output.
+- **The look:** a glyph from the icon name (speaker with 0–2 waves, microphone, sun), the bar in the accent color over a faint track, and the percent on the right. Values above 100 (vol allows 150) fill the bar and show their number. Muted (the `muted` hint, or an icon name containing `muted`) draws icon, bar and number in the muted color with the dim border.
+- **`notify osd KIND PERCENT [--muted]`** sends without waiting for a reply, so a held key never waits on the bus: 40 sends took 42 ms in all. `volume`, `microphone` and `brightness` pick their icons; any other kind is used as the icon name. It also sets `transient`, so 0.4's history will skip it.
+- **vol 0.5** sends the same call itself through sd-bus after the server confirms a change (`up`, `down`, `set`, `mute`), with the level it set and the mute state, tagged `volume`, or `microphone` with `-s`. `-q` changes without the popup. Without a server the call is just lost.
+- **dwl's `backlight()`** spawns `notify osd brightness N` after `SetBrightness`, N being the new level in percent (at least 1).
+- Checked live with an ASan and UBSan build: `vol set` at the current level, `notify osd` for each kind and muted, 40 sends in a row (one ID throughout), the slot passing from brightness to volume (reason 4), expiry (reason 1), and a card at the same time. Nothing reported. The keys themselves need dwl restarted.
+
 ### Checks
 
 - [ ] Holding volume up shows one popup moving smoothly, gone 1.5 s after release
 - [ ] Mute shows the muted color; unmute shows the level again
 - [ ] The brightness keys show the level, including the 1% steps below 10%
 - [ ] Bar's scroll on the volume module shows the OSD too
-- [ ] Notifications and the OSD at the same time don't overlap or steal each other's clicks
+- [x] Notifications and the OSD at the same time don't overlap (the OSD takes no clicks)
 
 ## 0.4: Config, do-not-disturb, history and the bar
 

@@ -4524,7 +4524,7 @@ backlightread(const char *name, const char *file)
 
 /* Brightness up (arg->i > 0) or down by arg->i percent, through logind's
    SetBrightness, so no root or udev rule is needed. Below 10% it moves a
-   percent at a time, and it never goes dark. */
+   percent at a time, and it never goes dark. notify shows the new level. */
 void
 backlight(const Arg *arg)
 {
@@ -4555,6 +4555,12 @@ backlight(const Arg *arg)
 		const char *argv[] = { "busctl", "call", "org.freedesktop.login1",
 			"/org/freedesktop/login1/session/auto", "org.freedesktop.login1.Session",
 			"SetBrightness", "ssu", "backlight", name, value, NULL };
+		spawn(&(Arg){.v = argv});
+	}
+	/* The level popup, through notify. */
+	snprintf(value, sizeof(value), "%ld", MAX((next * 100 + max / 2) / max, 1));
+	{
+		const char *argv[] = { "notify", "osd", "brightness", value, NULL };
 		spawn(&(Arg){.v = argv});
 	}
 }

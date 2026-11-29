@@ -1,7 +1,7 @@
 # notify
 
 The desktop's notification server (`org.freedesktop.Notifications`, spec 1.2)
-and, from 0.3, its volume and brightness popups. Notifications are cards
+and its volume and brightness popups. Notifications are cards
 stacked in the top-right corner of the focused output, under bar, drawn on a
 layer surface in the wallpaper's palette. The plan is in
 [docs/notify-roadmap.md](../docs/notify-roadmap.md).
@@ -26,13 +26,16 @@ notify                              run the daemon (what D-Bus starts)
 notify send [-a APP] [-i ICON] [-u low|normal|critical] [-t MS] [-r ID] SUMMARY [BODY]
                                     send one notification and print its ID
 notify close ID                     close one
+notify osd KIND PERCENT [--muted]   the level popup: volume, microphone,
+                                    brightness, or an icon name
 notify -v                           print the version
 ```
 
 `-t` is milliseconds: -1 (the default) lets notify choose, 0 never expires.
 `-r` replaces a shown notification in place. `ICON` is a file path, a
 `file://` URI or an icon name. `send` and `close` exit 1 when no server
-answers within 3 seconds.
+answers within 3 seconds. `osd` doesn't wait for an answer, so it can run on
+every key repeat.
 
 ## What it does
 
@@ -56,6 +59,12 @@ answers within 3 seconds.
   letter.
 - **Urgency:** low has a dim border, critical the palette's urgent color.
 - **Colors** come from wall's palette and follow it live.
+- **The OSD:** a notification with the `value` hint (a percent) is drawn as
+  a level popup at the bottom centre instead of a card: an icon, a bar and
+  the number, gone after 1.5 s. One with the same synchronous tag
+  (`x-canonical-private-synchronous`) replaces it in place, so a held key
+  shows one popup moving. The `muted` hint greys it out. vol sends one after
+  every change, and dwl's brightness keys run `notify osd brightness N`.
 
 Capabilities: `body`, `body-markup`, `body-hyperlinks`, `actions`,
 `icon-static`. Hints read: `urgency`, `image-data`, `image-path`,
@@ -81,3 +90,11 @@ Capabilities: `body`, `body-markup`, `body-hyperlinks`, `actions`,
 - [x] Critical stays, in the urgent color
 - [ ] Clicking an action button reports its key (`notify-send -A yes=Yes -A no=No`, which needs libnotify)
 - [x] A malformed `image-data` shows no icon and doesn't crash
+
+0.3 (after restarting dwl):
+
+- [ ] Holding volume up shows one popup moving, gone 1.5 s after release
+- [ ] Mute shows the muted color; unmute shows the level again
+- [ ] The brightness keys show the level, including the 1% steps below 10%
+- [ ] Scrolling on bar's volume module shows it too
+- [x] A card and the OSD at the same time don't overlap

@@ -1,7 +1,7 @@
 #ifndef NOTIFY_H
 #define NOTIFY_H
 
-#define NOTIFY_VERSION "0.2.0"
+#define NOTIFY_VERSION "0.3.0"
 
 /* Exit statuses. */
 enum {
@@ -46,6 +46,7 @@ enum {
     TIMEOUT_LOW = 3000,
     HOVER_GRACE = 1000, /* Added to every timer when the pointer leaves. */
     SEND_TIMEOUT = 3000, /* notify send gives up on the server after this. */
+    OSD_TIMEOUT = 1500,
 };
 
 /* Sizes in logical pixels. */
@@ -61,6 +62,14 @@ enum {
     ICON_FONT_SIZE = 30,
     SUMMARY_LINES = 2,
     BODY_LINES = 5,
+    OSD_WIDTH = 300,
+    OSD_HEIGHT = 56,
+    OSD_MARGIN = 120,   /* Above the bottom edge. */
+    OSD_PADDING = 16,
+    OSD_ICON = 32,
+    OSD_BAR = 6,
+    MAX_TAG = 64,
+    MAX_OSD_VALUE = 999,
 };
 
 #endif
