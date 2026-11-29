@@ -24,6 +24,7 @@ static const char net_app_id[] = "net";
 static const char blue_app_id[] = "blue";
 static const char vol_app_id[] = "vol";
 static const char wall_browser_app_id[] = "wall-browser";
+static const char page_app_id[] = "page";
 
 /* A window whose process was started by one of these (desk_spawn marks it
    with DESK_LAUNCHED_BY) and maps within floatlaunchms floats, centered over
@@ -40,6 +41,7 @@ static const Rule rules[] = {
 	{ vol_app_id,         NULL,       0,            1,           -1 },
 	{ wall_browser_app_id, NULL,      0,            1,           -1 },
 	{ "view",             NULL,       0,            1,           -1 }, /* Floats at the image's size */
+	{ page_app_id,        NULL,       0,            1,           -1 }, /* Floats centered, a page tall */
 	{ "files-picker",     NULL,       0,            1,           -1 }, /* files as a file dialog, centered */
     /* default/example rule: can be changed but cannot be eliminated; at least one rule must exist */
 };
