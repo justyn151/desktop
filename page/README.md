@@ -76,6 +76,7 @@ MuPDF's warnings about damaged files are printed to standard error as `page: war
 
 0.2:
 
+- [x] Scrolls and zooms on dwl (confirmed)
 - [ ] Holding `j` through a 500-page document stays smooth, and memory stays bounded (watch `RES` in `top`)
 - [ ] Ctrl+wheel and Ctrl+touchpad keep the point under the pointer still
 - [ ] A heavy page (a big scanned map, a dense vector drawing) never holds up scrolling; scrolling past it shows the next pages at once
