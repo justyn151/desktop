@@ -288,7 +288,11 @@ The notification daemon (`org.freedesktop.Notifications`) and the desktop's popu
 | 0.4 | `notify.conf` (corner, width, default timeout, how many show at once, font), do not disturb (critical ones still show), a history of recent notifications, and a bar module with the unread count and DND that opens the history | Planned |
 | 1.0 | Checks (Helium's notifications, `notify-send` options, many at once, a crashed sender, outputs coming and going), a week of use, fuzzing the D-Bus input and the markup, README, tag | Planned |
 
-Open questions: whether the history is a popup from bar or a window of its own; and how `lock` shows (or hides) notifications on the lock screen.
+Open questions: whether the history of past notifications (not the clipboard's, which is `clip`'s) is a popup from bar or a window of its own; and how `lock` shows (or hides) notifications on the lock screen.
+
+### clip (decided 2026-11-29, not scheduled)
+
+The clipboard manager keeps a history of what was copied, and keeps the latest copy alive after the app it came from closes. Its history is a window of its own built on `run`: the same search-as-you-type list, fed with clipboard entries instead of desktop entries, where picking one puts it back on the clipboard. So it's a customized `run`, not a new UI. The details (how run takes another source, what's stored and for how long, images, passwords left out) go in a roadmap of its own, `docs/clip-roadmap.md`, when it's started.
 
 ### files
 
@@ -402,7 +406,7 @@ These are the pieces a laptop daily driver needs that aren't one of the 30 proje
 | 9 | `shot` | Screenshots: region, monitor, window; to file and clipboard |
 | 10 | `lock` | Screen locker on `ext-session-lock-v1` |
 | 11 | `notify` | Notification daemon (`org.freedesktop.Notifications`), also the volume and brightness popups; next, plan in Phase 5 |
-| 12 | `clip` | Clipboard manager and history. It also keeps a copy alive after the app it came from closes, which page (and files) don't do themselves |
+| 12 | `clip` | Clipboard manager and history. It also keeps a copy alive after the app it came from closes, which page (and files) don't do themselves. The history window is a customized `run` |
 | 13 | `vol` | Audio and volume control: command line and mixer over libpulse (0.4 done), its popup through `notify`; roadmap in `docs/sound-roadmap.md` |
 | 14 | `power` | Session and power controls: logout, suspend, reboot, shutdown |
 | 15 | `mount` | Storage and removable-device manager (udisks2) |
