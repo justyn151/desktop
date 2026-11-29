@@ -1,14 +1,14 @@
 # page
 
-`page` is a document viewer for dwl. Version 0.3 opens one PDF as a continuous scroll of pages, zooms, and navigates: an outline sidebar, go to page, links, and back and forward. What's left is in [docs/page-roadmap.md](../docs/page-roadmap.md).
+`page` is a document viewer for dwl. Version 0.4 opens one PDF as a continuous scroll of pages, zooms, navigates (an outline sidebar, go to page, links, back and forward), searches, and selects and copies text. What's left is in [docs/page-roadmap.md](../docs/page-roadmap.md).
 
-It's a normal xdg-shell window with app ID `page`, so dwl tiles or floats it like any other client. Pages are parsed and rendered by [MuPDF](https://mupdf.com/) (libmupdf) on a thread of their own, so a heavy page never holds up scrolling. page draws them at the output's physical resolution through `wp-viewporter` and `wp-fractional-scale-v1`, so text stays sharp at fractional scales, and uses `cursor-shape-v1` for its cursors. It's built on [desk](../desk/README.md): the window, keyboard, font (for the page counter, the outline and the go-to field), the text field's editing, detached launching (for links), shm buffers and key repeat.
+It's a normal xdg-shell window with app ID `page`, so dwl tiles or floats it like any other client. Pages are parsed and rendered by [MuPDF](https://mupdf.com/) (libmupdf) on a thread of their own, so a heavy page never holds up scrolling. page draws them at the output's physical resolution through `wp-viewporter` and `wp-fractional-scale-v1`, so text stays sharp at fractional scales, and uses `cursor-shape-v1` for its cursors. It's built on [desk](../desk/README.md): the window, keyboard, font (for the page counter, the outline and the go-to field), the text field's editing, detached launching (for links), the clipboard, shm buffers and key repeat.
 
 The project was first called `read`, which is a shell builtin, so it was renamed after 0.1.
 
 ## Build
 
-On Arch Linux the build needs `gcc`, `make`, `pkgconf`, `wayland`, `wayland-protocols`, `libxkbcommon`, `freetype2`, `fontconfig` and `libmupdf`.
+On Arch Linux the build needs `gcc`, `make`, `pkgconf`, `wayland`, `wayland-protocols` (including primary-selection), `libxkbcommon`, `freetype2`, `fontconfig` and `libmupdf`.
 
 ```sh
 make
@@ -50,7 +50,12 @@ The pages are stacked top to bottom with a small gap, and the window scrolls thr
 | Alt+Left, Alt+Right | Back, forward across jumps |
 | Backspace, mouse side buttons | Back; the forward side button goes forward |
 | Click a link | Follow it |
-| `q`, Escape | Close (Escape closes the go-to field first) |
+| `/`, Ctrl+F | Find |
+| `n`, `N` | Next, previous match |
+| Drag, double-click, triple-click | Select text, a word, a line |
+| Ctrl+C | Copy the selection |
+| `q` | Close |
+| Escape | Close the field; else clear the selection; else clear the search; else close |
 
 Held keys repeat at the compositor's rate. Zoom goes from 10% (less if fitting a page needs it) to 3200%, and the fit modes follow the window's size until the zoom is changed by hand.
 
@@ -65,6 +70,14 @@ F9 or `o` shows the document's outline (its table of contents) in a sidebar on t
 Links come with a page's first render, so they work as soon as it's on screen. Over a link the pointer becomes a hand and the bottom-left corner shows where it goes: a URL, or `Page 12`. Clicking a link inside the document jumps to its destination, just below the window's top. A link outside it opens with `xdg-open`, detached, when it's `http:`, `https:` or `mailto:`; others (`file:` and the like) only show a note, since they could start anything.
 
 Jumps (links, the outline, the go-to field, Home and End) are remembered, up to 64 back and forward. Back and forward return to the same spot on the page, at the current zoom.
+
+## Search, selection and copying
+
+`/` or Ctrl+F opens a field at the top with the last search selected. The search runs as you type (ignoring case) on the rendering thread, a page at a time whenever no page is waiting to be drawn, starting at the view's top and wrapping round. Matches are highlighted in amber as they're found, the current one in orange, and the first one after where you were is shown; Back returns there. The field counts them (`3 of 41`, with `…` while searching, or `no matches`). Enter or `n` goes to the next match and Shift+Enter or `N` to the previous, scrolling it a third of the way down the view when it's out of sight; with the field closed, a note counts them. Escape closes the field and keeps the highlights; another Escape clears them.
+
+Over a page the pointer is a text cursor. Dragging selects text in reading order, so in a two-column paper a selection from the bottom of the left column to the top of the right takes in nothing else; a double click selects a word and a triple click a line, and dragging after them goes by words or lines. The selection can span pages, and the wheel scrolls during a drag. A click without a drag clears it. Ctrl+C copies it to the clipboard, which a note confirms (`Copied 214 characters`), and releasing the button makes it the primary selection, for a middle click elsewhere. The copying happens on the rendering thread, which reads each page's text, so a selection over hundreds of pages copies whole.
+
+A page's text is extracted when it comes on screen (when 16 or fewer pages are), and the last 32 pages' are kept for selecting. Scanned pages have no text until OCR comes.
 
 A page that can't be loaded or rendered is drawn as a grey box, with its error in the title when it's the current page; the other pages can still be read.
 
@@ -106,3 +119,10 @@ MuPDF's warnings about damaged files are printed to standard error as `page: war
 - [x] `g`, a label (`iv`) or number, Enter; a page that doesn't exist turns red
 - [ ] A paper's citation links jump, and Alt+Left, Backspace or the back side button returns to the same spot
 - [ ] The pointer becomes a hand over links, and a web link opens in the browser
+
+0.4:
+
+- [ ] Searching a 500-page book for a common word stays responsive, the count climbs, and `n`/`N` step through
+- [ ] A two-column paper copies in reading order, not across columns
+- [ ] Double-click and triple-click select a word and a line
+- [ ] Copied text pastes into deal, lead and Helium with Ctrl+V, and the selection with a middle click

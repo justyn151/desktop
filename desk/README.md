@@ -72,6 +72,16 @@ Control characters draw as U+FFFD. There's no shaping or kerning: text is laid o
 
 `DeskBufferPool` holds two `wl_shm` buffers. `desk_buffer_get(&pool, shm, width, height, format)` returns one the compositor has released, reallocating it when the size changed, and marks it busy. Attach and commit it. It returns NULL when both are busy. `desk_buffer_pool_finish` frees both. Compiling with `-DDESK_WAYLAND` needs `wayland-client`.
 
+## Clipboard (`-DDESK_CLIPBOARD`)
+
+Copying text, on top of `-DDESK_WAYLAND`. The application generates the primary-selection-unstable-v1 client code and puts its header on the include path. `DeskClipboard` holds the `wl_data_device_manager` and `zwp_primary_selection_device_manager_v1` (either may be missing), the seat's two devices, and what each offers.
+
+- Call `desk_clipboard_bind` in the registry's `global` handler (true when it took the global), then `desk_clipboard_seat(&clipboard, seat)` once the seat is bound.
+- `desk_clipboard_copy(&clipboard, text, serial)` offers a copy of `text` as the clipboard, and `desk_clipboard_set_primary` as the primary selection (what a middle click pastes), with `serial` from the input event that asked. Both offer `text/plain;charset=utf-8` and the usual X names, keep the text until another client takes the selection, and return 0, `ENOTSUP` when the compositor lacks that selection, or `ENOMEM`. Writing to a client that stopped reading raises SIGPIPE, so ignore it.
+- Other clients' offers are dropped as they arrive: there's no pasting yet. `desk_clipboard_finish` destroys everything.
+
+page uses it. files still has its own data device, since its clipboard also carries files and shares the device with paste and drag and drop.
+
 ## Windows (`-DDESK_WINDOW`)
 
 A plain xdg-shell toplevel with scale tracking, on top of `-DDESK_WAYLAND`. The application generates the xdg-shell, viewporter and fractional-scale-v1 client code and puts the headers on the include path, since desk includes them.

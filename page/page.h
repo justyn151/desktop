@@ -12,10 +12,11 @@
 #include "desk.h"
 #include "cursor-shape-v1-client-protocol.h"
 #include "fractional-scale-v1-client-protocol.h"
+#include "primary-selection-unstable-v1-client-protocol.h"
 #include "viewporter-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
 
-#define PAGE_VERSION "0.3.0"
+#define PAGE_VERSION "0.4.0"
 
 /* Exit statuses. */
 enum {
@@ -28,6 +29,8 @@ enum {
 #define TILE 1024
 /* Display lists the worker keeps, most recently used. */
 #define LIST_SLOTS 16
+/* Pages of text the main thread keeps, for selecting. */
+#define TEXT_SLOTS 32
 
 /* A link on a page. */
 struct link {
@@ -46,6 +49,18 @@ struct page_info {
     bool links_known;
 };
 
+/* A search match: count quads from first in the reader's quads. */
+struct match {
+    int page;
+    int first, count;
+};
+
+enum ask {
+    ASK_NONE,
+    ASK_PAGE, /* The go-to-page field. */
+    ASK_FIND, /* The search field. */
+};
+
 /* An outline entry, flattened: entries follow in reading order, each after
    its parent. */
 struct entry {
@@ -59,9 +74,16 @@ struct entry {
     bool visible;  /* Every parent is open. */
 };
 
+enum job_kind {
+    JOB_TILE, /* Render a piece of a page. */
+    JOB_TEXT, /* Extract a page's text. */
+};
+
 /* A piece of a page to render: rect is in the page's pixel space at zoom,
-   inside fz_round_rect of its bounds scaled by zoom. */
+   inside fz_round_rect of its bounds scaled by zoom. A text job has only
+   the page. */
 struct job {
+    enum job_kind kind;
     int page;
     double zoom; /* Buffer pixels per point. */
     fz_irect rect;
@@ -74,6 +96,31 @@ struct result {
     bool has_links;   /* The page's links, sent once per page. */
     struct link *links;
     int link_count;
+    fz_stext_page *text; /* A text job's. */
+
+    /* A page searched (page -1: the search ended), for search generation. */
+    uint64_t search;
+    fz_quad *quads;       /* The matches, a quad per line of each. */
+    unsigned char *starts; /* Whether each quad starts a match. */
+    int quad_count;
+
+    /* Copied text, for the clipboard or the primary selection. */
+    char *copied;
+    bool clipboard;
+    uint32_t serial;
+};
+
+/* A point of the document, in a page's points. */
+struct spot {
+    int page;
+    fz_point point;
+};
+
+/* Text to copy: from a to b in reading order, a not after b. */
+struct copy {
+    struct spot a, b;
+    bool clipboard; /* Else the primary selection. */
+    uint32_t serial;
 };
 
 /* The rendering thread. After it starts, only it uses the document. */
@@ -93,10 +140,17 @@ struct worker {
     struct job current;
     fz_cookie cookie;   /* Its abort stops current early. */
     bool quit;
+    /* The search, run a page at a time when nothing else waits. */
+    char *needle;       /* NULL when none. */
+    uint64_t search;    /* Its generation. */
+    int search_next, search_left;
+    struct copy copies[2]; /* Waiting: the clipboard's and the primary's. */
+    bool copy_waiting[2];
 
     /* The thread's own. */
     fz_context *context; /* Cloned from the main one. */
     fz_document *document;
+    int page_count;
     bool *links_sent; /* By page. */
     struct slot {
         int page; /* -1 when free. */
@@ -195,10 +249,42 @@ struct reader {
     struct anchor back[HISTORY], forward[HISTORY];
     int back_count, forward_count;
 
-    /* The go-to-page field. */
-    bool asking;
+    /* The field at the top: go to page, or find. */
+    enum ask asking;
     DeskText field;
     bool field_error; /* What was entered names no page. */
+
+    /* The search: matches in page order, as the worker finds them. */
+    char *needle;      /* NULL when there's no search. */
+    uint64_t search;   /* Its generation; results of others are dropped. */
+    struct match *matches;
+    size_t match_count, match_capacity;
+    fz_quad *quads;
+    size_t quad_count, quad_capacity;
+    int match;         /* The current one, -1 for none yet. */
+    bool search_done;
+    int searched;      /* Pages searched. */
+    struct spot search_from; /* The view's top when it started: the first match is after it. */
+    bool search_remembered;  /* Back returns to before this field's first jump. */
+
+    /* Pages of text, for the selection. */
+    struct {
+        int page; /* -1 when free. */
+        fz_stext_page *text;
+        uint64_t used;
+    } texts[TEXT_SLOTS];
+
+    /* The selection, from anchor to end, in either order. */
+    bool selected;
+    struct spot anchor, end;
+    int snap;          /* FZ_SELECT_CHARS, _WORDS or _LINES. */
+    bool selecting;    /* The left button is down over the pages. */
+    bool moved;        /* It has moved since the press: a drag, not a click. */
+    double press_x, press_y; /* Logical. */
+    uint32_t click_time;
+    int clicks;        /* 1, 2 or 3 in a row. */
+    uint32_t button_serial, key_serial;
+    DeskClipboard clipboard;
 
     /* Links under the pointer and under a press, -1 for none. */
     int hover_page, hover_link;

@@ -1,6 +1,6 @@
 # page roadmap
 
-Implementation plan for page, the document viewer (project 21 in [PLAN.md](../PLAN.md#the-30-projects)), from 0.1 to 1.0. It is pulled forward in Phase 5, right after `vol` and `blue`. 0.1 to 0.3 are built; their checks on dwl are pending.
+Implementation plan for page, the document viewer (project 21 in [PLAN.md](../PLAN.md#the-30-projects)), from 0.1 to 1.0. It is pulled forward in Phase 5, right after `vol` and `blue`. 0.1 to 0.4 are built; their checks on dwl are pending.
 
 ## Starting point (2026-11-28)
 
@@ -143,6 +143,17 @@ No file prints usage and exits 2. A file MuPDF can't open prints its message and
 - **Search:** Ctrl+F or `/` opens a field. Matches are highlighted on every rendered page in the accent color, Enter/n and Shift+Enter/N step through them, and the count shows (`3 of 41`). Search runs on the worker thread page by page, so a long document doesn't freeze, and results appear as they're found.
 - **Select:** dragging selects text in reading order (`fz_stext_page`), double-click a word, triple-click a line. Ctrl+C copies it, and the primary selection is set too, like deal.
 - The clipboard code moves from files to desk here (see above); the text field's editing (`DeskText`) is already there, and the go-to field uses it.
+
+### As built
+
+- **Search runs on the worker, between renders.** The worker's loop takes render and text jobs first, then a waiting copy, then one page of the search (`fz_search_page_number_cb`, which ignores case and gives each match as quads, one per line). Each page's matches come back as a result tagged with the search's generation; a new search bumps it, so stale pages are dropped on both sides. A page's matches are slotted into one array kept in page order, so the marks for a page are a binary search away and the current match's index shifts as earlier pages arrive. The search starts at the view's top and wraps, so the first match found after that point is the one shown, and only when there's none after it does the first one overall win, once the search ends. On a generated 500-page book, "whale" found all 644 matches in 13 ms, the first shown after 2.5 ms, and frames stayed under 0.4 ms meanwhile.
+- **Marks are painted over the tiles,** not rendered into them: matches, the current match and the selection are translucent fills over each quad's box, so searching or selecting never re-renders a page.
+- **Text for selecting is a job like a tile.** For the pages on screen (when there are 16 or fewer), text jobs follow the visible tiles in the queue; the worker makes `fz_stext_page`s from the display list it has, or straight from the page, and the main thread keeps the last 32. Highlighting uses `fz_highlight_selection` on them each frame.
+- **Copying is done by the worker,** which reads each page's text in turn and joins `fz_copy_selection`s, so a selection over hundreds of pages doesn't need them all on the main thread. The clipboard's and the primary selection's copies wait in separate slots, the newest of each winning.
+- **Selection order:** by character, the two ends go to MuPDF as they are, and it orders them on a page by reading order, which is what makes two-column papers copy right. Snapped to words or lines, each end is snapped alone and moved to its line's middle (MuPDF's line snap puts the end on the line's bottom edge, where its hit test can land in the other column), and the ends are ordered by their lines' places in the text's reading order.
+- **The clipboard moved to desk as `DeskClipboard`** (`-DDESK_CLIPBOARD`), which offers text as both the clipboard and the primary selection. Only the text-offering part moved: files' clipboard also carries files and shares its data device with paste and drag and drop, so it stays until files is moved over separately.
+- **Escape** unwinds: the field, then the selection, then the search, then the window; `q` always closes.
+- Checked offline with the harness on a generated two-column paper and a 500-page book: reading-order copies across columns, words and lines in both drag directions and across pages, the search count, wrap and stepping, under ASan, UBSan and ThreadSanitizer with nothing reported.
 
 ### Checks
 

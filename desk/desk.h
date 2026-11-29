@@ -353,6 +353,44 @@ DeskBuffer *desk_buffer_get(DeskBufferPool *pool, struct wl_shm *shm, int width,
 
 void desk_buffer_pool_finish(DeskBufferPool *pool);
 
+#ifdef DESK_CLIPBOARD
+/* Text offered as the clipboard and as the primary selection (what a
+   middle click pastes), held until another client takes it. Needs the
+   primary-selection-unstable-v1 client header on the include path and its
+   protocol code linked; the compositor may lack either manager. Writing to
+   a reader that quit raises SIGPIPE, so ignore it. Other clients' offers
+   are dropped: nothing is pasted yet. */
+
+struct zwp_primary_selection_device_manager_v1;
+struct zwp_primary_selection_device_v1;
+struct zwp_primary_selection_source_v1;
+
+typedef struct {
+    struct wl_data_device_manager *data_manager;
+    struct zwp_primary_selection_device_manager_v1 *primary_manager;
+    struct wl_data_device *data_device;
+    struct zwp_primary_selection_device_v1 *primary_device;
+    struct wl_data_source *source;
+    struct zwp_primary_selection_source_v1 *primary_source;
+    char *text, *primary_text; /* What each offers. */
+} DeskClipboard;
+
+/* Call from wl_registry.global. Return true when it took the global. */
+bool desk_clipboard_bind(DeskClipboard *clipboard, struct wl_registry *registry, uint32_t name,
+                         const char *interface, uint32_t version);
+
+/* Get the seat's devices, once the managers and the seat are bound (after
+   the first roundtrip). Calling it again does nothing. */
+void desk_clipboard_seat(DeskClipboard *clipboard, struct wl_seat *seat);
+
+/* Offer a copy of text, with serial the input event that asked. Return 0,
+   ENOTSUP when the compositor has no such selection, or ENOMEM. */
+int desk_clipboard_copy(DeskClipboard *clipboard, const char *text, uint32_t serial);
+int desk_clipboard_set_primary(DeskClipboard *clipboard, const char *text, uint32_t serial);
+
+void desk_clipboard_finish(DeskClipboard *clipboard);
+#endif
+
 #ifdef DESK_WINDOW
 /* A plain xdg-shell window. Needs the xdg-shell, viewporter and
    fractional-scale-v1 client headers on the include path and their protocol

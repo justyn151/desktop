@@ -19,6 +19,10 @@
 #include <math.h>
 #endif
 
+#ifdef DESK_CLIPBOARD
+#include "primary-selection-unstable-v1-client-protocol.h"
+#endif
+
 #ifdef DESK_WINDOW
 #include "fractional-scale-v1-client-protocol.h"
 #include "viewporter-client-protocol.h"
@@ -1709,6 +1713,285 @@ void desk_window_close(DeskWindow *window)
     *window = (DeskWindow){0};
 }
 #endif
+#endif
+
+#ifdef DESK_CLIPBOARD
+/* Clipboard */
+
+static const char *const clipboard_types[] = { "text/plain;charset=utf-8", "text/plain", "UTF8_STRING", "TEXT",
+                                                 "STRING" };
+
+bool desk_clipboard_bind(DeskClipboard *clipboard, struct wl_registry *registry, uint32_t name,
+                         const char *interface, uint32_t version)
+{
+    if (strcmp(interface, wl_data_device_manager_interface.name) == 0 && !clipboard->data_manager) {
+        clipboard->data_manager = wl_registry_bind(registry, name, &wl_data_device_manager_interface,
+                                                   version < 3 ? version : 3);
+        return true;
+    }
+    if (strcmp(interface, zwp_primary_selection_device_manager_v1_interface.name) == 0 &&
+        !clipboard->primary_manager) {
+        clipboard->primary_manager = wl_registry_bind(registry, name,
+                                                      &zwp_primary_selection_device_manager_v1_interface, 1);
+        return true;
+    }
+    return false;
+}
+
+/* Write all of text to fd and close it. */
+static void clipboard_write(const char *text, int fd)
+{
+    size_t left = text ? strlen(text) : 0;
+    while (left) {
+        ssize_t written = write(fd, text, left);
+        if (written < 0 && errno == EINTR)
+            continue;
+        if (written <= 0)
+            break;
+        text += written;
+        left -= (size_t)written;
+    }
+    close(fd);
+}
+
+/* Other clients' offers aren't read: each is dropped when it arrives. */
+static void data_offer_event(void *data, struct wl_data_device *device, struct wl_data_offer *offer)
+{
+    (void)data;
+    (void)device;
+    (void)offer;
+}
+
+static void data_enter(void *data, struct wl_data_device *device, uint32_t serial, struct wl_surface *surface,
+                       wl_fixed_t x, wl_fixed_t y, struct wl_data_offer *offer)
+{
+    (void)data;
+    (void)device;
+    (void)serial;
+    (void)surface;
+    (void)x;
+    (void)y;
+    if (offer)
+        wl_data_offer_destroy(offer);
+}
+
+static void data_leave(void *data, struct wl_data_device *device)
+{
+    (void)data;
+    (void)device;
+}
+
+static void data_motion(void *data, struct wl_data_device *device, uint32_t time, wl_fixed_t x, wl_fixed_t y)
+{
+    (void)data;
+    (void)device;
+    (void)time;
+    (void)x;
+    (void)y;
+}
+
+static void data_drop(void *data, struct wl_data_device *device)
+{
+    (void)data;
+    (void)device;
+}
+
+static void data_selection(void *data, struct wl_data_device *device, struct wl_data_offer *offer)
+{
+    (void)data;
+    (void)device;
+    if (offer)
+        wl_data_offer_destroy(offer);
+}
+
+static const struct wl_data_device_listener data_device_listener = {
+    .data_offer = data_offer_event,
+    .enter = data_enter,
+    .leave = data_leave,
+    .motion = data_motion,
+    .drop = data_drop,
+    .selection = data_selection,
+};
+
+static void primary_offer_event(void *data, struct zwp_primary_selection_device_v1 *device,
+                                struct zwp_primary_selection_offer_v1 *offer)
+{
+    (void)data;
+    (void)device;
+    (void)offer;
+}
+
+static void primary_selection(void *data, struct zwp_primary_selection_device_v1 *device,
+                              struct zwp_primary_selection_offer_v1 *offer)
+{
+    (void)data;
+    (void)device;
+    if (offer)
+        zwp_primary_selection_offer_v1_destroy(offer);
+}
+
+static const struct zwp_primary_selection_device_v1_listener primary_device_listener = {
+    .data_offer = primary_offer_event,
+    .selection = primary_selection,
+};
+
+void desk_clipboard_seat(DeskClipboard *clipboard, struct wl_seat *seat)
+{
+    if (!seat)
+        return;
+    if (clipboard->data_manager && !clipboard->data_device) {
+        clipboard->data_device = wl_data_device_manager_get_data_device(clipboard->data_manager, seat);
+        wl_data_device_add_listener(clipboard->data_device, &data_device_listener, clipboard);
+    }
+    if (clipboard->primary_manager && !clipboard->primary_device) {
+        clipboard->primary_device = zwp_primary_selection_device_manager_v1_get_device(clipboard->primary_manager,
+                                                                                     seat);
+        zwp_primary_selection_device_v1_add_listener(clipboard->primary_device, &primary_device_listener,
+                                                     clipboard);
+    }
+}
+
+static void source_target(void *data, struct wl_data_source *source, const char *mime)
+{
+    (void)data;
+    (void)source;
+    (void)mime;
+}
+
+static void source_send(void *data, struct wl_data_source *source, const char *mime, int32_t fd)
+{
+    (void)source;
+    (void)mime;
+    DeskClipboard *clipboard = data;
+    clipboard_write(clipboard->text, fd);
+}
+
+static void source_cancelled(void *data, struct wl_data_source *source)
+{
+    DeskClipboard *clipboard = data;
+    if (clipboard->source == source) {
+        clipboard->source = NULL;
+        free(clipboard->text);
+        clipboard->text = NULL;
+    }
+    wl_data_source_destroy(source);
+}
+
+static void source_dnd_drop_performed(void *data, struct wl_data_source *source)
+{
+    (void)data;
+    (void)source;
+}
+
+static void source_dnd_finished(void *data, struct wl_data_source *source)
+{
+    (void)data;
+    (void)source;
+}
+
+static void source_action(void *data, struct wl_data_source *source, uint32_t action)
+{
+    (void)data;
+    (void)source;
+    (void)action;
+}
+
+static const struct wl_data_source_listener source_listener = {
+    .target = source_target,
+    .send = source_send,
+    .cancelled = source_cancelled,
+    .dnd_drop_performed = source_dnd_drop_performed,
+    .dnd_finished = source_dnd_finished,
+    .action = source_action,
+};
+
+int desk_clipboard_copy(DeskClipboard *clipboard, const char *text, uint32_t serial)
+{
+    if (!clipboard->data_device)
+        return ENOTSUP;
+    char *copy = strdup(text);
+    if (!copy)
+        return ENOMEM;
+    struct wl_data_source *source = wl_data_device_manager_create_data_source(clipboard->data_manager);
+    wl_data_source_add_listener(source, &source_listener, clipboard);
+    for (size_t i = 0; i < sizeof clipboard_types / sizeof *clipboard_types; ++i)
+        wl_data_source_offer(source, clipboard_types[i]);
+    wl_data_device_set_selection(clipboard->data_device, source, serial);
+    if (clipboard->source)
+        wl_data_source_destroy(clipboard->source);
+    free(clipboard->text);
+    clipboard->source = source;
+    clipboard->text = copy;
+    return 0;
+}
+
+static void primary_send(void *data, struct zwp_primary_selection_source_v1 *source, const char *mime, int32_t fd)
+{
+    (void)source;
+    (void)mime;
+    DeskClipboard *clipboard = data;
+    clipboard_write(clipboard->primary_text, fd);
+}
+
+static void primary_cancelled(void *data, struct zwp_primary_selection_source_v1 *source)
+{
+    DeskClipboard *clipboard = data;
+    if (clipboard->primary_source == source) {
+        clipboard->primary_source = NULL;
+        free(clipboard->primary_text);
+        clipboard->primary_text = NULL;
+    }
+    zwp_primary_selection_source_v1_destroy(source);
+}
+
+static const struct zwp_primary_selection_source_v1_listener primary_source_listener = {
+    .send = primary_send,
+    .cancelled = primary_cancelled,
+};
+
+int desk_clipboard_set_primary(DeskClipboard *clipboard, const char *text, uint32_t serial)
+{
+    if (!clipboard->primary_device)
+        return ENOTSUP;
+    char *copy = strdup(text);
+    if (!copy)
+        return ENOMEM;
+    struct zwp_primary_selection_source_v1 *source =
+        zwp_primary_selection_device_manager_v1_create_source(clipboard->primary_manager);
+    zwp_primary_selection_source_v1_add_listener(source, &primary_source_listener, clipboard);
+    for (size_t i = 0; i < sizeof clipboard_types / sizeof *clipboard_types; ++i)
+        zwp_primary_selection_source_v1_offer(source, clipboard_types[i]);
+    zwp_primary_selection_device_v1_set_selection(clipboard->primary_device, source, serial);
+    if (clipboard->primary_source)
+        zwp_primary_selection_source_v1_destroy(clipboard->primary_source);
+    free(clipboard->primary_text);
+    clipboard->primary_source = source;
+    clipboard->primary_text = copy;
+    return 0;
+}
+
+void desk_clipboard_finish(DeskClipboard *clipboard)
+{
+    if (clipboard->source)
+        wl_data_source_destroy(clipboard->source);
+    if (clipboard->primary_source)
+        zwp_primary_selection_source_v1_destroy(clipboard->primary_source);
+    if (clipboard->data_device) {
+        if (wl_data_device_get_version(clipboard->data_device) >= WL_DATA_DEVICE_RELEASE_SINCE_VERSION)
+            wl_data_device_release(clipboard->data_device);
+        else
+            wl_data_device_destroy(clipboard->data_device);
+    }
+    if (clipboard->primary_device)
+        zwp_primary_selection_device_v1_destroy(clipboard->primary_device);
+    if (clipboard->data_manager)
+        wl_data_device_manager_destroy(clipboard->data_manager);
+    if (clipboard->primary_manager)
+        zwp_primary_selection_device_manager_v1_destroy(clipboard->primary_manager);
+    free(clipboard->text);
+    free(clipboard->primary_text);
+    *clipboard = (DeskClipboard){0};
+}
 #endif
 
 #ifdef DESK_APPS

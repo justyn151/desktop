@@ -9,7 +9,7 @@ PACKAGES = wayland-client xkbcommon freetype2 fontconfig mupdf
 PKG_CFLAGS = $(shell $(PKG_CONFIG) --cflags $(PACKAGES))
 PKG_LIBS = $(shell $(PKG_CONFIG) --libs $(PACKAGES))
 CFLAGS ?= -O2
-PAGE_CFLAGS = -std=c11 -pthread -Wall -Wextra -Wpedantic -DDESK_WAYLAND -DDESK_WINDOW -DDESK_KEYBOARD -DDESK_FONT -DDESK_APPS -I$(BUILD) -I$(DESK)
+PAGE_CFLAGS = -std=c11 -pthread -Wall -Wextra -Wpedantic -DDESK_WAYLAND -DDESK_WINDOW -DDESK_KEYBOARD -DDESK_FONT -DDESK_APPS -DDESK_CLIPBOARD -I$(BUILD) -I$(DESK)
 
 DESK = ../desk
 BUILD = .build
@@ -20,8 +20,9 @@ FRACTIONAL_XML = $(P)/staging/fractional-scale/fractional-scale-v1.xml
 CURSOR_SHAPE_XML = $(P)/staging/cursor-shape/cursor-shape-v1.xml
 # cursor-shape references zwp_tablet_tool_v2.
 TABLET_XML = $(P)/stable/tablet/tablet-v2.xml
+PRIMARY_XML = $(P)/unstable/primary-selection/primary-selection-unstable-v1.xml
 
-NAMES = xdg-shell viewporter fractional-scale-v1 cursor-shape-v1 tablet-v2
+NAMES = xdg-shell viewporter fractional-scale-v1 cursor-shape-v1 tablet-v2 primary-selection-unstable-v1
 HEADERS = $(NAMES:%=$(BUILD)/%-client-protocol.h)
 PROTOCOLS = $(NAMES:%=$(BUILD)/%-protocol.c)
 OBJECTS = $(BUILD)/page.o $(BUILD)/desk.o $(PROTOCOLS:.c=.o)
@@ -48,6 +49,7 @@ $(BUILD)/viewporter-client-protocol.h $(BUILD)/viewporter-protocol.c: $(VIEWPORT
 $(BUILD)/fractional-scale-v1-client-protocol.h $(BUILD)/fractional-scale-v1-protocol.c: $(FRACTIONAL_XML)
 $(BUILD)/cursor-shape-v1-client-protocol.h $(BUILD)/cursor-shape-v1-protocol.c: $(CURSOR_SHAPE_XML)
 $(BUILD)/tablet-v2-client-protocol.h $(BUILD)/tablet-v2-protocol.c: $(TABLET_XML)
+$(BUILD)/primary-selection-unstable-v1-client-protocol.h $(BUILD)/primary-selection-unstable-v1-protocol.c: $(PRIMARY_XML)
 
 $(HEADERS): | $(BUILD)
 	$(WAYLAND_SCANNER) client-header $< $@

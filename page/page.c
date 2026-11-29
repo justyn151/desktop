@@ -48,10 +48,15 @@
 #define SIDEBAR_SECTION 0xff33445au /* The section being read. */
 #define DIVIDER 0xff383838u
 #define SELECTION 0xff3d5a80u
+#define MATCH_MARK 0x66ffd23fu  /* Search matches over a page. */
+#define CURRENT_MARK 0x99ff8c00u
+#define SELECTED_MARK 0x553d8bffu /* Selected text. */
 #define SIDEBAR_WIDTH 260.0     /* Logical pixels, at first. */
 #define MIN_SIDEBAR 120.0
 #define EDGE_GRAB 4.0           /* Logical pixels either side of the sidebar's edge. */
 #define MAX_DEPTH 32            /* Deeper outline entries are left out. */
+#define DOUBLE_CLICK 400        /* Milliseconds between the clicks of a double or triple click. */
+#define CLICK_SLOP 4.0          /* Logical pixels a click may move and stay a click. */
 /* A floating window starts this share of the output tall. */
 #define INITIAL_SHARE 0.9
 #define FALLBACK_HEIGHT 1000
@@ -117,7 +122,7 @@ static void unlock_mupdf(void *user, int lock)
 
 static bool same_job(const struct job *a, const struct job *b)
 {
-    return a->page == b->page && a->zoom == b->zoom && a->rect.x0 == b->rect.x0 && a->rect.y0 == b->rect.y0 &&
+    return a->kind == b->kind && a->page == b->page && a->zoom == b->zoom && a->rect.x0 == b->rect.x0 && a->rect.y0 == b->rect.y0 &&
            a->rect.x1 == b->rect.x1 && a->rect.y1 == b->rect.y1;
 }
 
@@ -634,9 +639,54 @@ static void attach_links(struct worker *worker, struct slot *slot, struct result
     slot->link_count = 0;
 }
 
-/* Render a job. Return false when it was cancelled. */
+static fz_stext_page *text_from_list(fz_context *context, fz_display_list *list, char *error, size_t size)
+{
+    fz_stext_page *text = NULL;
+    fz_var(text);
+    fz_try(context) {
+        text = fz_new_stext_page_from_display_list(context, list, NULL);
+    }
+    fz_catch(context) {
+        caught(context, error, size);
+        return NULL;
+    }
+    return text;
+}
+
+static fz_stext_page *text_from_page(fz_context *context, fz_document *document, int page, char *error,
+                                     size_t size)
+{
+    fz_stext_page *text = NULL;
+    fz_var(text);
+    fz_try(context) {
+        text = fz_new_stext_page_from_page_number(context, document, page, NULL);
+    }
+    fz_catch(context) {
+        caught(context, error, size);
+        return NULL;
+    }
+    return text;
+}
+
+/* A page's text, from its display list when the worker has it (it's the
+   same text either way), so as not to push out a list being drawn. */
+static fz_stext_page *worker_text(struct worker *worker, int page, char *error, size_t size)
+{
+    for (int i = 0; i < LIST_SLOTS; ++i)
+        if (worker->lists[i].page == page)
+            return text_from_list(worker->context, worker->lists[i].list, error, size);
+    return text_from_page(worker->context, worker->document, page, error, size);
+}
+
+/* Render a tile or extract a page's text. Return false when it was
+   cancelled. */
 static bool worker_run(struct worker *worker, const struct job *job, struct result *result)
 {
+    if (job->kind == JOB_TEXT) {
+        char error[256] = "";
+        result->text = worker_text(worker, job->page, error, sizeof error);
+        return true; /* Without text, selecting there does nothing. */
+    }
     char error[256] = "";
     struct slot *slot = worker_list(worker, job->page, error, sizeof error);
     if (!slot) {
@@ -668,36 +718,176 @@ static bool worker_run(struct worker *worker, const struct job *job, struct resu
     return true;
 }
 
+static char *copy_selection(fz_context *context, fz_stext_page *text, fz_point a, fz_point b)
+{
+    char *copied = NULL;
+    fz_var(copied);
+    fz_try(context) {
+        copied = fz_copy_selection(context, text, a, b, 0);
+    }
+    fz_catch(context) {
+        fz_report_error(context);
+        return NULL;
+    }
+    return copied;
+}
+
+/* The text from copy->a to copy->b, pages joined by newlines. */
+static char *worker_copy(struct worker *worker, const struct copy *copy)
+{
+    size_t length = 0, capacity = 1;
+    char *all = malloc(capacity);
+    if (!all)
+        return NULL;
+    all[0] = 0;
+    for (int page = copy->a.page; page <= copy->b.page; ++page) {
+        char error[256];
+        fz_stext_page *text = worker_text(worker, page, error, sizeof error);
+        if (!text)
+            continue;
+        fz_rect box = text->mediabox;
+        fz_point a = page == copy->a.page ? copy->a.point : fz_make_point(box.x0, box.y0);
+        fz_point b = page == copy->b.page ? copy->b.point : fz_make_point(box.x1, box.y1);
+        char *part = copy_selection(worker->context, text, a, b);
+        fz_drop_stext_page(worker->context, text);
+        if (!part)
+            continue;
+        size_t part_length = strlen(part);
+        if (reserve((void **)&all, &capacity, length + part_length + 2, 1)) {
+            if (length && all[length - 1] != '\n')
+                all[length++] = '\n';
+            memcpy(all + length, part, part_length + 1);
+            length += part_length;
+        }
+        fz_free(worker->context, part);
+    }
+    return all;
+}
+
+/* Matches gathered on one page. */
+struct hits {
+    fz_quad *quads;
+    unsigned char *starts;
+    size_t count, capacity;
+    bool full;
+};
+
+#define MAX_PAGE_QUADS 10000 /* More on one page are left out. */
+
+static int add_hit(fz_context *context, void *data, int count, fz_quad *quads)
+{
+    (void)context;
+    struct hits *hits = data;
+    if (hits->count + (size_t)count > MAX_PAGE_QUADS)
+        return 1;
+    size_t capacity = hits->capacity;
+    if (!reserve((void **)&hits->quads, &capacity, hits->count + (size_t)count, sizeof *hits->quads)) {
+        hits->full = true;
+        return 1;
+    }
+    capacity = hits->capacity;
+    if (!reserve((void **)&hits->starts, &capacity, hits->count + (size_t)count, 1)) {
+        hits->full = true;
+        return 1;
+    }
+    hits->capacity = capacity;
+    for (int i = 0; i < count; ++i) {
+        hits->quads[hits->count + (size_t)i] = quads[i];
+        hits->starts[hits->count + (size_t)i] = i == 0;
+    }
+    hits->count += (size_t)count;
+    return 0;
+}
+
+static void search_page(fz_context *context, fz_document *document, int page, const char *needle,
+                        struct hits *hits)
+{
+    fz_try(context) {
+        fz_search_page_number_cb(context, document, page, needle, add_hit, hits);
+    }
+    fz_catch(context) {
+        fz_report_error(context); /* A page that won't load has no matches. */
+    }
+}
+
+/* Queue a result for the main thread, or drop it. Called under the lock. */
+static void push_result(struct worker *worker, struct result *result)
+{
+    if (!reserve((void **)&worker->results, &worker->result_capacity, worker->result_count + 1,
+                 sizeof *worker->results)) {
+        free(result->pixels);
+        free(result->error);
+        free_links(result->links, result->link_count);
+        fz_drop_stext_page(worker->context, result->text);
+        free(result->quads);
+        free(result->starts);
+        free(result->copied);
+        return;
+    }
+    worker->results[worker->result_count++] = *result;
+    uint64_t one = 1;
+    (void)!write(worker->event, &one, sizeof one);
+}
+
+/* Rendering and text first, then copies, then a page of the search. */
 static void *worker_main(void *data)
 {
     struct worker *worker = data;
     pthread_mutex_lock(&worker->lock);
     while (!worker->quit) {
-        if (!worker->job_count) {
+        if (worker->job_count) {
+            struct job job = worker->jobs[--worker->job_count];
+            worker->busy = true;
+            worker->current = job;
+            memset(&worker->cookie, 0, sizeof worker->cookie);
+            pthread_mutex_unlock(&worker->lock);
+
+            struct result result = { .job = job };
+            bool done = worker_run(worker, &job, &result);
+
+            pthread_mutex_lock(&worker->lock);
+            worker->busy = false;
+            if (done)
+                push_result(worker, &result);
+            else
+                free(result.pixels);
+        } else if (worker->copy_waiting[0] || worker->copy_waiting[1]) {
+            int which = worker->copy_waiting[0] ? 0 : 1;
+            struct copy copy = worker->copies[which];
+            worker->copy_waiting[which] = false;
+            pthread_mutex_unlock(&worker->lock);
+            char *copied = worker_copy(worker, &copy);
+            pthread_mutex_lock(&worker->lock);
+            struct result result = { .job = { .page = -1 }, .copied = copied, .clipboard = copy.clipboard,
+                                     .serial = copy.serial };
+            if (copied)
+                push_result(worker, &result);
+        } else if (worker->needle && worker->search_left > 0) {
+            char *needle = strdup(worker->needle);
+            uint64_t search = worker->search;
+            int page = worker->search_next;
+            pthread_mutex_unlock(&worker->lock);
+            struct hits hits = {0};
+            if (needle)
+                search_page(worker->context, worker->document, page, needle, &hits);
+            free(needle);
+            pthread_mutex_lock(&worker->lock);
+            if (search != worker->search) {
+                free(hits.quads);
+                free(hits.starts);
+                continue;
+            }
+            struct result result = { .job = { .page = page }, .search = search, .quads = hits.quads,
+                                     .starts = hits.starts, .quad_count = (int)hits.count };
+            push_result(worker, &result);
+            worker->search_next = (page + 1) % worker->page_count;
+            if (--worker->search_left == 0) {
+                struct result end = { .job = { .page = -1 }, .search = search };
+                push_result(worker, &end);
+            }
+        } else {
             pthread_cond_wait(&worker->wake, &worker->lock);
-            continue;
         }
-        struct job job = worker->jobs[--worker->job_count];
-        worker->busy = true;
-        worker->current = job;
-        memset(&worker->cookie, 0, sizeof worker->cookie);
-        pthread_mutex_unlock(&worker->lock);
-
-        struct result result = { .job = job };
-        bool done = worker_run(worker, &job, &result);
-
-        pthread_mutex_lock(&worker->lock);
-        worker->busy = false;
-        if (!done || !reserve((void **)&worker->results, &worker->result_capacity, worker->result_count + 1,
-                              sizeof *worker->results)) {
-            free(result.pixels);
-            free(result.error);
-            free_links(result.links, result.link_count);
-            continue;
-        }
-        worker->results[worker->result_count++] = result;
-        uint64_t one = 1;
-        (void)!write(worker->event, &one, sizeof one);
     }
     pthread_mutex_unlock(&worker->lock);
     for (int i = 0; i < LIST_SLOTS; ++i) {
@@ -722,6 +912,7 @@ static bool worker_start(struct worker *worker, fz_context *context, fz_document
     fz_set_error_callback(worker->context, quiet_error, NULL);
     fz_set_warning_callback(worker->context, print_warning, NULL);
     worker->document = document;
+    worker->page_count = page_count;
     for (int i = 0; i < LIST_SLOTS; ++i)
         worker->lists[i].page = -1;
     worker->event = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
@@ -744,12 +935,16 @@ static bool worker_start(struct worker *worker, fz_context *context, fz_document
     return true;
 }
 
-static void free_results(struct result *results, size_t count)
+static void free_results(fz_context *context, struct result *results, size_t count)
 {
     for (size_t i = 0; i < count; ++i) {
         free(results[i].pixels);
         free(results[i].error);
         free_links(results[i].links, results[i].link_count);
+        fz_drop_stext_page(context, results[i].text);
+        free(results[i].quads);
+        free(results[i].starts);
+        free(results[i].copied);
     }
 }
 
@@ -763,9 +958,10 @@ static void worker_stop(struct worker *worker)
     pthread_cond_signal(&worker->wake);
     pthread_mutex_unlock(&worker->lock);
     pthread_join(worker->thread, NULL);
-    fz_drop_context(worker->context);
     free(worker->jobs);
-    free_results(worker->results, worker->result_count);
+    free_results(worker->context, worker->results, worker->result_count);
+    fz_drop_context(worker->context);
+    free(worker->needle);
     free(worker->results);
     free(worker->links_sent);
     close(worker->event);
@@ -990,7 +1186,43 @@ static void set_page_error(struct reader *reader, int page, char *error)
     reader->pages[page].error = error;
 }
 
-/* Take the worker's finished tiles. */
+/* Text */
+
+/* A page's text, when it's here. */
+static fz_stext_page *find_text(struct reader *reader, int page)
+{
+    for (int i = 0; i < TEXT_SLOTS; ++i)
+        if (reader->texts[i].page == page && reader->texts[i].text) {
+            reader->texts[i].used = reader->frame;
+            return reader->texts[i].text;
+        }
+    return NULL;
+}
+
+/* Keep a page's text in place of the least recently used. */
+static void keep_text(struct reader *reader, int page, fz_stext_page *text)
+{
+    if (!text)
+        return;
+    int oldest = 0;
+    for (int i = 0; i < TEXT_SLOTS; ++i) {
+        if (reader->texts[i].page == page) {
+            fz_drop_stext_page(reader->context, text);
+            return;
+        }
+        if (reader->texts[i].used < reader->texts[oldest].used)
+            oldest = i;
+    }
+    fz_drop_stext_page(reader->context, reader->texts[oldest].text);
+    reader->texts[oldest].page = page;
+    reader->texts[oldest].text = text;
+    reader->texts[oldest].used = reader->frame;
+}
+
+static void found(struct reader *reader, struct result *result);
+static void copied(struct reader *reader, struct result *result);
+
+/* Take the worker's finished tiles, texts, matches and copies. */
 static void take_results(struct reader *reader)
 {
     uint64_t count;
@@ -1003,6 +1235,19 @@ static void take_results(struct reader *reader)
     worker->result_count = worker->result_capacity = 0;
     pthread_mutex_unlock(&worker->lock);
     for (size_t i = 0; i < result_count; ++i) {
+        struct result *result = &results[i];
+        if (result->search) {
+            found(reader, result);
+            continue;
+        }
+        if (result->copied) {
+            copied(reader, result);
+            continue;
+        }
+        if (result->job.kind == JOB_TEXT) {
+            keep_text(reader, result->job.page, result->text);
+            continue;
+        }
         if (results[i].pixels)
             insert_tile(reader, &results[i].job, results[i].pixels);
         else
@@ -1484,13 +1729,27 @@ static void paint_field(struct reader *reader, DeskCanvas *canvas, int x0, int x
     double scale = window_scale(reader);
     DeskFontMetrics metrics = desk_font_metrics(font);
     int pad = (int)lround(8 * scale), margin = (int)lround(12 * scale);
-    static const char prompt[] = "Go to page";
-    char after[64];
-    if (reader->field_error)
+    const char *prompt = reader->asking == ASK_FIND ? "Find" : "Go to page";
+    char after[64] = "";
+    bool wrong = reader->field_error;
+    if (reader->asking == ASK_FIND) {
+        if (!reader->needle)
+            ;
+        else if (reader->match_count == 0 && reader->search_done)
+            wrong = snprintf(after, sizeof after, "no matches") > 0;
+        else if (reader->match_count == 0)
+            snprintf(after, sizeof after, "searching\u2026");
+        else if (reader->match < 0)
+            snprintf(after, sizeof after, "%zu found%s", reader->match_count, reader->search_done ? "" : "\u2026");
+        else
+            snprintf(after, sizeof after, "%d of %zu%s", reader->match + 1, reader->match_count,
+                     reader->search_done ? "" : "\u2026");
+    } else if (reader->field_error) {
         snprintf(after, sizeof after, "no such page");
-    else
+    } else {
         snprintf(after, sizeof after, "of %d", reader->page_count);
-    int prompt_w = desk_text_width(font, prompt, sizeof prompt - 1);
+    }
+    int prompt_w = desk_text_width(font, prompt, strlen(prompt));
     int after_w = desk_text_width(font, after, strlen(after));
     int text_w = desk_text_width(font, reader->field.text, reader->field.length);
     int field_w = text_w > (int)lround(80 * scale) ? text_w : (int)lround(80 * scale);
@@ -1502,7 +1761,7 @@ static void paint_field(struct reader *reader, DeskCanvas *canvas, int x0, int x
     int x = x0 + (x1 - x0 - box_w) / 2, y = margin, baseline = y + pad + metrics.ascent;
     desk_canvas_clip(canvas, x, y, x + box_w, y + box_h);
     desk_canvas_fill(canvas, x, y, box_w, box_h, 0xf0000000u | PANEL);
-    int cx = desk_text_draw(font, canvas, x + pad, baseline, prompt, sizeof prompt - 1, 0xff000000u | MUTED) + pad;
+    int cx = desk_text_draw(font, canvas, x + pad, baseline, prompt, strlen(prompt), 0xff000000u | MUTED) + pad;
     /* The entry, its selection and its cursor. */
     desk_canvas_fill(canvas, cx - pad / 2, y + pad / 2, field_w + pad, box_h - pad, 0xff1b1b1bu);
     size_t start, end;
@@ -1512,12 +1771,154 @@ static void paint_field(struct reader *reader, DeskCanvas *canvas, int x0, int x
         desk_canvas_fill(canvas, sx, y + pad, sw, metrics.height, SELECTION);
     }
     desk_text_draw(font, canvas, cx, baseline, reader->field.text, reader->field.length,
-                   0xff000000u | (reader->field_error ? WRONG : TEXT));
+                   0xff000000u | (wrong && reader->asking == ASK_PAGE ? WRONG : TEXT));
     int cursor_x = cx + desk_text_width(font, reader->field.text, reader->field.cursor);
     desk_canvas_fill(canvas, cursor_x, y + pad, scale >= 2 ? (int)scale : 1, metrics.height, 0xff000000u | TEXT);
     desk_text_draw(font, canvas, cx + field_w + pad, baseline, after, strlen(after),
-                   0xff000000u | (reader->field_error ? WRONG : MUTED));
+                   0xff000000u | (wrong ? WRONG : MUTED));
     desk_canvas_clip(canvas, 0, 0, canvas->width, canvas->height);
+}
+
+/* Marks over the pages */
+
+/* The first match on page index or after it. */
+static size_t first_match(const struct reader *reader, int index)
+{
+    size_t low = 0, high = reader->match_count;
+    while (low < high) {
+        size_t middle = low + (high - low) / 2;
+        if (reader->matches[middle].page < index)
+            low = middle + 1;
+        else
+            high = middle;
+    }
+    return low;
+}
+
+/* Fill a quad's bounding box on page index, its box's corner at x, y. */
+static void mark_quad(const struct reader *reader, DeskCanvas *canvas, int index, int x, int y, fz_quad quad,
+                      uint32_t color)
+{
+    const fz_irect *box = &reader->boxes[index];
+    fz_rect rect = fz_rect_from_quad(quad);
+    double zoom = reader->layout_zoom;
+    int x0 = x + (int)floor(rect.x0 * zoom) - box->x0, x1 = x + (int)ceil(rect.x1 * zoom) - box->x0;
+    int y0 = y + (int)floor(rect.y0 * zoom) - box->y0, y1 = y + (int)ceil(rect.y1 * zoom) - box->y0;
+    if (x1 > x0 && y1 > y0)
+        desk_canvas_fill(canvas, x0, y0, x1 - x0, y1 - y0, color);
+}
+
+/* The line at point (or else the nearest), as its number in reading order,
+   with its box. -1 when the page has no text. */
+static int line_at(fz_stext_page *text, fz_point point, fz_rect *box)
+{
+    int number = 0, best = -1;
+    double best_distance = INFINITY;
+    for (fz_stext_block *block = text->first_block; block; block = block->next) {
+        if (block->type != FZ_STEXT_BLOCK_TEXT)
+            continue;
+        for (fz_stext_line *line = block->u.t.first_line; line; line = line->next, ++number) {
+            fz_rect r = line->bbox;
+            double dx = point.x < r.x0 ? r.x0 - point.x : point.x > r.x1 ? point.x - r.x1 : 0;
+            double dy = point.y < r.y0 ? r.y0 - point.y : point.y > r.y1 ? point.y - r.y1 : 0;
+            double distance = dx * dx + dy * dy;
+            if (distance < best_distance) {
+                best_distance = distance;
+                best = number;
+                *box = r;
+                if (distance == 0)
+                    return best;
+            }
+        }
+    }
+    return best;
+}
+
+/* A selection end snapped to the word or line around it: its start and
+   end, at the middle of its line, where MuPDF finds them again. Its line
+   number for ordering, -1 when the page has no text there. */
+static int snap_end(struct reader *reader, const struct spot *spot, fz_point *start, fz_point *end)
+{
+    *start = *end = spot->point;
+    fz_stext_page *text = find_text(reader, spot->page);
+    fz_rect box = fz_empty_rect;
+    int line = text ? line_at(text, spot->point, &box) : -1;
+    if (line < 0)
+        return -1;
+    fz_snap_selection(reader->context, text, start, end, reader->snap);
+    start->y = end->y = (box.y0 + box.y1) / 2;
+    return line;
+}
+
+/* The selection's ends in reading order, snapped to words or lines: from
+   *a to *b. By character, MuPDF orders the ends on a page itself. */
+static void selection_ends(struct reader *reader, struct spot *a, struct spot *b)
+{
+    *a = reader->anchor;
+    *b = reader->end;
+    if (reader->snap == FZ_SELECT_CHARS) {
+        if (a->page > b->page) {
+            struct spot t = *a;
+            *a = *b;
+            *b = t;
+        }
+        return;
+    }
+    fz_point anchor_start, anchor_end, end_start, end_end;
+    int anchor_line = snap_end(reader, &reader->anchor, &anchor_start, &anchor_end);
+    int end_line = snap_end(reader, &reader->end, &end_start, &end_end);
+    bool backwards = reader->anchor.page != reader->end.page ? reader->anchor.page > reader->end.page
+                     : anchor_line != end_line ? anchor_line > end_line
+                                               : reader->anchor.point.x > reader->end.point.x;
+    if (backwards) {
+        *a = (struct spot){ reader->end.page, end_start };
+        *b = (struct spot){ reader->anchor.page, anchor_end };
+    } else {
+        *a = (struct spot){ reader->anchor.page, anchor_start };
+        *b = (struct spot){ reader->end.page, end_end };
+    }
+}
+
+#define MAX_SELECTION_QUADS 4096
+
+/* Matches and the selection over page index, its box's corner at x, y. */
+static void paint_marks(struct reader *reader, DeskCanvas *canvas, int index, int x, int y)
+{
+    for (size_t i = first_match(reader, index); i < reader->match_count && reader->matches[i].page == index; ++i) {
+        const struct match *match = &reader->matches[i];
+        uint32_t color = (int)i == reader->match ? CURRENT_MARK : MATCH_MARK;
+        for (int q = 0; q < match->count; ++q)
+            mark_quad(reader, canvas, index, x, y, reader->quads[match->first + q], color);
+    }
+    if (!reader->selected)
+        return;
+    struct spot a, b;
+    selection_ends(reader, &a, &b);
+    if (index < a.page || index > b.page)
+        return;
+    fz_stext_page *text = find_text(reader, index);
+    if (!text)
+        return;
+    fz_rect bounds = text->mediabox;
+    fz_point from = index == a.page ? a.point : fz_make_point(bounds.x0, bounds.y0);
+    fz_point to = index == b.page ? b.point : fz_make_point(bounds.x1, bounds.y1);
+    static fz_quad quads[MAX_SELECTION_QUADS];
+    int count = fz_highlight_selection(reader->context, text, from, to, quads, MAX_SELECTION_QUADS);
+    for (int q = 0; q < count; ++q)
+        mark_quad(reader, canvas, index, x, y, quads[q], SELECTED_MARK);
+}
+
+/* Ask for the text of the pages from first to last that lack it. */
+static void want_text(struct reader *reader, int first, int last)
+{
+    for (int i = first; i <= last; ++i) {
+        if (reader->pages[i].error || find_text(reader, i))
+            continue;
+        if (!reserve((void **)&reader->wanted, &reader->wanted_capacity, reader->wanted_count + 1,
+                     sizeof *reader->wanted))
+            return;
+        reader->wanted[reader->wanted_count++] = (struct job){ .kind = JOB_TEXT, .page = i };
+    }
 }
 
 /* Keep the section's row in sight when reading moves it. */
@@ -1550,21 +1951,29 @@ static void paint(struct reader *reader, uint32_t *pixels, int width, int height
         return;
     int64_t scroll_y = llround(reader->scroll_y);
     int scroll_x = (int)lround(reader->scroll_x), offset = offset_y(reader);
-    for (int i = page_at(reader, (double)scroll_y - offset);
-         i < reader->page_count && reader->tops[i] - scroll_y + offset < height; ++i)
-        paint_page(reader, pages, width, view, height, i, page_left(reader, i) - scroll_x,
-                   (int)(reader->tops[i] - scroll_y + offset));
+    DeskCanvas canvas = desk_canvas(pixels, width, height);
+    desk_canvas_clip(&canvas, side, 0, width, height);
+    int first = page_at(reader, (double)scroll_y - offset), last = first;
+    for (int i = first; i < reader->page_count && reader->tops[i] - scroll_y + offset < height; ++i) {
+        int x = page_left(reader, i) - scroll_x, y = (int)(reader->tops[i] - scroll_y + offset);
+        paint_page(reader, pages, width, view, height, i, x, y);
+        paint_marks(reader, &canvas, i, side + x, y);
+        last = i;
+    }
+    desk_canvas_clip(&canvas, 0, 0, width, height);
     reader->current = page_at(reader, (double)scroll_y - offset + height / 2.0);
 
-    /* What's on screen first, then a screen ahead, then a screen behind. */
+    /* What's on screen first, its text, then a screen ahead, then a screen
+       behind. */
     double top = (double)scroll_y - offset, left = scroll_x;
     reader->wanted_count = 0;
     want_area(reader, left, top, left + view, top + height);
+    if (last - first < TEXT_SLOTS / 2) /* Zoomed far out, the pages would push each other out. */
+        want_text(reader, first, last);
     want_area(reader, left, top + height, left + view, top + 2.0 * height);
     want_area(reader, left, top - height, left + view, top);
     submit(reader);
 
-    DeskCanvas canvas = desk_canvas(pixels, width, height);
     if (side > 0) {
         follow_section(reader, height);
         paint_sidebar(reader, &canvas, side, height);
@@ -1879,7 +2288,219 @@ static bool link_at(const struct reader *reader, double x, double y, int *page, 
     return false;
 }
 
-/* The go-to-page field */
+/* Search */
+
+/* The document point at view point x, y (buffer pixels), on the page
+   there. */
+static struct spot spot_at(const struct reader *reader, double x, double y)
+{
+    double document_y = y + reader->scroll_y - offset_y(reader);
+    int page = page_at(reader, document_y);
+    const fz_irect *box = &reader->boxes[page];
+    fz_rect bounds = reader->pages[page].bounds;
+    double px = (x + reader->scroll_x - page_left(reader, page) + box->x0) / reader->layout_zoom;
+    double py = (document_y - (double)reader->tops[page] + box->y0) / reader->layout_zoom;
+    return (struct spot){ page, fz_make_point((float)fmin(fmax(px, bounds.x0), bounds.x1),
+                                              (float)fmin(fmax(py, bounds.y0), bounds.y1)) };
+}
+
+static fz_rect match_rect(const struct reader *reader, const struct match *match)
+{
+    fz_rect rect = fz_empty_rect;
+    for (int q = 0; q < match->count; ++q)
+        rect = fz_union_rect(rect, fz_rect_from_quad(reader->quads[match->first + q]));
+    return rect;
+}
+
+/* Whether a match starts at or after a spot. */
+static bool match_after(const struct reader *reader, const struct match *match, const struct spot *spot)
+{
+    if (match->page != spot->page)
+        return match->page > spot->page;
+    return match_rect(reader, match).y0 >= spot->point.y - 1;
+}
+
+/* Scroll a match into view, a third of the way down when it's out of it. */
+static void show_match(struct reader *reader, int index)
+{
+    if (!ensure_layout(reader) || index < 0 || (size_t)index >= reader->match_count)
+        return;
+    reader->match = index;
+    const struct match *match = &reader->matches[index];
+    const fz_irect *box = &reader->boxes[match->page];
+    fz_rect rect = match_rect(reader, match);
+    double zoom = reader->layout_zoom, offset = offset_y(reader);
+    double y0 = (double)reader->tops[match->page] + rect.y0 * zoom - box->y0 + offset;
+    double y1 = (double)reader->tops[match->page] + rect.y1 * zoom - box->y0 + offset;
+    if (y0 < reader->scroll_y || y1 > reader->scroll_y + reader->layout_height)
+        reader->scroll_y = y0 - reader->layout_height / 3.0;
+    double x0 = page_left(reader, match->page) + rect.x0 * zoom - box->x0;
+    double x1 = page_left(reader, match->page) + rect.x1 * zoom - box->x0;
+    if (x0 < reader->scroll_x || x1 > reader->scroll_x + reader->layout_width)
+        reader->scroll_x = x0 - reader->layout_width / 3.0;
+    clamp_scroll(reader);
+    desk_window_redraw(&reader->window);
+}
+
+/* The first match of a search: the first after where it started, Back
+   returning there. */
+static void first_found(struct reader *reader, int index)
+{
+    if (!reader->search_remembered) {
+        remember(reader);
+        reader->search_remembered = true;
+    }
+    show_match(reader, index);
+}
+
+/* Search for needle (NULL or "" for no search), from the view's top on,
+   on the worker a page at a time. */
+static void start_search(struct reader *reader, const char *needle)
+{
+    free(reader->needle);
+    reader->needle = needle && needle[0] ? strdup(needle) : NULL;
+    reader->match_count = reader->quad_count = 0;
+    reader->match = -1;
+    reader->search_done = false;
+    reader->searched = 0;
+    ++reader->search;
+    if (ensure_layout(reader))
+        reader->search_from = spot_at(reader, 0, 0);
+    struct worker *worker = &reader->worker;
+    pthread_mutex_lock(&worker->lock);
+    free(worker->needle);
+    worker->needle = reader->needle ? strdup(reader->needle) : NULL;
+    worker->search = reader->search;
+    worker->search_next = reader->search_from.page;
+    worker->search_left = worker->needle ? reader->page_count : 0;
+    pthread_cond_signal(&worker->wake);
+    pthread_mutex_unlock(&worker->lock);
+    desk_window_redraw(&reader->window);
+}
+
+/* A page searched: its matches go in among the others, in page order. */
+static void found(struct reader *reader, struct result *result)
+{
+    if (result->search != reader->search) {
+        free(result->quads);
+        free(result->starts);
+        return;
+    }
+    if (result->job.page < 0) {
+        reader->search_done = true;
+        if (reader->match < 0 && reader->match_count)
+            first_found(reader, 0); /* Only before where it started: wrapped. */
+        desk_window_redraw(&reader->window);
+        return;
+    }
+    ++reader->searched;
+    int count = 0;
+    for (int i = 0; i < result->quad_count; ++i)
+        count += i == 0 || result->starts[i];
+    if (count && reserve((void **)&reader->quads, &reader->quad_capacity,
+                         reader->quad_count + (size_t)result->quad_count, sizeof *reader->quads) &&
+        reserve((void **)&reader->matches, &reader->match_capacity, reader->match_count + (size_t)count,
+                sizeof *reader->matches)) {
+        size_t at = first_match(reader, result->job.page);
+        memmove(reader->matches + at + count, reader->matches + at,
+                (reader->match_count - at) * sizeof *reader->matches);
+        size_t next = at;
+        for (int i = 0; i < result->quad_count; ++i) {
+            if (i == 0 || result->starts[i])
+                reader->matches[next++] = (struct match){ result->job.page, (int)reader->quad_count + i, 0 };
+            ++reader->matches[next - 1].count;
+        }
+        memcpy(reader->quads + reader->quad_count, result->quads, (size_t)result->quad_count * sizeof *reader->quads);
+        reader->quad_count += (size_t)result->quad_count;
+        reader->match_count += (size_t)count;
+        if (reader->match >= (int)at)
+            reader->match += count;
+        for (size_t i = at; reader->match < 0 && i < at + (size_t)count; ++i)
+            if (match_after(reader, &reader->matches[i], &reader->search_from))
+                first_found(reader, (int)i);
+    }
+    free(result->quads);
+    free(result->starts);
+    desk_window_redraw(&reader->window);
+}
+
+/* To the next (direction > 0) or previous match. */
+static void step_match(struct reader *reader, int direction)
+{
+    if (!reader->needle || !ensure_layout(reader))
+        return;
+    if (!reader->match_count) {
+        if (reader->search_done)
+            say(reader, "No matches for \u201c%s\u201d", reader->needle);
+        else
+            say(reader, "Searching\u2026");
+        return;
+    }
+    int count = (int)reader->match_count;
+    if (reader->match < 0) {
+        /* From the view's top. */
+        struct spot top = spot_at(reader, 0, 0);
+        int next = 0;
+        while (next < count && !match_after(reader, &reader->matches[next], &top))
+            ++next;
+        reader->match = direction > 0 ? next % count : (next + count - 1) % count;
+    } else {
+        reader->match = (reader->match + direction + count) % count;
+    }
+    show_match(reader, reader->match);
+    if (!reader->asking)
+        say(reader, "Match %d of %d%s", reader->match + 1, count, reader->search_done ? "" : "\u2026");
+}
+
+/* The selection */
+
+static void clear_selection(struct reader *reader)
+{
+    if (reader->selected)
+        desk_window_redraw(&reader->window);
+    reader->selected = false;
+}
+
+/* Copy the selection to the clipboard or the primary selection, through
+   the worker, which has every page's text. */
+static void request_copy(struct reader *reader, bool clipboard, uint32_t serial)
+{
+    if (!reader->selected) {
+        if (clipboard)
+            say(reader, "Nothing is selected");
+        return;
+    }
+    struct copy copy = { .clipboard = clipboard, .serial = serial };
+    selection_ends(reader, &copy.a, &copy.b);
+    struct worker *worker = &reader->worker;
+    pthread_mutex_lock(&worker->lock);
+    worker->copies[clipboard ? 0 : 1] = copy;
+    worker->copy_waiting[clipboard ? 0 : 1] = true;
+    pthread_cond_signal(&worker->wake);
+    pthread_mutex_unlock(&worker->lock);
+}
+
+static void copied(struct reader *reader, struct result *result)
+{
+    int error = result->clipboard ? desk_clipboard_copy(&reader->clipboard, result->copied, result->serial)
+                                  : desk_clipboard_set_primary(&reader->clipboard, result->copied, result->serial);
+    if (result->clipboard) {
+        size_t characters = 0;
+        for (const char *c = result->copied; *c; ++c)
+            characters += ((unsigned char)*c & 0xc0) != 0x80;
+        if (error == ENOTSUP)
+            say(reader, "The compositor has no clipboard to copy to");
+        else if (error)
+            say(reader, "Can't copy: %s", strerror(error));
+        else if (!characters)
+            say(reader, "The selection has no text");
+        else
+            say(reader, "Copied %zu character%s", characters, characters == 1 ? "" : "s");
+    }
+    free(result->copied);
+}
+
+/* The field at the top */
 
 static void ask_page(struct reader *reader)
 {
@@ -1887,14 +2508,26 @@ static void ask_page(struct reader *reader)
     if (!desk_text_set(&reader->field, page_name(reader, reader->current, number, sizeof number)))
         return;
     desk_text_select_all(&reader->field);
-    reader->asking = true;
+    reader->asking = ASK_PAGE;
     reader->field_error = false;
+    desk_window_redraw(&reader->window);
+}
+
+/* The search field, with the last search selected. */
+static void ask_find(struct reader *reader)
+{
+    if (!desk_text_set(&reader->field, reader->needle ? reader->needle : ""))
+        return;
+    desk_text_select_all(&reader->field);
+    reader->asking = ASK_FIND;
+    reader->field_error = false;
+    reader->search_remembered = false;
     desk_window_redraw(&reader->window);
 }
 
 static void stop_asking(struct reader *reader)
 {
-    reader->asking = false;
+    reader->asking = ASK_NONE;
     desk_window_redraw(&reader->window);
 }
 
@@ -1946,8 +2579,13 @@ static bool field_key(struct reader *reader, xkb_keysym_t sym, const char *utf8,
         return false;
     case XKB_KEY_Return:
     case XKB_KEY_KP_Enter:
-        submit_field(reader);
-        return false;
+        if (reader->asking == ASK_PAGE)
+            submit_field(reader);
+        else if (!reader->field.length)
+            stop_asking(reader);
+        else
+            step_match(reader, desk_keyboard_mods(&reader->keyboard) & DESK_MOD_SHIFT ? -1 : 1);
+        return reader->asking == ASK_FIND;
     default:
         break;
     }
@@ -1956,8 +2594,11 @@ static bool field_key(struct reader *reader, xkb_keysym_t sym, const char *utf8,
         *used = false;
         return false;
     }
-    if (done == DESK_TEXT_CHANGED)
+    if (done == DESK_TEXT_CHANGED) {
         reader->field_error = false;
+        if (reader->asking == ASK_FIND)
+            start_search(reader, reader->field.text);
+    }
     desk_window_redraw(&reader->window);
     return true;
 }
@@ -2039,15 +2680,47 @@ static bool key_action(struct reader *reader, xkb_keysym_t sym)
         go_back(reader, sym == XKB_KEY_Left ? -1 : 1);
         return false;
     }
-    if (mods & DESK_MOD_CTRL && (sym == XKB_KEY_g || sym == XKB_KEY_G)) {
-        ask_page(reader);
-        return false;
+    if (mods & DESK_MOD_CTRL) {
+        switch (sym) {
+        case XKB_KEY_g:
+        case XKB_KEY_G:
+            ask_page(reader);
+            return false;
+        case XKB_KEY_f:
+        case XKB_KEY_F:
+            ask_find(reader);
+            return false;
+        case XKB_KEY_c:
+        case XKB_KEY_C:
+            request_copy(reader, true, reader->key_serial);
+            return false;
+        default:
+            break;
+        }
     }
     switch (sym) {
     case XKB_KEY_q:
-    case XKB_KEY_Escape:
         reader->running = false;
         return false;
+    case XKB_KEY_Escape:
+        /* The selection goes first, then the search, then the window. */
+        if (reader->selected)
+            clear_selection(reader);
+        else if (reader->needle)
+            start_search(reader, NULL);
+        else
+            reader->running = false;
+        return false;
+    case XKB_KEY_slash:
+    case XKB_KEY_KP_Divide:
+        ask_find(reader);
+        return false;
+    case XKB_KEY_n:
+        step_match(reader, 1);
+        return true;
+    case XKB_KEY_N:
+        step_match(reader, -1);
+        return true;
     case XKB_KEY_Next:
     case XKB_KEY_KP_Next:
         go_to_page(reader, top_page(reader) + 1);
@@ -2207,13 +2880,13 @@ static void keyboard_key(void *data, struct wl_keyboard *keyboard, uint32_t seri
                          uint32_t key, uint32_t state)
 {
     (void)keyboard;
-    (void)serial;
     (void)time;
     struct reader *reader = data;
     if (state != WL_KEYBOARD_KEY_STATE_PRESSED) {
         desk_repeat_release(&reader->repeat, key);
         return;
     }
+    reader->key_serial = serial;
     if (!reader->keyboard.state)
         return;
     bool repeats = key_press(reader, key);
@@ -2257,6 +2930,31 @@ static void set_cursor(struct reader *reader, enum wp_cursor_shape_device_v1_sha
     reader->cursor = (int)shape;
 }
 
+/* Whether view point x, y (buffer pixels) is on a page, not between. */
+static bool over_page(const struct reader *reader, double x, double y)
+{
+    if (!reader->laid_out)
+        return false;
+    double document_y = y + reader->scroll_y - offset_y(reader);
+    int page = page_at(reader, document_y);
+    double left = page_left(reader, page) - reader->scroll_x, top = (double)reader->tops[page];
+    const fz_irect *box = &reader->boxes[page];
+    return x >= left && x < left + box_width(box) && document_y >= top && document_y < top + box_height(box);
+}
+
+/* Move the selection's end to the pointer. */
+static void select_to_pointer(struct reader *reader)
+{
+    if (!ensure_layout(reader))
+        return;
+    int width, height;
+    desk_window_buffer_size(&reader->window, &width, &height);
+    double units = buffer_units(reader);
+    double x = reader->pointer_x * units - sidebar_pixels(reader, width), y = reader->pointer_y * units;
+    reader->end = spot_at(reader, x, y);
+    desk_window_redraw(&reader->window);
+}
+
 /* Find what's under the pointer and show it: the cursor, a hovered row or
    a link's target. */
 static void update_pointer(struct reader *reader)
@@ -2273,9 +2971,13 @@ static void update_pointer(struct reader *reader)
     } else if (place == OVER_SIDEBAR) {
         row = sidebar_row(reader, y);
         set_cursor(reader, WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT);
+    } else if (reader->selecting && reader->moved) {
+        set_cursor(reader, WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_TEXT);
+    } else if (link_at(reader, x, y, &page, &link)) {
+        set_cursor(reader, WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_POINTER);
     } else {
-        bool over = link_at(reader, x, y, &page, &link);
-        set_cursor(reader, over ? WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_POINTER : WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT);
+        set_cursor(reader, over_page(reader, x, y) ? WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_TEXT
+                                                   : WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT);
     }
     if (row != reader->hover_row || page != reader->hover_page || link != reader->hover_link) {
         reader->hover_row = row;
@@ -2334,17 +3036,52 @@ static void pointer_motion(void *data, struct wl_pointer *pointer, uint32_t time
         ensure_layout(reader);
         desk_window_redraw(&reader->window);
     }
+    if (reader->selecting) {
+        if (!reader->moved && hypot(new_x - reader->press_x, new_y - reader->press_y) > CLICK_SLOP) {
+            reader->moved = true;
+            reader->selected = true;
+            reader->press_link = -1;
+        }
+        if (reader->moved)
+            select_to_pointer(reader);
+    }
     update_pointer(reader);
+}
+
+/* The left button down over the pages: a link pressed, or the start of a
+   selection: by character, or a word or line on a double or triple
+   click. */
+static void press_pages(struct reader *reader, double x, double y, uint32_t time)
+{
+    bool again = reader->clicks > 0 && time - reader->click_time < DOUBLE_CLICK &&
+                 hypot(reader->pointer_x - reader->press_x, reader->pointer_y - reader->press_y) <= CLICK_SLOP;
+    reader->clicks = again && reader->clicks < 3 ? reader->clicks + 1 : 1;
+    reader->click_time = time;
+    reader->press_x = reader->pointer_x;
+    reader->press_y = reader->pointer_y;
+    reader->selecting = true;
+    reader->anchor = reader->end = spot_at(reader, x, y);
+    if (reader->clicks == 1) {
+        reader->moved = false;
+        reader->snap = FZ_SELECT_CHARS;
+        if (!link_at(reader, x, y, &reader->press_page, &reader->press_link))
+            reader->press_link = -1;
+        return;
+    }
+    reader->moved = true;
+    reader->selected = true;
+    reader->snap = reader->clicks == 2 ? FZ_SELECT_WORDS : FZ_SELECT_LINES;
+    reader->press_link = -1;
+    desk_window_redraw(&reader->window);
 }
 
 static void pointer_button(void *data, struct wl_pointer *pointer, uint32_t serial, uint32_t time,
                            uint32_t button, uint32_t state)
 {
     (void)pointer;
-    (void)serial;
-    (void)time;
     struct reader *reader = data;
     bool pressed = state == WL_POINTER_BUTTON_STATE_PRESSED;
+    reader->button_serial = serial;
     if (button == BTN_MIDDLE) {
         reader->dragging = pressed;
         update_pointer(reader);
@@ -2356,6 +3093,13 @@ static void pointer_button(void *data, struct wl_pointer *pointer, uint32_t seri
     enum place place = pointer_place(reader, &x, &y);
     if (button == BTN_LEFT && !pressed) {
         int page, link;
+        if (reader->selecting) {
+            reader->selecting = false;
+            if (reader->moved)
+                request_copy(reader, false, serial); /* The primary selection. */
+            else
+                clear_selection(reader);
+        }
         if (reader->press_link >= 0 && place == OVER_PAGES && link_at(reader, x, y, &page, &link) &&
             page == reader->press_page && link == reader->press_link)
             follow_link(reader, &reader->pages[page].links[link]);
@@ -2371,8 +3115,8 @@ static void pointer_button(void *data, struct wl_pointer *pointer, uint32_t seri
             reader->resizing = true;
         else if (place == OVER_SIDEBAR)
             sidebar_click(reader, x, y);
-        else if (!link_at(reader, x, y, &reader->press_page, &reader->press_link))
-            reader->press_link = -1;
+        else
+            press_pages(reader, x, y, time);
         update_pointer(reader);
     } else if (button == BTN_SIDE || button == BTN_BACK) {
         go_back(reader, -1);
@@ -2439,6 +3183,8 @@ static void pointer_frame(void *data, struct wl_pointer *pointer)
             dy = 0;
         }
         scroll_by(reader, dx * units, dy * units);
+        if (reader->selecting && reader->moved)
+            select_to_pointer(reader);
     }
     update_pointer(reader);
 }
@@ -2545,7 +3291,8 @@ static void registry_global(void *data, struct wl_registry *registry, uint32_t n
                             uint32_t version)
 {
     struct reader *reader = data;
-    if (desk_globals_bind(&reader->globals, registry, name, interface, version)) {
+    if (desk_globals_bind(&reader->globals, registry, name, interface, version) ||
+        desk_clipboard_bind(&reader->clipboard, registry, name, interface, version)) {
         return;
     } else if (strcmp(interface, wp_cursor_shape_manager_v1_interface.name) == 0) {
         reader->cursor_shape_manager = wl_registry_bind(registry, name, &wp_cursor_shape_manager_v1_interface, 1);
@@ -2593,6 +3340,7 @@ static bool open_window(struct reader *reader)
     /* The seat's capabilities may have arrived before the cursor shape manager. */
     if (reader->pointer && reader->cursor_shape_manager && !reader->cursor_shape)
         reader->cursor_shape = wp_cursor_shape_manager_v1_get_pointer(reader->cursor_shape_manager, reader->pointer);
+    desk_clipboard_seat(&reader->clipboard, reader->seat);
 
     if (!desk_window_open(&reader->window, &reader->globals, "page", &window_listener, reader)) {
         fprintf(stderr, "page: out of memory\n");
@@ -2612,6 +3360,7 @@ static void close_window(struct reader *reader)
     if (reader->wl_keyboard)
         wl_keyboard_release(reader->wl_keyboard);
     desk_keyboard_close(&reader->keyboard);
+    desk_clipboard_finish(&reader->clipboard);
     if (reader->cursor_shape_manager)
         wp_cursor_shape_manager_v1_destroy(reader->cursor_shape_manager);
     if (reader->seat)
@@ -2704,9 +3453,13 @@ static void usage(FILE *stream)
           "  F9, o              Show or hide the outline\n"
           "  g, Ctrl+G          Go to a page, by number or label\n"
           "  Alt+Left/Right     Back, forward across jumps (also Backspace, the side buttons)\n"
-          "  q, Escape          Close\n"
+          "  /, Ctrl+F          Find; then Enter, n next and Shift+Enter, N previous\n"
+          "  Ctrl+C             Copy the selection\n"
+          "  q, Escape          Close (Escape first clears the selection, then the search)\n"
           "\n"
-          "Click a link to follow it; web and mail links open with xdg-open.\n",
+          "Click a link to follow it; web and mail links open with xdg-open. Drag to\n"
+          "select text, double-click a word, triple-click a line; the selection is\n"
+          "also the primary selection, pasted with a middle click.\n",
           stream);
 }
 
@@ -2739,6 +3492,11 @@ static void free_reader(struct reader *reader)
         free_links(reader->pages[i].links, reader->pages[i].link_count);
     }
     free(reader->pages);
+    for (int i = 0; i < TEXT_SLOTS; ++i)
+        fz_drop_stext_page(reader->context, reader->texts[i].text);
+    free(reader->matches);
+    free(reader->quads);
+    free(reader->needle);
     for (int i = 0; i < reader->outline_count; ++i)
         free(reader->outline[i].title);
     free(reader->outline);
@@ -2796,8 +3554,10 @@ int main(int argc, char **argv)
     struct reader reader = {
         .path = argv[optind], .repeat = { .fd = -1 }, .worker = { .event = -1 }, .running = true,
         .fit = FIT_WIDTH, .zoom = ACTUAL_SIZE, .sidebar_width = SIDEBAR_WIDTH, .section = -1, .hover_row = -1,
-        .hover_page = -1, .hover_link = -1, .press_page = -1, .press_link = -1, .cursor = -1,
+        .hover_page = -1, .hover_link = -1, .press_page = -1, .press_link = -1, .cursor = -1, .match = -1,
     };
+    for (int i = 0; i < TEXT_SLOTS; ++i)
+        reader.texts[i].page = -1;
     if (!new_context(&reader)) {
         fprintf(stderr, "page: out of memory\n");
         free_reader(&reader);
@@ -2822,8 +3582,10 @@ int main(int argc, char **argv)
     reader.font_scale = 1;
     if (!reader.font)
         fprintf(stderr, "page: no page counter, outline or go-to field: %s\n", error);
-    /* xdg-open runs detached; its exit needn't be waited for. */
+    /* xdg-open runs detached; its exit needn't be waited for. A client
+       that stops reading a copy mustn't end page. */
     signal(SIGCHLD, SIG_IGN);
+    signal(SIGPIPE, SIG_IGN);
 
     int repeat_error = desk_repeat_open(&reader.repeat);
     if (repeat_error)
