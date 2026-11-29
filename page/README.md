@@ -101,8 +101,8 @@ MuPDF's warnings about damaged files are printed to standard error as `page: war
 
 0.3:
 
-- [ ] A book with a deep outline: F9 shows it, clicking entries jumps there, arrows fold, the highlighted section follows scrolling
+- [x] A book with a deep outline: F9 shows it, clicking entries jumps there, arrows fold, the highlighted section follows scrolling (outline and go to page confirmed on dwl)
 - [ ] Dragging the sidebar's edge resizes it, and fit width refits the pages
-- [ ] `g`, a label (`iv`) or number, Enter; a page that doesn't exist turns red
+- [x] `g`, a label (`iv`) or number, Enter; a page that doesn't exist turns red
 - [ ] A paper's citation links jump, and Alt+Left, Backspace or the back side button returns to the same spot
 - [ ] The pointer becomes a hand over links, and a web link opens in the browser
