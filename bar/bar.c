@@ -78,7 +78,7 @@ struct hit_span {
 struct hit_map {
     int height;
     struct hit_span tags[BAR_MAX_WORKSPACES];
-    struct hit_span network, volume, bluetooth;
+    struct hit_span network, volume, bluetooth, notify;
 };
 
 struct command {
@@ -134,13 +134,26 @@ struct bluetooth {
     char device[BLUETOOTH_NAME_SIZE];
 };
 
+enum { NOTIFY_LABEL_SIZE = BAR_NOTIFY_TEXT_SIZE + 24 };
+
+/* What bar shows of notify on the session bus: the unread count and do not
+   disturb, from org.desk.Notify. */
+struct notify_state {
+    sd_bus *bus;
+    sd_bus_slot *request;
+    int64_t retry;
+    bool refresh, changed;
+    bool present, dnd;          /* present: notify runs. */
+    uint32_t unread;
+};
+
 /* The right side, in order. Each part is drawn on its own so it can have its
    own color and click area. */
-enum { SEGMENT_VOLUME, SEGMENT_BLUETOOTH, SEGMENT_NETWORK, SEGMENT_CLOCK, SEGMENT_COUNT };
+enum { SEGMENT_NOTIFY, SEGMENT_VOLUME, SEGMENT_BLUETOOTH, SEGMENT_NETWORK, SEGMENT_CLOCK, SEGMENT_COUNT };
 
 struct segment {
     size_t offset, length;      /* In right_text. */
-    bool dim;                   /* Muted volume, Bluetooth off. */
+    bool dim;                   /* Muted volume, Bluetooth off, do not disturb. */
 };
 
 struct appearance {
@@ -151,8 +164,9 @@ struct appearance {
     struct command network_command, bluetooth_command;
     struct command volume_command, volume_click, volume_middle_click;
     struct command volume_scroll_up, volume_scroll_down;
+    struct command notify_click, notify_middle_click;
     char right_text[BAR_CLOCK_TEXT_SIZE + 3 * BAR_NETWORK_SEPARATOR_SIZE + NETWORK_LABEL_SIZE +
-                    VOLUME_LABEL_SIZE + BLUETOOTH_LABEL_SIZE];
+                    VOLUME_LABEL_SIZE + BLUETOOTH_LABEL_SIZE + NOTIFY_LABEL_SIZE + BAR_NETWORK_SEPARATOR_SIZE];
     uint32_t background;
 };
 
@@ -319,6 +333,7 @@ struct bar {
     pid_t network_child, bluetooth_child;
     struct volume_feed volume;
     struct bluetooth bluetooth;
+    struct notify_state notify;
     sigset_t child_mask;
     FcConfig *font_config;
     char *config_path;
@@ -430,8 +445,8 @@ static bool load_theme_palette(const char *path, uint32_t rgb[THEME_ROLE_COUNT])
     return ok;
 }
 
-enum section { BAR_SECTION, FONT_SECTION, WORKSPACE_SECTION, CLOCK_SECTION, NETWORK_SECTION, VOLUME_SECTION, BLUETOOTH_SECTION, THEME_SECTION };
-static const char *const sections[] = {"bar", "font", "workspaces", "clock", "network", "volume", "bluetooth", "theme"};
+enum section { BAR_SECTION, FONT_SECTION, WORKSPACE_SECTION, CLOCK_SECTION, NETWORK_SECTION, VOLUME_SECTION, BLUETOOTH_SECTION, NOTIFY_SECTION, THEME_SECTION };
+static const char *const sections[] = {"bar", "font", "workspaces", "clock", "network", "volume", "bluetooth", "notify", "theme"};
 
 enum value_type { PIXELS, COLOR, OPACITY, SCALE, POSITION, BOOLEAN, STRING, LABELS, QUOTED_STRING, THEME_SOURCE, ACTIVE_STYLE };
 
@@ -486,6 +501,11 @@ static const struct config_key keys[] = {
     KEY(BLUETOOTH_SECTION, "off_color", COLOR, bluetooth_off_color, 0, 0),
     KEY(BLUETOOTH_SECTION, "click_enabled", BOOLEAN, bluetooth_click_enabled, 0, 0),
     KEY(BLUETOOTH_SECTION, "command", STRING, bluetooth_command, 1, BAR_NETWORK_COMMAND_SIZE - 1),
+    KEY(NOTIFY_SECTION, "enabled", BOOLEAN, notify_enabled, 0, 0),
+    KEY(NOTIFY_SECTION, "custom_text", QUOTED_STRING, notify_custom_text, 0, BAR_NOTIFY_TEXT_SIZE - 1),
+    KEY(NOTIFY_SECTION, "dnd_color", COLOR, notify_dnd_color, 0, 0),
+    KEY(NOTIFY_SECTION, "click", STRING, notify_click, 0, BAR_NETWORK_COMMAND_SIZE - 1),
+    KEY(NOTIFY_SECTION, "middle_click", STRING, notify_middle_click, 0, BAR_NETWORK_COMMAND_SIZE - 1),
     KEY(THEME_SECTION, "source", THEME_SOURCE, wallpaper_theme, 0, 0),
 };
 #undef KEY
@@ -1481,6 +1501,169 @@ static void service_bluetooth(struct bluetooth *bluetooth, bool enabled, struct 
         *deadline = bluetooth->retry;
 }
 
+#define DESK_NOTIFY "org.freedesktop.Notifications"
+#define DESK_NOTIFY_PATH "/org/desk/Notify"
+#define DESK_NOTIFY_INTERFACE "org.desk.Notify"
+
+static void notify_result(struct notify_state *notify, bool present, bool dnd, uint32_t unread)
+{
+    if (notify->present != present || notify->dnd != dnd || notify->unread != unread)
+        notify->changed = true;
+    notify->present = present;
+    notify->dnd = dnd;
+    notify->unread = unread;
+}
+
+static int notify_properties_changed(sd_bus_message *message, void *data, sd_bus_error *error)
+{
+    (void)message;
+    (void)error;
+    struct notify_state *notify = data;
+    notify->refresh = true;
+    return 0;
+}
+
+static int notify_owner_changed(sd_bus_message *message, void *data, sd_bus_error *error)
+{
+    (void)message;
+    (void)error;
+    struct notify_state *notify = data;
+    notify->request = sd_bus_slot_unref(notify->request);
+    notify->refresh = true;
+    return 0;
+}
+
+/* GetAll's answer; an error means notify isn't running (bar doesn't start it). */
+static int notify_reply(sd_bus_message *message, void *data, sd_bus_error *error)
+{
+    (void)error;
+    struct notify_state *notify = data;
+    notify->request = sd_bus_slot_unref(notify->request);
+    if (sd_bus_message_is_method_error(message, NULL) ||
+        sd_bus_message_enter_container(message, 'a', "{sv}") <= 0) {
+        notify_result(notify, false, false, 0);
+        return 0;
+    }
+    bool dnd = false;
+    uint32_t unread = 0;
+    while (sd_bus_message_enter_container(message, 'e', "sv") > 0) {
+        const char *name;
+        if (sd_bus_message_read(message, "s", &name) <= 0)
+            break;
+        int r;
+        if (!strcmp(name, "Unread")) {
+            r = sd_bus_message_read(message, "v", "u", &unread);
+        } else if (!strcmp(name, "Dnd")) {
+            int value = 0;
+            r = sd_bus_message_read(message, "v", "b", &value);
+            dnd = value;
+        } else {
+            r = sd_bus_message_skip(message, "v");
+        }
+        if (r < 0 || sd_bus_message_exit_container(message) < 0)
+            break;
+    }
+    notify_result(notify, true, dnd, unread);
+    return 0;
+}
+
+static void notify_disconnect(struct notify_state *notify)
+{
+    notify->request = sd_bus_slot_unref(notify->request);
+    notify->bus = sd_bus_close_unref(notify->bus);
+    notify->refresh = false;
+    notify_result(notify, false, false, 0);
+}
+
+static bool notify_connect(struct notify_state *notify)
+{
+    if (sd_bus_open_user(&notify->bus) < 0)
+        return false;
+    sd_bus_set_method_call_timeout(notify->bus, 3000000);
+    if (sd_bus_add_match_async(notify->bus, NULL,
+            "type='signal',interface='" DBUS_PROPERTIES "',member='PropertiesChanged',"
+            "path='" DESK_NOTIFY_PATH "'", notify_properties_changed, NULL, notify) < 0 ||
+        sd_bus_add_match_async(notify->bus, NULL,
+            "type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',"
+            "member='NameOwnerChanged',arg0='" DESK_NOTIFY "'", notify_owner_changed, NULL, notify) < 0)
+        return false;
+    notify->refresh = true;
+    return true;
+}
+
+/* Like service_bluetooth, on the session bus. Changes are rare, so every
+   one is read at once. */
+static void service_notify(struct notify_state *notify, bool enabled, struct pollfd *fd,
+                           int64_t now, int64_t *deadline)
+{
+    *fd = (struct pollfd){.fd = -1};
+    if (!enabled) {
+        if (notify->bus || notify->retry) {
+            notify_disconnect(notify);
+            notify->retry = 0;
+        }
+        return;
+    }
+    if (!notify->bus && now >= notify->retry && !notify_connect(notify)) {
+        notify_disconnect(notify);
+        notify->retry = now + 3000;
+    }
+    if (notify->bus) {
+        int result = 0;
+        for (int i = 0; i < 32; ++i) {
+            result = sd_bus_process(notify->bus, NULL);
+            if (result <= 0)
+                break;
+        }
+        if (result > 0)
+            *deadline = now;
+        if (result >= 0 && notify->refresh && !notify->request) {
+            notify->refresh = false;
+            sd_bus_message *call = NULL;
+            result = sd_bus_message_new_method_call(notify->bus, &call, DESK_NOTIFY, DESK_NOTIFY_PATH,
+                                                    DBUS_PROPERTIES, "GetAll");
+            if (result >= 0)
+                result = sd_bus_message_append(call, "s", DESK_NOTIFY_INTERFACE);
+            if (result >= 0)
+                result = sd_bus_message_set_auto_start(call, 0);
+            if (result >= 0)
+                result = sd_bus_call_async(notify->bus, &notify->request, call, notify_reply, notify, 0);
+            sd_bus_message_unref(call);
+        }
+        int bus_fd = sd_bus_get_fd(notify->bus);
+        int events = sd_bus_get_events(notify->bus);
+        uint64_t timeout;
+        if (result >= 0 && bus_fd >= 0 && events >= 0 && sd_bus_get_timeout(notify->bus, &timeout) >= 0) {
+            *fd = (struct pollfd){.fd = bus_fd, .events = (short)events};
+            if (timeout != UINT64_MAX) {
+                int64_t wake = (int64_t)(timeout / 1000 + (timeout % 1000 != 0));
+                if (wake < *deadline)
+                    *deadline = wake;
+            }
+            return;
+        }
+        notify_disconnect(notify);
+        notify->retry = now + 3000;
+    }
+    if (notify->retry < *deadline)
+        *deadline = notify->retry;
+}
+
+/* "Notif", "Notif 3", or "Notif DND 3"; nothing when notify isn't running. */
+static void notify_label(const struct bar_config *config, const struct notify_state *notify,
+                         char label[NOTIFY_LABEL_SIZE])
+{
+    label[0] = '\0';
+    if (!config->notify_enabled || !notify->present)
+        return;
+    const char *prefix = config->notify_custom_text;
+    size_t length = (size_t)snprintf(label, NOTIFY_LABEL_SIZE, "%s", *prefix ? prefix : "Notif");
+    if (notify->dnd)
+        length += (size_t)snprintf(label + length, NOTIFY_LABEL_SIZE - length, " DND");
+    if (length < NOTIFY_LABEL_SIZE && notify->unread)
+        snprintf(label + length, NOTIFY_LABEL_SIZE - length, " %u", notify->unread);
+}
+
 /* "BT off", "BT", or "BT WH-1000XM4 80%" with "+1" for a second device. */
 static void bluetooth_label(const struct bar_config *config, const struct bluetooth *bluetooth,
                             char label[BLUETOOTH_LABEL_SIZE])
@@ -1523,7 +1706,8 @@ static void volume_label(const struct bar_config *config, const struct volume_fe
 }
 
 static bool update_right_text(struct appearance *appearance, const struct network *network,
-                              const struct volume_feed *volume, const struct bluetooth *bluetooth)
+                              const struct volume_feed *volume, const struct bluetooth *bluetooth,
+                              const struct notify_state *notify)
 {
     const struct bar_config *config = &appearance->config;
     char clock[BAR_CLOCK_TEXT_SIZE] = "";
@@ -1555,10 +1739,12 @@ static bool update_right_text(struct appearance *appearance, const struct networ
             break;
         }
     }
-    char sound[VOLUME_LABEL_SIZE], radio[BLUETOOTH_LABEL_SIZE];
+    char sound[VOLUME_LABEL_SIZE], radio[BLUETOOTH_LABEL_SIZE], notes[NOTIFY_LABEL_SIZE];
     volume_label(config, volume, sound);
     bluetooth_label(config, bluetooth, radio);
+    notify_label(config, notify, notes);
     const bool dim[SEGMENT_COUNT] = {
+        [SEGMENT_NOTIFY] = notes[0] && notify->dnd,
         [SEGMENT_VOLUME] = sound[0] && !volume->raw[0] && volume->muted,
         [SEGMENT_BLUETOOTH] = radio[0] && !bluetooth->powered,
     };
@@ -1566,7 +1752,7 @@ static bool update_right_text(struct appearance *appearance, const struct networ
     /* The parts present, joined by the separator. */
     char text[sizeof appearance->right_text];
     const char *parts[SEGMENT_COUNT] = {
-        [SEGMENT_VOLUME] = sound, [SEGMENT_BLUETOOTH] = radio,
+        [SEGMENT_NOTIFY] = notes, [SEGMENT_VOLUME] = sound, [SEGMENT_BLUETOOTH] = radio,
         [SEGMENT_NETWORK] = label, [SEGMENT_CLOCK] = clock,
     };
     struct segment segments[SEGMENT_COUNT] = {0};
@@ -1679,6 +1865,7 @@ static bool apply_bar_palette(struct appearance *appearance, const uint32_t pale
         {&config->active_color, THEME_HIGHLIGHT}, {&config->occupied_color, THEME_ACCENT},
         {&config->inactive_color, THEME_MUTED}, {&config->urgent_color, THEME_URGENT},
         {&config->volume_muted_color, THEME_MUTED}, {&config->bluetooth_off_color, THEME_MUTED},
+        {&config->notify_dnd_color, THEME_MUTED},
     };
     bool changed = false;
     for (size_t i = 0; i < sizeof mapping / sizeof mapping[0]; ++i) {
@@ -1743,11 +1930,14 @@ static bool load_appearance(struct bar *bar, struct appearance *appearance)
         {&candidate.volume_middle_click, config->volume_middle_click, "middle_click"},
         {&candidate.volume_scroll_up, config->volume_scroll_up, "scroll_up"},
         {&candidate.volume_scroll_down, config->volume_scroll_down, "scroll_down"},
+        {&candidate.notify_click, config->notify_click, "click"},
+        {&candidate.notify_middle_click, config->notify_middle_click, "middle_click"},
     };
     for (size_t i = 0; i < sizeof volume_commands / sizeof volume_commands[0]; ++i) {
         if (!parse_optional_command(volume_commands[i].command, volume_commands[i].text)) {
-            fprintf(stderr, "bar: %s: invalid [volume] %s\n",
-                    bar->config_path ? bar->config_path : "defaults", volume_commands[i].name);
+            fprintf(stderr, "bar: %s: invalid [%s] %s\n",
+                    bar->config_path ? bar->config_path : "defaults", i < 5 ? "volume" : "notify",
+                    volume_commands[i].name);
             return false;
         }
     }
@@ -1776,7 +1966,7 @@ static bool load_appearance(struct bar *bar, struct appearance *appearance)
     }
     for (size_t i = 0; i < config->label_count; ++i)
         candidate.labels[i] = draw_text(candidate.font, config->labels[i], 0, NULL, 0, 0, 0, 0);
-    update_right_text(&candidate, &bar->network, &bar->volume, &bar->bluetooth);
+    update_right_text(&candidate, &bar->network, &bar->volume, &bar->bluetooth, &bar->notify);
     *appearance = candidate;
     return true;
 }
@@ -2006,10 +2196,12 @@ static void paint(const struct bar *bar, const struct appearance *appearance,
     const char *text = appearance->right_text;
     const struct segment *segments = appearance->segments;
     const uint32_t dim_colors[SEGMENT_COUNT] = {
+        [SEGMENT_NOTIFY] = config->notify_dnd_color,
         [SEGMENT_VOLUME] = config->volume_muted_color,
         [SEGMENT_BLUETOOTH] = config->bluetooth_off_color,
     };
     struct hit_span *spans[SEGMENT_COUNT] = {
+        [SEGMENT_NOTIFY] = &hits->notify,
         [SEGMENT_VOLUME] = &hits->volume,
         [SEGMENT_BLUETOOTH] = config->bluetooth_click_enabled ? &hits->bluetooth : NULL,
         [SEGMENT_NETWORK] = config->network_click_enabled ? &hits->network : NULL,
@@ -2151,6 +2343,8 @@ static bool set_input_region(struct bar *bar, const struct hit_map *hits)
         wl_region_add(region, hits->volume.start, 0, hits->volume.end - hits->volume.start, hits->height);
     if (hits->bluetooth.end > hits->bluetooth.start)
         wl_region_add(region, hits->bluetooth.start, 0, hits->bluetooth.end - hits->bluetooth.start, hits->height);
+    if (hits->notify.end > hits->notify.start)
+        wl_region_add(region, hits->notify.start, 0, hits->notify.end - hits->notify.start, hits->height);
     wl_surface_set_input_region(bar->surface, region);
     wl_region_destroy(region);
     return true;
@@ -2202,7 +2396,7 @@ static void queue_reload(struct bar *bar)
 
 static void apply_reload(struct bar *bar)
 {
-    update_right_text(&bar->pending, &bar->network, &bar->volume, &bar->bluetooth);
+    update_right_text(&bar->pending, &bar->network, &bar->volume, &bar->bluetooth, &bar->notify);
     struct workspace_view view = layout_workspaces(bar, &bar->pending);
     const struct bar_config *old = &bar->appearance.config;
     const struct bar_config *next = &bar->pending.config;
@@ -2465,14 +2659,20 @@ static void launch(struct bar *bar, const struct command *command, pid_t *child,
 }
 
 /* One-shot commands for clicks and scrolling; SIGCHLD reaps them. */
-static void run_volume_command(struct bar *bar, const struct command *command, const char *name)
+static void run_click_command(struct bar *bar, const struct command *command, const char *section,
+                              const char *name)
 {
     if (!command->count)
         return;
     pid_t pid;
     int error = spawn_command(bar, command, -1, &pid);
     if (error)
-        fprintf(stderr, "bar: could not run [volume] %s: %s\n", name, strerror(error));
+        fprintf(stderr, "bar: could not run [%s] %s: %s\n", section, name, strerror(error));
+}
+
+static void run_volume_command(struct bar *bar, const struct command *command, const char *name)
+{
+    run_click_command(bar, command, "volume", name);
 }
 
 static void stop_volume(struct volume_feed *volume)
@@ -2613,6 +2813,13 @@ static void pointer_button(void *data, struct wl_pointer *pointer, uint32_t seri
         (button != BTN_LEFT && button != BTN_RIGHT && button != BTN_MIDDLE))
         return;
 
+    if (pointer_hits(bar, bar->hits.notify)) {
+        if (button == BTN_LEFT)
+            run_click_command(bar, &bar->appearance.notify_click, "notify", "click");
+        else if (button == BTN_MIDDLE)
+            run_click_command(bar, &bar->appearance.notify_middle_click, "notify", "middle_click");
+        return;
+    }
     if (pointer_hits(bar, bar->hits.volume)) {
         if (button == BTN_LEFT)
             run_volume_command(bar, &bar->appearance.volume_click, "click");
@@ -2993,7 +3200,7 @@ static int status_input_flags(void)
     return flags;
 }
 
-enum { POLL_WAYLAND, POLL_SIGNALS, POLL_STATUS, POLL_NETWORK, POLL_BLUETOOTH, POLL_VOLUME, POLL_THEME, POLL_COUNT };
+enum { POLL_WAYLAND, POLL_SIGNALS, POLL_STATUS, POLL_NETWORK, POLL_BLUETOOTH, POLL_NOTIFY, POLL_VOLUME, POLL_THEME, POLL_COUNT };
 
 static bool handle_signals(struct bar *bar, int fd)
 {
@@ -3036,14 +3243,18 @@ static int run(struct bar *bar, int signals, int status_fd)
         service_network(&bar->network, enabled, &fds[POLL_NETWORK], now, &deadline);
         bool bluetooth_enabled = bar->appearance.config.bluetooth_enabled;
         service_bluetooth(&bar->bluetooth, bluetooth_enabled, &fds[POLL_BLUETOOTH], now, &deadline);
+        bool notify_enabled = bar->appearance.config.notify_enabled;
+        service_notify(&bar->notify, notify_enabled, &fds[POLL_NOTIFY], now, &deadline);
         service_volume(bar, &fds[POLL_VOLUME], now, &deadline);
         if (now >= bar->clock_next || bar->network.changed || bar->volume.changed ||
-            bar->bluetooth.changed) {
-            if (update_right_text(&bar->appearance, &bar->network, &bar->volume, &bar->bluetooth)) {
+            bar->bluetooth.changed || bar->notify.changed) {
+            if (update_right_text(&bar->appearance, &bar->network, &bar->volume, &bar->bluetooth,
+                                  &bar->notify)) {
                 bar->redraw = true;
                 bar->layout_dirty = true;
             }
             bar->network.changed = bar->volume.changed = bar->bluetooth.changed = false;
+            bar->notify.changed = false;
             if (now >= bar->clock_next)
                 bar->clock_next = now + 1000;
         }
@@ -3073,7 +3284,8 @@ static int run(struct bar *bar, int signals, int status_fd)
             return 0;
         }
         if (enabled != bar->appearance.config.network_enabled ||
-            bluetooth_enabled != bar->appearance.config.bluetooth_enabled)
+            bluetooth_enabled != bar->appearance.config.bluetooth_enabled ||
+            notify_enabled != bar->appearance.config.notify_enabled)
             deadline = now;
         if (bar->clock_next < deadline)
             deadline = bar->clock_next;
@@ -3116,6 +3328,7 @@ static void cleanup(struct bar *bar)
     reap_children(bar);
     network_disconnect(&bar->network);
     bluetooth_disconnect(&bar->bluetooth);
+    notify_disconnect(&bar->notify);
     release_seat(bar);
     if (bar->ipc_output)
         zdwl_ipc_output_v2_release(bar->ipc_output);

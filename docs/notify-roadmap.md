@@ -213,12 +213,23 @@ While on, normal and low notifications go straight to history without a card; cr
 - Unread counts what went to history unseen (during DND, or expired without a click); opening the panel resets it.
 - A `[notify]` bar module subscribes over sd-bus (bar already has the bus open): a bell glyph, the count when non-zero, a crossed bell during DND. Click runs `notify history`, middle click `notify dnd toggle`. When notify isn't running, the module shows nothing.
 
+### As built
+
+- **Config** as above, with no inline comments (desk's INI reader takes only whole-line comments, so the sample has them on their own lines). Ranges: width 200–1200, margin 0–500, gap 0–100, max_visible 1–20, timeout 500–600000, max_body_lines 1–20, osd width 150–1000, osd timeout 300–10000, font size 6–48, history size 0–1000. A bad value or unknown key is reported on stderr with its line and the default kept. A second `DeskWatch` reloads it: new fonts if `[font]` changed, every surface reopened in its new place, history trimmed. The small and icon fonts scale with `size` (11 and 30 at 13). Bottom corners stack newest at the bottom, nearest the corner. `desktop.conf` doesn't exist in desk yet, so only notify's own file applies.
+- **Cards show the time** they arrived (`%H:%M`, muted, right of the app name); the app line is always there now.
+- **DND** as planned; `notify dnd` with no argument prints the state, and every form prints the result.
+- **History and persistence.** With `persistence` advertised, a notification isn't closed to its sender when its card goes: expired ones (and waiting ones dropped by a flood) move to history unread with no signal, and their actions still work from the panel. A dismissed card is closed (2), loses its actions and is kept as read. An invoked one is closed (2) and gone. `CloseNotification` closes (3) and removes it from either place. Trimming past `size`, `size = 0` and `transient` close (1) whatever wasn't closed yet; Clear closes (2); shutdown closes (4). A `replaces_id` naming a history entry that's still open brings it back under the same ID. This differs from the plan's "closed for any reason other than CloseNotification": that one still holds, invoked ones are gone too since they were acted on.
+- **The panel** is a layer surface on the top layer (not under bar: bar is also top, and a full-height column beside it reads fine), on the stack's side, full height minus the margins, `width + 24` wide. Header: Notifications, Do not disturb (filled when on), Clear, ×. Entries newest first, the wheel scrolls. Left click runs the default action or a button (only if not yet closed) and removes the entry; middle or right click removes it; links open. Layer shell is bound at version 4 for on-demand keyboard focus: dwl gives it focus when clicked, after which Escape closes it, and so does focus moving to another window. Opening it marks everything read; arrivals while it's open are read.
+- **`org.desk.Notify`** also has `ToggleDnd() → b`; `SetDnd` and `ToggleHistory` return the new state.
+- **bar's `[notify]`** is text like the other modules (bar has one font and no fallback, so no bell glyph): `Notif`, `Notif 3`, `Notif DND 3`, dimmed in `dnd_color` (the palette's muted) during DND. Keys: `enabled`, `custom_text`, `dnd_color`, `click` (`notify history`), `middle_click` (`notify dnd toggle`). It reads the properties with auto-start off, so bar never starts notify; it's left of the volume module.
+
 ### Checks
 
-- [ ] Changing `corner` and `width` in the config moves the next popups without a restart
-- [ ] DND on: `notify send` shows nothing, the count goes up, critical still shows, the OSD still shows
-- [ ] The history panel lists them newest first; a click on an entry with a default action invokes it
-- [ ] Bar's module follows the count and DND live, and disappears when the daemon is stopped
+- [x] Changing `corner` and `width` in the config moves the next popups without a restart (bottom-left, width 300, font 15 and a top OSD checked live; a bad key reported with its line)
+- [x] DND on: `notify send` shows nothing, the count goes up, critical still shows, the OSD still shows
+- [x] The history panel lists them newest first (screenshot); Clear, CloseNotification, replace-from-history, trimming and shutdown send the right NotificationClosed (dbus-monitor); clean under ASan and UBSan
+- [ ] By hand: clicking an entry with a default action invokes it; the header buttons; Escape after clicking the panel; the wheel
+- [x] Bar's module follows the count and DND live (a second bar instance), and shows nothing without the daemon
 
 ## 1.0
 

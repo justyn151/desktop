@@ -62,10 +62,11 @@ fill in settings omitted from the file that was loaded.
 | `[network]` | `enabled`, `show_ssid`, `show_strength`, `click_enabled` (`true` or `false`), `custom_text` (Wi-Fi label), `separator` (up to 63 bytes each, quote to preserve spaces), `command` (up to 1023 bytes) |
 | `[volume]` | `enabled` (`true` or `false`), `custom_text` (label before the level, up to 63 bytes), `muted_color`, `command`, `click`, `middle_click`, `scroll_up`, `scroll_down` (up to 1023 bytes each; empty does nothing) |
 | `[bluetooth]` | `enabled`, `show_device`, `show_battery`, `click_enabled` (`true` or `false`), `custom_text` (label, up to 63 bytes), `off_color`, `command` (up to 1023 bytes) |
+| `[notify]` | `enabled` (`true` or `false`), `custom_text` (label, up to 63 bytes), `dnd_color`, `click`, `middle_click` (up to 1023 bytes each; empty does nothing) |
 
 Colors use `#RRGGBB`. Full-line comments begin with `#` or `;`. Spaces
 inside values are preserved. The clock uses the process locale and local
-time. Volume, Bluetooth, network and clock share a right-aligned text group, joined by
+time. Notifications, volume, Bluetooth, network and clock share a right-aligned text group, joined by
 the network `separator`, and the workspace list stops before it.
 
 `scale` multiplies the height, font size, padding, and workspace spacing.
@@ -121,6 +122,14 @@ connection shows as `BT on`. Signal changes while `blue` searches don't
 redraw the bar. Left-click opens `blue`, the same way as `net`; the default
 is `command = deal --app-id blue --columns 84 --rows 26 -e blue`. See
 [../blue/README.md](../blue/README.md).
+
+The notifications indicator follows `notify` on the session bus
+(`org.desk.Notify`). It shows `Notif` with the unread count when there is
+one (`Notif 3`), and `Notif DND` in `dnd_color` (the palette's muted role
+under the wallpaper theme) during do not disturb. It is hidden while notify
+isn't running; bar never starts it. Left click runs `click`, `notify
+history` by default, and middle click `middle_click`, `notify dnd toggle`.
+See [../notify/README.md](../notify/README.md).
 
 After editing the file, reload the running bar:
 

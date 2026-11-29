@@ -17,10 +17,47 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/signalfd.h>
+#include <sys/stat.h>
 #include <sys/timerfd.h>
 #include <systemd/sd-bus.h>
 #include <time.h>
 #include <unistd.h>
+
+static const unsigned char default_config[] = {
+#include "default-config.h"
+};
+
+/* Config */
+
+enum { CORNER_TOP_LEFT, CORNER_TOP_RIGHT, CORNER_BOTTOM_LEFT, CORNER_BOTTOM_RIGHT };
+enum { OSD_AT_TOP, OSD_AT_CENTER, OSD_AT_BOTTOM };
+
+static const char *const corner_names[] = {"top-left", "top-right", "bottom-left", "bottom-right"};
+static const char *const osd_position_names[] = {"top", "center", "bottom"};
+
+struct config {
+    int corner, width, margin, gap, max_visible, timeout, body_lines;
+    int osd_position, osd_width, osd_timeout;
+    char family[128];
+    int font_size;
+    int history_size;
+};
+
+static const struct config config_defaults = {
+    .corner = CORNER_TOP_RIGHT,
+    .width = 360,
+    .margin = 12,
+    .gap = 8,
+    .max_visible = 5,
+    .timeout = 5000,
+    .body_lines = 5,
+    .osd_position = OSD_AT_BOTTOM,
+    .osd_width = 300,
+    .osd_timeout = 1500,
+    .family = "sans-serif",
+    .font_size = 13,
+    .history_size = 100,
+};
 
 /* Text with styles: the body's markup, or the summary as one bold run. */
 
@@ -47,7 +84,10 @@ struct line {
     bool ellipsis;
 };
 
-enum { HIT_LINK, HIT_ACTION };
+enum { HIT_LINK, HIT_ACTION, HIT_PANEL };
+
+/* The history panel's header buttons. */
+enum { PANEL_CLOSE, PANEL_CLEAR, PANEL_DND, PANEL_BUTTONS };
 
 /* A clickable rectangle inside a card, in buffer pixels from its corner. */
 struct hit {
@@ -75,6 +115,9 @@ struct note {
     int urgency;
     int32_t timeout; /* As sent: -1 the server's, 0 never, else ms. */
     bool resident, transient;
+    time_t received;
+    bool unread;        /* In history, not yet seen in the panel. */
+    bool closed_sent;   /* NotificationClosed already went out (dismissed): its actions are gone. */
     struct icon image;  /* From image-data or a file; pixels NULL otherwise. */
     uint32_t glyph;     /* A named icon's Nerd Font glyph, or 0. */
     uint32_t letter;    /* Without an image or a glyph, a named icon draws this letter. */
@@ -85,9 +128,10 @@ struct note {
     int64_t deadline;   /* Monotonic ms, while not paused. */
     int64_t remaining;  /* While paused. */
 
-    /* Layout at the stack's scale, in buffer pixels. */
+    /* Layout at its surface's scale, in buffer pixels: on the stack while a
+       card, on the panel while in history. */
     int y, height;
-    struct line summary_lines[SUMMARY_LINES], body_lines[BODY_LINES];
+    struct line summary_lines[SUMMARY_LINES], body_lines[MAX_BODY_LINES];
     int summary_line_count, body_line_count;
     struct icon scaled; /* image at the icon size. */
     struct hit *hits;
@@ -116,6 +160,8 @@ struct notify {
     struct zwlr_layer_shell_v1 *layer_shell;
     struct wl_seat *seat;
     struct wl_pointer *pointer;
+    struct wl_keyboard *keyboard;
+    struct wl_surface *keyboard_focus;
     struct wp_cursor_shape_manager_v1 *cursor_manager;
     struct wp_cursor_shape_device_v1 *cursor;
 
@@ -124,6 +170,11 @@ struct notify {
     DeskWindow osd_window;
     bool osd_open, osd_closed;
     struct osd osd;
+    DeskWindow panel;
+    bool panel_open, panel_closed;
+    double panel_scroll;          /* Logical pixels down the list. */
+    int panel_list_top;           /* Buffer pixels: where the list starts below the header. */
+    struct hit panel_hits[PANEL_BUTTONS];
     uint32_t last_fraction;
     int last_buffer_scale;
 
@@ -134,19 +185,30 @@ struct notify {
     char *palette_path;
     DeskWatch palette_watch;
 
+    struct config config;
+    char *config_path;
+    DeskWatch config_watch;
+    char *state_path;
+    bool dnd;
+
     struct note **notes; /* In arrival order. */
     size_t count, capacity;
+    struct note **history; /* Oldest first. */
+    size_t history_count, history_capacity;
+    uint32_t unread;
     uint32_t next_id;
     uint64_t next_seq;
 
     int timer_fd, signal_fd;
 
-    bool pointer_in, paused;
+    bool pointer_in, paused; /* pointer_in: on the stack. */
+    bool pointer_panel;
     uint32_t pointer_serial;
     double pointer_x, pointer_y; /* Logical, on the stack. */
     uint32_t cursor_shape;
     uint32_t hover_id;
     int hover_kind, hover_index; /* hover_index -1: the card itself. */
+    int hover_panel;             /* A header button under the pointer, or -1. */
     uint32_t press_id, press_button;
     int press_kind, press_index;
 
@@ -160,6 +222,8 @@ struct notify {
 static void stack_update(struct notify *n);
 static void timer_arm(struct notify *n);
 static void osd_update(struct notify *n);
+static void panel_redraw(struct notify *n);
+static void unread_sync(struct notify *n);
 
 static int64_t now_ms(void)
 {
@@ -782,19 +846,27 @@ static struct note *note_find(struct notify *n, uint32_t id)
     return NULL;
 }
 
-static int32_t note_timeout(const struct note *note)
+static struct note *history_find(struct notify *n, uint32_t id)
+{
+    for (size_t i = 0; i < n->history_count; ++i)
+        if (n->history[i]->id == id)
+            return n->history[i];
+    return NULL;
+}
+
+static int32_t note_timeout(const struct notify *n, const struct note *note)
 {
     if (note->timeout > 0)
         return note->timeout;
     if (note->timeout == 0 || note->urgency == URGENCY_CRITICAL)
         return 0;
-    return note->urgency == URGENCY_LOW ? TIMEOUT_LOW : TIMEOUT_NORMAL;
+    return note->urgency == URGENCY_LOW ? n->config.timeout * 3 / 5 : n->config.timeout;
 }
 
 /* Start (or restart) a shown notification's timer. */
-static void note_start_timer(struct note *note)
+static void note_start_timer(struct notify *n, struct note *note)
 {
-    int32_t timeout = note_timeout(note);
+    int32_t timeout = note_timeout(n, note);
     note->timed = timeout > 0;
     note->remaining = timeout;
     note->deadline = now_ms() + timeout;
@@ -804,7 +876,7 @@ static void note_show(struct notify *n, struct note *note)
 {
     note->shown = true;
     note->seq = ++n->next_seq;
-    note_start_timer(note);
+    note_start_timer(n, note);
 }
 
 static size_t shown_count(const struct notify *n)
@@ -819,7 +891,7 @@ static size_t shown_count(const struct notify *n)
 static void promote(struct notify *n)
 {
     size_t shown = shown_count(n);
-    while (shown < MAX_VISIBLE) {
+    while (shown < (size_t)n->config.max_visible) {
         struct note *next = NULL;
         for (size_t i = 0; i < n->count; ++i) {
             struct note *note = n->notes[i];
@@ -838,8 +910,116 @@ static void emit_closed(struct notify *n, uint32_t id, uint32_t reason)
     sd_bus_emit_signal(n->bus, NOTIFY_PATH, NOTIFY_INTERFACE, "NotificationClosed", "uu", id, reason);
 }
 
-/* Remove a notification, telling its sender why; then fill its place and
-   redraw (unless more are about to go: pass update false). */
+static void emit_property(struct notify *n, const char *property)
+{
+    sd_bus_emit_properties_changed(n->bus, DESK_NOTIFY_PATH, DESK_NOTIFY_INTERFACE, property, NULL);
+}
+
+/* History. With the persistence capability a notification lives on there
+   until it's invoked, removed or cleared, so senders only hear it closed
+   then, and its actions keep working from the panel. */
+
+static void history_remove_at(struct notify *n, size_t index)
+{
+    memmove(&n->history[index], &n->history[index + 1], (n->history_count - index - 1) * sizeof *n->history);
+    --n->history_count;
+}
+
+/* Drop the oldest beyond [history] size. */
+static void history_trim(struct notify *n)
+{
+    while (n->history_count > (size_t)n->config.history_size) {
+        struct note *oldest = n->history[0];
+        history_remove_at(n, 0);
+        if (!oldest->closed_sent)
+            emit_closed(n, oldest->id, CLOSE_EXPIRED);
+        note_free(oldest);
+    }
+}
+
+/* Keep a notification that left the screen (or never reached it). Transient
+   ones aren't kept. */
+static void history_add(struct notify *n, struct note *note, bool unread)
+{
+    note->shown = false;
+    note->hit_count = 0;
+    struct note **history = NULL;
+    if (!note->transient && n->config.history_size > 0)
+        history = grow(n->history, &n->history_capacity, n->history_count + 1, sizeof *history);
+    if (!history) {
+        if (!note->closed_sent)
+            emit_closed(n, note->id, CLOSE_EXPIRED);
+        note_free(note);
+        return;
+    }
+    n->history = history;
+    note->unread = unread && !n->panel_open;
+    n->history[n->history_count++] = note;
+    history_trim(n);
+    unread_sync(n);
+    panel_redraw(n);
+}
+
+/* Remove one entry, telling its sender why unless it already knows. */
+static void history_remove(struct notify *n, struct note *note, uint32_t reason)
+{
+    for (size_t i = 0; i < n->history_count; ++i) {
+        if (n->history[i] != note)
+            continue;
+        history_remove_at(n, i);
+        break;
+    }
+    if (n->hover_id == note->id)
+        n->hover_id = 0;
+    if (n->press_id == note->id)
+        n->press_id = 0;
+    if (!note->closed_sent)
+        emit_closed(n, note->id, reason == CLOSE_INVOKED ? CLOSE_DISMISSED : reason);
+    note_free(note);
+    unread_sync(n);
+    panel_redraw(n);
+}
+
+static void history_clear(struct notify *n)
+{
+    while (n->history_count) {
+        struct note *note = n->history[--n->history_count];
+        if (!note->closed_sent)
+            emit_closed(n, note->id, CLOSE_DISMISSED);
+        note_free(note);
+    }
+    n->hover_id = n->press_id = 0;
+    n->panel_scroll = 0;
+    unread_sync(n);
+    panel_redraw(n);
+}
+
+static void unread_sync(struct notify *n)
+{
+    uint32_t unread = 0;
+    for (size_t i = 0; i < n->history_count; ++i)
+        unread += n->history[i]->unread;
+    if (unread != n->unread) {
+        n->unread = unread;
+        emit_property(n, "Unread");
+    }
+}
+
+/* A dismissed card's actions can't run any more: its sender was told it closed. */
+static void note_drop_actions(struct note *note)
+{
+    for (size_t i = 0; i < note->button_count; ++i) {
+        free(note->buttons[i].key);
+        free(note->buttons[i].label);
+    }
+    note->button_count = 0;
+    note->has_default = false;
+}
+
+/* Take a card (or a waiting one) off the screen. Expired and flooded-out ones
+   go to history unread without a signal; dismissed ones are closed and kept
+   as read; invoked and called-off ones are closed and gone. Then fill its
+   place and redraw (unless more are about to go: pass update false). */
 static void note_close(struct notify *n, struct note *note, uint32_t reason, bool update)
 {
     for (size_t i = 0; i < n->count; ++i) {
@@ -853,8 +1033,22 @@ static void note_close(struct notify *n, struct note *note, uint32_t reason, boo
         n->hover_id = 0;
     if (n->press_id == note->id)
         n->press_id = 0;
-    emit_closed(n, note->id, reason);
-    note_free(note);
+    switch (reason) {
+    case CLOSE_EXPIRED:
+    case CLOSE_UNDEFINED:
+        history_add(n, note, true);
+        break;
+    case CLOSE_DISMISSED:
+        emit_closed(n, note->id, CLOSE_DISMISSED);
+        note->closed_sent = true;
+        note_drop_actions(note);
+        history_add(n, note, false);
+        break;
+    default:
+        emit_closed(n, note->id, reason == CLOSE_INVOKED ? CLOSE_DISMISSED : reason);
+        note_free(note);
+        break;
+    }
     if (update) {
         promote(n);
         stack_update(n);
@@ -979,12 +1173,10 @@ static void fonts_close(struct notify *n)
    font can't be opened; the styled ones fall back to it. */
 static bool fonts_at(struct notify *n, double scale)
 {
-    static const char *const patterns[FONT_COUNT] = {
-        "sans-serif", "sans-serif:bold", "sans-serif:italic", "sans-serif:bold:italic", "sans-serif", "sans-serif",
-    };
-    static const int sizes[FONT_COUNT] = {
-        FONT_SIZE, FONT_SIZE, FONT_SIZE, FONT_SIZE, SMALL_FONT_SIZE, ICON_FONT_SIZE,
-    };
+    static const char *const styles[FONT_COUNT] = {"", ":bold", ":italic", ":bold:italic", "", ""};
+    int size = n->config.font_size;
+    int small = (int)lround(size * 11.0 / 13.0), icon = (int)lround(size * 30.0 / 13.0);
+    const int sizes[FONT_COUNT] = {size, size, size, size, small > 6 ? small : 6, icon};
     if (n->fonts[0] && scale == n->font_scale)
         return true;
     if (n->fonts[0]) {
@@ -1000,7 +1192,9 @@ static bool fonts_at(struct notify *n, double scale)
     }
     char error[256];
     for (int i = 0; i < FONT_COUNT; ++i) {
-        n->fonts[i] = desk_font_open(patterns[i], sizes[i] * scale, error, sizeof error);
+        char pattern[sizeof n->config.family + 16];
+        snprintf(pattern, sizeof pattern, "%s%s", n->config.family, styles[i]);
+        n->fonts[i] = desk_font_open(pattern, sizes[i] * scale, error, sizeof error);
         if (!n->fonts[i]) {
             if (i == 0) {
                 fprintf(stderr, "notify: %s\n", error);
@@ -1101,18 +1295,17 @@ static bool note_has_icon(const struct note *note)
 /* Lay a card out at scale: line breaks, the scaled icon and its height. */
 static void note_layout(struct notify *n, struct note *note, double scale)
 {
-    int width = px(CARD_WIDTH, scale), pad = px(CARD_PADDING, scale), icon = px(ICON_SIZE, scale);
+    int width = px(n->config.width, scale), pad = px(CARD_PADDING, scale), icon = px(ICON_SIZE, scale);
     int text_x = pad + (note_has_icon(note) ? icon + pad : 0);
     int text_width = width - text_x - pad;
     if (text_width < 1)
         text_width = 1;
     note->summary_line_count = wrap(n, &note->summary, STYLE_BOLD, text_width, SUMMARY_LINES, note->summary_lines);
-    note->body_line_count = wrap(n, &note->body, 0, text_width, BODY_LINES, note->body_lines);
+    note->body_line_count = wrap(n, &note->body, 0, text_width, n->config.body_lines, note->body_lines);
 
     int line = desk_font_metrics(n->fonts[0]).height;
-    int y = pad;
-    if (note->app[0])
-        y += desk_font_metrics(n->fonts[FONT_SMALL]).height + px(2, scale);
+    /* The first line has the app name and the time. */
+    int y = pad + desk_font_metrics(n->fonts[FONT_SMALL]).height + px(2, scale);
     y += note->summary_line_count * line;
     if (note->body_line_count)
         y += px(4, scale) + note->body_line_count * line;
@@ -1132,15 +1325,27 @@ static void note_layout(struct notify *n, struct note *note, double scale)
     }
 }
 
-/* The shown notifications, top first. Return how many. */
+static bool corner_bottom(const struct notify *n)
+{
+    return n->config.corner == CORNER_BOTTOM_LEFT || n->config.corner == CORNER_BOTTOM_RIGHT;
+}
+
+static bool corner_right(const struct notify *n)
+{
+    return n->config.corner == CORNER_TOP_RIGHT || n->config.corner == CORNER_BOTTOM_RIGHT;
+}
+
+/* The shown notifications from the top of the surface down: newest nearest
+   the corner. Return how many. */
 static size_t stack_order(const struct notify *n, struct note **out)
 {
     size_t count = 0;
     for (size_t i = 0; i < n->count; ++i)
-        if (n->notes[i]->shown && count < MAX_VISIBLE)
+        if (n->notes[i]->shown && count < MAX_VISIBLE_LIMIT)
             out[count++] = n->notes[i];
+    bool bottom = corner_bottom(n);
     for (size_t i = 1; i < count; ++i)
-        for (size_t j = i; j > 0 && out[j]->seq > out[j - 1]->seq; --j) {
+        for (size_t j = i; j > 0 && (bottom ? out[j]->seq < out[j - 1]->seq : out[j]->seq > out[j - 1]->seq); --j) {
             struct note *swap = out[j];
             out[j] = out[j - 1];
             out[j - 1] = swap;
@@ -1151,9 +1356,9 @@ static size_t stack_order(const struct notify *n, struct note **out)
 /* Lay out every shown card at scale and return the stack's logical height. */
 static int stack_layout(struct notify *n, double scale)
 {
-    struct note *order[MAX_VISIBLE];
+    struct note *order[MAX_VISIBLE_LIMIT];
     size_t count = stack_order(n, order);
-    int y = 0, gap = px(CARD_GAP, scale);
+    int y = 0, gap = px(n->config.gap, scale);
     for (size_t i = 0; i < count; ++i) {
         note_layout(n, order[i], scale);
         order[i]->y = y;
@@ -1177,7 +1382,7 @@ static bool add_hit(struct note *note, struct hit hit)
 }
 
 static void draw_lines(struct notify *n, DeskCanvas *canvas, struct note *note, const struct rich *rich,
-                       const struct line *lines, int count, unsigned base, int x, int top, uint32_t argb,
+                       const struct line *lines, int count, unsigned base, int left, int x, int top, uint32_t argb,
                        double scale)
 {
     DeskFontMetrics metrics = desk_font_metrics(n->fonts[0]);
@@ -1197,7 +1402,7 @@ static void draw_lines(struct notify *n, DeskCanvas *canvas, struct note *note, 
             if (style & STYLE_UNDERLINE || link)
                 desk_canvas_fill(canvas, start, baseline + thickness, cx - start, thickness, ink);
             if (link)
-                add_hit(note, (struct hit){start, top + l * metrics.height - note->y,
+                add_hit(note, (struct hit){start - left, top + l * metrics.height - note->y,
                                            cx - start, metrics.height, HIT_LINK, r->link});
             at = stop;
         }
@@ -1230,43 +1435,55 @@ static void draw_icon(struct notify *n, DeskCanvas *canvas, const struct note *n
     desk_text_draw(font, canvas, x, baseline, text, length, ink);
 }
 
-static void draw_card(struct notify *n, DeskCanvas *canvas, struct note *note, double scale)
+/* Draw a card with its left edge at left; its hits are kept relative to
+   its corner. */
+static void draw_card(struct notify *n, DeskCanvas *canvas, struct note *note, int left, double scale)
 {
-    int width = canvas->width, top = note->y, height = note->height;
+    int width = px(n->config.width, scale), top = note->y, height = note->height;
+    int right = left + width;
     int pad = px(CARD_PADDING, scale), icon = px(ICON_SIZE, scale);
     int border = px(CARD_BORDER, scale) > 0 ? px(CARD_BORDER, scale) : 1;
     note->hit_count = 0;
 
     enum desk_role edge = note->urgency == URGENCY_CRITICAL ? DESK_URGENT
-                        : note->urgency == URGENCY_LOW      ? DESK_BORDER_INACTIVE
-                                                            : DESK_BORDER_ACTIVE;
-    desk_canvas_clip(canvas, 0, top, width, top + height);
-    desk_canvas_fill(canvas, 0, top, width, height, color(n, edge));
-    desk_canvas_fill(canvas, border, top + border, width - 2 * border, height - 2 * border,
+                        : note->urgency == URGENCY_LOW || note->closed_sent ? DESK_BORDER_INACTIVE
+                                                                             : DESK_BORDER_ACTIVE;
+    desk_canvas_clip(canvas, left, top, right, top + height);
+    desk_canvas_fill(canvas, left, top, width, height, color(n, edge));
+    desk_canvas_fill(canvas, left + border, top + border, width - 2 * border, height - 2 * border,
                      color(n, DESK_BACKGROUND));
 
-    int text_x = pad;
+    int text_x = left + pad;
     if (note_has_icon(note)) {
-        draw_icon(n, canvas, note, pad, top + pad, icon);
+        draw_icon(n, canvas, note, left + pad, top + pad, icon);
         text_x += icon + pad;
     }
-    desk_canvas_clip(canvas, 0, top, width - pad, top + height);
+    desk_canvas_clip(canvas, left, top, right - pad, top + height);
     int y = top + pad;
-    if (note->app[0]) {
-        DeskFontMetrics small = desk_font_metrics(n->fonts[FONT_SMALL]);
-        size_t fit = desk_text_fit(n->fonts[FONT_SMALL], note->app, strlen(note->app), width - pad - text_x);
-        desk_text_draw(n->fonts[FONT_SMALL], canvas, text_x, y + small.ascent, note->app, fit,
-                       color(n, DESK_MUTED));
-        y += small.height + px(2, scale);
-    }
+
+    /* The app name, and the time on the right. */
+    DeskFont *small_font = n->fonts[FONT_SMALL];
+    DeskFontMetrics small = desk_font_metrics(small_font);
+    char when[16] = "";
+    struct tm tm;
+    if (localtime_r(&note->received, &tm))
+        strftime(when, sizeof when, "%H:%M", &tm);
+    int when_width = desk_text_width(small_font, when, strlen(when));
+    desk_text_draw(small_font, canvas, right - pad - when_width, y + small.ascent, when, strlen(when),
+                   color(n, DESK_MUTED));
+    int room = right - pad - when_width - px(8, scale) - text_x;
+    size_t fit = desk_text_fit(small_font, note->app, strlen(note->app), room > 0 ? room : 0);
+    desk_text_draw(small_font, canvas, text_x, y + small.ascent, note->app, fit, color(n, DESK_MUTED));
+    y += small.height + px(2, scale);
+
     int line = desk_font_metrics(n->fonts[0]).height;
     uint32_t summary_ink = note->urgency == URGENCY_CRITICAL ? color(n, DESK_URGENT) : color(n, DESK_FOREGROUND);
-    draw_lines(n, canvas, note, &note->summary, note->summary_lines, note->summary_line_count, STYLE_BOLD, text_x, y,
-               summary_ink, scale);
+    draw_lines(n, canvas, note, &note->summary, note->summary_lines, note->summary_line_count, STYLE_BOLD, left,
+               text_x, y, summary_ink, scale);
     y += note->summary_line_count * line;
     if (note->body_line_count) {
         y += px(4, scale);
-        draw_lines(n, canvas, note, &note->body, note->body_lines, note->body_line_count, 0, text_x, y,
+        draw_lines(n, canvas, note, &note->body, note->body_lines, note->body_line_count, 0, left, text_x, y,
                    color(n, DESK_FOREGROUND), scale);
     }
 
@@ -1275,46 +1492,79 @@ static void draw_card(struct notify *n, DeskCanvas *canvas, struct note *note, d
         int bottom = top + height - pad, button_top = bottom - button_height;
         int total = width - 2 * pad - spacing * (int)(note->button_count - 1);
         for (size_t i = 0; i < note->button_count; ++i) {
-            int left = pad + (int)i * (total / (int)note->button_count + spacing);
+            int bx = left + pad + (int)i * (total / (int)note->button_count + spacing);
             int w = total / (int)note->button_count;
             bool hover = n->hover_id == note->id && n->hover_kind == HIT_ACTION && n->hover_index == (int)i;
             uint32_t fill = hover ? color(n, DESK_SELECTION_BACKGROUND)
                                   : (0x1f000000u | n->palette.rgb[DESK_FOREGROUND]);
             uint32_t ink = hover ? color(n, DESK_SELECTION_FOREGROUND) : color(n, DESK_FOREGROUND);
-            desk_canvas_clip(canvas, 0, top, width, top + height);
-            desk_canvas_fill(canvas, left, button_top, w, button_height, fill);
+            desk_canvas_clip(canvas, left, top, right, top + height);
+            desk_canvas_fill(canvas, bx, button_top, w, button_height, fill);
             const char *label = note->buttons[i].label;
             size_t length = strlen(label);
             int inner = w - px(12, scale);
-            size_t fit = desk_text_fit(n->fonts[0], label, length, inner > 0 ? inner : 1);
-            int text_width = desk_text_width(n->fonts[0], label, fit);
+            size_t label_fit = desk_text_fit(n->fonts[0], label, length, inner > 0 ? inner : 1);
+            int text_width = desk_text_width(n->fonts[0], label, label_fit);
             DeskFontMetrics metrics = desk_font_metrics(n->fonts[0]);
-            desk_canvas_clip(canvas, left, button_top, left + w, button_top + button_height);
-            desk_text_draw(n->fonts[0], canvas, left + (w - text_width) / 2,
-                           button_top + (button_height - metrics.height) / 2 + metrics.ascent, label, fit, ink);
-            add_hit(note, (struct hit){left, button_top - top, w, button_height, HIT_ACTION, (int)i});
+            desk_canvas_clip(canvas, bx, button_top, bx + w, button_top + button_height);
+            desk_text_draw(n->fonts[0], canvas, bx + (w - text_width) / 2,
+                           button_top + (button_height - metrics.height) / 2 + metrics.ascent, label, label_fit,
+                           ink);
+            add_hit(note, (struct hit){bx - left, button_top - top, w, button_height, HIT_ACTION, (int)i});
         }
     }
     desk_canvas_clip(canvas, 0, 0, canvas->width, canvas->height);
 }
 
-/* What's under the pointer: a card, and a link or a button in it. */
+/* The surface under the pointer, if it's one of the two that take clicks. */
+static DeskWindow *pointer_window(struct notify *n)
+{
+    if (n->pointer_in && n->stack_open)
+        return &n->stack;
+    if (n->pointer_panel && n->panel_open)
+        return &n->panel;
+    return NULL;
+}
+
+/* What's under the pointer: a card (on the stack or the panel) and a link
+   or a button in it, or one of the panel's header buttons (kind HIT_PANEL,
+   no card). */
 static struct note *hit_test(struct notify *n, int *kind, int *index)
 {
     *kind = -1;
     *index = -1;
-    if (!n->pointer_in || !n->stack_open)
+    DeskWindow *window = pointer_window(n);
+    if (!window)
         return NULL;
-    double scale = desk_window_scale(&n->stack);
+    double scale = desk_window_scale(window);
     int x = (int)(n->pointer_x * scale), y = (int)(n->pointer_y * scale);
-    for (size_t i = 0; i < n->count; ++i) {
-        struct note *note = n->notes[i];
-        if (!note->shown || y < note->y || y >= note->y + note->height)
+    bool panel = window == &n->panel;
+    int left = 0;
+    if (panel) {
+        for (int b = 0; b < PANEL_BUTTONS; ++b) {
+            const struct hit *hit = &n->panel_hits[b];
+            if (x >= hit->x && x < hit->x + hit->width && y >= hit->y && y < hit->y + hit->height) {
+                *kind = HIT_PANEL;
+                *index = b;
+                return NULL;
+            }
+        }
+        if (y < n->panel_list_top)
+            return NULL;
+        left = px(PANEL_PADDING, scale);
+        if (x < left || x >= left + px(n->config.width, scale))
+            return NULL;
+    }
+    struct note **list = panel ? n->history : n->notes;
+    size_t count = panel ? n->history_count : n->count;
+    for (size_t i = 0; i < count; ++i) {
+        struct note *note = list[i];
+        if ((!panel && !note->shown) || y < note->y || y >= note->y + note->height)
             continue;
+        int cx = x - left, cy = y - note->y;
         for (size_t h = 0; h < note->hit_count; ++h) {
             const struct hit *hit = &note->hits[h];
-            int cy = y - note->y;
-            if (x >= hit->x && x < hit->x + hit->width && cy >= hit->y && cy < hit->y + hit->height) {
+            if (cx >= hit->x && cx < hit->x + hit->width && cy >= hit->y && cy < hit->y + hit->height) {
                 *kind = hit->kind;
                 *index = hit->index;
                 break;
@@ -1347,20 +1597,20 @@ static void stack_draw(void *data, DeskWindow *window)
     }
     int height = stack_layout(n, scale);
     if (height > 0)
-        desk_layer_set_size(window, CARD_WIDTH, height);
+        desk_layer_set_size(window, n->config.width, height);
 
     DeskBuffer *buffer = desk_window_buffer(window, WL_SHM_FORMAT_ARGB8888);
     if (!buffer)
         return;
     memset(buffer->pixels, 0, buffer->size);
     DeskCanvas canvas = desk_canvas(buffer->pixels, buffer->width, buffer->height);
-    struct note *order[MAX_VISIBLE];
+    struct note *order[MAX_VISIBLE_LIMIT];
     size_t count = stack_order(n, order);
     struct wl_region *region = wl_compositor_create_region(n->globals.compositor);
     for (size_t i = 0; i < count; ++i) {
-        draw_card(n, &canvas, order[i], scale);
+        draw_card(n, &canvas, order[i], 0, scale);
         int top = (int)floor(order[i]->y / scale), bottom = (int)ceil((order[i]->y + order[i]->height) / scale);
-        wl_region_add(region, 0, top, CARD_WIDTH, bottom - top);
+        wl_region_add(region, 0, top, n->config.width, bottom - top);
     }
     wl_surface_set_input_region(window->surface, region);
     wl_region_destroy(region);
@@ -1414,13 +1664,18 @@ static void stack_update(struct notify *n)
         n->exit_status = EXIT_FAILED;
         return;
     }
+    bool bottom = corner_bottom(n), right = corner_right(n);
+    int margin = n->config.margin;
     DeskLayerConfig config = {
         .layer = ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY,
-        .anchor = ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT,
-        .width = CARD_WIDTH,
+        .anchor = (bottom ? ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM : ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP) |
+                  (right ? ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT : ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT),
+        .width = n->config.width,
         .height = stack_layout(n, scale),
-        .margin_top = STACK_MARGIN,
-        .margin_right = STACK_MARGIN,
+        .margin_top = bottom ? 0 : margin,
+        .margin_bottom = bottom ? margin : 0,
+        .margin_right = right ? margin : 0,
+        .margin_left = right ? 0 : margin,
         .exclusive_zone = 0,
         .keyboard = ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE,
     };
@@ -1440,7 +1695,7 @@ static uint32_t next_id(struct notify *n)
     uint32_t id;
     do
         id = ++n->next_id;
-    while (!id || note_find(n, id) || (n->osd.active && n->osd.id == id));
+    while (!id || note_find(n, id) || history_find(n, id) || (n->osd.active && n->osd.id == id));
     return id;
 }
 
@@ -1541,12 +1796,16 @@ static void osd_update(struct notify *n)
         desk_window_redraw(&n->osd_window);
         return;
     }
+    int position = n->config.osd_position;
     DeskLayerConfig config = {
         .layer = ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY,
-        .anchor = ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM,
-        .width = OSD_WIDTH,
+        .anchor = position == OSD_AT_TOP      ? ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP
+                : position == OSD_AT_BOTTOM   ? ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM
+                                              : 0,
+        .width = n->config.osd_width,
         .height = OSD_HEIGHT,
-        .margin_bottom = OSD_MARGIN,
+        .margin_top = position == OSD_AT_TOP ? OSD_MARGIN : 0,
+        .margin_bottom = position == OSD_AT_BOTTOM ? OSD_MARGIN : 0,
         .exclusive_zone = 0,
         .keyboard = ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE,
     };
@@ -1578,10 +1837,232 @@ static uint32_t osd_notify(struct notify *n, const char *icon, uint32_t replaces
     osd->value = value < 0 ? 0 : value > MAX_OSD_VALUE ? MAX_OSD_VALUE : (int)value;
     osd->glyph = icon[0] && !strchr(icon, '/') ? glyph_for(icon) : 0;
     osd->muted = muted || (icon[0] && strstr(icon, "muted"));
-    osd->deadline = now_ms() + (timeout > 0 ? timeout : OSD_TIMEOUT);
+    osd->deadline = now_ms() + (timeout > 0 ? timeout : n->config.osd_timeout);
     osd_update(n);
     timer_arm(n);
     return osd->id;
+}
+
+/* Do not disturb, kept across restarts in $XDG_STATE_HOME/notify/state */
+
+static char *state_path(void)
+{
+    const char *state = getenv("XDG_STATE_HOME"), *home = getenv("HOME");
+    char path[PATH_MAX];
+    int length;
+    if (state && state[0] == '/')
+        length = snprintf(path, sizeof path, "%s/notify/state", state);
+    else if (home && home[0])
+        length = snprintf(path, sizeof path, "%s/.local/state/notify/state", home);
+    else
+        return NULL;
+    return length > 0 && (size_t)length < sizeof path ? strdup(path) : NULL;
+}
+
+static void state_entry(void *data, const char *section, const char *key, const char *value, int line)
+{
+    (void)section;
+    (void)line;
+    struct notify *n = data;
+    bool on;
+    if (key && strcmp(key, "dnd") == 0 && desk_parse_bool(value, &on))
+        n->dnd = on;
+}
+
+static void state_save(struct notify *n)
+{
+    if (!n->state_path)
+        return;
+    char *slash = strrchr(n->state_path, '/');
+    *slash = '\0';
+    int error = desk_mkdirs(n->state_path, 0700);
+    *slash = '/';
+    DeskAtomic atomic;
+    if (!error)
+        error = desk_atomic_open(&atomic, n->state_path, 0600);
+    if (!error) {
+        fprintf(atomic.file, "[state]\ndnd = %s\n", n->dnd ? "true" : "false");
+        error = desk_atomic_commit(&atomic, true);
+        desk_atomic_abort(&atomic);
+    }
+    if (error)
+        fprintf(stderr, "notify: can't save %s: %s\n", n->state_path, strerror(error));
+}
+
+static void set_dnd(struct notify *n, bool on)
+{
+    if (on == n->dnd)
+        return;
+    n->dnd = on;
+    state_save(n);
+    emit_property(n, "Dnd");
+    panel_redraw(n);
+}
+
+/* The history panel: a column down the stack's side of the screen with the
+   history newest first, scrolled by the wheel, under a header with Do not
+   disturb, Clear and close. */
+
+static void panel_redraw(struct notify *n)
+{
+    if (n->panel_open)
+        desk_window_redraw(&n->panel);
+}
+
+static const char *const panel_labels[PANEL_BUTTONS] = {"×", "Clear", "Do not disturb"};
+
+static void panel_draw(void *data, DeskWindow *window)
+{
+    struct notify *n = data;
+    double scale = desk_window_scale(window);
+    if (!fonts_at(n, scale)) {
+        n->quit = true;
+        n->exit_status = EXIT_FAILED;
+        return;
+    }
+    DeskBuffer *buffer = desk_window_buffer(window, WL_SHM_FORMAT_ARGB8888);
+    if (!buffer)
+        return;
+    DeskCanvas canvas = desk_canvas(buffer->pixels, buffer->width, buffer->height);
+    int width = buffer->width, height = buffer->height;
+    int pad = px(PANEL_PADDING, scale), gap = px(n->config.gap, scale);
+    int border = px(CARD_BORDER, scale) > 0 ? px(CARD_BORDER, scale) : 1;
+    DeskFontMetrics metrics = desk_font_metrics(n->fonts[0]);
+    int button_height = metrics.height + px(10, scale);
+    int header = pad + button_height + pad;
+    n->panel_list_top = header;
+
+    desk_canvas_fill(&canvas, 0, 0, width, height, color(n, DESK_BACKGROUND));
+
+    /* The list, newest first, laid out once to clamp the scroll. */
+    int content = pad;
+    for (size_t i = n->history_count; i-- > 0;) {
+        note_layout(n, n->history[i], scale);
+        content += n->history[i]->height + gap;
+    }
+    int visible = height - header;
+    double most = (content - visible) / scale;
+    if (n->panel_scroll > most)
+        n->panel_scroll = most;
+    if (n->panel_scroll < 0)
+        n->panel_scroll = 0;
+    int y = header + pad - px(n->panel_scroll, scale);
+    for (size_t i = n->history_count; i-- > 0;) {
+        struct note *note = n->history[i];
+        note->y = y;
+        if (y + note->height > header && y < height)
+            draw_card(n, &canvas, note, pad, scale);
+        else
+            note->hit_count = 0;
+        y += note->height + gap;
+    }
+    if (!n->history_count) {
+        const char *empty = "No notifications";
+        int w = desk_text_width(n->fonts[0], empty, strlen(empty));
+        desk_text_draw(n->fonts[0], &canvas, (width - w) / 2, header + 3 * pad + metrics.ascent, empty,
+                       strlen(empty), color(n, DESK_MUTED));
+    }
+
+    /* The header over the list's top, then the edges over everything. */
+    desk_canvas_fill(&canvas, 0, 0, width, header, color(n, DESK_BACKGROUND));
+    desk_canvas_fill(&canvas, 0, header - border / 2 - 1, width, border > 1 ? border / 2 + 1 : 1,
+                     color(n, DESK_BORDER_INACTIVE));
+    const char *title = "Notifications";
+    desk_text_draw(n->fonts[STYLE_BOLD], &canvas, pad + border, pad + (button_height - metrics.height) / 2 + metrics.ascent,
+                   title, strlen(title), color(n, DESK_FOREGROUND));
+    int x = width - pad - border;
+    for (int b = 0; b < PANEL_BUTTONS; ++b) {
+        const char *label = panel_labels[b];
+        int w = desk_text_width(n->fonts[0], label, strlen(label)) + px(16, scale);
+        x -= w;
+        bool on = b == PANEL_DND && n->dnd;
+        bool hover = n->hover_panel == b;
+        uint32_t fill = on ? color(n, DESK_ACCENT)
+                      : hover ? color(n, DESK_SELECTION_BACKGROUND)
+                              : (0x1f000000u | n->palette.rgb[DESK_FOREGROUND]);
+        uint32_t ink = on ? color(n, DESK_BACKGROUND)
+                     : hover ? color(n, DESK_SELECTION_FOREGROUND)
+                             : color(n, DESK_FOREGROUND);
+        desk_canvas_fill(&canvas, x, pad, w, button_height, fill);
+        desk_text_draw(n->fonts[0], &canvas, x + px(8, scale), pad + (button_height - metrics.height) / 2 + metrics.ascent,
+                       label, strlen(label), ink);
+        n->panel_hits[b] = (struct hit){x, pad, w, button_height, HIT_PANEL, b};
+        x -= px(6, scale);
+    }
+    uint32_t edge = color(n, DESK_BORDER_ACTIVE);
+    desk_canvas_fill(&canvas, 0, 0, width, border, edge);
+    desk_canvas_fill(&canvas, 0, height - border, width, border, edge);
+    desk_canvas_fill(&canvas, 0, 0, border, height, edge);
+    desk_canvas_fill(&canvas, width - border, 0, border, height, edge);
+    desk_window_commit(window, buffer);
+    cursor_update(n);
+}
+
+static void panel_close_event(void *data, DeskWindow *window)
+{
+    (void)window;
+    struct notify *n = data;
+    n->panel_closed = true;
+}
+
+static const DeskWindowListener panel_listener = {
+    .draw = panel_draw,
+    .close = panel_close_event,
+};
+
+static void panel_close(struct notify *n)
+{
+    if (!n->panel_open)
+        return;
+    if (n->panel.fraction)
+        n->last_fraction = n->panel.fraction;
+    n->last_buffer_scale = n->panel.buffer_scale;
+    if (n->keyboard_focus == n->panel.surface)
+        n->keyboard_focus = NULL;
+    desk_window_close(&n->panel);
+    n->panel_open = false;
+    n->pointer_panel = false;
+    n->hover_panel = -1;
+    n->hover_id = n->press_id = 0;
+    for (size_t i = 0; i < n->history_count; ++i)
+        n->history[i]->hit_count = 0;
+}
+
+/* Open the panel on the focused output, on the top layer so new cards still
+   pop up over it. It takes the keyboard when clicked (for Escape), and
+   closes when the keyboard moves on. Opening it marks everything read. */
+static void panel_show(struct notify *n)
+{
+    if (n->panel_open)
+        return;
+    bool right = corner_right(n);
+    int margin = n->config.margin;
+    DeskLayerConfig config = {
+        .layer = ZWLR_LAYER_SHELL_V1_LAYER_TOP,
+        .anchor = ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM |
+                  (right ? ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT : ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT),
+        .width = n->config.width + 2 * PANEL_PADDING,
+        .height = 0,
+        .margin_top = margin,
+        .margin_bottom = margin,
+        .margin_right = right ? margin : 0,
+        .margin_left = right ? 0 : margin,
+        .exclusive_zone = 0,
+        .keyboard = ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_ON_DEMAND,
+    };
+    if (!desk_layer_open(&n->panel, &n->globals, n->layer_shell, NULL, "notify-history", &config, &panel_listener,
+                         n)) {
+        fprintf(stderr, "notify: can't create the history panel\n");
+        return;
+    }
+    n->panel.fraction = n->last_fraction;
+    n->panel.buffer_scale = n->last_buffer_scale;
+    n->panel_open = true;
+    n->panel_scroll = 0;
+    n->hover_panel = -1;
+    for (size_t i = 0; i < n->history_count; ++i)
+        n->history[i]->unread = false;
+    unread_sync(n);
 }
 
 /* Actions */
@@ -1598,7 +2079,44 @@ static void invoke(struct notify *n, struct note *note, const char *key)
 {
     sd_bus_emit_signal(n->bus, NOTIFY_PATH, NOTIFY_INTERFACE, "ActionInvoked", "us", note->id, key);
     if (!note->resident)
-        note_close(n, note, CLOSE_DISMISSED, true);
+        note_close(n, note, CLOSE_INVOKED, true);
+}
+
+/* A click on the panel: its header's buttons, or an entry. An entry's
+   default action or button runs (if its sender still listens) and the entry
+   goes; a middle or right click removes it; links open. */
+static void panel_click(struct notify *n, struct note *note, uint32_t button, int kind, int index)
+{
+    if (kind == HIT_PANEL) {
+        if (button != BTN_LEFT)
+            return;
+        if (index == PANEL_CLOSE)
+            n->panel_closed = true;
+        else if (index == PANEL_CLEAR)
+            history_clear(n);
+        else if (index == PANEL_DND)
+            set_dnd(n, !n->dnd);
+        return;
+    }
+    if (!note)
+        return;
+    if (button == BTN_MIDDLE || button == BTN_RIGHT) {
+        history_remove(n, note, CLOSE_DISMISSED);
+        return;
+    }
+    if (button != BTN_LEFT)
+        return;
+    if (kind == HIT_LINK && index >= 0 && (size_t)index < note->body.link_count) {
+        open_link(note->body.links[index]);
+        return;
+    }
+    const char *key = kind == HIT_ACTION && index >= 0 && (size_t)index < note->button_count ? note->buttons[index].key
+                    : note->has_default ? "default"
+                                        : NULL;
+    if (key && !note->closed_sent) {
+        sd_bus_emit_signal(n->bus, NOTIFY_PATH, NOTIFY_INTERFACE, "ActionInvoked", "us", note->id, key);
+        history_remove(n, note, CLOSE_INVOKED);
+    }
 }
 
 static void click(struct notify *n, struct note *note, uint32_t button, int kind, int index)
@@ -1947,7 +2465,23 @@ static int method_notify(sd_bus_message *m, void *data, sd_bus_error *error)
         return r;
     }
 
+    note->received = time(NULL);
     struct note *old = replaces ? note_find(n, replaces) : NULL;
+    struct note *kept = replaces && !old ? history_find(n, replaces) : NULL;
+    uint32_t reuse = 0;
+    if (kept && !kept->closed_sent) {
+        /* Replacing one in history brings it back under its own ID. */
+        reuse = kept->id;
+        kept->closed_sent = true; /* No signal: it lives on as the new one. */
+        history_remove(n, kept, CLOSE_DISMISSED);
+    }
+    if (!old && n->dnd && note->urgency != URGENCY_CRITICAL) {
+        /* Do not disturb: straight to history. */
+        note->id = reuse ? reuse : next_id(n);
+        uint32_t id = note->id;
+        history_add(n, note, true);
+        return sd_bus_reply_method_return(m, "u", id);
+    }
     if (old) {
         /* Replaced in place: same ID, same place in the stack. */
         note->id = old->id;
@@ -1960,9 +2494,9 @@ static int method_notify(sd_bus_message *m, void *data, sd_bus_error *error)
             n->hover_id = 0;
         note_free(old);
         if (note->shown) {
-            note_start_timer(note);
+            note_start_timer(n, note);
             if (n->paused)
-                note->remaining = note_timeout(note);
+                note->remaining = note_timeout(n, note);
         }
     } else {
         struct note **notes = grow(n->notes, &n->capacity, n->count + 1, sizeof *notes);
@@ -1971,10 +2505,10 @@ static int method_notify(sd_bus_message *m, void *data, sd_bus_error *error)
             return -ENOMEM;
         }
         n->notes = notes;
-        note->id = next_id(n);
+        note->id = reuse ? reuse : next_id(n);
         n->notes[n->count++] = note;
         promote(n);
-        /* A flood is bounded: the oldest waiting ones go. */
+        /* A flood is bounded: the oldest waiting ones go to history. */
         size_t waiting = n->count - shown_count(n);
         for (size_t i = 0; waiting > MAX_WAITING && i < n->count;) {
             if (!n->notes[i]->shown && n->notes[i] != note) {
@@ -1985,7 +2519,7 @@ static int method_notify(sd_bus_message *m, void *data, sd_bus_error *error)
             }
         }
         if (n->paused && note->shown)
-            note->remaining = note_timeout(note);
+            note->remaining = note_timeout(n, note);
     }
     uint32_t id = note->id;
     stack_update(n);
@@ -2001,9 +2535,11 @@ static int method_close(sd_bus_message *m, void *data, sd_bus_error *error)
     int r = sd_bus_message_read_basic(m, 'u', &id);
     if (r < 0)
         return r;
-    struct note *note = note_find(n, id);
+    struct note *note = note_find(n, id), *kept = note ? NULL : history_find(n, id);
     if (note)
         note_close(n, note, CLOSE_CALLED, true);
+    else if (kept)
+        history_remove(n, kept, CLOSE_CALLED);
     else if (n->osd.active && n->osd.id == id) {
         n->osd.active = false;
         emit_closed(n, id, CLOSE_CALLED);
@@ -2021,7 +2557,8 @@ static int method_capabilities(sd_bus_message *m, void *data, sd_bus_error *erro
     int r = sd_bus_message_new_method_return(m, &reply);
     if (r < 0)
         return r;
-    r = sd_bus_message_append(reply, "as", 5, "body", "body-markup", "body-hyperlinks", "actions", "icon-static");
+    r = sd_bus_message_append(reply, "as", 6, "body", "body-markup", "body-hyperlinks", "actions", "icon-static",
+                              "persistence");
     if (r >= 0)
         r = sd_bus_send(NULL, reply, NULL);
     sd_bus_message_unref(reply);
@@ -2046,6 +2583,83 @@ static const sd_bus_vtable notify_vtable[] = {
     SD_BUS_VTABLE_END,
 };
 
+/* org.desk.Notify: the unread count and do not disturb for bar, and the
+   panel and DND for the command line. */
+
+static int property_unread(sd_bus *bus, const char *path, const char *interface, const char *property,
+                           sd_bus_message *reply, void *data, sd_bus_error *error)
+{
+    (void)bus;
+    (void)path;
+    (void)interface;
+    (void)property;
+    (void)error;
+    struct notify *n = data;
+    return sd_bus_message_append(reply, "u", n->unread);
+}
+
+static int property_dnd(sd_bus *bus, const char *path, const char *interface, const char *property,
+                        sd_bus_message *reply, void *data, sd_bus_error *error)
+{
+    (void)bus;
+    (void)path;
+    (void)interface;
+    (void)property;
+    (void)error;
+    struct notify *n = data;
+    return sd_bus_message_append(reply, "b", (int)n->dnd);
+}
+
+static int method_set_dnd(sd_bus_message *m, void *data, sd_bus_error *error)
+{
+    (void)error;
+    struct notify *n = data;
+    int on;
+    int r = sd_bus_message_read_basic(m, 'b', &on);
+    if (r < 0)
+        return r;
+    set_dnd(n, on);
+    return sd_bus_reply_method_return(m, "b", (int)n->dnd);
+}
+
+static int method_toggle_dnd(sd_bus_message *m, void *data, sd_bus_error *error)
+{
+    (void)error;
+    struct notify *n = data;
+    set_dnd(n, !n->dnd);
+    return sd_bus_reply_method_return(m, "b", (int)n->dnd);
+}
+
+static int method_toggle_history(sd_bus_message *m, void *data, sd_bus_error *error)
+{
+    (void)error;
+    struct notify *n = data;
+    if (n->panel_open)
+        panel_close(n);
+    else
+        panel_show(n);
+    return sd_bus_reply_method_return(m, "b", (int)n->panel_open);
+}
+
+static int method_clear(sd_bus_message *m, void *data, sd_bus_error *error)
+{
+    (void)error;
+    struct notify *n = data;
+    history_clear(n);
+    return sd_bus_reply_method_return(m, "");
+}
+
+static const sd_bus_vtable desk_vtable[] = {
+    SD_BUS_VTABLE_START(0),
+    SD_BUS_PROPERTY("Unread", "u", property_unread, 0, SD_BUS_VTABLE_PROPERTY_EMITS_CHANGE),
+    SD_BUS_PROPERTY("Dnd", "b", property_dnd, 0, SD_BUS_VTABLE_PROPERTY_EMITS_CHANGE),
+    SD_BUS_METHOD("SetDnd", "b", "b", method_set_dnd, SD_BUS_VTABLE_UNPRIVILEGED),
+    SD_BUS_METHOD("ToggleDnd", "", "b", method_toggle_dnd, SD_BUS_VTABLE_UNPRIVILEGED),
+    SD_BUS_METHOD("ToggleHistory", "", "b", method_toggle_history, SD_BUS_VTABLE_UNPRIVILEGED),
+    SD_BUS_METHOD("Clear", "", "", method_clear, SD_BUS_VTABLE_UNPRIVILEGED),
+    SD_BUS_VTABLE_END,
+};
+
 /* Wayland input */
 
 static void pointer_enter(void *data, struct wl_pointer *pointer, uint32_t serial, struct wl_surface *surface,
@@ -2053,14 +2667,18 @@ static void pointer_enter(void *data, struct wl_pointer *pointer, uint32_t seria
 {
     (void)pointer;
     struct notify *n = data;
-    if (!n->stack_open || surface != n->stack.surface)
+    bool stack = n->stack_open && surface == n->stack.surface;
+    bool panel = n->panel_open && surface == n->panel.surface;
+    if (!stack && !panel)
         return;
-    n->pointer_in = true;
+    n->pointer_in = stack;
+    n->pointer_panel = panel;
     n->pointer_serial = serial;
     n->pointer_x = wl_fixed_to_double(x);
     n->pointer_y = wl_fixed_to_double(y);
     n->cursor_shape = UINT32_MAX;
-    pause_timers(n, true);
+    if (stack)
+        pause_timers(n, true);
     cursor_update(n);
 }
 
@@ -2070,6 +2688,13 @@ static void pointer_leave(void *data, struct wl_pointer *pointer, uint32_t seria
     (void)serial;
     (void)surface;
     struct notify *n = data;
+    if (n->pointer_panel) {
+        n->pointer_panel = false;
+        n->press_id = 0;
+        n->hover_id = 0;
+        n->hover_panel = -1;
+        panel_redraw(n);
+    }
     if (!n->pointer_in)
         return;
     n->pointer_in = false;
@@ -2086,20 +2711,23 @@ static void pointer_motion(void *data, struct wl_pointer *pointer, uint32_t time
     (void)pointer;
     (void)time;
     struct notify *n = data;
-    if (!n->pointer_in)
+    DeskWindow *window = pointer_window(n);
+    if (!window)
         return;
     n->pointer_x = wl_fixed_to_double(x);
     n->pointer_y = wl_fixed_to_double(y);
     int kind, index;
     struct note *note = hit_test(n, &kind, &index);
     uint32_t id = note ? note->id : 0;
-    if (id != n->hover_id || kind != n->hover_kind || index != n->hover_index) {
-        bool button_changed = n->hover_kind == HIT_ACTION || kind == HIT_ACTION;
+    int panel_button = kind == HIT_PANEL ? index : -1;
+    if (id != n->hover_id || kind != n->hover_kind || index != n->hover_index || panel_button != n->hover_panel) {
+        bool button_changed = n->hover_kind == HIT_ACTION || kind == HIT_ACTION || panel_button != n->hover_panel;
         n->hover_id = id;
         n->hover_kind = kind;
         n->hover_index = index;
+        n->hover_panel = panel_button;
         if (button_changed)
-            desk_window_redraw(&n->stack);
+            desk_window_redraw(window);
     }
     cursor_update(n);
 }
@@ -2111,31 +2739,39 @@ static void pointer_button(void *data, struct wl_pointer *pointer, uint32_t seri
     (void)serial;
     (void)time;
     struct notify *n = data;
-    if (!n->pointer_in)
+    if (!pointer_window(n))
         return;
     int kind, index;
     struct note *note = hit_test(n, &kind, &index);
+    uint32_t id = note ? note->id : 0;
     if (state == WL_POINTER_BUTTON_STATE_PRESSED) {
-        n->press_id = note ? note->id : 0;
+        n->press_id = id;
         n->press_button = button;
         n->press_kind = kind;
         n->press_index = index;
         return;
     }
     /* A click happens on release over what was pressed. */
-    if (note && note->id == n->press_id && button == n->press_button && kind == n->press_kind &&
-        index == n->press_index)
-        click(n, note, button, kind, index);
+    bool same = id == n->press_id && button == n->press_button && kind == n->press_kind && index == n->press_index;
     n->press_id = 0;
+    if (!same)
+        return;
+    if (n->pointer_panel)
+        panel_click(n, note, button, kind, index);
+    else if (note)
+        click(n, note, button, kind, index);
 }
 
+/* The wheel scrolls the panel. */
 static void pointer_axis(void *data, struct wl_pointer *pointer, uint32_t time, uint32_t axis, wl_fixed_t value)
 {
-    (void)data;
     (void)pointer;
     (void)time;
-    (void)axis;
-    (void)value;
+    struct notify *n = data;
+    if (!n->pointer_panel || axis != WL_POINTER_AXIS_VERTICAL_SCROLL)
+        return;
+    n->panel_scroll += wl_fixed_to_double(value) * 2;
+    panel_redraw(n);
 }
 
 static void pointer_frame(void *data, struct wl_pointer *pointer)
@@ -2179,9 +2815,92 @@ static const struct wl_pointer_listener pointer_listener = {
     .axis_discrete = pointer_axis_discrete,
 };
 
+/* The keyboard only matters to the panel: Escape closes it, and so does the
+   keyboard moving elsewhere (a click on another window). No keymap is
+   needed for Escape's key code. */
+
+static void keyboard_keymap(void *data, struct wl_keyboard *keyboard, uint32_t format, int32_t fd, uint32_t size)
+{
+    (void)data;
+    (void)keyboard;
+    (void)format;
+    (void)size;
+    close(fd);
+}
+
+static void keyboard_enter(void *data, struct wl_keyboard *keyboard, uint32_t serial, struct wl_surface *surface,
+                           struct wl_array *keys)
+{
+    (void)keyboard;
+    (void)serial;
+    (void)keys;
+    struct notify *n = data;
+    n->keyboard_focus = surface;
+}
+
+static void keyboard_leave(void *data, struct wl_keyboard *keyboard, uint32_t serial, struct wl_surface *surface)
+{
+    (void)keyboard;
+    (void)serial;
+    struct notify *n = data;
+    if (n->panel_open && surface == n->panel.surface && n->keyboard_focus == surface)
+        n->panel_closed = true;
+    n->keyboard_focus = NULL;
+}
+
+static void keyboard_key(void *data, struct wl_keyboard *keyboard, uint32_t serial, uint32_t time, uint32_t key,
+                         uint32_t state)
+{
+    (void)keyboard;
+    (void)serial;
+    (void)time;
+    struct notify *n = data;
+    if (state == WL_KEYBOARD_KEY_STATE_PRESSED && key == KEY_ESC && n->panel_open &&
+        n->keyboard_focus == n->panel.surface)
+        n->panel_closed = true;
+}
+
+static void keyboard_modifiers(void *data, struct wl_keyboard *keyboard, uint32_t serial, uint32_t depressed,
+                               uint32_t latched, uint32_t locked, uint32_t group)
+{
+    (void)data;
+    (void)keyboard;
+    (void)serial;
+    (void)depressed;
+    (void)latched;
+    (void)locked;
+    (void)group;
+}
+
+static void keyboard_repeat_info(void *data, struct wl_keyboard *keyboard, int32_t rate, int32_t delay)
+{
+    (void)data;
+    (void)keyboard;
+    (void)rate;
+    (void)delay;
+}
+
+static const struct wl_keyboard_listener keyboard_listener = {
+    .keymap = keyboard_keymap,
+    .enter = keyboard_enter,
+    .leave = keyboard_leave,
+    .key = keyboard_key,
+    .modifiers = keyboard_modifiers,
+    .repeat_info = keyboard_repeat_info,
+};
+
 static void seat_capabilities(void *data, struct wl_seat *seat, uint32_t capabilities)
 {
     struct notify *n = data;
+    bool has_keyboard = capabilities & WL_SEAT_CAPABILITY_KEYBOARD;
+    if (has_keyboard && !n->keyboard) {
+        n->keyboard = wl_seat_get_keyboard(seat);
+        wl_keyboard_add_listener(n->keyboard, &keyboard_listener, n);
+    } else if (!has_keyboard && n->keyboard) {
+        wl_keyboard_release(n->keyboard);
+        n->keyboard = NULL;
+        n->keyboard_focus = NULL;
+    }
     bool has_pointer = capabilities & WL_SEAT_CAPABILITY_POINTER;
     if (has_pointer && !n->pointer) {
         n->pointer = wl_seat_get_pointer(seat);
@@ -2218,7 +2937,8 @@ static void registry_global(void *data, struct wl_registry *registry, uint32_t n
     if (desk_globals_bind(&n->globals, registry, name, interface, version))
         return;
     if (strcmp(interface, zwlr_layer_shell_v1_interface.name) == 0 && !n->layer_shell) {
-        n->layer_shell = wl_registry_bind(registry, name, &zwlr_layer_shell_v1_interface, 1);
+        /* Version 4 adds on-demand keyboard focus, for the panel. */
+        n->layer_shell = wl_registry_bind(registry, name, &zwlr_layer_shell_v1_interface, version < 4 ? version : 4);
     } else if (strcmp(interface, wl_seat_interface.name) == 0 && !n->seat) {
         n->seat = wl_registry_bind(registry, name, &wl_seat_interface, version < 5 ? version : 5);
         wl_seat_add_listener(n->seat, &seat_listener, n);
@@ -2238,6 +2958,121 @@ static const struct wl_registry_listener registry_listener = {
     .global = registry_global,
     .global_remove = registry_remove,
 };
+
+/* Config loading */
+
+struct config_parse {
+    struct config *config;
+    const char *path;
+};
+
+static int name_index(const char *text, const char *const *names, int count)
+{
+    for (int i = 0; i < count; ++i)
+        if (strcmp(text, names[i]) == 0)
+            return i;
+    return -1;
+}
+
+static void config_entry(void *data, const char *section, const char *key, const char *value, int line)
+{
+    struct config_parse *parse = data;
+    struct config *c = parse->config;
+    if (!key) {
+        fprintf(stderr, "notify: %s:%d: expected key = value\n", parse->path, line);
+        return;
+    }
+    const struct {
+        const char *section, *key;
+        int *field;
+        int min, max;
+    } numbers[] = {
+        {"popup", "width", &c->width, 200, 1200},
+        {"popup", "margin", &c->margin, 0, 500},
+        {"popup", "gap", &c->gap, 0, 100},
+        {"popup", "max_visible", &c->max_visible, 1, MAX_VISIBLE_LIMIT},
+        {"popup", "timeout", &c->timeout, 500, 600000},
+        {"popup", "max_body_lines", &c->body_lines, 1, MAX_BODY_LINES},
+        {"osd", "width", &c->osd_width, 150, 1000},
+        {"osd", "timeout", &c->osd_timeout, 300, 10000},
+        {"font", "size", &c->font_size, 6, 48},
+        {"history", "size", &c->history_size, 0, MAX_HISTORY},
+    };
+    for (size_t i = 0; i < sizeof numbers / sizeof *numbers; ++i) {
+        if (strcmp(section, numbers[i].section) != 0 || strcmp(key, numbers[i].key) != 0)
+            continue;
+        char *end;
+        errno = 0;
+        long v = strtol(value, &end, 10);
+        if (errno || end == value || *end || v < numbers[i].min || v > numbers[i].max)
+            fprintf(stderr, "notify: %s:%d: %s must be a whole number from %d to %d\n", parse->path, line, key,
+                    numbers[i].min, numbers[i].max);
+        else
+            *numbers[i].field = (int)v;
+        return;
+    }
+    if (strcmp(section, "popup") == 0 && strcmp(key, "corner") == 0) {
+        int index = name_index(value, corner_names, 4);
+        if (index < 0)
+            fprintf(stderr, "notify: %s:%d: corner is top-left, top-right, bottom-left or bottom-right\n",
+                    parse->path, line);
+        else
+            c->corner = index;
+    } else if (strcmp(section, "osd") == 0 && strcmp(key, "position") == 0) {
+        int index = name_index(value, osd_position_names, 3);
+        if (index < 0)
+            fprintf(stderr, "notify: %s:%d: position is top, center or bottom\n", parse->path, line);
+        else
+            c->osd_position = index;
+    } else if (strcmp(section, "font") == 0 && strcmp(key, "family") == 0) {
+        if (!value[0] || strlen(value) >= sizeof c->family)
+            fprintf(stderr, "notify: %s:%d: family must be a fontconfig name\n", parse->path, line);
+        else
+            strcpy(c->family, value);
+    } else {
+        fprintf(stderr, "notify: %s:%d: unknown key %s in [%s]\n", parse->path, line, key, section);
+    }
+}
+
+/* The config file, written with the defaults when there's none. */
+static void config_load(struct notify *n)
+{
+    struct config config = config_defaults;
+    if (n->config_path) {
+        int error = desk_write_default(n->config_path, default_config, sizeof default_config);
+        if (error && error != EEXIST)
+            fprintf(stderr, "notify: can't write %s: %s\n", n->config_path, strerror(error));
+        struct config_parse parse = {&config, n->config_path};
+        error = desk_ini_load(n->config_path, config_entry, &parse);
+        if (error && error != ENOENT)
+            fprintf(stderr, "notify: can't read %s: %s\n", n->config_path, strerror(error));
+    }
+    n->config = config;
+}
+
+/* After the config changed: new fonts if they changed, and every surface
+   reopened in its new place and size. */
+static void config_reload(struct notify *n)
+{
+    struct config old = n->config;
+    config_load(n);
+    if (memcmp(&old, &n->config, sizeof old) == 0)
+        return;
+    if (strcmp(old.family, n->config.family) != 0 || old.font_size != n->config.font_size)
+        fonts_close(n);
+    bool panel = n->panel_open;
+    stack_close(n);
+    osd_window_close(n);
+    panel_close(n);
+    history_trim(n);
+    unread_sync(n);
+    promote(n);
+    stack_update(n);
+    osd_update(n);
+    if (panel)
+        panel_show(n);
+    timer_arm(n);
+}
 
 /* The daemon */
 
@@ -2265,8 +3100,10 @@ static bool daemon_setup(struct notify *n)
         return false;
     }
     r = sd_bus_add_object_vtable(n->bus, NULL, NOTIFY_PATH, NOTIFY_INTERFACE, notify_vtable, n);
+    if (r >= 0)
+        r = sd_bus_add_object_vtable(n->bus, NULL, DESK_NOTIFY_PATH, DESK_NOTIFY_INTERFACE, desk_vtable, n);
     if (r < 0) {
-        fprintf(stderr, "notify: can't export %s: %s\n", NOTIFY_PATH, strerror(-r));
+        fprintf(stderr, "notify: can't export its objects: %s\n", strerror(-r));
         return false;
     }
 
@@ -2303,6 +3140,14 @@ static bool daemon_setup(struct notify *n)
     }
     signal(SIGCHLD, SIG_IGN); /* xdg-open children. */
     signal(SIGPIPE, SIG_IGN);
+
+    n->config_path = desk_config_path("notify");
+    config_load(n);
+    if (n->config_path)
+        desk_watch_open(&n->config_watch, n->config_path);
+    n->state_path = state_path();
+    if (n->state_path)
+        desk_ini_load(n->state_path, state_entry, n);
 
     palette_defaults(&n->palette);
     n->palette_path = desk_palette_path();
@@ -2347,10 +3192,16 @@ static void daemon_loop(struct notify *n)
             osd_window_close(n);
             osd_update(n);
         }
+        if (n->panel_closed) {
+            n->panel_closed = false;
+            panel_close(n);
+        }
         if (n->stack_open)
             desk_window_update(&n->stack);
         if (n->osd_open)
             desk_window_update(&n->osd_window);
+        if (n->panel_open)
+            desk_window_update(&n->panel);
         if (n->quit)
             break;
 
@@ -2371,14 +3222,15 @@ static void daemon_loop(struct notify *n)
             uint64_t now = (uint64_t)ts.tv_sec * 1000000 + (uint64_t)ts.tv_nsec / 1000;
             timeout = usec <= now ? 0 : (int)((usec - now + 999) / 1000);
         }
-        struct pollfd fds[5] = {
+        struct pollfd fds[6] = {
             {wl_display_get_fd(n->display), POLLIN, 0},
             {sd_bus_get_fd(n->bus), (short)sd_bus_get_events(n->bus), 0},
             {n->timer_fd, POLLIN, 0},
             {n->signal_fd, POLLIN, 0},
             {n->palette_watch.fd, POLLIN, 0},
+            {n->config_watch.fd, POLLIN, 0},
         };
-        if (poll(fds, n->palette_watch.fd >= 0 ? 5 : 4, timeout) < 0) {
+        if (poll(fds, 6, timeout) < 0) {
             wl_display_cancel_read(n->display);
             if (errno == EINTR)
                 continue;
@@ -2413,7 +3265,12 @@ static void daemon_loop(struct notify *n)
             palette_reload(n);
             if (n->stack_open)
                 desk_window_redraw(&n->stack);
+            if (n->osd_open)
+                desk_window_redraw(&n->osd_window);
+            panel_redraw(n);
         }
+        if (n->config_watch.fd >= 0 && desk_watch_changed(&n->config_watch, fds[5].revents))
+            config_reload(n);
     }
 }
 
@@ -2430,16 +3287,26 @@ static void daemon_finish(struct notify *n)
         if (n->osd.active)
             emit_closed(n, n->osd.id, CLOSE_UNDEFINED);
         n->osd.active = false;
+        while (n->history_count) {
+            struct note *note = n->history[--n->history_count];
+            if (!note->closed_sent)
+                emit_closed(n, note->id, CLOSE_UNDEFINED);
+            note_free(note);
+        }
         sd_bus_flush_close_unref(n->bus);
     }
     free(n->notes);
+    free(n->history);
     stack_close(n);
     osd_window_close(n);
+    panel_close(n);
     fonts_close(n);
     if (n->cursor)
         wp_cursor_shape_device_v1_destroy(n->cursor);
     if (n->pointer)
         wl_pointer_release(n->pointer);
+    if (n->keyboard)
+        wl_keyboard_release(n->keyboard);
     if (n->cursor_manager)
         wp_cursor_shape_manager_v1_destroy(n->cursor_manager);
     if (n->seat)
@@ -2454,6 +3321,10 @@ static void daemon_finish(struct notify *n)
     if (n->palette_watch.path)
         desk_watch_close(&n->palette_watch);
     free(n->palette_path);
+    if (n->config_watch.path)
+        desk_watch_close(&n->config_watch);
+    free(n->config_path);
+    free(n->state_path);
     if (n->apps_loaded)
         desk_apps_free(&n->apps);
     if (n->timer_fd >= 0)
@@ -2464,8 +3335,10 @@ static void daemon_finish(struct notify *n)
 
 static int run_daemon(void)
 {
-    struct notify n = {.last_buffer_scale = 1, .timer_fd = -1, .signal_fd = -1, .exit_status = EXIT_OK};
+    struct notify n = {.last_buffer_scale = 1, .timer_fd = -1, .signal_fd = -1, .exit_status = EXIT_OK,
+                       .hover_panel = -1, .config = config_defaults};
     n.palette_watch.fd = -1;
+    n.config_watch.fd = -1;
     if (daemon_setup(&n))
         daemon_loop(&n);
     else
@@ -2482,6 +3355,8 @@ static void usage(FILE *out)
           "       notify send [-a APP] [-i ICON] [-u low|normal|critical] [-t MS] [-r ID] SUMMARY [BODY]\n"
           "       notify close ID\n"
           "       notify osd volume|microphone|brightness|KIND PERCENT [--muted]\n"
+          "       notify dnd [on|off|toggle]\n"
+          "       notify history | clear\n"
           "       notify -v | --version\n",
           out);
 }
@@ -2667,6 +3542,56 @@ static int run_osd(int argc, char **argv)
     return r < 0 ? EXIT_FAILED : EXIT_OK;
 }
 
+/* notify dnd, history and clear: org.desk.Notify's methods, starting the
+   daemon if needed. */
+static int run_desk(int argc, char **argv)
+{
+    const char *method = NULL;
+    int on = 0;
+    bool query = false, print = false;
+    if (strcmp(argv[1], "dnd") == 0) {
+        print = true;
+        if (argc == 2)
+            query = true;
+        else if (argc == 3 && strcmp(argv[2], "toggle") == 0)
+            method = "ToggleDnd";
+        else if (argc == 3 && (strcmp(argv[2], "on") == 0 || strcmp(argv[2], "off") == 0))
+            method = "SetDnd", on = strcmp(argv[2], "on") == 0;
+    } else if (argc == 2) {
+        method = strcmp(argv[1], "history") == 0 ? "ToggleHistory" : "Clear";
+    }
+    if (!method && !query) {
+        usage(stderr);
+        return EXIT_USAGE;
+    }
+    sd_bus *bus;
+    if (client_bus(&bus))
+        return EXIT_FAILED;
+    sd_bus_error error = SD_BUS_ERROR_NULL;
+    sd_bus_message *reply = NULL;
+    int dnd = 0, r;
+    if (query)
+        r = sd_bus_get_property_trivial(bus, NOTIFY_NAME, DESK_NOTIFY_PATH, DESK_NOTIFY_INTERFACE, "Dnd", &error,
+                                        'b', &dnd);
+    else if (strcmp(method, "SetDnd") == 0)
+        r = sd_bus_call_method(bus, NOTIFY_NAME, DESK_NOTIFY_PATH, DESK_NOTIFY_INTERFACE, method, &error, &reply,
+                               "b", on);
+    else
+        r = sd_bus_call_method(bus, NOTIFY_NAME, DESK_NOTIFY_PATH, DESK_NOTIFY_INTERFACE, method, &error, &reply,
+                               "");
+    if (r >= 0 && !query && print)
+        r = sd_bus_message_read_basic(reply, 'b', &dnd);
+    if (r < 0)
+        fprintf(stderr, "notify: no notification server answered: %s\n",
+                error.message ? error.message : strerror(-r));
+    else if (print)
+        puts(dnd ? "on" : "off");
+    sd_bus_error_free(&error);
+    sd_bus_message_unref(reply);
+    sd_bus_flush_close_unref(bus);
+    return r < 0 ? EXIT_FAILED : EXIT_OK;
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 1)
@@ -2677,6 +3602,8 @@ int main(int argc, char **argv)
         return run_close(argc, argv);
     if (strcmp(argv[1], "osd") == 0)
         return run_osd(argc, argv);
+    if (strcmp(argv[1], "dnd") == 0 || strcmp(argv[1], "history") == 0 || strcmp(argv[1], "clear") == 0)
+        return run_desk(argc, argv);
     if (argc == 2 && (strcmp(argv[1], "-v") == 0 || strcmp(argv[1], "--version") == 0)) {
         puts("notify " NOTIFY_VERSION);
         return EXIT_OK;

@@ -37,7 +37,7 @@ all: notify
 notify: $(OBJECTS)
 	$(CC) $(LDFLAGS) -o $@ $(OBJECTS) $(PKG_LIBS) -lm $(LDLIBS)
 
-$(BUILD)/notify.o: notify.c notify.h $(HEADERS) $(DESK)/desk.h
+$(BUILD)/notify.o: notify.c notify.h $(HEADERS) $(DESK)/desk.h $(BUILD)/default-config.h
 	$(CC) $(CPPFLAGS) $(PKG_CFLAGS) $(CFLAGS) $(NOTIFY_CFLAGS) -c -o $@ notify.c
 
 $(BUILD)/desk.o: $(DESK)/desk.c $(DESK)/desk.h $(HEADERS) | $(BUILD)
@@ -48,6 +48,11 @@ $(BUILD)/%-protocol.o: $(BUILD)/%-protocol.c
 
 $(BUILD):
 	mkdir -p $@
+
+# The default config, embedded as bytes and written on the first run.
+$(BUILD)/default-config.h: notify.conf | $(BUILD)
+	LC_ALL=C od -An -v -tu1 notify.conf | awk '{ for (i = 1; i <= NF; ++i) printf "%s,", $$i; print "" }' > "$@.tmp"
+	mv -f "$@.tmp" "$@"
 
 $(BUILD)/xdg-shell-client-protocol.h $(BUILD)/xdg-shell-protocol.c: $(XDG_SHELL_XML)
 $(BUILD)/viewporter-client-protocol.h $(BUILD)/viewporter-protocol.c: $(VIEWPORTER_XML)
