@@ -17,7 +17,7 @@ Ground rules that apply to every phase:
 
 **Next, in order:**
 
-1. `notify`, the notification daemon and the volume and brightness popups, pulled forward ahead of `lock` (see its section in Phase 5). Start with 0.1: the daemon on D-Bus and plain popups. The plan is [docs/notify-roadmap.md](docs/notify-roadmap.md)
+1. `notify`, the notification daemon and the volume and brightness popups, pulled forward ahead of `lock` (see its section in Phase 5). 0.1 and 0.2 are in and installed (activated on first use); their pointer checks (hover, clicks, links, buttons) and Helium's notifications are still to do by hand. Next is 0.3, the volume and brightness popup. The plan is [docs/notify-roadmap.md](docs/notify-roadmap.md)
 2. Alongside `notify`, `page` toward 1.0: its features (0.1 to 0.6) are in. Left: restart dwl (the float rule and brightness keys), the checks on dwl in `page/README.md`, a week as the only PDF and EPUB reader, fuzzing its own input (the places file, the config, the go-to field), README, tag `page-1.0.0`. One known crash is outside page: MuPDF 1.28.6's repair of some cut-off PDFs frees memory twice; reloads avoid it, opening such a file directly doesn't. The plan is [docs/page-roadmap.md](docs/page-roadmap.md)
 3. Alongside `page`, `vol` and `blue` toward 1.0 (hands-on, see [docs/sound-roadmap.md](docs/sound-roadmap.md)):
    - Restart dwl, then check the audio keys, scrolling and clicking bar's `Vol` (the mixer opens floating and centered) and `BT` (blue opens)
@@ -39,6 +39,7 @@ Ground rules that apply to every phase:
 
 | What | Result |
 |---|---|
+| notify 0.1–0.2 | The notification daemon on sd-bus (`Notify`, `CloseNotification`, `GetCapabilities`, `GetServerInformation`, both signals), started by D-Bus activation. Cards stacked top-right under bar on a layer surface (desk gained `-DDESK_LAYER`), at most five with the rest waiting; expiry paused while the pointer is over them; click to dismiss or invoke the default action, right click dismisses all. Body markup (`<b>`, `<i>`, `<u>`, `<a>`, `<br>`, entities), clickable web links, icons from `image-data`, files and named icons as Nerd Font glyphs, urgency colors, action buttons. `notify send` and `notify close` for scripts |
 | dwl brightness keys | XF86MonBrightnessUp/Down change the backlight by 5% (a percent at a time below 10%, never dark) through logind's `SetBrightness` via `busctl`, so no root, udev rule or `brightnessctl`. The popup waits for `notify` |
 | dwl page rule | page floats centred over the focused window, or over files when opened from it |
 | page 0.6 | `page.conf` (zoom, page gap, dark at start or following the wallpaper, colors, outline, places, cache); places remembered per file in `$XDG_STATE_HOME/page/places`; the interface in the palette's colors, live; linked documents open in the same window with Back across files; dwl floats page centred; reloads skip cut-off PDFs, which crash MuPDF's repair |
@@ -282,9 +283,9 @@ The notification daemon (`org.freedesktop.Notifications`) and the desktop's popu
 
 | Version | Milestone | Status |
 |---|---|---|
-| 0.1 | The daemon: `Notify`, `CloseNotification`, `GetCapabilities`, `GetServerInformation` and the `NotificationClosed` signal over sd-bus; popups stacked in the top-right corner of the focused output with the app name, summary and body; expiry (the app's timeout, or a default), a click to dismiss; `replaces_id`; D-Bus activation through a `.service` file so it starts on first use. `notify-send` works against it | Next |
-| 0.2 | Richer popups: the body markup subset (`<b>`, `<i>`, `<u>`, `<a>`), icons from `image-data` and `image-path` (desk's image decoding; named icons fall back to a Nerd Font glyph, as files has no icon theme either), urgency (critical stays until dismissed, with the palette's urgent border), actions as buttons with `ActionInvoked`, palette colors that follow the wallpaper | Planned |
-| 0.3 | The OSD: a level popup (an icon and a bar, centered low on the screen) for the `value` hint with a synchronous tag, so repeats replace it in place. `vol` sends its level after each change (its old 0.2 popup); dwl's brightness keys send theirs (`notify osd brightness N`, a small command mode beside the daemon) | Planned |
+| 0.1 | The daemon: `Notify`, `CloseNotification`, `GetCapabilities`, `GetServerInformation` and the `NotificationClosed` signal over sd-bus; popups stacked in the top-right corner of the focused output with the app name, summary and body; expiry (the app's timeout, or a default), a click to dismiss; `replaces_id`; D-Bus activation through a `.service` file so it starts on first use. `notify-send` works against it | Done (pointer checks pending) |
+| 0.2 | Richer popups: the body markup subset (`<b>`, `<i>`, `<u>`, `<a>`), icons from `image-data` and `image-path` (desk's image decoding; named icons fall back to a Nerd Font glyph, as files has no icon theme either), urgency (critical stays until dismissed, with the palette's urgent border), actions as buttons with `ActionInvoked`, palette colors that follow the wallpaper | Done (pointer checks pending) |
+| 0.3 | The OSD: a level popup (an icon and a bar, centered low on the screen) for the `value` hint with a synchronous tag, so repeats replace it in place. `vol` sends its level after each change (its old 0.2 popup); dwl's brightness keys send theirs (`notify osd brightness N`, a small command mode beside the daemon) | Next |
 | 0.4 | `notify.conf` (corner, width, default timeout, how many show at once, font), do not disturb (critical ones still show), a history of recent notifications, and a bar module with the unread count and DND that opens the history | Planned |
 | 1.0 | Checks (Helium's notifications, `notify-send` options, many at once, a crashed sender, outputs coming and going), a week of use, fuzzing the D-Bus input and the markup, README, tag | Planned |
 
@@ -405,7 +406,7 @@ These are the pieces a laptop daily driver needs that aren't one of the 30 proje
 | 8 | `desk` | Shared library: config, palette, paths, buffers, fonts, keyboard |
 | 9 | `shot` | Screenshots: region, monitor, window; to file and clipboard |
 | 10 | `lock` | Screen locker on `ext-session-lock-v1` |
-| 11 | `notify` | Notification daemon (`org.freedesktop.Notifications`), also the volume and brightness popups; next, plan in Phase 5 |
+| 11 | `notify` | Notification daemon (`org.freedesktop.Notifications`), also the volume and brightness popups; 0.2 done, plan in [docs/notify-roadmap.md](docs/notify-roadmap.md) |
 | 12 | `clip` | Clipboard manager and history. It also keeps a copy alive after the app it came from closes, which page (and files) don't do themselves. The history window is a customized `run` |
 | 13 | `vol` | Audio and volume control: command line and mixer over libpulse (0.4 done), its popup through `notify`; roadmap in `docs/sound-roadmap.md` |
 | 14 | `power` | Session and power controls: logout, suspend, reboot, shutdown |

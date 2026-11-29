@@ -1,6 +1,6 @@
 # notify roadmap
 
-Implementation plan for notify, the notification daemon and the desktop's popups (project 11 in [PLAN.md](../PLAN.md#the-30-projects)), from 0.1 to 1.0. It was pulled forward on 2026-11-29, ahead of `lock`, because the volume and brightness keys have no feedback without it. Nothing is built yet.
+Implementation plan for notify, the notification daemon and the desktop's popups (project 11 in [PLAN.md](../PLAN.md#the-30-projects)), from 0.1 to 1.0. It was pulled forward on 2026-11-29, ahead of `lock`, because the volume and brightness keys have no feedback without it. 0.1 and 0.2 are built and installed (2026-11-29); their pointer checks are pending.
 
 ## Starting point (2026-11-29)
 
@@ -83,14 +83,31 @@ notify -v                           print the version
 - Every string from the bus is checked as UTF-8 (invalid bytes become U+FFFD) and capped (summary 1 KiB, body 16 KiB, app name 256 bytes) before anything else reads it.
 - `make install` puts the binary in `~/.local/bin` and `org.freedesktop.Notifications.service` in `~/.local/share/dbus-1/services`.
 
+### As built
+
+0.1 and 0.2 were built together, so the body's markup was drawn from the start rather than stripped first.
+
+- **desk gained `-DDESK_LAYER`** (`desk_layer_open`, `desk_layer_set_size`): a layer surface is a `DeskWindow` without an xdg_surface, so the buffers, fractional scale, frame pacing and commit are the windows' code. bar, run and wall are untouched.
+- **The stack** is one overlay surface anchored top-right with a 12-pixel margin and exclusive zone 0, so it sits under bar rather than over it. Its height follows the cards: `draw` lays them out at the current scale and asks for the new size before committing, and the configure that answers draws again. The input region is the cards, so the gaps pass clicks through. When the last card goes the surface is destroyed; the next one opens on whatever output dwl has focused then, starting at the last surface's scale so its first frame is already sharp. If the compositor closes the surface (its output went away), it's reopened.
+- **Layout** is in buffer pixels with the fonts opened at size × scale, laid out again on every draw (a few cards; the glyph cache makes it cheap). Lines break at the last space that fits, or between characters for a long word. The summary gets two lines and the body five; the last one is rebroken with room for `…` when text is left over. Newlines in the body are kept.
+- **Order:** at most five show, newest on top. Further ones wait in arrival order, critical ones first, and appear as cards leave; their timers start when they show. Past 256 waiting, the oldest waiting are closed with reason 4. On a flood of 300 the daemon stayed responsive and 42 were dropped that way.
+- **Timers:** one timerfd armed for the nearest deadline. Entering the stack pauses every timer; leaving restarts each with what was left plus a second.
+- **Clicks** happen on release over what was pressed. Left click invokes `default` when the sender offered it, otherwise dismisses; right click dismisses every shown card; middle click dismisses one.
+- **The border** is the palette's `border_active` (not `selection_background` as planned): it's the window border color, which is what the card edge is. The palette is reloaded live when wall writes a new one; without one, built-in dark colors.
+- **Strings** are capped (app 256 bytes, summary 1 KiB, body 16 KiB) on a character boundary, with control characters turned into spaces. sd-bus already rejects invalid UTF-8.
+- **`notify send`** also takes `-i ICON`. It waits 3 seconds, not one, since activation starts the daemon inside that call. It sets the `urgency` hint as a byte, as libnotify does.
+- **Shutdown** (SIGTERM, SIGINT, SIGHUP) closes every notification with reason 4. Losing the compositor or the bus exits 1; activation starts it again on the next notification.
+- `make install` puts the binary in `$(BINDIR)` and the service in `$(DATADIR)/dbus-1/services`; installed here with `PREFIX=~/.local`.
+- Checked live on dwl with an ASan and UBSan build: every method, both kinds of icon, the markup cases, replacing, waiting and promotion, expiry, the flood and shutdown, with nothing reported. LeakSanitizer can't run in the sandbox it was tested from, so leaks are unchecked.
+
 ### Checks
 
-- [ ] `notify send hi there` shows a card on the focused output and prints its ID
-- [ ] `busctl --user call org.freedesktop.Notifications /org/freedesktop/Notifications org.freedesktop.Notifications GetServerInformation` answers
-- [ ] With the daemon not running, the first `notify send` starts it through activation
-- [ ] `-r ID` replaces the text in place; a timeout of 0 stays until clicked
+- [x] `notify send hi there` shows a card on the focused output and prints its ID
+- [x] `busctl --user call org.freedesktop.Notifications /org/freedesktop/Notifications org.freedesktop.Notifications GetServerInformation` answers
+- [x] With the daemon not running, the first `notify send` starts it through activation
+- [x] `-r ID` replaces the text in place; a timeout of 0 stays until clicked
 - [ ] Hovering the stack holds it; leaving lets it expire
-- [ ] A second `notify` daemon refuses to start and says why
+- [x] A second `notify` daemon refuses to start and says why
 - [ ] Helium's site notifications appear (a test page calling `new Notification(...)`)
 
 ## 0.2: Richer popups
@@ -102,13 +119,23 @@ notify -v                           print the version
 - **Actions.** Up to three as buttons under the body, in the order sent. A click emits `ActionInvoked(id, key)` and then closes the card with reason 2 (unless the `resident` hint is set). The `default` action isn't a button: a left click on the card invokes it instead of only dismissing. Advertises `actions`. Before `ActionInvoked`, emit `ActivationToken` only if dwl's xdg-activation can make one for us; otherwise leave it out (focus stealing prevention isn't something dwl does yet).
 - **Hints read:** `urgency`, `category`, `desktop-entry` (its `Name` for the app name when the app sent none, and its `Icon` when there's no other icon), `transient`, `resident`, `image-data`, `image-path`. `sound-file`, `sound-name` and `suppress-sound` are accepted and ignored: notify makes no sound.
 
+### As built
+
+- **Markup** also takes `<strong>`, `<em>` and `&nbsp;`, and numeric entities. `<img>` and other tags are dropped with their text kept. A `<` that doesn't start a tag (`a < b`) and an `&` that isn't an entity stay as text. A link whose target isn't web or mail is drawn as plain text, not as a link that does nothing.
+- **Icons:** `image-data` (and the older `image_data` and `icon_data`) is refused past 2048 pixels a side or when its sizes don't add up. Decoded icons are kept at most 256 pixels and scaled to the 48-pixel box per draw scale, averaging when shrinking and bilinear when growing. A named icon not in the glyph table, such as an app's own (`firefox`), draws the app's first letter on a tile in the selection colors.
+- **`desktop-entry`** gives the app name when the sender sent none. Its `Icon` isn't used: desk's desktop entries don't read it, and named icons only map to glyphs anyway.
+- **Buttons** share the card's width, up to three, and highlight under the pointer. The pointer turns into a hand over links and buttons.
+- **`ActivationToken`** isn't sent: dwl doesn't do focus stealing prevention, so there's no token worth asking for.
+- **Capabilities:** `body`, `body-markup`, `body-hyperlinks`, `actions`, `icon-static`.
+
 ### Checks
 
-- [ ] `notify-send` (install `libnotify` for the checks only) with `<b>bold</b> <i>it</i> <a href="https://archlinux.org">link</a>` draws the styles and the link opens
-- [ ] A notification with an `image-data` icon from Helium and one with `-i /path/to/a.png` both show the image
-- [ ] `-u critical` stays and uses the urgent color
-- [ ] `notify-send -A yes=Yes -A no=No` returns the clicked key on stdout
-- [ ] A malformed `image-data` (rowstride too small, bytes too short) shows no icon and doesn't crash
+- [x] Markup draws its styles (`notify send` with `<b>`, `<i>`, an `<a href>` link and entities); libnotify isn't installed, so `notify-send` itself is untested
+- [ ] A link click opens the browser
+- [x] An `image-data` icon (sent with `busctl`) and `-i /usr/share/pixmaps/archlinux-logo.png` both show the image; Helium's own still to see
+- [x] `-u critical` stays and uses the urgent color
+- [ ] `notify-send -A yes=Yes -A no=No` returns the clicked key on stdout (the buttons draw; clicking them is untested)
+- [x] A malformed `image-data` (rowstride too small, bytes too short) shows no icon and doesn't crash
 
 ## 0.3: The OSD (volume and brightness)
 

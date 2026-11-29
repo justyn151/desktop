@@ -29,6 +29,10 @@
 #include "xdg-shell-client-protocol.h"
 #endif
 
+#ifdef DESK_LAYER
+#include "wlr-layer-shell-unstable-v1-client-protocol.h"
+#endif
+
 #ifdef DESK_FONT
 #include <fontconfig/fontconfig.h>
 #include <ft2build.h>
@@ -1398,10 +1402,9 @@ static void window_frame_done(void *data, struct wl_callback *callback, uint32_t
 
 static const struct wl_callback_listener window_frame_listener = {.done = window_frame_done};
 
-static void window_configure(void *data, struct xdg_surface *xdg_surface, uint32_t serial)
+/* After a configure is acknowledged: take the pending size and draw. */
+static void window_configured(DeskWindow *window)
 {
-    DeskWindow *window = data;
-    xdg_surface_ack_configure(xdg_surface, serial);
     int width = window->pending_width, height = window->pending_height;
     if (width <= 0 || height <= 0) {
         if (window->configured) {
@@ -1421,6 +1424,13 @@ static void window_configure(void *data, struct xdg_surface *xdg_surface, uint32
         window->dirty = true;
         window_draw(window); /* Commit now, without waiting for a frame, to answer the configure. */
     }
+}
+
+static void window_configure(void *data, struct xdg_surface *xdg_surface, uint32_t serial)
+{
+    DeskWindow *window = data;
+    xdg_surface_ack_configure(xdg_surface, serial);
+    window_configured(window);
 }
 
 static const struct xdg_surface_listener window_surface_listener = {.configure = window_configure};
@@ -1523,9 +1533,10 @@ static const struct wl_surface_listener window_surface_scale_listener = {
     .preferred_buffer_transform = surface_preferred_buffer_transform,
 };
 
-/* The surface, its scale objects and its xdg_surface, for a window or a popup. */
+/* The surface and its scale objects, and for a window or a popup its
+   xdg_surface. */
 static bool window_surface(DeskWindow *window, const DeskGlobals *globals, const DeskWindowListener *listener,
-                           void *data)
+                           void *data, bool xdg)
 {
     *window = (DeskWindow){.shm = globals->shm, .buffer_scale = 1, .listener = listener, .data = data};
     window->surface = wl_compositor_create_surface(globals->compositor);
@@ -1540,8 +1551,10 @@ static bool window_surface(DeskWindow *window, const DeskGlobals *globals, const
             wp_fractional_scale_v1_add_listener(window->fractional, &window_fractional_listener, window);
         }
     }
-    window->xdg_surface = xdg_wm_base_get_xdg_surface(globals->wm_base, window->surface);
-    xdg_surface_add_listener(window->xdg_surface, &window_surface_listener, window);
+    if (xdg) {
+        window->xdg_surface = xdg_wm_base_get_xdg_surface(globals->wm_base, window->surface);
+        xdg_surface_add_listener(window->xdg_surface, &window_surface_listener, window);
+    }
     return true;
 }
 
@@ -1581,7 +1594,7 @@ bool desk_popup_open(DeskWindow *popup, const DeskGlobals *globals, DeskWindow *
                      int height, struct wl_seat *seat, uint32_t serial, const DeskWindowListener *listener,
                      void *data)
 {
-    if (!window_surface(popup, globals, listener, data))
+    if (!window_surface(popup, globals, listener, data, true))
         return false;
     /* Start at the parent's scale so the first frame is already sharp. */
     popup->fraction = parent->fraction;
@@ -1609,7 +1622,7 @@ bool desk_popup_open(DeskWindow *popup, const DeskGlobals *globals, DeskWindow *
 bool desk_window_open(DeskWindow *window, const DeskGlobals *globals, const char *app_id,
                       const DeskWindowListener *listener, void *data)
 {
-    if (!window_surface(window, globals, listener, data))
+    if (!window_surface(window, globals, listener, data, true))
         return false;
     window->toplevel = xdg_surface_get_toplevel(window->xdg_surface);
     xdg_toplevel_add_listener(window->toplevel, &window_toplevel_listener, window);
@@ -1703,6 +1716,10 @@ void desk_window_close(DeskWindow *window)
         xdg_popup_destroy(window->popup);
     if (window->xdg_surface)
         xdg_surface_destroy(window->xdg_surface);
+#ifdef DESK_LAYER
+    if (window->layer)
+        zwlr_layer_surface_v1_destroy(window->layer);
+#endif
     if (window->fractional)
         wp_fractional_scale_v1_destroy(window->fractional);
     if (window->viewport)
@@ -1712,6 +1729,69 @@ void desk_window_close(DeskWindow *window)
     free(window->title);
     *window = (DeskWindow){0};
 }
+
+#ifdef DESK_LAYER
+static void layer_configure(void *data, struct zwlr_layer_surface_v1 *layer, uint32_t serial, uint32_t width,
+                            uint32_t height)
+{
+    DeskWindow *window = data;
+    zwlr_layer_surface_v1_ack_configure(layer, serial);
+    /* 0 leaves the choice to us: the size we asked for. */
+    if (width > 0 && width <= INT16_MAX)
+        window->pending_width = (int)width;
+    if (height > 0 && height <= INT16_MAX)
+        window->pending_height = (int)height;
+    window_configured(window);
+}
+
+static void layer_closed(void *data, struct zwlr_layer_surface_v1 *layer)
+{
+    (void)layer;
+    DeskWindow *window = data;
+    if (window->listener->close)
+        window->listener->close(window->data, window);
+}
+
+static const struct zwlr_layer_surface_v1_listener window_layer_listener = {
+    .configure = layer_configure,
+    .closed = layer_closed,
+};
+
+bool desk_layer_open(DeskWindow *window, const DeskGlobals *globals, struct zwlr_layer_shell_v1 *shell,
+                     struct wl_output *output, const char *name_space, const DeskLayerConfig *config,
+                     const DeskWindowListener *listener, void *data)
+{
+    if (!window_surface(window, globals, listener, data, false))
+        return false;
+    window->layer = zwlr_layer_shell_v1_get_layer_surface(shell, window->surface, output, config->layer, name_space);
+    if (!window->layer) {
+        desk_window_close(window);
+        return false;
+    }
+    zwlr_layer_surface_v1_add_listener(window->layer, &window_layer_listener, window);
+    window->pending_width = config->width;
+    window->pending_height = config->height;
+    zwlr_layer_surface_v1_set_size(window->layer, (uint32_t)(config->width > 0 ? config->width : 0),
+                                   (uint32_t)(config->height > 0 ? config->height : 0));
+    zwlr_layer_surface_v1_set_anchor(window->layer, config->anchor);
+    zwlr_layer_surface_v1_set_margin(window->layer, config->margin_top, config->margin_right,
+                                     config->margin_bottom, config->margin_left);
+    zwlr_layer_surface_v1_set_exclusive_zone(window->layer, config->exclusive_zone);
+    zwlr_layer_surface_v1_set_keyboard_interactivity(window->layer, config->keyboard);
+    wl_surface_commit(window->surface);
+    return true;
+}
+
+void desk_layer_set_size(DeskWindow *window, int width, int height)
+{
+    if (!window->layer || (width == window->pending_width && height == window->pending_height))
+        return;
+    window->pending_width = width;
+    window->pending_height = height;
+    zwlr_layer_surface_v1_set_size(window->layer, (uint32_t)(width > 0 ? width : 0),
+                                   (uint32_t)(height > 0 ? height : 0));
+}
+#endif
 #endif
 #endif
 

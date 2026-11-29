@@ -92,7 +92,17 @@ A plain xdg-shell toplevel with scale tracking, on top of `-DDESK_WAYLAND`. The 
 - Call `desk_window_update` after dispatching events each time round the loop, so a frame skipped for lack of a free buffer is drawn once one is released. `desk_window_idle` says whether the window is drawn with no frame pending, which is a good time for background work.
 - The struct's fields (`width`, `height`, `bounds_width`, `bounds_height`, `fraction`, `buffer_scale`, `configured`, `activated`) are readable.
 
-This covers Phase 3 step 4 for toplevels; layer-shell setup is still in each app.
+This covers Phase 3 step 4 for toplevels.
+
+## Layer surfaces (`-DDESK_LAYER`)
+
+A wlr-layer-shell surface drawn exactly like a window, on top of `-DDESK_WINDOW`: the same `DeskWindow`, listener, buffers, scale tracking, `desk_window_redraw`/`update`/`commit` and `desk_window_close`. The application generates the wlr-layer-shell-unstable-v1 client code and puts `wlr-layer-shell-unstable-v1-client-protocol.h` on the include path.
+
+- `desk_layer_open(&window, &globals, shell, output, namespace, &config, &listener, data)` creates it on `output` (NULL lets the compositor choose; dwl picks the focused output) and commits it unmapped. `DeskLayerConfig` holds the layer, anchor bits, logical size (0 along an axis anchored on both sides fills it), margins, exclusive zone and keyboard interactivity. The first configure draws it. `listener.close` is called when the compositor closes the surface (its output went away); close it with `desk_window_close`.
+- `desk_layer_set_size(&window, width, height)` asks for a new size, sent with the next commit; the configure that answers it draws at the new size. Calling it from `draw` before `desk_window_commit` works.
+- Input regions are the application's: set one on `window.surface` before committing.
+
+notify is the first user. bar, run and wall still have their own layer-shell code; moving them is the rest of Phase 3 step 4.
 
 ## Images (`-DDESK_IMAGE`)
 
@@ -107,5 +117,6 @@ This covers Phase 3 step 4 for toplevels; layer-shell setup is still in each app
 | wall | Image decoding (its own decoders moved here for view) |
 | view | Image decoding and shm buffers since 0.1; key repeat since 0.2; file watch since 0.3; GIF, WebP and EXIF orientation since 0.4; palette, INI config and paths since 0.5; window and keyboard since files 0.1 |
 | files | Window, keyboard, fonts, canvas, key repeat, palette and file watch since 0.1 (image decoding for previews in 0.2.0 and 0.2.1, back with thumbnails in 0.5) |
+| notify | Layer surfaces (added for it), fonts, canvas, palette and file watch, image decoding for icons and `desk_spawn` for links, since 0.1 |
 
 net, dwl, bar, run and wall still have their own palette parsers. Moving them is Phase 3 step 1.

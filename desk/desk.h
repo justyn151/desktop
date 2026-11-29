@@ -405,6 +405,8 @@ struct wp_viewporter;
 struct wp_viewport;
 struct wp_fractional_scale_manager_v1;
 struct wp_fractional_scale_v1;
+struct zwlr_layer_shell_v1;
+struct zwlr_layer_surface_v1;
 
 /* The globals a window needs. The last two are optional. */
 typedef struct {
@@ -445,6 +447,7 @@ struct DeskWindow {
     struct xdg_surface *xdg_surface;
     struct xdg_toplevel *toplevel;
     struct xdg_popup *popup;                 /* Instead of toplevel, for a popup. */
+    struct zwlr_layer_surface_v1 *layer;     /* Instead of both, for a layer surface (no xdg_surface). */
     struct wp_viewport *viewport;            /* NULL without wp_viewporter. */
     struct wp_fractional_scale_v1 *fractional;
     struct wl_callback *frame_callback;
@@ -505,6 +508,33 @@ void desk_window_update(DeskWindow *window);
 bool desk_window_idle(const DeskWindow *window);
 
 void desk_window_close(DeskWindow *window);
+
+#ifdef DESK_LAYER
+/* A wlr-layer-shell surface, drawn and committed like a window with the
+   same listener. Needs the wlr-layer-shell-unstable-v1 client header on the
+   include path and its protocol code linked. */
+typedef struct {
+    uint32_t layer;          /* ZWLR_LAYER_SHELL_V1_LAYER_*. */
+    uint32_t anchor;         /* ZWLR_LAYER_SURFACE_V1_ANCHOR_* bits. */
+    int width, height;       /* Logical; 0 along an axis anchored on both sides fills it. */
+    int margin_top, margin_right, margin_bottom, margin_left;
+    int exclusive_zone;      /* 0 keeps clear of other surfaces' zones; -1 ignores them. */
+    uint32_t keyboard;       /* ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_*. */
+} DeskLayerConfig;
+
+/* Create the layer surface on output (NULL lets the compositor choose, which
+   in dwl is the focused one) and commit it unmapped; the first configure
+   draws it. listener->close is called when the compositor closes it (its
+   output went away); then close it with desk_window_close. Return false when
+   memory runs out. */
+bool desk_layer_open(DeskWindow *window, const DeskGlobals *globals, struct zwlr_layer_shell_v1 *shell,
+                     struct wl_output *output, const char *name_space, const DeskLayerConfig *config,
+                     const DeskWindowListener *listener, void *data);
+
+/* Ask for a new logical size. It's sent with the next commit, and the
+   configure that answers it draws at the new size. */
+void desk_layer_set_size(DeskWindow *window, int width, int height);
+#endif
 #endif
 #endif
 
