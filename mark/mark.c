@@ -2233,9 +2233,18 @@ static void free_document(struct document *doc)
     free(doc);
 }
 
-#ifdef MARK_TEST
-/* HTML output, only in the test build: it lets `make check` compare the
-   parser with the CommonMark spec's examples. */
+/* HTML output: `make check` compares it with the CommonMark spec's
+   examples, and page shows markdown through it. */
+
+static char *heading_slug(const char *text);
+
+/* With --anchors, headings get GitHub's ids, repeats numbered: usage,
+   usage-1. */
+struct html_ids {
+    char **slugs;
+    int *counts;
+    size_t count, cap;
+};
 
 static void html_escape(struct buf *out, const char *s, size_t n)
 {
@@ -2343,15 +2352,61 @@ static void html_inlines(struct buf *out, const struct inline_node *node)
     }
 }
 
-static void html_blocks(struct buf *out, const struct block *b)
+/* A heading's text, unescaped, for its anchor. */
+static void heading_text(struct buf *out, const struct inline_node *node)
+{
+    for (; node; node = node->next) {
+        if (node->type == I_TEXT || node->type == I_CODE) buf_put(out, node->text, node->len);
+        else if (node->type == I_SOFTBREAK || node->type == I_LINEBREAK) buf_putc(out, ' ');
+        else if (node->type != I_HTML) heading_text(out, node->first);
+    }
+}
+
+static void heading_id(struct buf *out, struct html_ids *ids, const struct block *b)
+{
+    struct buf text = {0};
+    heading_text(&text, b->inlines->first);
+    char *slug = heading_slug(text.data ? text.data : "");
+    buf_free(&text);
+    size_t k = 0;
+    while (k < ids->count && strcmp(ids->slugs[k], slug) != 0) ++k;
+    if (k == ids->count) {
+        size_t cap = ids->cap;
+        grow(&ids->slugs, &cap, ids->count + 1, sizeof *ids->slugs);
+        grow(&ids->counts, &ids->cap, ids->count + 1, sizeof *ids->counts);
+        ids->slugs[ids->count] = slug;
+        ids->counts[ids->count++] = 0;
+    } else {
+        free(slug);
+    }
+    buf_puts(out, " id=\"");
+    html_escape(out, ids->slugs[k], strlen(ids->slugs[k]));
+    if (ids->counts[k] > 0) {
+        char number[24];
+        snprintf(number, sizeof number, "-%d", ids->counts[k]);
+        buf_puts(out, number);
+    }
+    buf_putc(out, '"');
+    ++ids->counts[k];
+}
+
+static void html_ids_free(struct html_ids *ids)
+{
+    for (size_t k = 0; k < ids->count; ++k) free(ids->slugs[k]);
+    free(ids->slugs);
+    free(ids->counts);
+}
+
+/* ids NULL leaves headings without ids, as the spec's examples have them. */
+static void html_blocks(struct buf *out, const struct block *b, struct html_ids *ids)
 {
     for (; b; b = b->next) {
         switch (b->type) {
-        case B_DOCUMENT: html_blocks(out, b->first); break;
+        case B_DOCUMENT: html_blocks(out, b->first, ids); break;
         case B_QUOTE:
             html_cr(out);
             buf_puts(out, "<blockquote>\n");
-            html_blocks(out, b->first);
+            html_blocks(out, b->first, ids);
             html_cr(out);
             buf_puts(out, "</blockquote>\n");
             break;
@@ -2366,7 +2421,7 @@ static void html_blocks(struct buf *out, const struct block *b)
                 snprintf(start, sizeof start, "<ol start=\"%d\">\n", b->list.start);
                 buf_puts(out, start);
             }
-            html_blocks(out, b->first);
+            html_blocks(out, b->first, ids);
             buf_puts(out, b->list.ordered ? "</ol>\n" : "</ul>\n");
             break;
         case B_ITEM:
@@ -2374,7 +2429,7 @@ static void html_blocks(struct buf *out, const struct block *b)
             buf_puts(out, "<li>");
             if (b->task) buf_puts(out, b->task == 2 ? "<input type=\"checkbox\" checked=\"\" disabled=\"\" /> "
                                                     : "<input type=\"checkbox\" disabled=\"\" /> ");
-            html_blocks(out, b->first);
+            html_blocks(out, b->first, ids);
             buf_puts(out, "</li>\n");
             break;
         case B_PARAGRAPH: {
@@ -2390,8 +2445,10 @@ static void html_blocks(struct buf *out, const struct block *b)
         case B_HEADING: {
             char tag[8];
             html_cr(out);
-            snprintf(tag, sizeof tag, "<h%d>", b->level);
+            snprintf(tag, sizeof tag, "<h%d", b->level);
             buf_puts(out, tag);
+            if (ids) heading_id(out, ids, b);
+            buf_putc(out, '>');
             html_inlines(out, b->inlines->first);
             snprintf(tag, sizeof tag, "</h%d>", b->level);
             buf_puts(out, tag);
@@ -2423,7 +2480,7 @@ static void html_blocks(struct buf *out, const struct block *b)
         case B_TABLE:
             html_cr(out);
             buf_puts(out, "<table>\n<thead>\n");
-            html_blocks(out, b->first);
+            html_blocks(out, b->first, ids);
             if (b->first && b->first->next) buf_puts(out, "</tbody>\n");
             buf_puts(out, "</table>\n");
             break;
@@ -2447,7 +2504,6 @@ static void html_blocks(struct buf *out, const struct block *b)
         }
     }
 }
-#endif
 
 /* Layout */
 
@@ -5143,6 +5199,8 @@ static void usage(FILE *out)
           "  --width N     Text width (default: the terminal's, up to 80)\n"
           "  --plain       No colors or attributes; prints instead of paging\n"
           "  --no-pager    Print instead of paging, even to a terminal\n"
+          "  --html        Print HTML instead (CommonMark's, with GitHub's extensions)\n"
+          "  --anchors     With --html, give headings GitHub's ids\n"
           "  -h, --help    Show this help\n"
           "  -v, --version Show the version\n",
           out);
@@ -5227,15 +5285,16 @@ int main(int argc, char **argv)
     const char *no_color = getenv("NO_COLOR");
     if (no_color && no_color[0]) opt.color = false;
 
-    enum { OPT_WIDTH = 256, OPT_PLAIN, OPT_NO_PAGER, OPT_HTML, OPT_COMMONMARK };
+    enum { OPT_WIDTH = 256, OPT_PLAIN, OPT_NO_PAGER, OPT_HTML, OPT_ANCHORS, OPT_COMMONMARK };
     static const struct option long_options[] = {
         {"width", required_argument, NULL, OPT_WIDTH},
         {"plain", no_argument, NULL, OPT_PLAIN},
         {"no-pager", no_argument, NULL, OPT_NO_PAGER},
         {"help", no_argument, NULL, 'h'},
         {"version", no_argument, NULL, 'v'},
-#ifdef MARK_TEST
         {"html", no_argument, NULL, OPT_HTML},
+        {"anchors", no_argument, NULL, OPT_ANCHORS},
+#ifdef MARK_TEST
         {"commonmark", no_argument, NULL, OPT_COMMONMARK},
 #endif
         {NULL, 0, NULL, 0},
@@ -5256,8 +5315,9 @@ int main(int argc, char **argv)
         }
         case OPT_PLAIN: opt.styled = false; break;
         case OPT_NO_PAGER: no_pager = true; break;
-#ifdef MARK_TEST
         case OPT_HTML: opt.html = true; break;
+        case OPT_ANCHORS: opt.anchors = true; break;
+#ifdef MARK_TEST
         case OPT_COMMONMARK: opt.commonmark = true; break;
 #endif
         case 'h': usage(stdout); return EXIT_OK;
@@ -5316,15 +5376,14 @@ int main(int argc, char **argv)
 #endif
     struct document *doc = parse_document(text, len, extensions);
     bool ok;
-#ifdef MARK_TEST
     if (opt.html) {
         struct buf html = {0};
-        html_blocks(&html, doc->root);
+        struct html_ids ids = {0};
+        html_blocks(&html, doc->root, opt.anchors ? &ids : NULL);
+        html_ids_free(&ids);
         ok = write_all(STDOUT_FILENO, html.data ? html.data : "", html.len);
         buf_free(&html);
-    } else
-#endif
-    {
+    } else {
         ok = true;
         bool paged = !opt.no_pager && opt.styled && isatty(STDOUT_FILENO) && run_pager(text, doc, &opt, fixed_width);
         if (paged) {

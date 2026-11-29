@@ -4,6 +4,7 @@ WAYLAND_SCANNER ?= wayland-scanner
 WAYLAND_PROTOCOLS_DIR ?= $(shell $(PKG_CONFIG) --variable=pkgdatadir wayland-protocols)
 PREFIX ?= /usr/local
 BINDIR ?= $(PREFIX)/bin
+DATADIR ?= $(PREFIX)/share
 
 PACKAGES = wayland-client xkbcommon freetype2 fontconfig mupdf
 PKG_CFLAGS = $(shell $(PKG_CONFIG) --cflags $(PACKAGES))
@@ -63,8 +64,22 @@ clean:
 
 install: page
 	install -Dm755 page "$(DESTDIR)$(BINDIR)/page"
+	install -Dm644 page.desktop "$(DESTDIR)$(DATADIR)/applications/page.desktop"
 
 uninstall:
-	rm -f "$(DESTDIR)$(BINDIR)/page"
+	rm -f "$(DESTDIR)$(BINDIR)/page" "$(DESTDIR)$(DATADIR)/applications/page.desktop"
 
-.PHONY: all clean install uninstall
+# Make page the default for its document types, markdown included, for the
+# user running make.
+MIME_TYPES = application/pdf application/epub+zip \
+	application/vnd.openxmlformats-officedocument.wordprocessingml.document \
+	application/vnd.oasis.opendocument.text text/markdown text/x-markdown
+default:
+	@if command -v xdg-mime >/dev/null; then \
+		xdg-mime default page.desktop $(MIME_TYPES) && echo "page is the default for $(MIME_TYPES)"; \
+	else \
+		echo "xdg-mime isn't installed. Add these lines under [Default Applications] in ~/.config/mimeapps.list:"; \
+		for type in $(MIME_TYPES); do echo "$$type=page.desktop"; done; \
+	fi
+
+.PHONY: all clean install uninstall default

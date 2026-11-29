@@ -1,7 +1,12 @@
 #define _GNU_SOURCE
 #include "page.h"
 
+#include <ctype.h>
 #include <errno.h>
+#include <fcntl.h>
+#include <libgen.h>
+#include <spawn.h>
+#include <sys/wait.h>
 #include <getopt.h>
 #include <limits.h>
 #include <linux/input-event-codes.h>
@@ -18,6 +23,12 @@
 #include <unistd.h>
 
 #define MAX_STDIN_BYTES ((size_t)1 << 30)
+/* Documents MuPDF lays out (EPUB, DOCX, ODT, markdown) get this width in
+   points, about 75 characters of 12-point text, 667 pixels at 100%. */
+#define LAYOUT_WIDTH 500.0f
+#define LAYOUT_HEIGHT 700.0f   /* Their pages' height. */
+#define LAYOUT_EM 12.0f
+#define SHEET_MARGIN 24.0f     /* Below the last of the sheet's content. */
 /* Rendered tiles are dropped, oldest first, past this. Those on screen stay. */
 #define TILE_BUDGET ((size_t)256 << 20)
 #define MAX_TILES 1024 /* So lookups stay quick when tiny pages fill the cache. */
@@ -394,7 +405,10 @@ static struct link *page_links(fz_context *context, fz_document *document, fz_pa
             if (!(out->uri = strdup(link->uri)))
                 continue;
         } else if (!resolve_link(context, document, link->uri, &out->page, &out->x, &out->y)) {
-            continue;
+            /* A relative link to a file, as markdown has: kept to open. */
+            if (link->uri[0] == '#' || !(out->uri = strdup(link->uri)))
+                continue;
+            out->file = true;
         }
         ++*count;
     }
@@ -485,8 +499,182 @@ static bool read_outline(struct reader *reader)
     return reader->rows != NULL;
 }
 
-/* Open the document, count its pages, bound and label them and read its
-   outline. Return false with a message. */
+/* Markdown, laid out from mark's HTML. MuPDF supports a subset of CSS. */
+static const char markdown_css[] =
+    "@page { margin: 0 }"
+    "body { margin: 24pt 28pt; font-family: sans-serif; line-height: 1.45 }"
+    "h1, h2 { padding-bottom: 3pt; border-bottom: 1pt solid #d8d8d8 }"
+    "h1 { font-size: 1.9em } h2 { font-size: 1.45em } h3 { font-size: 1.2em } h4, h5, h6 { font-size: 1em }"
+    "h1, h2, h3, h4, h5, h6 { margin: 1.1em 0 0.5em 0 }"
+    "p, ul, ol, pre, blockquote, table { margin: 0 0 0.8em 0 }"
+    "code { font-family: monospace; font-size: 0.9em; background-color: #f0f0f0 }"
+    "pre { font-family: monospace; font-size: 0.9em; background-color: #f0f0f0; padding: 8pt; white-space: pre-wrap }"
+    "pre code { background-color: transparent }"
+    "blockquote { margin-left: 0; padding-left: 10pt; border-left: 3pt solid #d0d0d0; color: #555555 }"
+    "table { border-collapse: collapse } th, td { border: 1pt solid #cccccc; padding: 3pt 6pt }"
+    "th { font-weight: bold; background-color: #f4f4f4 }"
+    "hr { border: 0; border-top: 1pt solid #cccccc }"
+    "a { color: #0550ae; text-decoration: none }"
+    "img { max-width: 100% }";
+
+static bool has_extension(const char *path, const char *const *extensions)
+{
+    const char *dot = strrchr(path, '.');
+    if (!dot || strchr(dot, '/'))
+        return false;
+    for (; *extensions; ++extensions)
+        if (strcasecmp(dot + 1, *extensions) == 0)
+            return true;
+    return false;
+}
+
+static const char *const markdown_extensions[] = { "md", "markdown", "mdown", "mkd", "mkdn", NULL };
+
+/* Run mark --html on a markdown file and wrap what it prints as a page of
+   HTML. NULL with a message when mark can't. */
+static unsigned char *run_mark(const char *path, size_t *length, char *error, size_t size)
+{
+    static const char head[] = "<!DOCTYPE html><html><head><meta charset=\"utf-8\"></head><body>\n";
+    static const char tail[] = "</body></html>\n";
+    int pipe_fds[2];
+    if (pipe2(pipe_fds, O_CLOEXEC) != 0) {
+        snprintf(error, size, "%s", strerror(errno));
+        return NULL;
+    }
+    posix_spawn_file_actions_t actions;
+    posix_spawn_file_actions_init(&actions);
+    posix_spawn_file_actions_adddup2(&actions, pipe_fds[1], STDOUT_FILENO);
+    extern char **environ;
+    char *const argv[] = { "mark", "--html", "--anchors", "--", (char *)path, NULL };
+    pid_t child;
+    int spawned = posix_spawnp(&child, "mark", &actions, NULL, argv, environ);
+    posix_spawn_file_actions_destroy(&actions);
+    close(pipe_fds[1]);
+    if (spawned != 0) {
+        close(pipe_fds[0]);
+        snprintf(error, size, spawned == ENOENT ? "markdown is shown through mark, which isn't installed"
+                                                : "can't run mark: %s", strerror(spawned));
+        return NULL;
+    }
+    size_t used = sizeof head - 1, capacity = 1 << 16;
+    unsigned char *html = malloc(capacity);
+    bool ok = html != NULL;
+    if (ok)
+        memcpy(html, head, used);
+    for (;;) {
+        if (ok && capacity - used < 4096 + sizeof tail) {
+            ok = capacity < MAX_STDIN_BYTES && reserve((void **)&html, &capacity, capacity * 2, 1);
+        }
+        unsigned char scratch[4096];
+        ssize_t got = read(pipe_fds[0], ok ? html + used : scratch, ok ? capacity - used - sizeof tail : sizeof scratch);
+        if (got < 0 && errno == EINTR)
+            continue;
+        if (got <= 0)
+            break;
+        if (ok)
+            used += (size_t)got;
+    }
+    close(pipe_fds[0]);
+    int status;
+    while (waitpid(child, &status, 0) < 0 && errno == EINTR)
+        ;
+    if (!ok) {
+        free(html);
+        snprintf(error, size, "out of memory");
+        return NULL;
+    }
+    if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+        free(html);
+        snprintf(error, size, "mark couldn't show it");
+        return NULL;
+    }
+    memcpy(html + used, tail, sizeof tail - 1);
+    *length = used + sizeof tail - 1;
+    return html;
+}
+
+/* Open a document from memory as type magic, with dir (or NULL) to find
+   the images and other files it refers to. */
+static fz_document *open_typed(fz_context *context, const unsigned char *data, size_t length, const char *path,
+                               const char *magic, const char *dir, char *error, size_t size)
+{
+    fz_stream *stream = NULL;
+    fz_archive *archive = NULL;
+    fz_document *document = NULL;
+    fz_var(stream);
+    fz_var(archive);
+    fz_var(document);
+    fz_try(context) {
+        stream = data ? fz_open_memory(context, data, length) : fz_open_file(context, path);
+        if (dir)
+            archive = fz_open_directory(context, dir);
+        document = fz_open_document_with_stream_and_dir(context, magic, stream, archive);
+    }
+    fz_always(context) {
+        fz_drop_stream(context, stream);
+        fz_drop_archive(context, archive);
+    }
+    fz_catch(context) {
+        caught(context, error, size);
+        return NULL;
+    }
+    return document;
+}
+
+static bool layout(fz_context *context, fz_document *document, float width, float height, char *error,
+                   size_t size)
+{
+    fz_try(context) {
+        fz_layout_document(context, document, width, height, LAYOUT_EM);
+    }
+    fz_catch(context) {
+        caught(context, error, size);
+        return false;
+    }
+    return true;
+}
+
+/* Where a page's content ends, or NAN when it can't be told. */
+static float content_bottom(fz_context *context, fz_document *document, int index)
+{
+    fz_page *page = NULL;
+    fz_device *device = NULL;
+    fz_rect box = fz_empty_rect;
+    fz_var(page);
+    fz_var(device);
+    fz_try(context) {
+        page = fz_load_page(context, document, index);
+        device = fz_new_bbox_device(context, &box);
+        fz_run_page(context, page, device, fz_identity, NULL);
+        fz_close_device(context, device);
+    }
+    fz_always(context) {
+        fz_drop_device(context, device);
+        fz_drop_page(context, page);
+    }
+    fz_catch(context) {
+        fz_report_error(context);
+        return NAN;
+    }
+    return fz_is_empty_rect(box) ? NAN : box.y1;
+}
+
+/* Markdown is laid out in pages drawn without gaps between them, which
+   keeps rendering and searching a page at a time. The last one ends a
+   margin below its content. */
+static void trim_sheet(struct reader *reader)
+{
+    int last = reader->page_count - 1;
+    float bottom = content_bottom(reader->context, reader->document, last);
+    fz_rect *bounds = &reader->pages[last].bounds;
+    if (!isnan(bottom) && bottom + SHEET_MARGIN < bounds->y1)
+        bounds->y1 = fmaxf(bottom + SHEET_MARGIN, bounds->y0 + 1);
+}
+
+/* Open the document (markdown through mark, ODT by its type, the rest as
+   MuPDF finds them), lay it out when it has no pages of its own, count its
+   pages, bound and label them and read its outline. Return false with a
+   message. */
 static bool open_document(struct reader *reader, char *error, size_t size)
 {
     fz_context *context = reader->context;
@@ -505,7 +693,29 @@ static bool open_document(struct reader *reader, char *error, size_t size)
         }
         reader->document = open_memory(context, reader->stdin_data, length, error, size);
     } else {
-        reader->document = open_path(context, reader->path, error, size);
+        char *copy = strdup(reader->path);
+        reader->directory = copy ? strdup(dirname(copy)) : NULL;
+        free(copy);
+        if (!reader->directory) {
+            snprintf(error, size, "out of memory");
+            return false;
+        }
+        static const char *const odt[] = { "odt", NULL };
+        if (has_extension(reader->path, markdown_extensions)) {
+            size_t length;
+            reader->stdin_data = run_mark(reader->path, &length, error, size);
+            if (!reader->stdin_data)
+                return false;
+            reader->kind = KIND_SHEET;
+            reader->document = open_typed(context, reader->stdin_data, length, NULL, "text/html", reader->directory,
+                                          error, size);
+        } else if (has_extension(reader->path, odt)) {
+            /* MuPDF knows ODT by its type, not its extension. */
+            reader->document = open_typed(context, NULL, 0, reader->path, "application/vnd.oasis.opendocument.text",
+                                          NULL, error, size);
+        } else {
+            reader->document = open_path(context, reader->path, error, size);
+        }
     }
     if (!reader->document)
         return false;
@@ -513,9 +723,24 @@ static bool open_document(struct reader *reader, char *error, size_t size)
         snprintf(error, size, "the document needs a password, which page doesn't support yet");
         return false;
     }
+    if (reader->kind == KIND_SHEET) {
+        fz_try(context) {
+            fz_style_document(context, reader->document, 1, markdown_css);
+        }
+        fz_catch(context) {
+            fz_report_error(context);
+        }
+    }
+    if (reader->kind == KIND_FIXED && fz_is_document_reflowable(context, reader->document))
+        reader->kind = KIND_PAGED;
+    if (reader->kind != KIND_FIXED &&
+        !layout(context, reader->document, LAYOUT_WIDTH, LAYOUT_HEIGHT, error, size))
+        return false;
     reader->page_count = count_pages(context, reader->document, error, size);
     if (reader->page_count <= 0 || !bound_pages(reader, error, size))
         return false;
+    if (reader->kind == KIND_SHEET)
+        trim_sheet(reader);
     if (!read_outline(reader)) {
         snprintf(error, size, "out of memory");
         return false;
@@ -995,6 +1220,8 @@ static double fit_zoom(const struct reader *reader, int width, int height, int g
     double zoom = room_width / reader->reference_width;
     if (fit == FIT_PAGE)
         zoom = fmin(zoom, room_height / reader->reference_height);
+    else if (fit == FIT_READING)
+        zoom = fmin(zoom, ACTUAL_SIZE * window_scale(reader));
     return zoom;
 }
 
@@ -1017,9 +1244,10 @@ static int offset_y(const struct reader *reader)
 static int page_at(const struct reader *reader, double y)
 {
     int low = 0, high = reader->page_count - 1;
+    int gap = reader->kind == KIND_SHEET ? 0 : reader->gap;
     while (low < high) {
         int middle = low + (high - low + 1) / 2;
-        if (reader->tops[middle] - reader->gap <= y)
+        if (reader->tops[middle] - gap <= y)
             low = middle;
         else
             high = middle - 1;
@@ -1087,7 +1315,8 @@ static bool relayout(struct reader *reader, int width, int height, const struct 
     for (int i = 0; i < reader->page_count; ++i) {
         reader->boxes[i] = fz_round_rect(fz_transform_rect(reader->pages[i].bounds, transform));
         reader->tops[i] = y;
-        y += box_height(&reader->boxes[i]) + gap;
+        /* Markdown's pages join into one sheet. */
+        y += box_height(&reader->boxes[i]) + (reader->kind != KIND_SHEET || i == reader->page_count - 1 ? gap : 0);
         if (box_width(&reader->boxes[i]) > widest)
             widest = box_width(&reader->boxes[i]);
     }
@@ -1985,7 +2214,8 @@ static void paint(struct reader *reader, uint32_t *pixels, int width, int height
         reader->shown_scroll_y = reader->scroll_y;
         reader->shown_zoom = reader->layout_zoom;
     }
-    double alpha = counter_alpha(reader, now);
+    /* Markdown's pages are only how MuPDF lays it out: no counter. */
+    double alpha = reader->kind == KIND_SHEET ? 0 : counter_alpha(reader, now);
     if (alpha > 0)
         paint_counter(reader, &canvas, side, width, height, alpha);
     else
@@ -2013,7 +2243,9 @@ static void update_title(struct reader *reader)
 {
     char title[512];
     const char *label = reader->pages[reader->current].label;
-    int length = label ? snprintf(title, sizeof title, "%s — page %s (%d of %d) — %.0f%%", base_name(reader->path),
+    int length = reader->kind == KIND_SHEET
+                     ? snprintf(title, sizeof title, "%s — %.0f%%", base_name(reader->path), reader->zoom / ACTUAL_SIZE * 100)
+                 : label ? snprintf(title, sizeof title, "%s — page %s (%d of %d) — %.0f%%", base_name(reader->path),
                                   label, reader->current + 1, reader->page_count, reader->zoom / ACTUAL_SIZE * 100)
                        : snprintf(title, sizeof title, "%s — page %d of %d — %.0f%%", base_name(reader->path),
                                   reader->current + 1, reader->page_count, reader->zoom / ACTUAL_SIZE * 100);
@@ -2258,9 +2490,57 @@ static void open_uri(struct reader *reader, const char *uri)
         say(reader, "Opening %s", uri);
 }
 
+/* Percent-decode in place. */
+static void decode_percent(char *s)
+{
+    char *out = s;
+    for (; *s; ++s) {
+        if (s[0] == '%' && isxdigit((unsigned char)s[1]) && isxdigit((unsigned char)s[2])) {
+            char hex[3] = { s[1], s[2], 0 };
+            *out++ = (char)strtol(hex, NULL, 16);
+            s += 2;
+        } else {
+            *out++ = *s;
+        }
+    }
+    *out = 0;
+}
+
+/* A document page shows opens in another page window; other files only
+   get a note, as other link schemes do. */
+static void open_file(struct reader *reader, const char *uri)
+{
+    static const char *const shown[] = { "pdf", "epub", "docx", "odt", "md", "markdown", "mdown", "mkd", "mkdn", NULL };
+    char path[PATH_MAX];
+    int length = uri[0] == '/' ? snprintf(path, sizeof path, "%s", uri)
+                               : snprintf(path, sizeof path, "%s/%s", reader->directory ? reader->directory : ".", uri);
+    if (length < 0 || (size_t)length >= sizeof path) {
+        say(reader, "The link's path is too long");
+        return;
+    }
+    path[strcspn(path, "#?")] = 0;
+    decode_percent(path);
+    if (!has_extension(path, shown)) {
+        say(reader, "Only documents open: %s", uri);
+        return;
+    }
+    if (access(path, R_OK) != 0) {
+        say(reader, "Can't open %s: %s", uri, strerror(errno));
+        return;
+    }
+    char *const argv[] = { "page", "--", path, NULL };
+    int error = desk_spawn(argv, NULL, NULL);
+    if (error)
+        say(reader, "Can't start page: %s", strerror(error));
+    else
+        say(reader, "Opening %s", uri);
+}
+
 static void follow_link(struct reader *reader, const struct link *link)
 {
-    if (link->uri)
+    if (link->file)
+        open_file(reader, link->uri);
+    else if (link->uri)
         open_uri(reader, link->uri);
     else
         jump(reader, link->page, link->x, link->y);
@@ -3436,7 +3716,8 @@ static bool run(struct reader *reader)
 static void usage(FILE *stream)
 {
     fputs("Usage: page [-p PAGE] FILE\n"
-          "Read a PDF. FILE \"-\" reads standard input.\n"
+          "Read a PDF, EPUB, Word (.docx), OpenDocument (.odt) or markdown file.\n"
+          "FILE \"-\" reads standard input. Markdown is shown through mark.\n"
           "\n"
           "  -p, --page PAGE  Open on page PAGE (counting from 1)\n"
           "  -h, --help       Show this help\n"
@@ -3505,6 +3786,7 @@ static void free_reader(struct reader *reader)
     fz_drop_document(reader->context, reader->document);
     fz_drop_context(reader->context);
     free(reader->stdin_data);
+    free(reader->directory);
     for (int i = 0; i < FZ_LOCK_MAX; ++i)
         pthread_mutex_destroy(&reader->mutexes[i]);
 }
@@ -3570,6 +3852,8 @@ int main(int argc, char **argv)
         free_reader(&reader);
         return EXIT_FAILED;
     }
+    if (reader.kind != KIND_FIXED)
+        reader.fit = FIT_READING;
     reader.start_page = page > reader.page_count ? reader.page_count - 1 : (int)page - 1;
     reader.current = reader.start_page;
     if (!worker_start(&reader.worker, reader.context, reader.document, reader.page_count)) {

@@ -29,6 +29,8 @@ mark [OPTIONS] [FILE]
 | `--width N` | Lay out for `N` columns (1 to 1000) |
 | `--plain` | No escape sequences at all: no colors, attributes or links. Prints instead of paging |
 | `--no-pager` | Print instead of paging, even to a terminal |
+| `--html` | Print HTML instead: CommonMark's, with GitHub's extensions. page shows markdown through it |
+| `--anchors` | With `--html`, give headings GitHub's ids (`usage`, then `usage-1`), so `#anchor` links work |
 | `-h`, `--help` | Show help |
 | `-v`, `--version` | Show the version |
 
@@ -146,7 +148,7 @@ The pager watches the open file. When it's saved, whether replaced or written in
 - Each `tests/NAME.md` must render to `NAME.txt` with `--plain`, and to `NAME.ansi` with escapes. A name ending in `-N` renders at width `N`.
 - Exit codes, standard input, line endings, invalid UTF-8 and `NO_COLOR`.
 - The config: written on first run and read back without complaints; `[layout] width` and `--width` over it; typos reported with their line. The palette's colors on headings, code and tables, and none with `source = ansi` or `NO_COLOR`. The tests use a config and cache directory of their own, so yours doesn't change the results.
-- `tests/commonmark.py` runs the CommonMark 0.31.2 examples (`tests/spec.json`) through a test build with extra `--html` and `--commonmark` options and compares the HTML, does the same for GitHub's examples of the extensions (`tests/gfm.json`, from cmark-gfm's `test/spec.txt`), then times inputs that make naive parsers quadratic (thousands of unclosed brackets, emphasis or comments, deep nesting, one very long line, huge tables). Each must finish within two seconds.
+- `tests/commonmark.py` runs the CommonMark 0.31.2 examples (`tests/spec.json`) through a test build with an extra `--commonmark` option (no extensions) through `--html` and compares the HTML, does the same for GitHub's examples of the extensions (`tests/gfm.json`, from cmark-gfm's `test/spec.txt`), then times inputs that make naive parsers quadratic (thousands of unclosed brackets, emphasis or comments, deep nesting, one very long line, huge tables). Each must finish within two seconds.
 
 ## Manual checks (0.5)
 

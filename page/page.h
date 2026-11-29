@@ -36,6 +36,7 @@ enum {
 struct link {
     fz_rect rect; /* On the page, in points. */
     char *uri;    /* Outside the document; NULL for a link inside it. */
+    bool file;    /* uri is a path relative to the document, as markdown links to files are. */
     int page;     /* Where a link inside goes; -1 when it can't be resolved. */
     float x, y;   /* The place on that page in points; NAN when unsaid. */
 };
@@ -172,7 +173,15 @@ struct tile {
 enum fit {
     FIT_WIDTH,
     FIT_PAGE,
-    FIT_NONE, /* zoom as set. */
+    FIT_READING, /* The width, but no more than 100%: for laid-out documents. */
+    FIT_NONE,    /* zoom as set. */
+};
+
+/* How a document has its pages. */
+enum kind {
+    KIND_FIXED, /* Pages of its own: PDF. */
+    KIND_PAGED, /* Laid out by MuPDF into pages: EPUB, DOCX, ODT. */
+    KIND_SHEET, /* Laid out as one continuous sheet: markdown. */
 };
 
 /* A point of the document: a page and where in it, as a fraction of its
@@ -191,8 +200,10 @@ struct reader {
     pthread_mutex_t mutexes[FZ_LOCK_MAX];
     fz_locks_context locks;
     fz_document *document;
-    unsigned char *stdin_data; /* Backs the document when it came from stdin. */
+    unsigned char *stdin_data; /* Backs the document when it came from stdin or mark. */
     const char *path;          /* As given; "-" is stdin. */
+    char *directory;           /* The document's, for links to files; NULL for stdin. */
+    enum kind kind;
     int page_count;
     struct page_info *pages;
     double reference_width, reference_height; /* The most common page size, for fitting. */

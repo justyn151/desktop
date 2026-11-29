@@ -27,8 +27,8 @@ $(BUILD)/default-config.h: mark.conf | $(BUILD)
 	LC_ALL=C od -An -v -tu1 mark.conf | awk '{ for (i = 1; i <= NF; ++i) printf "%s,", $$i; print "" }' > "$@.tmp"
 	mv -f "$@.tmp" "$@"
 
-# The test build adds --html, so the parser can be compared with the
-# CommonMark spec's examples.
+# The test build adds --commonmark (no extensions), so --html can be
+# compared with the CommonMark spec's examples.
 $(BUILD)/mark-test: mark.c mark.h $(BUILD)/default-config.h $(BUILD)/desk.o | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(MARK_CFLAGS) -DMARK_TEST -o $@ mark.c $(BUILD)/desk.o $(LDFLAGS) $(LDLIBS)
 

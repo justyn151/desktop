@@ -1,6 +1,6 @@
 # page
 
-`page` is a document viewer for dwl. Version 0.4 opens one PDF as a continuous scroll of pages, zooms, navigates (an outline sidebar, go to page, links, back and forward), searches, and selects and copies text. What's left is in [docs/page-roadmap.md](../docs/page-roadmap.md).
+`page` is a document viewer for dwl. Version 0.4 opens one PDF as a continuous scroll of pages, zooms, navigates (an outline sidebar, go to page, links, back and forward), searches, and selects and copies text. The first part of 0.5 is in: EPUB, Word (.docx), OpenDocument (.odt) and markdown, through mark, which makes page the default for markdown files. What's left is in [docs/page-roadmap.md](../docs/page-roadmap.md).
 
 It's a normal xdg-shell window with app ID `page`, so dwl tiles or floats it like any other client. Pages are parsed and rendered by [MuPDF](https://mupdf.com/) (libmupdf) on a thread of their own, so a heavy page never holds up scrolling. page draws them at the output's physical resolution through `wp-viewporter` and `wp-fractional-scale-v1`, so text stays sharp at fractional scales, and uses `cursor-shape-v1` for its cursors. It's built on [desk](../desk/README.md): the window, keyboard, font (for the page counter, the outline and the go-to field), the text field's editing, detached launching (for links), the clipboard, shm buffers and key repeat.
 
@@ -12,8 +12,11 @@ On Arch Linux the build needs `gcc`, `make`, `pkgconf`, `wayland`, `wayland-prot
 
 ```sh
 make
-make install      # /usr/local/bin/page; honors PREFIX, BINDIR and DESTDIR
+make install      # /usr/local/bin/page and page.desktop; honors PREFIX, BINDIR, DATADIR and DESTDIR
+make default      # page opens PDF, EPUB, DOCX, ODT and markdown files, through mimeapps.list
 ```
+
+Markdown needs [mark](../mark/README.md) on the `PATH`. `make default` takes markdown over from mark, which stays the terminal viewer; mark's own `make default` takes it back.
 
 ## Usage
 
@@ -27,7 +30,21 @@ page [-p PAGE] FILE
 | `-h`, `--help` | Show help |
 | `-v`, `--version` | Show the version |
 
-`FILE` `-` reads the document from standard input (`curl -s URL | page -`), and page refuses when standard input is a terminal. MuPDF detects the type by content; page is meant for PDFs in this version, though the other formats MuPDF knows (XPS, EPUB, CBZ and others) open too, laid out at MuPDF's default size.
+`FILE` `-` reads the document from standard input (`curl -s URL | page -`), and page refuses when standard input is a terminal. MuPDF detects the type by content, so standard input takes PDF and EPUB but not markdown.
+
+## Formats
+
+| Format | How |
+|---|---|
+| PDF | Pages as printed |
+| EPUB, Word (`.docx`), OpenDocument text (`.odt`) | MuPDF lays them out into pages 500 points wide and 700 tall, about 75 characters of 12-point text a line. ODT is recognized by its extension |
+| Markdown (`.md`, `.markdown`, `.mdown`, `.mkd`, `.mkdn`) | `mark --html --anchors` turns it into HTML, which MuPDF lays out with page's stylesheet as one continuous sheet |
+
+Laid-out documents open at the reading fit: the window's width, but no more than 100%, so a wide window doesn't make the text huge. `w` still fits the full width, and zoom works as for a PDF. MuPDF lays them out once at the fixed width, so resizing zooms rather than rewrapping, and the place stays put.
+
+Markdown is laid out in 700-point pages, the way MuPDF works, but they're drawn joined with no gap, and the page counter and page numbers in the title are left out. The sheet ends a little below the last line. Headings become the outline. Images load relative to the file. Links to `#anchors` jump (GitHub's ids, as mark's pager uses), web links open in the browser, and links to another document page shows (markdown, PDF, EPUB, DOCX, ODT) open it in a new page window; other files only get a note. A markdown file that mark can't read, or a missing mark, says why and exits 1.
+
+Other formats MuPDF knows (XPS, MOBI, FB2, CBZ and others) may open by content, but aren't registered or tested.
 
 The pages are stacked top to bottom with a small gap, and the window scrolls through them as one long sheet. They open fitted to the window's width; the width used is the most common page size in the document, so one odd page (a fold-out) doesn't change the zoom. A page wider than the window scrolls sideways. Resizing keeps the place. The window title is `name — page N of M — zoom`, where N is the page at the window's middle, or `name — page iv (4 of M) — zoom` when the document labels its pages. A page counter (`12 / 340`, or `iv (4 / 340)`) shows in the bottom-right corner while the view moves and fades out a second after it stops.
 
@@ -119,6 +136,13 @@ MuPDF's warnings about damaged files are printed to standard error as `page: war
 - [x] `g`, a label (`iv`) or number, Enter; a page that doesn't exist turns red
 - [ ] A paper's citation links jump, and Alt+Left, Backspace or the back side button returns to the same spot
 - [ ] The pointer becomes a hand over links, and a web link opens in the browser
+
+0.5 (formats):
+
+- [ ] A real EPUB book: chapters in the outline, text sharp, search and copy work
+- [ ] A DOCX from Word or Google Docs, and an ODT from LibreOffice, open with their tables and images
+- [ ] A README with images, tables and code opens from files with a double click after `make default`; links to other markdown files open them in a new window, `#anchor` links jump
+- [ ] A long markdown file (a spec) scrolls smoothly with no visible seams between its pages
 
 0.4:
 

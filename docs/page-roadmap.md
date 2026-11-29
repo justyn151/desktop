@@ -163,24 +163,35 @@ No file prints usage and exits 2. A file MuPDF can't open prints its message and
 
 ## 0.5: More documents
 
-- **Formats:** EPUB, MOBI, FB2, XPS, CBZ and SVG, all through MuPDF. Reflowable books get a font size (Ctrl+/- changes it instead of zooming) and a page width from the window; resizing relays out and keeps your place.
+- **Formats:** EPUB, Word (DOCX) and OpenDocument text (ODT) through MuPDF, and markdown through mark's parser. MOBI, FB2, XPS, CBZ and SVG were dropped from the plan (2026-11-29): they wouldn't be used often. Reflowable books get a font size (Ctrl+/- changes it instead of zooming) and a page width from the window; resizing relays out and keeps your place.
+- **Markdown:** `mark --html` turns it into HTML for MuPDF, and page becomes the default for markdown, with mark kept as the terminal viewer.
 - **Passwords:** an encrypted PDF asks for its password in the window.
 - **Reload:** when the file changes on disk (desk's file watch), page reloads it and keeps the page and zoom, for LaTeX and Typst workflows. A half-written file doesn't break it: the old document stays until the new one opens.
 - **Dark reading:** `i` toggles a recolored mode, where page white becomes the palette background and black becomes the foreground, applied to the rendered pixmap (images can be left alone with MuPDF's tinting). Off by default.
 
 ### Checks
 
-- [ ] An EPUB opens, reflows on resize and font change, and stays on the same paragraph
-- [ ] A comic (CBZ) shows one image per page
+- [ ] An EPUB opens and stays on the same paragraph through zoom and resize
+- [ ] A DOCX and an ODT open with their tables and images
+- [ ] A markdown README opens by double click, with images, tables, code and working links
 - [ ] Recompiling a LaTeX paper while it's open reloads it on the same page
 - [ ] A locked PDF opens with the right password and refuses a wrong one
+
+### As built (formats, 2026-11-29)
+
+- **Tested first.** Arch's MuPDF 1.28.6 opens DOCX (and lists XLSX, PPTX and HWPX) as reflowable documents. It opens ODT only when told the type (`application/vnd.oasis.opendocument.text`), since it doesn't map the extension, so page passes the type for `.odt`. Its own markdown handler fails ("cmark autoheaderid extension not found"), which settled using mark.
+- **mark's HTML.** mark had an HTML renderer for `make check` only. It's now `mark --html`, plus `--anchors` for GitHub's heading ids (the same slugs mark's pager follows). page spawns `mark --html --anchors -- FILE`, reads the HTML from a pipe, wraps it in a page, and opens it as `text/html` from memory with the file's folder as the archive, so relative images load. `fz_style_document` adds page's stylesheet (MuPDF's CSS subset: headings with rules, shaded code, bordered tables, quotes with a bar).
+- **A fixed layout width, not the window's.** Reflowable documents are laid out once at 500 × 700 points with a 12-point em. Zoom scales them like a PDF, so resizing keeps the place with no relayout and no location bookmarks; a new fit, reading width (the window's width capped at 100%), is the default for them. A font size separate from zoom wasn't needed.
+- **Markdown as one sheet, kept in pages.** Laid out as one page 10⁶ points tall, a 40,000-word file searched in 2.2 s as a single step, holding up rendering. Laid out in 700-point pages drawn with no gap between them, the same file searches in 84 ms a page at a time, and the joins don't show: MuPDF moves a line that doesn't fit to the next page. The last page is trimmed to its content (a bbox device) plus a margin. The counter is hidden and the title drops page numbers.
+- **Links to files.** A link MuPDF can't resolve inside the document, and that isn't `#` alone, is a relative path: one to a document page shows opens a new `page` window (detached), others get a note.
+- `page.desktop` and `make default` came forward from 0.6, with PDF, EPUB, DOCX, ODT and markdown.
 
 ## 0.6: Config and integration
 
 - `~/.config/page/page.conf`: `[view] zoom` (fit-width, fit-page or a percent), `page_gap`, `dark` (off, on, follow), `background`; `[render] cache_mb`; `[outline] show`, `width`.
 - **Remembered place:** the last page and zoom per file, in `$XDG_STATE_HOME/page/places`, keyed by path and size and modification time. A file that changed opens on the same page if it still exists.
 - Colors from the wallpaper's palette, live.
-- `page.desktop` with the document MIME types, and `make default` setting it for `application/pdf`, `application/epub+zip` and the others in `mimeapps.list`, so files, Helium's downloads and `xdg-open` open them in page.
+- (`page.desktop` and `make default` came in 0.5.) Files, Helium's downloads and `xdg-open` open documents in page through them.
 - files' right-click "Open with" already lists it through the desktop entry.
 
 ### Checks
@@ -214,6 +225,6 @@ No file prints usage and exits 2. A file MuPDF can't open prints its message and
 | 0.2 | Continuous scrolling, zoom around the pointer, rendering on a worker thread with a bounded cache |
 | 0.3 | Outline sidebar, go to page, links, back and forward |
 | 0.4 | Search with highlights, text selection and copy; text field and clipboard move into desk |
-| 0.5 | EPUB, MOBI, FB2, XPS, CBZ, SVG with reflow; passwords; reload on change; dark reading |
+| 0.5 | EPUB, DOCX, ODT and markdown (through mark), the desktop entry; passwords; reload on change; dark reading |
 | 0.6 | Config, remembered place per file, palette, desktop entry and default for documents |
 | 1.0 | Checks, a week of use, fuzzing and sanitizers, README, tag |

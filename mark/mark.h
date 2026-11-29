@@ -236,8 +236,9 @@ struct options {
     int wheel_lines;
     char *opener;        /* [links] open */
     char *warning;       /* The first problem in the config, for the status line. */
+    bool html;           /* --html: print HTML instead. */
+    bool anchors;        /* --anchors: with ids on headings. */
 #ifdef MARK_TEST
-    bool html;
     bool commonmark; /* No extensions, for the CommonMark examples. */
 #endif
 };
