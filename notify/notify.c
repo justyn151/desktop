@@ -41,6 +41,7 @@ struct config {
     char family[128];
     int font_size;
     int history_size;
+    bool popups; /* false: only the OSD shows; other notifications are closed at once. */
 };
 
 static const struct config config_defaults = {
@@ -57,6 +58,7 @@ static const struct config config_defaults = {
     .family = "sans-serif",
     .font_size = 13,
     .history_size = 100,
+    .popups = true,
 };
 
 /* Text with styles: the body's markup, or the summary as one bold run. */
@@ -2449,6 +2451,18 @@ static int method_notify(sd_bus_message *m, void *data, sd_bus_error *error)
         free(actions);
         return sd_bus_reply_method_return(m, "u", id);
     }
+    if (r >= 0 && !n->config.popups) {
+        /* Cards are off: answer with an ID, then close it as dismissed so
+           the sender doesn't wait on it. Nothing goes to history. */
+        hints_free(&hints);
+        for (size_t i = 0; actions && actions[i]; ++i)
+            free(actions[i]);
+        free(actions);
+        uint32_t id = next_id(n);
+        r = sd_bus_reply_method_return(m, "u", id);
+        emit_closed(n, id, CLOSE_DISMISSED);
+        return r;
+    }
     struct note *note = NULL;
     if (r >= 0) {
         note = calloc(1, sizeof *note);
@@ -3011,7 +3025,10 @@ static void config_entry(void *data, const char *section, const char *key, const
             *numbers[i].field = (int)v;
         return;
     }
-    if (strcmp(section, "popup") == 0 && strcmp(key, "corner") == 0) {
+    if (strcmp(section, "popup") == 0 && strcmp(key, "enabled") == 0) {
+        if (!desk_parse_bool(value, &c->popups))
+            fprintf(stderr, "notify: %s:%d: enabled is true or false\n", parse->path, line);
+    } else if (strcmp(section, "popup") == 0 && strcmp(key, "corner") == 0) {
         int index = name_index(value, corner_names, 4);
         if (index < 0)
             fprintf(stderr, "notify: %s:%d: corner is top-left, top-right, bottom-left or bottom-right\n",

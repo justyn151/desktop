@@ -50,7 +50,7 @@ lines.
 
 | Section | Keys |
 | --- | --- |
-| `[popup]` | `corner` (`top-left`, `top-right`, `bottom-left`, `bottom-right`), `width` (200–1200), `margin` (0–500), `gap` (0–100), `max_visible` (1–20), `timeout` (500–600000 ms; low urgency gets 60%), `max_body_lines` (1–20) |
+| `[popup]` | `enabled` (`false` keeps only the OSD; other notifications are closed on arrival, not kept), `corner` (`top-left`, `top-right`, `bottom-left`, `bottom-right`), `width` (200–1200), `margin` (0–500), `gap` (0–100), `max_visible` (1–20), `timeout` (500–600000 ms; low urgency gets 60%), `max_body_lines` (1–20) |
 | `[osd]` | `position` (`top`, `center`, `bottom`), `width` (150–1000), `timeout` (300–10000 ms) |
 | `[font]` | `family` (a fontconfig name), `size` (6–48) |
 | `[history]` | `size` (0–1000; 0 keeps none) |
