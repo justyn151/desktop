@@ -136,6 +136,7 @@ Goal: fix existing problems before refactoring, so the migration to desk starts 
 - [x] **dwl config mismatch:** `config.def.h` still uses `MODKEY = Alt` and `Alt+Shift+Enter` for the terminal. The README documents a Super-based layout (Super+Enter, Super+Q) that only exists in the gitignored `config.h`. Commit the real layout as `config.def.h`. `config.h` is tracked too, so the running layout is in git.
 - [ ] **Remaining foot references:** sweep the repo after Phase 1.4 (`grep -rn foot`)
 - [ ] **dwl TODO/FIXME:** review the 4 markers in `dwl.c`
+- [ ] **page breaks on every libmupdf upgrade:** MuPDF puts its full version in the library's name (`libmupdf.so.28.6`, then `.28.7`), so each pacman upgrade, even a patch release, leaves `page` failing to start until it's rebuilt (found 2026-11-30, 1.28.6 to 1.28.7). Fix by hand: `make -B && make PREFIX=$HOME/.local install` in `page/`. The plan is a pacman hook (`/etc/pacman.d/hooks/`, on `libmupdf` upgrades) that rebuilds and reinstalls page. Linking MuPDF statically was the alternative, rejected for the size and for missing MuPDF's security fixes. Only page links MuPDF today; anything else that does later goes in the same hook.
 
 ### My own list
 
