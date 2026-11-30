@@ -400,6 +400,8 @@ These are the pieces a laptop daily driver needs that aren't one of the 30 proje
 
 Noted 2026-11-30: replace dwl with a compositor of our own, after everything else is done. dwl stays the daily driver until the new one can take over without losing anything.
 
+The versions, from 0.1 to 1.0, are in [docs/compositor-roadmap.md](docs/compositor-roadmap.md).
+
 What it has to be:
 
 - **Light.** No limit on the number of files (an exception to the one `.c`/`.h` rule), but the window manager itself under 5,000 lines if possible. For scale: sxwm fits in about that on X11, and dwl is 5,348 lines in `dwl.c` alone. Like dwl, it builds on wlroots and its scene graph; writing our own renderer, input and DRM handling is out, since that alone would be far past the budget.
@@ -435,7 +437,7 @@ What it has to be:
 - **Super + Tab:** an overview of all workspaces and their windows, zoomed out, to pick one or drag windows between workspaces, in both modes. It replaces dwl's super + Tab (back to the previous tag).
 - **Tiling mode takes after niri** for both: niri's recent-windows switcher and its zoomed-out overview are the models for how they look and move. Floating mode can use the same two views, closer to Windows' Alt + Tab and Task View.
 
-Open questions: the name; what tags become in floating mode (hidden and kept, like virtual desktops in Windows, or one desktop with every window); whether to start from dwl and cut it down or from tinywl and grow it (tinywl is about 1,000 lines and already has floating moves and resizes); and how far under 5,000 lines the protocols in step 4 allow. A rough budget (2026-11-30): core about 1,500 lines, floating 500, tiling and the toggle 250, layer shell, lock and the other protocols 500, XWayland 300, IPC and the window list 350, config 200: about 3,600, leaving room.
+Open questions: the name; what tags become in floating mode (hidden and kept, like virtual desktops in Windows, or one desktop with every window); whether to start from dwl and cut it down or from tinywl and grow it (tinywl is about 1,000 lines and already has floating moves and resizes); and how far under 5,000 lines the protocols in step 4 allow. A rough budget (2026-11-30) is in the roadmap: about 4,200 lines.
 
 **On idle RAM (1.3 to 1.5 GiB):** a new compositor alone won't change much. Measured 2026-11-30, dwl's own private memory is about 30 MB; most of its resident size, and deal's and Xwayland's, is the shared GPU driver libraries (Mesa) every GPU program maps, which `free` partly counts once per page. Xwayland is about 55 MB private and only needs to run while an X11 app is open (wlroots can start it lazily). Finding the rest is a measuring job of its own: `smem` or `/proc/*/smaps_rollup` per process at an idle boot, plus `Shmem` in `/proc/meminfo` (GPU buffers and tmpfs, 0.8 GiB with Steam running).
 
