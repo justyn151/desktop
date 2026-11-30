@@ -17,7 +17,7 @@ Ground rules that apply to every phase:
 
 **Next, in order:**
 
-1. `clip`, the clipboard manager, pulled forward next (2026-11-30). A window of its own with `run` as its backbone: run's search-as-you-type list fed with clipboard history instead of desktop entries, where picking one puts it back on the clipboard. The first step is `docs/clip-roadmap.md` (how run takes another source, what's kept and for how long, images, passwords left out), then 0.1. See its section in Phase 5
+1. `clip`, the clipboard manager, pulled forward next (2026-11-30). A window of its own with `run` as its backbone: run's search-as-you-type list fed with clipboard history instead of desktop entries, where picking one puts it back on the clipboard. The plan is [docs/clip-roadmap.md](docs/clip-roadmap.md) (a daemon on `ext_data_control_v1` that keeps copies alive, history on disk, `run --menu` as the picker on Super+V, passwords left out); 0.1 is next. See its section in Phase 5
 2. Alongside `clip`, `notify` toward 1.0 (see its section in Phase 5). 0.1 to 0.4 are in and installed (activated on first use): cards, the volume and brightness popup, `notify.conf` with live reload, do not disturb, a history panel (`notify history`) and bar's `[notify]` module. Left by hand: restart bar (dwl's `-s` child) for the module, the panel's clicks, Escape and wheel, Helium's notifications. Next is 1.0: checks on real senders, fuzzing, a week of use. The plan is [docs/notify-roadmap.md](docs/notify-roadmap.md)
 3. Alongside `notify`, `page` toward 1.0: its features (0.1 to 0.6) are in. Left: restart dwl (the float rule and brightness keys), the checks on dwl in `page/README.md`, a week as the only PDF and EPUB reader, fuzzing its own input (the places file, the config, the go-to field), README, tag `page-1.0.0`. One known crash is outside page: MuPDF 1.28.6's repair of some cut-off PDFs frees memory twice; reloads avoid it, opening such a file directly doesn't. The plan is [docs/page-roadmap.md](docs/page-roadmap.md)
 4. Alongside `page`, `vol` and `blue` toward 1.0 (hands-on, see [docs/sound-roadmap.md](docs/sound-roadmap.md)):
@@ -296,7 +296,15 @@ The detailed plan is in [docs/notify-roadmap.md](docs/notify-roadmap.md). It set
 
 ### clip (decided 2026-11-29, next as of 2026-11-30)
 
-The clipboard manager keeps a history of what was copied, and keeps the latest copy alive after the app it came from closes. Its history is a window of its own built on `run`: the same search-as-you-type list, fed with clipboard entries instead of desktop entries, where picking one puts it back on the clipboard. So it's a customized `run`, not a new UI. The details (how run takes another source, what's stored and for how long, images, passwords left out) go in a roadmap of its own, `docs/clip-roadmap.md`, when it's started.
+The clipboard manager keeps a history of what was copied, and keeps the latest copy alive after the app it came from closes. Its history is a window of its own built on `run`: the same search-as-you-type list, fed with clipboard entries instead of desktop entries, where picking one puts it back on the clipboard. So it's a customized `run`, not a new UI. The detailed plan is in [docs/clip-roadmap.md](docs/clip-roadmap.md). run takes another source through a dmenu-like menu mode (`run --menu`) that clip feeds; the history is kept in `$XDG_STATE_HOME/clip/` (200 entries, 64 MiB, 14 days by default); images are stored and shown as labels; copies marked as passwords are left out.
+
+| Version | Milestone | Status |
+|---|---|---|
+| 0.1 | The daemon keeps the latest copy alive after its source quits | Next |
+| 0.2 | History on disk, `clip list/get/copy/delete/clear` over `org.desk.Clip` | Not started |
+| 0.3 | The picker: `run --menu`, `clip pick`, Super+V | Not started |
+| 0.4 | Config, pause, keeping the primary selection | Not started |
+| 1.0 | Checks on real sources, fuzzing, a week of use, README, tag | Not started |
 
 ### files
 
