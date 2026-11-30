@@ -444,6 +444,38 @@ Open questions: the name; what tags become in floating mode (hidden and kept, li
 
 ---
 
+## Phase 8: Our own distro (after the compositor)
+
+Noted 2026-11-30: an independent Linux distribution, not based on Arch or any other distro: our own toolchain, packages, package manager and repository, with this desktop on top. The reason is control over updates. Nothing changes unless the user decides it should: packages update when a newer feature is wanted or for a security fix, never because one package moved on its own. page breaking on a libmupdf patch release (Phase 2, known issues) is the kind of thing this is meant to end.
+
+What it has to run: this desktop, a browser (Helium), Steam with Proton, and the NVIDIA driver, as well as Mesa for the iGPU.
+
+### Decisions
+
+- **No Flatpak.** Everything is a native package, Steam included.
+- **glibc and systemd stay.** Steam and NVIDIA's driver need glibc. The apps already use sd-bus, and dwl uses logind for brightness and sessions.
+- **A small base.** The kernel, glibc, the toolchain, systemd, Mesa, the NVIDIA kernel module and user-space driver, the wlroots stack, PipeWire, NetworkManager, BlueZ, MuPDF, fonts, and this desktop's apps. Roughly 300 to 500 packages, against Arch's 14,000. Nothing goes in that the desktop doesn't use.
+- **32-bit libraries for Steam.** Steam is a 32-bit client and needs a 32-bit set beside the 64-bit one: glibc, libgcc, Mesa and its Vulkan drivers, NVIDIA's 32-bit user-space libraries, libdrm, and a few X11 and audio libraries, about 40 packages built from the same recipes. Proton and games run in Steam's own runtime container (pressure-vessel), so the host needs little beyond that.
+- **Steam and the browser update themselves.** Steam's client updates in the user's home and Proton versions are picked inside Steam; neither touches the system. Helium is packaged from its prebuilt release, never compiled from source (Chromium takes hours), and updated by hand like everything else. A browser is the most exposed program on the system, so its security releases are worth taking promptly.
+- **Our own package manager, grown from `pkg` (project 24).** Recipes (source, version, checksum, build steps, dependencies), built in a clean root into binary packages, a signed repository, install, remove and upgrade. Small, in the spirit of KISS Linux's (about 1,000 lines of shell); written in C like the rest of the desktop, or as a shell script.
+- **Pinned versions and rollback.** Nothing upgrades unless asked: `pkg upgrade` shows what would change, and a single package can be upgraded alone. When a library's version changes, everything linked against it is rebuilt in the same upgrade, so nothing is left asking for a library that's gone. The previous package files are kept, so an upgrade can be rolled back, and a filesystem snapshot (btrfs) before each upgrade is an option.
+- **Security updates are the one duty.** Following the kernel, glibc, OpenSSL, the browser and Mesa's security announcements (oss-security, Repology for outdated versions) and shipping fixes within days.
+
+| Step | What | Notes |
+|---|---|---|
+| 1 | Bootstrap | A cross toolchain and a first minimal system, following the Linux From Scratch book, booting to a shell in a VM |
+| 2 | Package manager | Recipes, clean-root builds, binary packages, the repository, install, remove, upgrade, rollback |
+| 3 | Base system | systemd, networking, the kernel config for this laptop, firmware, all as packages built by the package manager |
+| 4 | Graphics and sound | Mesa, the NVIDIA module and libraries, the wlroots stack, PipeWire, BlueZ |
+| 5 | The desktop | The compositor and every app as packages, their configs as defaults |
+| 6 | Steam and the browser | The 32-bit set, Steam, Helium; Proton and a few games as the check |
+| 7 | Installer | A bootable ISO and an install script: partitions, bootloader, user, the right GPU driver |
+| 8 | Switch over | Installed on the laptop as the daily system, Arch removed |
+
+Open questions: the name; the init and service manager beyond systemd's defaults; the kernel (mainline, LTS, or both); the bootloader (systemd-boot is the simple choice); and how much of the toolchain bootstrap to automate.
+
+---
+
 ## The 30 projects
 
 ### Existing (7)
@@ -478,7 +510,7 @@ Open questions: the name; what tags become in floating mode (hidden and kept, li
 | 21 | `page` | PDF and document reader on libmupdf (PDF, EPUB, DOCX, ODT, and markdown through mark); 0.6 done, 1.0 next; roadmap in `docs/page-roadmap.md` |
 | 22 | shell | Lightweight Fish-inspired command interpreter |
 | 23 | `login` | Login screen, as a greetd greeter |
-| 24 | `pkg` | Build and install tool for the desktop repo |
+| 24 | `pkg` | Build and install tool for the desktop repo, later the distro's package manager (Phase 8) |
 | 25 | toolkit | Shared GUI widgets, extracted from `desk` once `files` shows what is really common |
 | 26 | `mark` | Markdown viewer for the terminal: renders headings, emphasis, lists, tables, code blocks and links with deal's text attributes, in a pager |
 | 27 | `note` (working name) | Note-taking app in the spirit of Obsidian and Excalidraw, on its own markup language |
