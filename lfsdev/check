@@ -1,0 +1,92 @@
+#!/bin/bash
+# lfsdev/check: distro 0.1's checks, after lfsdev/toolchain.
+#
+#  - the cross compiler builds C and C++, 64-bit and 32-bit, against $LFS
+#  - each program asks for the right dynamic loader
+#  - the programs run, through $LFS's own loader and libraries (no chroot, no root)
+#  - the temporary tools in $LFS run the same way
+#  - a manifest of $LFS's files, compared with the previous run's
+
+set -uo pipefail
+. "$(dirname "$0")/lib.sh"
+
+export PATH=$LFS/tools/bin:/usr/bin
+T=$(mktemp -d)
+trap 'rm -rf "$T"' EXIT
+fail=0
+
+ok()  { printf '  \033[32mok\033[0m    %s\n' "$*"; }
+bad() { printf '  \033[31mFAIL\033[0m  %s\n' "$*"; fail=1; }
+
+[ -x "$LFS/tools/bin/$LFS_TGT-gcc" ] || die "no toolchain in $LFS/tools; run lfsdev/toolchain first"
+
+# Run a program built for $LFS with $LFS's loader and libraries.
+run64() { "$LFS/usr/lib/ld-linux-x86-64.so.2" --library-path "$LFS/usr/lib" "$@"; }
+run32() { "$LFS/usr/lib32/ld-linux.so.2" --library-path "$LFS/usr/lib32" "$@"; }
+
+interp() { "$LFS_TGT-readelf" -l "$1" | sed -n 's/.*program interpreter: \(.*\)\]/\1/p'; }
+
+say "compilers"
+
+cat > "$T/hello.c" << 'EOF'
+#include <stdio.h>
+int main(void) { printf("hello %zu-bit\n", sizeof(void *) * 8); return 0; }
+EOF
+cat > "$T/hello.cc" << 'EOF'
+#include <iostream>
+#include <string>
+int main() { std::string s = "hello c++ "; std::cout << s << sizeof(void *) * 8 << "-bit\n"; }
+EOF
+
+try() { # try NAME EXPECTED_INTERP RUNNER COMPILER ARGS...
+	local name=$1 want=$2 runner=$3; shift 3
+	if ! "$@" -o "$T/$name" 2> "$T/$name.err"; then
+		bad "$name: does not compile ($(head -n1 "$T/$name.err"))"
+		return
+	fi
+	local got
+	got=$(interp "$T/$name")
+	[ "$got" = "$want" ] || { bad "$name: loader is '$got', expected '$want'"; return; }
+	local out
+	if out=$($runner "$T/$name" 2>&1); then ok "$name: $out"; else bad "$name: does not run ($out)"; fi
+}
+
+try c64   /lib64/ld-linux-x86-64.so.2 run64 "$LFS_TGT-gcc"        "$T/hello.c"
+try c32   /lib/ld-linux.so.2          run32 "$LFS_TGT-gcc" -m32   "$T/hello.c"
+try cxx64 /lib64/ld-linux-x86-64.so.2 run64 "$LFS_TGT-g++"        "$T/hello.cc"
+try cxx32 /lib/ld-linux.so.2          run32 "$LFS_TGT-g++" -m32   "$T/hello.cc"
+
+say "temporary tools"
+
+for p in bash cat ls sed grep gawk tar xz gzip make patch m4 find diff file; do
+	f=$LFS/usr/bin/$p
+	if [ ! -x "$f" ]; then bad "$p: missing"; continue; fi
+	case $("$LFS_TGT-readelf" -h "$f" 2> /dev/null | sed -n 's/.*Machine: *//p') in
+	*X86-64*) ;;
+	*) bad "$p: not an x86-64 program"; continue ;;
+	esac
+	if out=$(run64 "$f" --version 2>&1 | sed -n 1p) && [ -n "$out" ]; then ok "$p: $out"; else bad "$p: does not run"; fi
+done
+[ "$(readlink "$LFS/bin/sh")" = bash ] && ok "sh -> bash" || bad "/bin/sh is not bash"
+[ -x "$LFS/usr/bin/gcc" ] && [ -x "$LFS/usr/bin/cc" ] && ok "gcc and cc for the chroot" || bad "gcc pass 2 missing from \$LFS/usr/bin"
+
+say "manifest"
+
+mkdir -p "$LFSDEV_ROOT"
+man=$LFSDEV_ROOT/manifest   # outside state/, so --fresh keeps the baseline
+find "$LFS" -path "$SRC" -prune -o \( -type f -o -type l \) -printf '%P\n' | sort > "$T/manifest"
+if [ -f "$man" ]; then
+	if diff -q "$man" "$T/manifest" > /dev/null; then
+		ok "same $(wc -l < "$man") files as the previous run"
+	else
+		cp "$T/manifest" "$man.new"
+		bad "files differ from the first run's: diff $man $man.new"
+		diff "$man" "$man.new" | head -n 20
+	fi
+else
+	cp "$T/manifest" "$man"
+	ok "$(wc -l < "$man") files recorded in $man, the baseline for later runs"
+fi
+
+echo
+if [ "$fail" -eq 0 ]; then say "all checks passed"; else die "some checks failed"; fi

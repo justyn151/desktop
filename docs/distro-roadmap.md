@@ -27,10 +27,10 @@ What Arch carries for Steam today is a measure of the 32-bit work: 78 `lib32-*` 
 
 - **runit, elogind, eudev, basu** in place of systemd (PLAN.md, decided 2026-11-30). D-Bus is the reference `dbus-daemon`.
 - **glibc, GCC, x86_64**, with 32-bit libraries beside it for Steam. GCC is built with multilib (`--enable-multilib`) from the first toolchain, so the 32-bit set (0.8) needs no new compiler. 32-bit libraries go in `/usr/lib32`.
-- **Built from the Linux From Scratch book.** Its current stable edition (the SysV one, not systemd) is the guide for the toolchain and the base, with its multilib variant for the 32-bit pieces. Beyond LFS, Void's package templates are the reference for building without systemd.
+- **Built from the Multilib Linux From Scratch book, 13.1, SysVinit edition** (MLFS). LFS itself is systemd-only since 13.0 (its last SysV edition is 12.4), so MLFS's SysV edition is the guide: the same package versions as LFS 13.1, with the 32-bit (m32) steps built in. Its source list and checksums are pinned in `lfsdev/`. Beyond LFS, Void's package templates are the reference for building without systemd.
 - **A `/usr`-merged layout.** `/bin`, `/sbin` and `/lib` are links into `/usr`, as on Arch, so prebuilt programs (Steam, Helium, Spotify, NVIDIA) find what they expect.
 - **The package manager starts as POSIX shell.** It has to run inside the first minimal system, where shell is all there is. It's `pkg` (project 24) grown up. A C rewrite is an open question for later.
-- **Recipes in this repo, builds outside it.** Recipes are small text files: `distro/recipes/<name>/` in this repo, tracked by git like everything else. Sources, build roots and packages are large and live in `~/distro/` (sources, `build/`, `repo/`), not in git.
+- **Recipes in this repo, builds outside it.** Recipes are small text files: `lfsdev/recipes/<name>/` in this repo, beside the bootstrap scripts, tracked by git like everything else. Sources, build roots and packages are large and live in `~/lfsdev/` (`lfs/` with `lfs/sources/`, `build/`, `logs/`, later `repo/`), not in git.
 - **Versions are pinned, and changes are chosen.** Every recipe names one version and one checksum. Nothing moves until its recipe is edited.
 - **A library change rebuilds what links to it.** When a library's soname changes (`libmupdf.so.28.6` to `.28.7`), the package manager finds every package that links it (from each package's `NEEDED` entries) and rebuilds them in the same upgrade. That's what keeps page's libmupdf breakage (PLAN.md, Phase 2) from happening here.
 - **Testing in QEMU first, then on a USB drive.** QEMU with KVM covers everything up to the desktop. Wi-Fi, the NVIDIA GPU and suspend need the real laptop, so from 0.5 the system is installed on an external USB SSD and booted on the laptop, leaving the Arch install untouched until 1.0.
@@ -38,7 +38,7 @@ What Arch carries for Steam today is a measure of the 32-bit work: 78 `lib32-*` 
 ### Recipe layout
 
 ```text
-distro/recipes/zlib/
+lfsdev/recipes/zlib/
   version       1.3.1 1          the upstream version and the recipe's own revision
   sources       https://zlib.net/zlib-1.3.1.tar.xz
   checksums     sha256 of each source
@@ -52,20 +52,21 @@ A built package is a `.tar.zst` of its files with a manifest (name, version, the
 
 ## 0.1: The toolchain
 
-- Install the host's tools: QEMU, xorriso, squashfs-tools, btrfs-progs.
-- A disk image for the target system (40 GiB, sparse), partitioned and mounted at `$LFS` on the host.
-- LFS chapters 5 and 6: the cross toolchain (binutils, GCC pass 1 with multilib, the Linux headers, glibc, libstdc++), then the temporary tools cross-compiled into `$LFS`.
-- Every step as a script under `distro/bootstrap/`, so the whole toolchain can be rebuilt from scratch with one command. Logs per step.
+- MLFS chapters 4 to 6: the minimal layout, the cross toolchain (binutils, GCC pass 1 with multilib, the Linux headers, glibc 64-bit and 32-bit, libstdc++), then the temporary tools cross-compiled into `$LFS`.
+- `$LFS` is a plain directory, `~/lfsdev/lfs`, built as the normal user: chapters 5 and 6 need no root and no disk image. The image comes in 0.2, when the system has to boot.
+- `lfsdev/toolchain` does it all with one command, in a clean environment (`env -i`, as LFS's `lfs` user), a log and a marker per step so a rerun resumes. `lfsdev/check` runs the checks below.
 
 ### Checks
 
-- [ ] `distro/bootstrap/toolchain` runs from an empty disk image to the temporary tools with no manual steps
-- [ ] The cross GCC compiles a 64-bit and a 32-bit (`-m32`) "hello world"
-- [ ] A rerun from scratch produces the same tools (same file list and versions)
+- [ ] `lfsdev/toolchain` runs from nothing to the temporary tools with no manual steps
+- [ ] The cross GCC compiles a 64-bit and a 32-bit (`-m32`) "hello world", in C and C++, and they run through `$LFS`'s own loader
+- [ ] A rerun from scratch (`lfsdev/toolchain --fresh`) produces the same tools (`lfsdev/check` compares the file list with the first run's)
 
 ## 0.2: A system that boots
 
-- LFS chapters 7 and 8: chroot into `$LFS` and build the base system natively, about 80 packages from glibc to coreutils, util-linux, e2fsprogs and the shell.
+- Install the host's tools: QEMU, xorriso, squashfs-tools, btrfs-progs.
+- A disk image for the target system (40 GiB, sparse), partitioned, with `$LFS` copied onto it.
+- MLFS chapters 7 and 8: chroot into `$LFS` (the first step that needs root) and build the base system natively, about 80 packages from glibc to coreutils, util-linux, e2fsprogs and the shell.
 - Our own kernel, configured for QEMU first (virtio disk and network).
 - runit as PID 1: its three stages, a getty on the console, a service directory in `/etc/sv`, enabled services linked into `/var/service`. LFS's SysV boot scripts are replaced by runit's stage 1 (mounts, `fsck`, hostname, the clock).
 - A bootloader on the disk image (systemd-boot works without systemd as init; GRUB is the fallback).
@@ -80,7 +81,7 @@ A built package is a `.tar.zst` of its files with a manifest (name, version, the
 ## 0.3: The package manager
 
 ```text
-pkg build NAME        build a recipe in a clean root into ~/distro/repo/
+pkg build NAME        build a recipe in a clean root into ~/lfsdev/repo/
 pkg install NAME...   install packages and their dependencies
 pkg remove NAME...    remove packages (refuses if something depends on them)
 pkg list              installed packages and their versions

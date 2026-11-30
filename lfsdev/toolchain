@@ -1,0 +1,467 @@
+#!/bin/bash
+# lfsdev/toolchain: distro 0.1. Builds the cross toolchain and the temporary
+# tools into $LFS, following Multilib LFS 13.1 (SysVinit edition), chapters 4
+# to 6: x86_64 with 32-bit (m32) support in GCC and glibc from the start.
+#
+#   lfsdev/toolchain           build, resuming after the last finished step
+#   lfsdev/toolchain --fresh   remove $LFS (sources kept), logs and state first
+#
+# Runs as the normal user, no root needed. Nothing outside LFSDEV_ROOT
+# (~/lfsdev by default) is touched.
+
+# A clean environment, as LFS's "lfs" user has: nothing from the host's
+# profile leaks into the build (LFS chapter 4.4).
+if [ -z "${LFSDEV_CLEAN:-}" ]; then
+	exec env -i HOME="$HOME" TERM="${TERM:-dumb}" LFSDEV_CLEAN=1 \
+		${LFSDEV_ROOT:+LFSDEV_ROOT="$LFSDEV_ROOT"} ${LFSDEV_KEEP:+LFSDEV_KEEP=1} \
+		/bin/bash --noprofile --norc "$0" "$@"
+fi
+
+set -euo pipefail
+set +h
+umask 022
+. "$(dirname "$0")/lib.sh"
+
+export LC_ALL=POSIX
+export LFS LFS_TGT LFS_TGT32
+export PATH=$LFS/tools/bin:/usr/bin
+export CONFIG_SITE=$LFS/usr/share/config.site
+export MAKEFLAGS=-j$(nproc)
+
+if [ "${1:-}" = --fresh ]; then
+	say "removing $LFS (except sources), logs and state"
+	find "${LFS:?}" -mindepth 1 -maxdepth 1 ! -name sources -exec rm -rf {} + 2>/dev/null || true
+	rm -rf "${LOGS:?}" "${STATE:?}" "${BUILD:?}"
+elif [ -n "${1:-}" ]; then
+	die "unknown option: $1"
+fi
+
+# --- host check (LFS chapter 2.2, the parts that matter here) -------------
+
+for t in bash ld bison gawk gcc g++ grep gzip m4 make patch perl python3 sed tar makeinfo xz curl md5sum; do
+	command -v "$t" >/dev/null || die "the host needs $t"
+done
+[ "$(readlink -f /bin/sh)" = /usr/bin/bash ] || die "/bin/sh must be bash"
+[ "$(nproc)" -ge 1 ]
+
+# --- sources ---------------------------------------------------------------
+
+GLIBC_V=$(ver glibc)
+GCC_V=$(ver gcc)
+GLIBC_FHS=$(pinned 'glibc-fhs-1\.patch')
+GLIBC_FIXES=$(pinned "glibc-$GLIBC_V-upstream_fixes-1\.patch")
+
+say "sources"
+fetch $(for p in binutils gcc mpfr gmp mpc linux glibc m4 ncurses bash coreutils \
+	diffutils file findutils gawk grep gzip make patch sed tar xz; do src "$p"; done) \
+	"$GLIBC_FHS" "$GLIBC_FIXES"
+
+# --- chapter 4: the minimal layout ----------------------------------------
+
+s_layout() {
+	mkdir -pv "$LFS"/{lib64,etc,var} "$LFS"/usr/{bin,lib{,32},sbin}
+	for i in bin lib lib32 sbin; do
+		ln -sfnv usr/$i "$LFS/$i"
+	done
+	mkdir -pv "$LFS/tools"
+}
+
+# --- chapter 5: the cross toolchain ---------------------------------------
+
+gcc_libs() {
+	local p
+	for p in mpfr gmp mpc; do
+		tar -xf "$SRC/$(src $p)"
+		mv -v "$p-$(ver $p)" "$p"
+	done
+}
+
+gcc_multilib_seds() {
+	sed -e '/m64=/s/lib64/lib/' \
+	    -e '/m32=/s/m32=.*/m32=..\/lib32$(call if_multiarch,:i386-linux-gnu)/' \
+	    -i.orig gcc/config/i386/t-linux64
+	sed '/STACK_REALIGN_DEFAULT/s/0/(!TARGET_64BIT \&\& TARGET_SSE)/' \
+	    -i gcc/config/i386/i386.h
+}
+
+s_binutils_pass1() {
+	unpack binutils
+	mkdir -v build && cd build
+	../configure --prefix="$LFS/tools" \
+	             --with-sysroot="$LFS" \
+	             --target="$LFS_TGT"   \
+	             --disable-nls         \
+	             --enable-gprofng=no   \
+	             --disable-werror      \
+	             --enable-new-dtags    \
+	             --enable-default-hash-style=gnu
+	make
+	make install
+}
+
+s_gcc_pass1() {
+	unpack gcc
+	gcc_libs
+	gcc_multilib_seds
+	mkdir -v build && cd build
+	../configure                         \
+	    --target="$LFS_TGT"              \
+	    --prefix="$LFS/tools"            \
+	    --with-glibc-version="$GLIBC_V"  \
+	    --with-sysroot="$LFS"            \
+	    --with-newlib                    \
+	    --without-headers                \
+	    --enable-default-pie             \
+	    --enable-default-ssp             \
+	    --disable-fixincludes            \
+	    --enable-initfini-array          \
+	    --disable-nls                    \
+	    --disable-shared                 \
+	    --enable-multilib                \
+	    --with-multilib-list=m64,m32     \
+	    --disable-decimal-float          \
+	    --disable-threads                \
+	    --disable-libatomic              \
+	    --disable-libgomp                \
+	    --disable-libquadmath            \
+	    --disable-libssp                 \
+	    --disable-libvtv                 \
+	    --disable-libstdcxx              \
+	    --enable-languages=c,c++
+	make
+	make install
+	cat ../gcc/{limitx,glimits,limity}.h > \
+	    "$("$LFS_TGT-gcc" -print-file-name=include)/limits.h"
+}
+
+s_linux_headers() {
+	unpack linux
+	make mrproper
+	make headers
+	find usr/include -type f ! -name '*.h' -delete
+	cp -rv usr/include "$LFS/usr"
+}
+
+s_glibc() {
+	ln -sfv ../lib/ld-linux-x86-64.so.2 "$LFS/lib64"
+	ln -sfv ../lib/ld-linux-x86-64.so.2 "$LFS/lib64/ld-lsb-x86-64.so.3"
+	unpack glibc
+	patch -Np1 -i "$SRC/$GLIBC_FHS"
+	patch -Np1 -i "$SRC/$GLIBC_FIXES"
+	mkdir -v build && cd build
+	echo "rootsbindir=/usr/sbin" > configparms
+
+	# 64-bit
+	../configure                             \
+	      --prefix=/usr                      \
+	      --host="$LFS_TGT"                  \
+	      --build="$(../scripts/config.guess)" \
+	      --disable-nscd                     \
+	      libc_cv_slibdir=/usr/lib           \
+	      --enable-kernel=5.10
+	make
+	make DESTDIR="$LFS" install
+	sed '/RTLDLIST=/s@/usr@@g' -i "$LFS/usr/bin/ldd"
+
+	echo 'int main(){}' | "$LFS_TGT-gcc" -x c - -v -Wl,--verbose > dummy.log 2>&1
+	"$LFS_TGT-readelf" -l a.out | grep -F '[Requesting program interpreter: /lib64/ld-linux-x86-64.so.2]'
+	rm -v a.out dummy.log
+
+	# 32-bit
+	make clean
+	find .. -name "*.a" -delete
+	CC="$LFS_TGT-gcc -m32"                   \
+	CXX="$LFS_TGT-g++ -m32"                  \
+	../configure                             \
+	      --prefix=/usr                      \
+	      --host="$LFS_TGT32"                \
+	      --build="$(../scripts/config.guess)" \
+	      --disable-nscd                     \
+	      --with-headers="$LFS/usr/include"  \
+	      --libdir=/usr/lib32                \
+	      --libexecdir=/usr/lib32            \
+	      libc_cv_slibdir=/usr/lib32         \
+	      --enable-kernel=5.10
+	make
+	make DESTDIR="$PWD/DESTDIR" install
+	cp -a DESTDIR/usr/lib32 "$LFS/usr/"
+	install -vm644 DESTDIR/usr/include/gnu/{lib-names,stubs}-32.h \
+	               "$LFS/usr/include/gnu/"
+	ln -svf ../lib32/ld-linux.so.2 "$LFS/lib/ld-linux.so.2"
+
+	echo 'int main(){}' > dummy.c
+	"$LFS_TGT-gcc" -m32 dummy.c
+	"$LFS_TGT-readelf" -l a.out | grep -F '[Requesting program interpreter: /lib/ld-linux.so.2]'
+	rm -v dummy.c a.out
+}
+
+s_libstdcxx() {
+	unpack gcc
+	mkdir -v build && cd build
+	../libstdc++-v3/configure           \
+	    --host="$LFS_TGT"               \
+	    --build="$(../config.guess)"    \
+	    CXX="$LFS_TGT-gcc"              \
+	    --prefix=/usr                   \
+	    --enable-multilib               \
+	    --disable-nls                   \
+	    --disable-libstdcxx-pch         \
+	    --with-gxx-include-dir="/tools/$LFS_TGT/include/c++/$GCC_V"
+	make
+	make DESTDIR="$LFS" install
+	rm -v "$LFS"/usr/lib/lib{stdc++{,exp,fs},supc++}.la
+}
+
+# --- chapter 6: temporary tools, cross-compiled ---------------------------
+
+s_m4() {
+	cat > "$LFS/usr/share/config.site" << EOF
+ac_cv_func_posix_spawn_file_actions_addchdir=yes
+ac_cv_func_posix_spawn_file_actions_addfchdir=yes
+EOF
+	unpack m4
+	./configure --prefix=/usr   \
+	            --host="$LFS_TGT" \
+	            --build="$(build-aux/config.guess)"
+	make
+	make DESTDIR="$LFS" install
+}
+
+s_ncurses() {
+	unpack ncurses
+	mkdir build
+	pushd build
+	  ../configure --prefix="$LFS/tools" AWK=gawk
+	  make -C include
+	  make -C progs tic
+	  install progs/tic "$LFS/tools/bin"
+	popd
+
+	./configure --prefix=/usr                \
+	            --host="$LFS_TGT"            \
+	            --build="$(./config.guess)"  \
+	            --mandir=/usr/share/man      \
+	            --with-manpage-format=normal \
+	            --with-shared                \
+	            --without-normal             \
+	            --with-cxx-shared            \
+	            --without-debug              \
+	            --without-ada                \
+	            --disable-stripping          \
+	            AWK=gawk
+	make
+	make DESTDIR="$LFS" install
+	ln -sfv libncursesw.so "$LFS/usr/lib/libncurses.so"
+	sed -e 's/^#if.*XOPEN.*$/#if 1/' -i "$LFS/usr/include/curses.h"
+
+	make distclean
+	CC="$LFS_TGT-gcc -m32"                \
+	CXX="$LFS_TGT-g++ -m32"               \
+	./configure --prefix=/usr             \
+	            --host="$LFS_TGT32"       \
+	            --build="$(./config.guess)" \
+	            --libdir=/usr/lib32       \
+	            --mandir=/usr/share/man   \
+	            --with-shared             \
+	            --without-normal          \
+	            --with-cxx-shared         \
+	            --without-debug           \
+	            --without-ada             \
+	            --disable-stripping
+	make
+	make DESTDIR="$PWD/DESTDIR" TIC_PATH="$(pwd)/build/progs/tic" install
+	ln -sv libncursesw.so DESTDIR/usr/lib32/libncurses.so
+	cp -Rv DESTDIR/usr/lib32/* "$LFS/usr/lib32"
+	rm -rf DESTDIR
+}
+
+s_bash() {
+	unpack bash
+	./configure --prefix=/usr                        \
+	            --build="$(sh support/config.guess)" \
+	            --host="$LFS_TGT"                    \
+	            --without-bash-malloc                \
+	            --docdir="/usr/share/doc/bash-$(ver bash)"
+	make
+	make DESTDIR="$LFS" install
+	ln -sfv bash "$LFS/bin/sh"
+}
+
+s_coreutils() {
+	unpack coreutils
+	./configure --prefix=/usr                       \
+	            --host="$LFS_TGT"                   \
+	            --build="$(build-aux/config.guess)" \
+	            --enable-install-program=hostname
+	make
+	make DESTDIR="$LFS" install
+	mv -v "$LFS/usr/bin/chroot" "$LFS/usr/sbin"
+	mkdir -pv "$LFS/usr/share/man/man8"
+	mv -v "$LFS/usr/share/man/man1/chroot.1" "$LFS/usr/share/man/man8/chroot.8"
+	sed -i 's/"1"/"8"/' "$LFS/usr/share/man/man8/chroot.8"
+}
+
+s_diffutils() {
+	unpack diffutils
+	./configure --prefix=/usr   \
+	            --host="$LFS_TGT" \
+	            gl_cv_func_strcasecmp_works=yes \
+	            --build="$(./build-aux/config.guess)"
+	make
+	make DESTDIR="$LFS" install
+}
+
+s_file() {
+	unpack file
+	mkdir build
+	pushd build
+	  ../configure --disable-bzlib      \
+	               --disable-libseccomp \
+	               --disable-xzlib      \
+	               --disable-zlib
+	  make
+	popd
+	./configure --prefix=/usr --host="$LFS_TGT" --build="$(./config.guess)"
+	make FILE_COMPILE="$(pwd)/build/src/file"
+	make DESTDIR="$LFS" install
+	rm -v "$LFS/usr/lib/libmagic.la"
+}
+
+s_findutils() {
+	unpack findutils
+	./configure --prefix=/usr                   \
+	            --localstatedir=/var/lib/locate \
+	            --host="$LFS_TGT"               \
+	            --build="$(build-aux/config.guess)"
+	make
+	make DESTDIR="$LFS" install
+}
+
+s_gawk() {
+	unpack gawk
+	sed -i 's/extras//' Makefile.in
+	./configure --prefix=/usr   \
+	            --host="$LFS_TGT" \
+	            --build="$(build-aux/config.guess)"
+	make
+	make DESTDIR="$LFS" install
+}
+
+# grep, make, patch, sed, tar: the same three lines each
+s_simple() {
+	unpack "$1"
+	./configure --prefix=/usr   \
+	            --host="$LFS_TGT" \
+	            --build="$(build-aux/config.guess)"
+	make
+	make DESTDIR="$LFS" install
+}
+s_grep()  { s_simple grep; }
+s_make()  { s_simple make; }
+s_patch() { s_simple patch; }
+s_sed()   { s_simple sed; }
+s_tar()   { s_simple tar; }
+
+s_gzip() {
+	unpack gzip
+	./configure --prefix=/usr --host="$LFS_TGT"
+	make
+	make DESTDIR="$LFS" install
+}
+
+s_xz() {
+	unpack xz
+	./configure --prefix=/usr                       \
+	            --host="$LFS_TGT"                   \
+	            --build="$(build-aux/config.guess)" \
+	            --disable-static                    \
+	            --docdir="/usr/share/doc/xz-$(ver xz)"
+	make
+	make DESTDIR="$LFS" install
+	rm -v "$LFS/usr/lib/liblzma.la"
+}
+
+s_binutils_pass2() {
+	unpack binutils
+	# The book's fix for libtool linking against the host's libraries; the
+	# line number belongs to this exact version, so check it's still there.
+	sed -n '6031p' ltmain.sh | grep -q 'add_dir' || die "ltmain.sh line 6031 moved"
+	sed '6031s/$add_dir//' -i ltmain.sh
+	mkdir -v build && cd build
+	../configure                   \
+	    --prefix=/usr              \
+	    --build="$(../config.guess)" \
+	    --host="$LFS_TGT"          \
+	    --disable-nls              \
+	    --enable-shared            \
+	    --enable-gprofng=no        \
+	    --disable-werror           \
+	    --enable-64-bit-bfd        \
+	    --enable-new-dtags         \
+	    --enable-default-hash-style=gnu
+	make
+	make DESTDIR="$LFS" install
+	rm -v "$LFS"/usr/lib/lib{bfd,ctf,ctf-nobfd,opcodes,sframe}.{a,la}
+}
+
+s_gcc_pass2() {
+	unpack gcc
+	gcc_libs
+	gcc_multilib_seds
+	mkdir -v build && cd build
+	../configure                     \
+	    --build="$(../config.guess)" \
+	    --host="$LFS_TGT"            \
+	    --target="$LFS_TGT"          \
+	    --prefix=/usr                \
+	    --with-build-sysroot="$LFS"  \
+	    --enable-default-pie         \
+	    --enable-default-ssp         \
+	    --disable-fixincludes        \
+	    --disable-nls                \
+	    --enable-multilib            \
+	    --with-multilib-list=m64,m32 \
+	    --disable-libatomic          \
+	    --disable-libgomp            \
+	    --disable-libquadmath        \
+	    --disable-libsanitizer       \
+	    --disable-libssp             \
+	    --disable-libvtv             \
+	    --enable-languages=c,c++     \
+	    CXX_FOR_TARGET="$LFS_TGT-gcc -nostdinc++" \
+	    LDFLAGS_FOR_TARGET="-L$PWD/$LFS_TGT/libgcc" \
+	    target_configargs=gcc_cv_target_thread_file=posix
+	make
+	make DESTDIR="$LFS" install
+	ln -sfv gcc "$LFS/usr/bin/cc"
+}
+
+# --- run ------------------------------------------------------------------
+
+T0=$(date +%s)
+step 00-layout         s_layout
+step 05-binutils-pass1 s_binutils_pass1
+step 05-gcc-pass1      s_gcc_pass1
+step 05-linux-headers  s_linux_headers
+step 05-glibc          s_glibc
+step 05-libstdcxx      s_libstdcxx
+step 06-m4             s_m4
+step 06-ncurses        s_ncurses
+step 06-bash           s_bash
+step 06-coreutils      s_coreutils
+step 06-diffutils      s_diffutils
+step 06-file           s_file
+step 06-findutils      s_findutils
+step 06-gawk           s_gawk
+step 06-grep           s_grep
+step 06-gzip           s_gzip
+step 06-make           s_make
+step 06-patch          s_patch
+step 06-sed            s_sed
+step 06-tar            s_tar
+step 06-xz             s_xz
+step 06-binutils-pass2 s_binutils_pass2
+step 06-gcc-pass2      s_gcc_pass2
+T1=$(date +%s)
+
+say "toolchain done in $(( (T1 - T0) / 60 ))m $(( (T1 - T0) % 60 ))s; now run lfsdev/check"
