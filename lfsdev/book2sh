@@ -101,7 +101,7 @@ def order(ch):
 
 def blocks(s):
     out = []
-    for m in re.finditer(r'<pre class="(?:userinput|root)"[^>]*>(.*?)</pre>', s, re.S):
+    for m in re.finditer(r'<pre class="(?:userinput|root|install)"[^>]*>(.*?)</pre>', s, re.S):
         t = html.unescape(re.sub(r"<[^>]+>", "", m.group(1))).strip()
         out.append(t)
     return out

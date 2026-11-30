@@ -318,6 +318,7 @@ make DESTDIR=$PWD/DESTDIR install
 cp -a DESTDIR/usr/lib32/* /usr/lib32/
 install -vm644 DESTDIR/usr/include/gnu/{lib-names,stubs}-32.h \
                /usr/include/gnu/
+echo "/usr/lib32" > /etc/ld.so.conf.d/lib32.conf
 echo 'int main(){}' > dummy.c
 gcc -m32 dummy.c
 readelf -l a.out | grep '/ld-linux'
