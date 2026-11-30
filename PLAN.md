@@ -403,7 +403,8 @@ Noted 2026-11-30: replace dwl with a compositor of our own, after everything els
 What it has to be:
 
 - **Light.** No limit on the number of files (an exception to the one `.c`/`.h` rule), but under 5,000 lines in total if possible. For scale: sxwm fits in about that on X11, and dwl is 5,348 lines in `dwl.c` alone. Like dwl, it builds on wlroots and its scene graph; writing our own renderer, input and DRM handling is out, since that alone would be far past the budget.
-- **Floating first, tiling second.** Windows float by default, and a key (and an IPC command for bar) switches the current tag between floating and tiling. Floating gets the care: moving and resizing with the mouse and keys, snapping to edges and halves, remembered positions per app. Tiling keeps what dwl has now: master and stack, directional focus and swap, gaps.
+- **Floating first, tiling second.** Windows float by default, and a key (and an IPC command for bar) switches the current tag between floating and tiling. Floating gets the care: moving and resizing with the mouse and keys (super + left drag moves a window, super + right drag resizes it, as in most window managers), snapping to edges and halves, remembered positions per app. Tiling keeps what dwl has now: master and stack, directional focus and swap, gaps.
+- **A taskbar variant of bar for floating.** In floating mode bar looks more like a regular Windows desktop: at the bottom of the screen, a super menu on the left (opened by the super key or a click, probably built on `run`), and a button for each open window that focuses, minimizes or restores it, with the tray and clock on the right. Tiling keeps today's bar at the top. The compositor tells bar which mode the tag is in and sends it the window list over the IPC (the foreign toplevel protocol is the standard route for the window list).
 - **Works with everything dwl does today.** Steam and other X11 apps through XWayland; the layer shell (bar, run, wall, notify), `ext-session-lock-v1` (lock), the IPC bar reads, screencopy for shot, the portals, idle notify, gamma control, output management, pointer constraints and relative pointer for games, the cursor shape protocol, input methods, wallpaper-derived borders and `dwl.conf`'s settings.
 - **The effects planned for dwl** (animations, then blur through scenefx) carry over. Whatever is built for dwl first should be written so it can move across.
 
@@ -412,6 +413,7 @@ What it has to be:
 | 1 | Skeleton | Outputs, xdg-shell windows, keyboard and pointer, floating only; runs nested in dwl for testing |
 | 2 | Floating | Move and resize, snapping, focus rules, tags, fullscreen and maximize, per-app rules |
 | 3 | Tiling | The toggle, master and stack, directional focus and swap, gaps |
+| 3b | Taskbar | bar's bottom variant: super menu, a button per window, minimize and restore; switches with the mode |
 | 4 | Desktop protocols | Layer shell, IPC (the same one bar reads now, so bar doesn't change), session lock, screencopy, idle, gamma, output management, decorations |
 | 5 | XWayland and games | Steam, its games, pointer constraints, relative pointer, tearing control |
 | 6 | Config and colors | `dwl.conf`'s settings through desk's config, live palette from wall |
