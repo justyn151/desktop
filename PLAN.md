@@ -448,12 +448,17 @@ Open questions: the name; what tags become in floating mode (hidden and kept, li
 
 Noted 2026-11-30: an independent Linux distribution, not based on Arch or any other distro: our own toolchain, packages, package manager and repository, with this desktop on top. The reason is control over updates. Nothing changes unless the user decides it should: packages update when a newer feature is wanted or for a security fix, never because one package moved on its own. page breaking on a libmupdf patch release (Phase 2, known issues) is the kind of thing this is meant to end.
 
-What it has to run: this desktop, a browser (Helium), Steam with Proton, and the NVIDIA driver, as well as Mesa for the iGPU.
+What it has to run: this desktop, a browser (Helium), Steam with Proton, and the NVIDIA driver, as well as Mesa for the iGPU. Also:
+
+- **Tailscale.** Packaged from its prebuilt static release (it's Go). Needs the `tun` module in the kernel config, nftables, and a service for `tailscaled`.
+- **Spotify with Spicetify.** Spotify only ships as a `.deb` (or Snap and Flatpak), so its package unpacks the `.deb` into `/opt/spotify` with its libraries as dependencies (GTK 3, NSS, ALSA, libcurl), as the AUR does. Spicetify (Go) patches Spotify's own files, so Spotify's directory is made writable by the user's group, or Spotify is installed per user. Spotify is an X11 app, so it runs through XWayland unless Wayland flags are passed.
+- **Programming basics.** GCC and G++ (the toolchain is there anyway), make, CMake, Meson and Ninja, pkg-config, git, gdb, Valgrind, and Python 3 (Meson and Mesa's build need it regardless). Clang and LLVM too: Mesa's software renderer needs LLVM, so it's in the base already. Python packages go in virtual environments with pip; the system Python is the distro's, not the user's.
 
 ### Decisions
 
 - **No Flatpak.** Everything is a native package, Steam included.
-- **glibc and systemd stay.** Steam and NVIDIA's driver need glibc. The apps already use sd-bus, and dwl uses logind for brightness and sessions.
+- **glibc stays.** Steam and NVIDIA's driver need it.
+- **systemd is open (see below).** The lean is runit as init and supervisor, elogind for logind's API, eudev for devices, and basu for sd-bus, as Void and Artix do.
 - **A small base.** The kernel, glibc, the toolchain, systemd, Mesa, the NVIDIA kernel module and user-space driver, the wlroots stack, PipeWire, NetworkManager, BlueZ, MuPDF, fonts, and this desktop's apps. Roughly 300 to 500 packages, against Arch's 14,000. Nothing goes in that the desktop doesn't use.
 - **Wi-Fi from the start.** The laptop's card is a MediaTek MT7921 (`mt7921e` driver), which also carries the Bluetooth (`btusb` with `btmtk`). It needs the driver built into the kernel config, its firmware (`mediatek/WIFI_MT7961_*` and `BT_RAM_CODE_MT7961_*`, packaged from linux-firmware: only what the hardware uses, not the whole 1 GB set), `wireless-regdb` for the country's channels and power limits, and `wpa_supplicant` as NetworkManager's backend, as on Arch today. net and blue run on top unchanged. The installer needs Wi-Fi too, so the ISO carries the same pieces and a way to connect before installing (net, or `nmcli`).
 - **32-bit libraries for Steam.** Steam is a 32-bit client and needs a 32-bit set beside the 64-bit one: glibc, libgcc, Mesa and its Vulkan drivers, NVIDIA's 32-bit user-space libraries, libdrm, and a few X11 and audio libraries, about 40 packages built from the same recipes. Proton and games run in Steam's own runtime container (pressure-vessel), so the host needs little beyond that.
@@ -473,7 +478,19 @@ What it has to run: this desktop, a browser (Helium), Steam with Proton, and the
 | 7 | Installer | A bootable ISO and an install script: partitions, bootloader, user, the right GPU driver |
 | 8 | Switch over | Installed on the laptop as the daily system, Arch removed |
 
-Open questions: the name; the kernel (mainline, LTS, or both); the bootloader (systemd-boot is the simple choice); and how much of the toolchain bootstrap to automate.
+**systemd or not.** systemd is large, but what this desktop leans on isn't its init: it's sd-bus (bar, notify, net, vol, blue and files' portal use it), logind (dwl's brightness through `SetBrightness`, seat and device access for wlroots, sessions for polkit, suspend and the lid) and udev (libinput, Mesa, wlroots). Replacing systemd means replacing each:
+
+| systemd piece | Replacement | Notes |
+|---|---|---|
+| Init and services | runit | About 5,000 lines of C, a directory per service with a `run` script. Void's default. Tailscale, NetworkManager, BlueZ and PipeWire all run fine under it |
+| logind | elogind | logind cut out of systemd, the same D-Bus API, so dwl and polkit don't change. `seatd` is the smaller choice for wlroots alone, but brightness, polkit and suspend need logind's API |
+| udev | eudev or systemd's udev built alone | Needed by libinput, Mesa and wlroots |
+| sd-bus | basu | sd-bus taken out of systemd, the same API; the apps relink against it |
+| journald | runit's `svlogd` | Plain log files per service |
+
+Writing our own init is possible later (PID 1 and a supervisor are small), but the work is in logind, not init, and elogind already exists. The idle RAM saved is modest, tens of MB.
+
+Open questions: the name; systemd, or runit with elogind (the lean), or our own init later; the kernel (mainline, LTS, or both); the bootloader (systemd-boot is the simple choice); and how much of the toolchain bootstrap to automate.
 
 ---
 
