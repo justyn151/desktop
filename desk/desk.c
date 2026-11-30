@@ -2413,12 +2413,11 @@ static void apps_list_entry(void *data, const char *section, const char *key, co
     free(ids);
 }
 
-static int apps_load_globs(DeskApps *apps, const char *path)
+static int apps_load_globs(DeskApps *apps, const char *path, size_t *capacity)
 {
     char *text = apps_read(path);
     if (!text)
         return errno == ENOMEM ? ENOMEM : 0;
-    size_t capacity = 0;
     int error = 0;
     for (char *line = text, *next; line && *line && !error; line = next) {
         next = strchr(line, '\n');
@@ -2435,7 +2434,7 @@ static int apps_load_globs(DeskApps *apps, const char *path)
         char *flags = strchr(pattern, ':');
         if (flags)
             *flags++ = 0;
-        if (!apps_grow((void **)&apps->globs, &capacity, apps->glob_count, sizeof *apps->globs)) {
+        if (!apps_grow((void **)&apps->globs, capacity, apps->glob_count, sizeof *apps->globs)) {
             error = ENOMEM;
             break;
         }
@@ -2491,14 +2490,19 @@ int desk_apps_load(DeskApps *apps)
     if (!error)
         error = state.error;
 
-    /* The globs: the first mime directory that has them. */
-    for (size_t i = 0; !error && data[i] && !apps->glob_count; ++i) {
+    /* The globs: every mime directory's, the user's first, as the
+       shared-mime-info spec merges them. Taking only the first that had
+       any let a user database with one package (an app's video/mpeg)
+       hide the system's, so every file came back as text. On equal
+       weight and length the earlier directory's glob wins. */
+    size_t glob_capacity = 0;
+    for (size_t i = 0; !error && data[i]; ++i) {
         char *path;
         if (asprintf(&path, "%s/mime/globs2", data[i]) < 0) {
             error = ENOMEM;
             break;
         }
-        error = apps_load_globs(apps, path);
+        error = apps_load_globs(apps, path, &glob_capacity);
         free(path);
     }
     apps_free_strings(data);
