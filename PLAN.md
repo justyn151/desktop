@@ -11,29 +11,30 @@ Ground rules that apply to every phase:
 
 ---
 
-## Where things stand (2026-11-29)
+## Where things stand (2026-11-30)
 
-**Now:** the daily-driver basics are in. Bluetooth works (`rtkit` installed, headphones paired), and `blue` 0.3 manages it from a TUI and bar. Volume has keys in dwl, a bar module, and `vol` 0.4, and the brightness keys work through logind: the command line plus a mixer window built like files (`vol mixer`, opened from bar's click). Helium is installed as the browser. `files` 0.1 to 0.6 are in, with the file picker live through `xdg-desktop-portal`; files, `mark` and `view` all have their features in and 1.0 checks to go, alongside daily use. `page`, the document viewer (first called `read`, a shell builtin), is at 0.6: PDF, EPUB, DOCX, ODT and markdown (through `mark --html`) as a continuous scroll, zoom, rendering on a worker thread, an outline sidebar, go to page, links, back and forward, search, text selection and copying, passwords, reload on change, dark reading, a config, remembered places and the palette's colors, on libmupdf (installed), and the default for documents and markdown. It floats over the focused window in dwl, and links to other documents open in the same window. Details are in [docs/page-roadmap.md](docs/page-roadmap.md), [docs/sound-roadmap.md](docs/sound-roadmap.md), [docs/files-roadmap.md](docs/files-roadmap.md), [docs/view-roadmap.md](docs/view-roadmap.md) and [docs/mark-roadmap.md](docs/mark-roadmap.md).
+**Now:** the daily-driver basics are in. Bluetooth works (`rtkit` installed, headphones paired), and `blue` 0.3 manages it from a TUI and bar. Volume has keys in dwl, a bar module, and `vol` 0.4, and the brightness keys work through logind: the command line plus a mixer window built like files (`vol mixer`, opened from bar's click). Helium is installed as the browser. `files` 0.1 to 0.6 are in, with the file picker live through `xdg-desktop-portal`; files, `mark` and `view` all have their features in and 1.0 checks to go, alongside daily use. `page`, the document viewer (first called `read`, a shell builtin), is at 0.6: PDF, EPUB, DOCX, ODT and markdown (through `mark --html`) as a continuous scroll, zoom, rendering on a worker thread, an outline sidebar, go to page, links, back and forward, search, text selection and copying, passwords, reload on change, dark reading, a config, remembered places and the palette's colors, on libmupdf (installed), and the default for documents and markdown. It floats over the focused window in dwl, and links to other documents open in the same window. `notify` 0.1 to 0.4 are in: the notification server, the volume and brightness popup, a config with live reload, do not disturb, a history panel and bar's `[notify]` module. Details are in [docs/notify-roadmap.md](docs/notify-roadmap.md), [docs/page-roadmap.md](docs/page-roadmap.md), [docs/sound-roadmap.md](docs/sound-roadmap.md), [docs/files-roadmap.md](docs/files-roadmap.md), [docs/view-roadmap.md](docs/view-roadmap.md) and [docs/mark-roadmap.md](docs/mark-roadmap.md).
 
 **Next, in order:**
 
-1. `notify`, the notification daemon and the volume and brightness popups, pulled forward ahead of `lock` (see its section in Phase 5). 0.1 to 0.4 are in and installed (activated on first use): cards, the volume and brightness popup, `notify.conf` with live reload, do not disturb, a history panel (`notify history`) and bar's `[notify]` module. Left by hand: restart bar (dwl's `-s` child) for the module, the panel's clicks, Escape and wheel, Helium's notifications. Next is 1.0: checks on real senders, fuzzing, a week of use. The plan is [docs/notify-roadmap.md](docs/notify-roadmap.md)
-2. Alongside `notify`, `page` toward 1.0: its features (0.1 to 0.6) are in. Left: restart dwl (the float rule and brightness keys), the checks on dwl in `page/README.md`, a week as the only PDF and EPUB reader, fuzzing its own input (the places file, the config, the go-to field), README, tag `page-1.0.0`. One known crash is outside page: MuPDF 1.28.6's repair of some cut-off PDFs frees memory twice; reloads avoid it, opening such a file directly doesn't. The plan is [docs/page-roadmap.md](docs/page-roadmap.md)
-3. Alongside `page`, `vol` and `blue` toward 1.0 (hands-on, see [docs/sound-roadmap.md](docs/sound-roadmap.md)):
+1. `clip`, the clipboard manager, pulled forward next (2026-11-30). A window of its own with `run` as its backbone: run's search-as-you-type list fed with clipboard history instead of desktop entries, where picking one puts it back on the clipboard. The first step is `docs/clip-roadmap.md` (how run takes another source, what's kept and for how long, images, passwords left out), then 0.1. See its section in Phase 5
+2. Alongside `clip`, `notify` toward 1.0 (see its section in Phase 5). 0.1 to 0.4 are in and installed (activated on first use): cards, the volume and brightness popup, `notify.conf` with live reload, do not disturb, a history panel (`notify history`) and bar's `[notify]` module. Left by hand: restart bar (dwl's `-s` child) for the module, the panel's clicks, Escape and wheel, Helium's notifications. Next is 1.0: checks on real senders, fuzzing, a week of use. The plan is [docs/notify-roadmap.md](docs/notify-roadmap.md)
+3. Alongside `notify`, `page` toward 1.0: its features (0.1 to 0.6) are in. Left: restart dwl (the float rule and brightness keys), the checks on dwl in `page/README.md`, a week as the only PDF and EPUB reader, fuzzing its own input (the places file, the config, the go-to field), README, tag `page-1.0.0`. One known crash is outside page: MuPDF 1.28.6's repair of some cut-off PDFs frees memory twice; reloads avoid it, opening such a file directly doesn't. The plan is [docs/page-roadmap.md](docs/page-roadmap.md)
+4. Alongside `page`, `vol` and `blue` toward 1.0 (hands-on, see [docs/sound-roadmap.md](docs/sound-roadmap.md)):
    - Restart dwl, then check the audio keys, scrolling and clicking bar's `Vol` (the mixer opens floating and centered) and `BT` (blue opens)
    - The open mixer checks: a browser tab's stream moved to headphones stays there, a headset switched to HFP adds its mic under Input, removing the default output moves its streams
    - A week of use: calls with a headset, HDMI out, suspend with headphones connected
    - READMEs, tags `vol-1.0.0` and `blue-1.0.0`
-4. The browser's last steps: check Helium is the default for `http`, `https` and `text/html` in `mimeapps.list`, and that its upload and download dialogs come up as files through the portal (the reason for files 0.6)
-5. `files` toward 1.0: live checks, a week of daily use, fuzzing the listing and the portal input, final README, tag `files-1.0.0`. After 1.0: dialogs as windows of their own that can be dragged. files is a mouse-first explorer, not a keyboard-first one.
-6. Alongside `files`, `mark` toward 1.0: the 0.1 to 0.5 live checks in deal (`mark/README.md`), a week of daily use, fuzzing the parser and the pager's input, final README, tag `mark-1.0.0`
-7. Alongside `files`, `view` toward 1.0:
+5. The browser's last steps: check Helium is the default for `http`, `https` and `text/html` in `mimeapps.list`, and that its upload and download dialogs come up as files through the portal (the reason for files 0.6)
+6. `files` toward 1.0: live checks, a week of daily use, fuzzing the listing and the portal input, final README, tag `files-1.0.0`. After 1.0: dialogs as windows of their own that can be dragged. files is a mouse-first explorer, not a keyboard-first one.
+7. Alongside `files`, `mark` toward 1.0: the 0.1 to 0.5 live checks in deal (`mark/README.md`), a week of daily use, fuzzing the parser and the pager's input, final README, tag `mark-1.0.0`
+8. Alongside `files`, `view` toward 1.0:
    - 0.5 live checks: `make -C view install`, `make -C dwl install`, restart dwl, then the four checks in `view/README.md` (floating, `run`, wallpaper recolor; `xdg-open` waits for xdg-utils)
    - 0.4 live checks once there are sample files: a portrait phone photo, a WebP, an animated GIF
    - A week as the default image viewer, with annoyances in `docs/view-papercuts.md`
    - Fuzz `desk_image_load` (PNG, JPEG, GIF, WebP, EXIF) under ASan/UBSan for a few hours, especially the hand-written GIF decoder
    - Final README pass and tag `view-1.0.0`
-8. Back to the open items: deal 0.10.4 and 0.11.0 (Phase 1), the week on deal and removing foot (Phase 1.4), shot 0.5 and 1.0 (Phase 4), then Phase 3
+9. Back to the open items: deal 0.10.4 and 0.11.0 (Phase 1), the week on deal and removing foot (Phase 1.4), shot 0.5 and 1.0 (Phase 4), then Phase 3
 
 **Recently finished:**
 
@@ -240,8 +241,8 @@ Notes:
 Rough order, based on what gets touched most often day to day:
 
 1. `lock`
-2. `notify`: pulled forward next (2026-11-29), ahead of `lock`, because the volume and brightness keys have no feedback without it
-3. `clip`
+2. `notify`: pulled forward (2026-11-29), ahead of `lock`, because the volume and brightness keys have no feedback without it; 0.1 to 0.4 done, 1.0 in progress
+3. `clip`: pulled forward next (2026-11-30), after notify 0.4
 4. `vol`, with `blue` beside it: both pulled forward after the browser; features done, 1.0 in progress (see [docs/sound-roadmap.md](docs/sound-roadmap.md))
    - `page` follows them, pulled forward ahead of the rest of this list (see below)
 5. `power`
@@ -293,7 +294,7 @@ The notification daemon (`org.freedesktop.Notifications`) and the desktop's popu
 
 The detailed plan is in [docs/notify-roadmap.md](docs/notify-roadmap.md). It settles the history question (a panel notify draws itself, toggled from a `[notify]` bar module) and how volume reaches the OSD (vol sends it after each change). Still open: how `lock` shows (or hides) notifications on the lock screen.
 
-### clip (decided 2026-11-29, not scheduled)
+### clip (decided 2026-11-29, next as of 2026-11-30)
 
 The clipboard manager keeps a history of what was copied, and keeps the latest copy alive after the app it came from closes. Its history is a window of its own built on `run`: the same search-as-you-type list, fed with clipboard entries instead of desktop entries, where picking one puts it back on the clipboard. So it's a customized `run`, not a new UI. The details (how run takes another source, what's stored and for how long, images, passwords left out) go in a roadmap of its own, `docs/clip-roadmap.md`, when it's started.
 
