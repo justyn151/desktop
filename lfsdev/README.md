@@ -14,7 +14,7 @@ lfsdev/toolchain --fresh   # start again from nothing (downloaded sources are ke
 
 No root needed: everything happens as the normal user, inside `~/lfsdev` (set `LFSDEV_ROOT` to use another place). Nothing else on the system is touched. `LFSDEV_KEEP=1` keeps each step's build directory instead of removing it after success.
 
-It takes about 15 SBU (the book's unit: the time binutils takes to build), around 10 to 15 minutes on this laptop (binutils pass 1, one SBU, took 35 s), plus downloading about 250 MB.
+It takes about 15 SBU (the book's unit: the time binutils takes to build), about 29 minutes on this laptop, most of it the two GCC builds (8 and 10 minutes with multilib) and glibc (5), plus downloading about 250 MB the first time.
 
 ## Files
 
