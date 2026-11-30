@@ -58,8 +58,8 @@ A built package is a `.tar.zst` of its files with a manifest (name, version, the
 
 ### Checks
 
-- [ ] `lfsdev/toolchain` runs from nothing to the temporary tools with no manual steps
-- [ ] The cross GCC compiles a 64-bit and a 32-bit (`-m32`) "hello world", in C and C++, and they run through `$LFS`'s own loader
+- [x] `lfsdev/toolchain` runs from nothing to the temporary tools with no manual steps
+- [x] The cross GCC compiles a 64-bit and a 32-bit (`-m32`) "hello world", in C and C++, and they run through `$LFS`'s own loader
 - [ ] A rerun from scratch (`lfsdev/toolchain --fresh`) produces the same tools (`lfsdev/check` compares the file list with the first run's)
 
 ## 0.2: A system that boots
@@ -77,6 +77,7 @@ A built package is a `.tar.zst` of its files with a manifest (name, version, the
 - [ ] runit restarts a killed getty; `sv status` lists the services
 - [ ] A clean shutdown and reboot from inside the system
 - [ ] GCC inside the new system builds GCC's own test program, 64-bit and 32-bit
+- [ ] g++ inside the new system links C++ without `-lgcc_s` (0.1's cross g++ is GCC pass 1, which only links the static libgcc, so `lfsdev/check` adds the flag)
 
 ## 0.3: The package manager
 

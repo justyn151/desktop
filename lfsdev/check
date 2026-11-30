@@ -53,8 +53,12 @@ try() { # try NAME EXPECTED_INTERP RUNNER COMPILER ARGS...
 
 try c64   /lib64/ld-linux-x86-64.so.2 run64 "$LFS_TGT-gcc"        "$T/hello.c"
 try c32   /lib/ld-linux.so.2          run32 "$LFS_TGT-gcc" -m32   "$T/hello.c"
-try cxx64 /lib64/ld-linux-x86-64.so.2 run64 "$LFS_TGT-g++"        "$T/hello.cc"
-try cxx32 /lib/ld-linux.so.2          run32 "$LFS_TGT-g++" -m32   "$T/hello.cc"
+# C++ needs -lgcc_s here: the cross g++ is GCC pass 1, built without shared
+# libraries, so its driver only links the static libgcc, whose unwinder
+# symbols are hidden from libstdc++.so. GCC pass 2 (the one that runs in the
+# chroot) links libgcc_s itself; the C++ check without the flag comes in 0.2.
+try cxx64 /lib64/ld-linux-x86-64.so.2 run64 "$LFS_TGT-g++"        "$T/hello.cc" -lgcc_s
+try cxx32 /lib/ld-linux.so.2          run32 "$LFS_TGT-g++" -m32   "$T/hello.cc" -lgcc_s
 
 say "temporary tools"
 
