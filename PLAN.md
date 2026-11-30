@@ -454,6 +454,7 @@ What it has to run: this desktop, a browser (Helium), Steam with Proton, and the
 
 - **Tailscale.** Packaged from its prebuilt static release (it's Go). Needs the `tun` module in the kernel config, nftables, and a service for `tailscaled`.
 - **Spotify with Spicetify.** Spotify only ships as a `.deb` (or Snap and Flatpak), so its package unpacks the `.deb` into `/opt/spotify` with its libraries as dependencies (GTK 3, NSS, ALSA, libcurl), as the AUR does. Spicetify (Go) patches Spotify's own files, so Spotify's directory is made writable by the user's group, or Spotify is installed per user. Spotify is an X11 app, so it runs through XWayland unless Wayland flags are passed.
+- **Vesktop** (Discord). Packaged from its prebuilt release (Electron, like Spotify's dependencies: GTK 3, NSS, ALSA). Runs natively on Wayland. Screen sharing goes through `xdg-desktop-portal-wlr`, and sharing audio with it through PipeWire (Vesktop's venmic).
 - **Programming basics.** GCC and G++ (the toolchain is there anyway), make, CMake, Meson and Ninja, pkg-config, git, gdb, Valgrind, and Python 3 (Meson and Mesa's build need it regardless). Clang and LLVM too: Mesa's software renderer needs LLVM, so it's in the base already. Python packages go in virtual environments with pip; the system Python is the distro's, not the user's.
 
 ### Decisions

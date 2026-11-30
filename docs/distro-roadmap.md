@@ -6,7 +6,7 @@ It has no name yet. `distro` is the working name below.
 
 ## What it is
 
-An independent distribution: our own toolchain, packages, package manager and repository, not based on Arch or any other distro. It runs this desktop, Helium, Steam with Proton, the NVIDIA driver, Tailscale, Spotify with Spicetify, and the usual programming tools. The point is control: nothing updates unless the user decides to, for a newer feature or a security fix.
+An independent distribution: our own toolchain, packages, package manager and repository, not based on Arch or any other distro. It runs this desktop, Helium, Steam with Proton, the NVIDIA driver, Tailscale, Spotify with Spicetify, Vesktop, and the usual programming tools. The point is control: nothing updates unless the user decides to, for a newer feature or a security fix.
 
 ## Starting point (2026-11-30)
 
@@ -155,6 +155,7 @@ pkg outdated          compare recipes against upstream (Repology), for informati
 - **Programming:** GCC and G++, Clang and LLVM, make, CMake, Meson, Ninja, pkg-config, git, gdb, Valgrind, Python 3 with `venv` and pip.
 - **Helium:** packaged from its prebuilt release.
 - **Tailscale:** packaged from its static release, a runit service for `tailscaled`.
+- **Vesktop:** packaged from its prebuilt release (Electron: GTK 3, NSS, ALSA), native on Wayland, screen sharing through `xdg-desktop-portal-wlr` and its audio through PipeWire.
 - **Spotify:** its `.deb` unpacked into `/opt/spotify`, with GTK 3, NSS, ALSA and libcurl as dependencies; the directory writable by the user's group so **Spicetify** (packaged from its release) can patch it.
 
 ### Checks
@@ -164,6 +165,7 @@ pkg outdated          compare recipes against upstream (Repology), for informati
 - [ ] Helium plays a video with hardware decoding; file dialogs go through files
 - [ ] `tailscale up` joins the tailnet and reaches another device
 - [ ] Spotify plays, and `spicetify apply` survives a restart
+- [ ] Vesktop logs in, joins a voice call with the microphone, and shares a window with its audio
 
 ## 0.8: 32-bit and Steam
 
@@ -191,7 +193,7 @@ pkg outdated          compare recipes against upstream (Repology), for informati
 
 ## 1.0: Switch over
 
-- Weeks as the daily system from the USB SSD: the desktop, Steam, Spotify, programming, Tailscale.
+- Weeks as the daily system from the USB SSD: the desktop, Steam, Spotify, Vesktop, programming, Tailscale.
 - Security: a list of what to watch (oss-security, the kernel, glibc, OpenSSL, Mesa, NVIDIA, Helium), and a fix shipped within days of an announcement.
 - The laptop's own disk installed from the ISO, Arch removed. Its home directory carried across.
 - READMEs: the distro's (installing, `pkg`, writing a recipe, the security routine). Tag `distro-1.0.0`.
