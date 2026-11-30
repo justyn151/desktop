@@ -1,8 +1,8 @@
 # lfsdev
 
-The bootstrap for our own distro ([docs/distro-roadmap.md](../docs/distro-roadmap.md)). It covers 0.1 so far: the cross toolchain and the temporary tools, with 32-bit support built in from the start for Steam later.
+The bootstrap for our own distro ([docs/distro-roadmap.md](../docs/distro-roadmap.md)). It covers 0.1, the cross toolchain and the temporary tools with 32-bit support built in from the start for Steam later, and 0.2, a base system that boots in QEMU with runit as init.
 
-It follows the **Multilib Linux From Scratch 13.1 book, SysVinit edition** (<https://www.linuxfromscratch.org/mlfs/view/13.1-sysv/>), chapters 4 to 6. LFS itself is systemd-only since 13.0; MLFS's SysV edition has the same package versions as LFS 13.1 with the m32 steps added. The init comes later anyway (runit, in 0.2).
+It follows the **Multilib Linux From Scratch 13.1 book, SysVinit edition** (<https://www.linuxfromscratch.org/mlfs/view/13.1-sysv/>), chapters 4 to 8. LFS itself is systemd-only since 13.0; MLFS's SysV edition has the same package versions as LFS 13.1 with the m32 steps added. The init comes later anyway (runit, in 0.2).
 
 ## Use
 
@@ -16,6 +16,26 @@ No root needed: everything happens as the normal user, inside `~/lfsdev` (set `L
 
 It takes about 15 SBU (the book's unit: the time binutils takes to build), about 29 minutes on this laptop, most of it the two GCC builds (8 and 10 minutes with multilib) and glibc (5), plus downloading about 250 MB the first time.
 
+## 0.2: the system
+
+```sh
+sudo pacman -S qemu-desktop zstd   # once
+sudo lfsdev/system                 # chapters 7 and 8, runit, config, kernel, then the disk image
+lfsdev/vm                          # boot it: a window, and the serial console in the terminal
+lfsdev/vm --serial                 # or only the terminal (Ctrl+A then X quits QEMU)
+```
+
+`lfsdev/system` asks for the new system's root password first (empty means none), then builds for a while: chapter 8 is about 80 packages, most of an hour or more, the two GCC and glibc builds and Python the longest. Like the toolchain it resumes after the last finished step. Logs are inside the new system, in `~/lfsdev/lfs/var/lib/lfsdev/logs/`.
+
+From 0.2 on `~/lfsdev/lfs` belongs to root, as the book has it. So `lfsdev/toolchain --fresh` as the user can't clear it any more: `sudo rm -rf ~/lfsdev/lfs ~/lfsdev/state ~/lfsdev/backup` first to start over from nothing.
+
+| Command | What |
+|---|---|
+| `sudo lfsdev/system` | Everything, resuming |
+| `sudo lfsdev/system shell` | A root shell inside the chroot |
+| `sudo lfsdev/system restore` | Back to the state right after chapter 7, to build chapter 8 again |
+| `sudo lfsdev/system image` | Rebuild `~/lfsdev/disk.img` from `~/lfsdev/lfs` (changes made inside the VM are lost) |
+
 ## Files
 
 | File | What |
@@ -23,7 +43,14 @@ It takes about 15 SBU (the book's unit: the time binutils takes to build), about
 | `toolchain` | The build: chapter 4's layout, chapter 5's cross toolchain, chapter 6's temporary tools, one function per book page |
 | `check` | Compiles C and C++ hello worlds, 64-bit and 32-bit, checks their loader and runs them through `$LFS`'s own; runs each temporary tool; compares `$LFS`'s file list with the first run's |
 | `lib.sh` | Shared: paths, looking up pinned versions, downloading with checksums, the step runner |
-| `wget-list`, `md5sums` | The book's source list and checksums, pinned. A version changes only when these are edited |
+| `system` | 0.2, as root: the chroot (MLFS 7.3 and 7.4), chapters 7 and 8, the backup after chapter 7, the disk image |
+| `vm` | Boots the image in QEMU with KVM, the kernel passed directly (`-kernel`), so no bootloader yet |
+| `book2sh` | Generates `chroot/book.sh` from the book's pages. Everything we change from the book is in its tables at the top |
+| `chroot/book.sh` | MLFS chapters 7 and 8 as one function per page, generated, not edited by hand |
+| `chroot/ours.sh` | What isn't the book's: runit, the configuration files, the root password, the kernel |
+| `chroot/run` | Runs inside the chroot: `run ch7` or `run ch8` |
+| `chroot/etc/runit/` | runit's stages 1, 2 and 3, and Ctrl+Alt+Del |
+| `wget-list`, `md5sums` | The book's source list and checksums, pinned, plus ours at the end (runit). A version changes only when these are edited |
 
 ## Layout in `~/lfsdev`
 
@@ -44,3 +71,11 @@ manifest        $LFS's file list from the first full run, the baseline for check
 - Version numbers in commands (`--with-glibc-version`, the libstdc++ include path, doc directories, the glibc patch) come from `wget-list`, not typed in.
 - Binutils pass 2's `sed` on line 6031 of `ltmain.sh` checks the line is still the one the book means before editing it.
 - The book's glibc sanity checks are kept as assertions: the build stops if the 64-bit or 32-bit loader path is wrong.
+
+In 0.2 (`book2sh`'s tables):
+
+- No test suites. They roughly double the build; they can be turned back on per package later.
+- No SysV init, boot scripts or logger: runit, with our own stages. No udev: devtmpfs is enough to boot in QEMU, and eudev comes in 0.5. No GRUB: QEMU boots the kernel directly.
+- Locales: C, en_US, en_GB and id_ID, all UTF-8. Time zone Asia/Jakarta. groff's paper size A4.
+- libffi is built for any x86-64 CPU, not the build machine's (`--with-gcc-arch=x86-64`), as packages must run on other machines.
+- `ln -sv` becomes `ln -sfnv`, so a step that failed halfway can run again from its start.

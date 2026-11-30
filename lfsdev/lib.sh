@@ -10,7 +10,7 @@
 LFSDEV_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 LFSDEV_ROOT=${LFSDEV_ROOT:-$HOME/lfsdev}
 LFS=$LFSDEV_ROOT/lfs
-SRC=$LFS/sources
+SRC=${SRC:-$LFS/sources}
 BUILD=$LFSDEV_ROOT/build
 LOGS=$LFSDEV_ROOT/logs
 STATE=$LFSDEV_ROOT/state
@@ -67,11 +67,15 @@ fetch() {
 
 # Unpack a package's source into the current directory and cd into it.
 unpack() {
-	local f top
-	f=$(src "$1")
+	unpack_file "$(src "$1")"
+}
+
+# The same for a source file named in full: unpack_file gcc-16.2.0.tar.xz
+unpack_file() {
+	local top
 	# sed, not head: head would close the pipe early and fail it under pipefail
-	top=$(tar -tf "$SRC/$f" | sed -n '1s#/.*##p')
-	tar -xf "$SRC/$f"
+	top=$(tar -tf "$SRC/$1" | sed -n '1s#/.*##p')
+	tar -xf "$SRC/$1"
 	cd "$top"
 }
 
@@ -91,7 +95,8 @@ step() {
 	set +e
 	(
 		cd "$BUILD/$name"
-		set -euo pipefail
+		# No -u: the book's commands use variables that may be unset
+		set -eo pipefail
 		"$fn"
 	) > "$LOGS/$name.log" 2>&1
 	local rc=$?

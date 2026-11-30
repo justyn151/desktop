@@ -1,0 +1,34 @@
+#!/bin/bash
+# lfsdev/chroot/run: runs inside the chroot, started by lfsdev/system.
+#
+#   /lfsdev/chroot/run ch7    MLFS chapter 7: the last temporary tools
+#   /lfsdev/chroot/run ch8    MLFS chapter 8, then ours.sh: runit, config, kernel
+#
+# Steps, their logs and markers are in /var/lib/lfsdev (state/, logs/), as
+# on the host, so a rerun resumes after the last finished step.
+
+set -euo pipefail
+set +h
+umask 022
+
+export LFSDEV_ROOT=/var/lib/lfsdev SRC=/sources
+. /lfsdev/lib.sh
+. /lfsdev/chroot/book.sh
+. /lfsdev/chroot/ours.sh
+
+run_list() {
+	local -n list=$1
+	local i
+	for ((i = 0; i < ${#list[@]}; i += 2)); do
+		step "${list[i]}" "${list[i + 1]}"
+	done
+}
+
+T0=$(date +%s)
+case ${1:-} in
+ch7) run_list BOOK_CH07 ;;
+ch8) run_list BOOK_CH08; run_list OURS ;;
+*) die "usage: run ch7|ch8" ;;
+esac
+T1=$(date +%s)
+say "${1} done in $(( (T1 - T0) / 60 ))m $(( (T1 - T0) % 60 ))s"

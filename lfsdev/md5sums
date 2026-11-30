@@ -98,3 +98,6 @@ f75cca16a38da6caa7d52151f7136895  kbd-2.10.0-backspace-1.patch
 597d7737df1b4ea4e184c193da523050  Python-3.14.7-openssl_4-1.patch
 3af8fd8e13cad481eeeaa48be4247445  sysvinit-3.14-consolidated-1.patch
 dbab49e317105539611866dac5dd54f6  tar-1.35-acl_fix-1.patch
+
+# lfsdev additions, not in the book
+48d691913121306ebe350b3de04b2f94  runit-2.3.1.tar.gz

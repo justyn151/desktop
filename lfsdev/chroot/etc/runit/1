@@ -1,0 +1,35 @@
+#!/bin/sh
+# runit stage 1: one-time setup at boot. When this exits, stage 2 starts the services.
+PATH=/usr/bin:/usr/sbin
+
+mountpoint -q /proc || mount -t proc proc /proc -o nosuid,noexec,nodev
+mountpoint -q /sys  || mount -t sysfs sysfs /sys -o nosuid,noexec,nodev
+mountpoint -q /run  || mount -t tmpfs run /run -o mode=0755,nosuid,nodev
+mountpoint -q /dev  || mount -t devtmpfs dev /dev -o mode=0755,nosuid
+mkdir -p /dev/pts /dev/shm
+mountpoint -q /dev/pts || mount -t devpts devpts /dev/pts -o mode=0620,gid=5,nosuid,noexec
+mountpoint -q /dev/shm || mount -t tmpfs shm /dev/shm -o mode=1777,nosuid,nodev
+mountpoint -q /sys/fs/cgroup || mount -t cgroup2 cgroup2 /sys/fs/cgroup -o nosuid,noexec,nodev
+
+cat /etc/hostname > /proc/sys/kernel/hostname
+
+# The kernel mounts / read-only: check it, then make it writable
+fsck -a -T /
+if [ $? -ge 4 ]; then
+	echo "fsck found errors it couldn't fix; a root shell, exit to reboot"
+	sulogin
+	runit-init 6
+fi
+mount -o remount,rw /
+mount -a
+swapon -a 2>/dev/null
+
+hwclock --hctosys --utc 2>/dev/null
+
+# What runit-init changes to halt or reboot (/etc/runit/{stopit,reboot} link here)
+mkdir -p /run/runit
+: > /run/runit/stopit
+: > /run/runit/reboot
+chmod 0 /run/runit/stopit /run/runit/reboot
+
+install -m 664 -g utmp /dev/null /run/utmp

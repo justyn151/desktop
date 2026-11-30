@@ -64,12 +64,12 @@ A built package is a `.tar.zst` of its files with a manifest (name, version, the
 
 ## 0.2: A system that boots
 
-- Install the host's tools: QEMU, xorriso, squashfs-tools, btrfs-progs.
-- A disk image for the target system (40 GiB, sparse), partitioned, with `$LFS` copied onto it.
-- MLFS chapters 7 and 8: chroot into `$LFS` (the first step that needs root) and build the base system natively, about 80 packages from glibc to coreutils, util-linux, e2fsprogs and the shell.
-- Our own kernel, configured for QEMU first (virtio disk and network).
-- runit as PID 1: its three stages, a getty on the console, a service directory in `/etc/sv`, enabled services linked into `/var/service`. LFS's SysV boot scripts are replaced by runit's stage 1 (mounts, `fsck`, hostname, the clock).
-- A bootloader on the disk image (systemd-boot works without systemd as init; GRUB is the fallback).
+- Install the host's tools: QEMU (`qemu-desktop`, for the window) and zstd.
+- MLFS chapters 7 and 8 in a chroot (the first steps that need root): the last temporary tools, then the base system natively, about 80 packages from glibc to coreutils, util-linux, e2fsprogs and the shell, 64-bit and 32-bit. The commands are generated from the book's pages by `lfsdev/book2sh` into `lfsdev/chroot/book.sh`, with what we change from the book listed in its tables: no test suites yet, no SysV init, no udev (eudev comes in 0.5), no GRUB, Asia/Jakarta and a few UTF-8 locales.
+- A backup of the system after chapter 7 (`~/lfsdev/backup/`), so chapter 8 can be built again from there (`lfsdev/system restore`).
+- Our own kernel, `defconfig` plus `kvm_guest.config`, with what 0.2 needs built in (virtio, ext4, devtmpfs, the serial console): no initramfs, no modules needed to boot.
+- runit 2.3.1 as PID 1: our three stages (`lfsdev/chroot/etc/runit/`), gettys on tty1, tty2 and the serial port, services in `/etc/sv` linked into `/var/service`, `poweroff` and `reboot` through `runit-init`.
+- A disk image (`~/lfsdev/disk.img`, 40 GiB, sparse): the whole disk is one ext4 file system, and QEMU boots the kernel directly (`-kernel`). The bootloader and a partition table come with real hardware (0.5).
 
 ### Checks
 

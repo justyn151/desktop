@@ -98,3 +98,6 @@ https://www.linuxfromscratch.org/glfs/view/dev/download/openrc/openrc-0.63.3-loc
 https://www.linuxfromscratch.org/patches/downloads/Python/Python-3.14.7-openssl_4-1.patch
 https://www.linuxfromscratch.org/patches/downloads/sysvinit/sysvinit-3.14-consolidated-1.patch
 https://www.linuxfromscratch.org/patches/downloads/tar/tar-1.35-acl_fix-1.patch
+
+# lfsdev additions, not in the book
+https://smarden.org/runit/runit-2.3.1.tar.gz

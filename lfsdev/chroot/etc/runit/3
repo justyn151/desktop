@@ -1,0 +1,15 @@
+#!/bin/sh
+# runit stage 3: shutdown. runit halts or reboots after this, per /etc/runit/reboot.
+exec 2>&1
+PATH=/usr/bin:/usr/sbin
+
+echo 'Waiting for services to stop...'
+sv -w 30 force-stop /var/service/*
+sv exit /var/service/*
+
+echo 'Shutting down...'
+hwclock --systohc --utc 2>/dev/null
+swapoff -a
+umount -a -r -t nosysfs,noproc,nodevtmpfs,nodevpts,notmpfs,nocgroup2 2>/dev/null
+mount -o remount,ro /
+sync
