@@ -60,7 +60,7 @@ A built package is a `.tar.zst` of its files with a manifest (name, version, the
 
 - [x] `lfsdev/toolchain` runs from nothing to the temporary tools with no manual steps
 - [x] The cross GCC compiles a 64-bit and a 32-bit (`-m32`) "hello world", in C and C++, and they run through `$LFS`'s own loader
-- [ ] A rerun from scratch (`lfsdev/toolchain --fresh`) produces the same tools (`lfsdev/check` compares the file list with the first run's)
+- [x] A rerun from scratch (`lfsdev/toolchain --fresh`) produces the same tools (`lfsdev/check` compares the file list with the first run's)
 
 ## 0.2: A system that boots
 
