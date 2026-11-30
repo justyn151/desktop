@@ -472,7 +472,7 @@ What it has to run: this desktop, a browser (Helium), Steam with Proton, and the
 | 7 | Installer | A bootable ISO and an install script: partitions, bootloader, user, the right GPU driver |
 | 8 | Switch over | Installed on the laptop as the daily system, Arch removed |
 
-Open questions: the name; the init and service manager beyond systemd's defaults; the kernel (mainline, LTS, or both); the bootloader (systemd-boot is the simple choice); and how much of the toolchain bootstrap to automate.
+Open questions: the name; the kernel (mainline, LTS, or both); the bootloader (systemd-boot is the simple choice); and how much of the toolchain bootstrap to automate.
 
 ---
 
