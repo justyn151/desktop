@@ -83,6 +83,8 @@ A built package is a `.tar.zst` of its files with a manifest (name, version, the
 
 ## 0.3: The package manager
 
+`pkg`'s own plan, in more detail and split into its own versions, is [docs/pkg-roadmap.md](pkg-roadmap.md) (pkg 0.1 to 0.4 here, pkg 0.5 is distro 0.4). Where the two differ, the pkg roadmap is the newer one: clean-root builds use `unshare` (in the base already) rather than `bwrap`, and signatures use `openssl` rather than minisign.
+
 ```text
 pkg build NAME        build a recipe in a clean root into ~/lfsdev/repo/
 pkg install NAME...   install packages and their dependencies
@@ -204,6 +206,7 @@ pkg outdated          compare recipes against upstream (Repology), for informati
 
 ## Later, not scheduled
 
+- Stripping debug symbols from packages (decided 2026-12-01: later, once the system works well; see the pkg roadmap).
 - `pkg` rewritten in C, if the shell version gets slow or hard to keep.
 - Our own init in place of runit, if ever.
 - Building the repository on a schedule in a container, so packages are ready before they're wanted.

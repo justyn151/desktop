@@ -531,7 +531,7 @@ Open questions: the name; our own init in place of runit, much later, if ever; t
 | 21 | `page` | PDF and document reader on libmupdf (PDF, EPUB, DOCX, ODT, and markdown through mark); 0.6 done, 1.0 next; roadmap in `docs/page-roadmap.md` |
 | 22 | shell | Lightweight Fish-inspired command interpreter |
 | 23 | `login` | Login screen, as a greetd greeter |
-| 24 | `pkg` | Build and install tool for the desktop repo, later the distro's package manager (Phase 8) |
+| 24 | `pkg` | Build and install tool for the desktop repo, later the distro's package manager (Phase 8); roadmap in `docs/pkg-roadmap.md` |
 | 25 | toolkit | Shared GUI widgets, extracted from `desk` once `files` shows what is really common |
 | 26 | `mark` | Markdown viewer for the terminal: renders headings, emphasis, lists, tables, code blocks and links with deal's text attributes, in a pager |
 | 27 | `note` (working name) | Note-taking app in the spirit of Obsidian and Excalidraw, on its own markup language |
