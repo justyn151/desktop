@@ -32,23 +32,14 @@ What Arch carries for Steam today is a measure of the 32-bit work: 78 `lib32-*` 
 - **Built from the Multilib Linux From Scratch book, 13.1, SysVinit edition** (MLFS). LFS itself is systemd-only since 13.0 (its last SysV edition is 12.4), so MLFS's SysV edition is the guide: the same package versions as LFS 13.1, with the 32-bit (m32) steps built in. Its source list and checksums are pinned in `lfsdev/`. Beyond LFS, Void's package templates are the reference for building without systemd.
 - **A `/usr`-merged layout.** `/bin`, `/sbin` and `/lib` are links into `/usr`, as on Arch, so prebuilt programs (Steam, Helium, Spotify, NVIDIA) find what they expect.
 - **The package manager starts as POSIX shell.** It has to run inside the first minimal system, where shell is all there is. It's `pkg` (project 24) grown up. A C rewrite is an open question for later.
-- **Recipes in this repo, builds outside it.** Recipes are small text files: `lfsdev/recipes/<name>/` in this repo, beside the bootstrap scripts, tracked by git like everything else. Sources, build roots and packages are large and live in `~/lfsdev/` (`lfs/` with `lfs/sources/`, `build/`, `logs/`, later `repo/`), not in git.
+- **Source-based, recipes in this repo** (decided 2026-12-01). `recipes/<name>/` at the top of this repo, for the base system and the desktop's apps alike; each machine keeps a clone and builds from it, downloading third-party sources when a package is built. Prebuilt software (Steam, Helium, NVIDIA's libraries) is a recipe whose source is the upstream archive. The bootstrap's own sources, build roots and logs live in `~/lfsdev/` (`lfs/` with `lfs/sources/`, `build/`, `logs/`), not in git. Details in [docs/pkg-roadmap.md](pkg-roadmap.md).
 - **Versions are pinned, and changes are chosen.** Every recipe names one version and one checksum. Nothing moves until its recipe is edited.
 - **A library change rebuilds what links to it.** When a library's soname changes (`libmupdf.so.28.6` to `.28.7`), the package manager finds every package that links it (from each package's `NEEDED` entries) and rebuilds them in the same upgrade. That's what keeps page's libmupdf breakage (PLAN.md, Phase 2) from happening here.
 - **Testing in QEMU first, then on a USB drive.** QEMU with KVM covers everything up to the desktop. Wi-Fi, the NVIDIA GPU and suspend need the real laptop, so from 0.5 the system is installed on an external USB SSD and booted on the laptop, leaving the Arch install untouched until 1.0.
 
 ### Recipe layout
 
-```text
-lfsdev/recipes/zlib/
-  version       1.3.1 1          the upstream version and the recipe's own revision
-  sources       https://zlib.net/zlib-1.3.1.tar.xz
-  checksums     sha256 of each source
-  depends       one package per line; "make" after the name for build-only
-  build         a shell script: configure, make, make DESTDIR="$1" install
-```
-
-A built package is a `.tar.zst` of its files with a manifest (name, version, the list of files, the libraries it provides and needs). Installed packages are recorded in `/var/lib/pkg/`.
+The recipe format, the package format and where everything lives on the system are in [docs/pkg-roadmap.md](pkg-roadmap.md).
 
 ---
 
@@ -83,7 +74,7 @@ A built package is a `.tar.zst` of its files with a manifest (name, version, the
 
 ## 0.3: The package manager
 
-`pkg`'s own plan, in more detail and split into its own versions, is [docs/pkg-roadmap.md](pkg-roadmap.md) (pkg 0.1 to 0.4 here, pkg 0.5 is distro 0.4). Where the two differ, the pkg roadmap is the newer one: clean-root builds use `unshare` (in the base already) rather than `bwrap`, and signatures use `openssl` rather than minisign.
+`pkg`'s own plan, in more detail and split into its own versions, is [docs/pkg-roadmap.md](pkg-roadmap.md) (pkg 0.1 to 0.4 here, pkg 0.5 is distro 0.4). Where the two differ, the pkg roadmap is the newer one: `pkg` is source-based (packages are built on the machine from a clone of this repo, with no binary repository), and clean-root builds use `unshare` (in the base already) rather than `bwrap`.
 
 ```text
 pkg build NAME        build a recipe in a clean root into ~/lfsdev/repo/
@@ -105,26 +96,25 @@ pkg owner PATH        which package owns a file
 - [ ] `pkg remove` of a package another one needs refuses and names it
 - [ ] A recipe with a wrong checksum fails before building
 
-## 0.4: The repository and upgrades
+## 0.4: Sync and upgrades
 
 ```text
-pkg upgrade           show what would change, then upgrade after confirmation
-pkg upgrade NAME      upgrade one package (and what must be rebuilt with it)
-pkg rollback NAME     return a package to its previous version
+pkg sync              git pull in the clone; nothing on the system changes yet
+pkg upgrade           show what would change, then rebuild and install it after confirmation
+pkg upgrade NAME      only this (and what must be rebuilt with it)
+pkg rollback NAME     reinstall the previous version from the local package cache
 pkg outdated          compare recipes against upstream (Repology), for information only
 ```
 
-- A binary repository (an index and the packages) served from a directory or over HTTP, signed with an Ed25519 key (`minisign` or `signify`), checked on every download.
-- Pinned: the repository only changes when a recipe's version changes and is rebuilt.
-- Soname tracking: a package whose new version drops a library that others need triggers their rebuild in the same upgrade; the upgrade refuses to install half of that.
-- The previous version of every package stays in the cache, so `pkg rollback` needs no download. Optionally a btrfs snapshot before each upgrade, if the root is btrfs.
+- Pinned: a package changes only when its recipe changes in the clone and the user upgrades. The repo's commit is the whole system's version.
+- Soname tracking: a package whose new version drops a library that others need has them rebuilt in the same upgrade; if one fails, nothing is installed.
+- Every built package stays in a local cache (the installed version and the one before), so `pkg rollback` needs no rebuild. Optionally a btrfs snapshot before each upgrade, if the root is btrfs.
 
 ### Checks
 
-- [ ] Bumping zlib's version shows exactly zlib in `pkg upgrade`, and nothing else moves
+- [ ] A sync that bumps zlib's version shows exactly zlib in `pkg upgrade`, and nothing else moves
 - [ ] A library soname bump rebuilds and upgrades its dependents together; nothing is left with a missing library (checked with `ldd` over every binary)
 - [ ] `pkg rollback` returns the old version and the system still boots
-- [ ] A tampered package fails its signature check
 
 ## 0.5: Base system on real hardware
 
