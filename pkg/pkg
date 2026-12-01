@@ -1,17 +1,33 @@
 #!/bin/sh
 # pkg: the distro's package manager. Source-based: recipes live in this repo's
 # recipes/, and every package is built on the machine that installs it.
-# Plan: docs/pkg-roadmap.md. This is 0.1: building packages from recipes.
+# Plan: docs/pkg-roadmap.md. This is 0.2: building, installing, removing.
 #
 # POSIX shell, plus the GNU tools the base system has (find -printf, tar
-# --sort, sha256sum, readelf, zstd).
+# --sort, mv -T, sha256sum, readelf, zstd).
 
 set -eu
 
 usage() {
 	cat << 'EOF'
-usage: pkg build NAME...     build recipes into packages
-       pkg checksum NAME     print a recipe's sources file with the SHA-256s filled in
+usage: pkg [options] COMMAND [ARG...]
+
+  build NAME...          build recipes into packages
+  checksum NAME          print a recipe's sources file with the SHA-256s filled in
+  install NAME|FILE...   install packages, building them (and what they depend
+                         on) first if there's no package for the recipe's version
+  remove NAME...         remove packages nothing else depends on
+  list                   installed packages and their versions
+  info NAME              version, dependencies, size, libraries
+  files NAME             the files a package owns
+  owner PATH...          which package owns a file
+  verify [NAME...]       files changed or missing since they were installed
+  clean                  remove cached sources of installed packages, and packages
+                         that are neither installed nor the previous version
+
+options:
+  --root DIR   act on the system in DIR instead of /
+  --force      let install overwrite files no package owns
 
 environment:
   PKG_REPO          the repo holding recipes/ (default: the one pkg lives in,
@@ -266,10 +282,429 @@ checksum() {
 	done < "$r/sources"
 }
 
+# --- the database -----------------------------------------------------------
+#
+# $DB/installed/NAME/   the package's .pkg/ as installed, plus "previous" (the
+#                       version it replaced, kept for rollback and pkg clean)
+# $DB/pending/NAME      the manifest of an install in progress: if pkg is
+#                       killed halfway, the next install of NAME may overwrite
+#                       these files, so it can start again cleanly
+# $DB/lock              while a pkg run changes the system
+
+set_root() {
+	ROOT=${1%/}
+	DB=$ROOT/var/lib/pkg
+	INST=$DB/installed
+	PEND=$DB/pending
+}
+
+installed() { [ -f "$INST/$1/version" ]; }
+
+lock() {
+	mkdir -p "$INST" "$PEND" "$DB/tmp"
+	if ! mkdir "$DB/lock" 2> /dev/null; then
+		# Left by a pkg that was killed: its process is gone
+		holder=$(cat "$DB/lock/pid" 2> /dev/null || true)
+		if [ -n "$holder" ] && ! kill -0 "$holder" 2> /dev/null; then
+			say "taking over the lock of pkg $holder, which is no longer running"
+			rm -rf "$DB/lock"
+		fi
+		mkdir "$DB/lock" 2> /dev/null ||
+			die "another pkg is changing the system (if not, remove $DB/lock)"
+	fi
+	echo $$ > "$DB/lock/pid"
+	trap 'rm -rf "$DB/lock"' EXIT
+	trap 'exit 130' INT TERM HUP
+}
+
+# owners: "path<TAB>package<TAB>type" for every path of every installed
+# package and pending install
+owners() {
+	for m in "$INST"/*/manifest "$PEND"/*; do
+		[ -f "$m" ] || continue
+		case $m in
+		"$PEND"/*) p=${m##*/} ;;
+		*) p=${m%/manifest}; p=${p##*/} ;;
+		esac
+		awk -F '\t' -v OFS='\t' -v p="$p" '{ print $4, p, $1 }' "$m"
+	done
+}
+
+sum_of() { _s=$(sha256sum < "$1") && printf '%s\n' "${_s%% *}"; }
+
+# --- installing -------------------------------------------------------------
+
+# conflicts NAME DIR: refuse, before anything is written, files that another
+# package owns, or (without --force) that are on the system with no owner
+conflicts() {
+	owners > "$2/owners"
+	# Paths of other packages that clash with ours: a file or link either side
+	awk -F '\t' -v me="$1" '
+		FILENAME ~ /owners$/ { if ($2 != me) { owner[$1] = $2; type[$1] = $3 }; next }
+		($4 in owner) && ($1 != "d" || type[$4] != "d") { print $4 " (owned by " owner[$4] ")" }
+	' "$2/owners" "$2/.pkg/manifest" > "$2/clash"
+	if [ -s "$2/clash" ]; then
+		sed 's/^/  /' "$2/clash" >&2
+		die "$1 would overwrite files of other packages; nothing was changed"
+	fi
+
+	# Files on the system that nobody owns (ours from before: no clash)
+	awk -F '\t' -v me="$1" '$2 == me { print $1 }' "$2/owners" > "$2/mine"
+	cat "$2/.pkg/etc.list" >> "$2/mine"
+	: > "$2/clash"
+	while IFS="$tab" read -r type mode s path; do
+		[ -e "$ROOT$path" ] || [ -L "$ROOT$path" ] || continue
+		if [ "$type" = d ]; then
+			[ -d "$ROOT$path" ] || printf '%s\n' "$path (not a directory)" >> "$2/clash"
+		else
+			printf '%s\n' "$path" >> "$2/exist"
+		fi
+	done < "$2/.pkg/manifest"
+	if [ -f "$2/exist" ]; then
+		awk 'FILENAME == ARGV[1] { mine[$0]; next } !($0 in mine)' "$2/mine" "$2/exist" >> "$2/clash"
+	fi
+	if [ -s "$2/clash" ] && [ -z "$force" ]; then
+		sed 's/^/  /' "$2/clash" | head -n 20 >&2
+		die "$1: $(wc -l < "$2/clash") file(s) above are already on the system, owned by no package; nothing was changed (--force to overwrite)"
+	fi
+}
+
+# install_file PACKAGE.tar.zst
+install_file() {
+	t=$DB/tmp/install.$$
+	rm -rf "$t"; mkdir -p "$t"
+	zstd -dcq "$1" | tar -xpf - -C "$t"
+	[ -f "$t/.pkg/name" ] && [ -f "$t/.pkg/manifest" ] || die "$1 isn't a pkg package"
+	name=$(cat "$t/.pkg/name")
+	read_version "$t/.pkg"
+	old=$INST/$name
+	: > "$t/.pkg/etc.list"
+	if [ -f "$t/.pkg/etc" ]; then cp "$t/.pkg/etc" "$t/.pkg/etc.list"; fi
+
+	# Paths in a package must stay inside the root
+	if awk -F '\t' '$4 !~ /^\// || $4 ~ /(^|\/)\.\.(\/|$)/ { bad = 1 } END { exit !bad }' "$t/.pkg/manifest"; then
+		die "$1 has paths outside the root"
+	fi
+
+	# What it needs to run must be there already
+	if [ -f "$t/.pkg/depends" ]; then
+		while read -r d kind || [ -n "$d" ]; do
+			case $d in '' | '#'*) continue ;; esac
+			[ "$kind" = make ] || installed "$d" || die "$name needs $d, which isn't installed"
+		done < "$t/.pkg/depends"
+	fi
+
+	conflicts "$name" "$t"
+	cp "$t/.pkg/manifest" "$PEND/$name"
+
+	# Into place. Directories are made as needed; files and links each
+	# replace what was there with one rename, so none is ever half-written.
+	while IFS="$tab" read -r type mode s path; do
+		dest=$ROOT$path
+		case $type in
+		d)
+			if [ ! -d "$dest" ]; then mkdir -p "$dest"; chmod "$mode" "$dest"; fi ;;
+		*)
+			if [ "$type" = f ] && [ -s "$t/.pkg/etc.list" ] && [ -f "$dest" ] && grep -qxF -- "$path" "$t/.pkg/etc.list"; then
+				cur=$(sum_of "$dest")
+				was=
+				if [ -f "$old/manifest" ]; then
+					was=$(awk -F '\t' -v p="$path" '$4 == p { print $3 }' "$old/manifest")
+				fi
+				if [ "$cur" != "$s" ] && [ "$cur" != "$was" ]; then
+					mv -fT "$t$path" "$dest.new"
+					say "kept your $path; the new one is $path.new"
+					continue
+				fi
+			fi
+			mv -fT "$t$path" "$dest" ;;
+		esac
+	done < "$t/.pkg/manifest"
+
+	# An upgrade: what the old version had and the new one doesn't
+	if [ -f "$old/manifest" ]; then
+		awk -F '\t' 'FILENAME == ARGV[1] { new[$4]; next } !($4 in new)' \
+			"$t/.pkg/manifest" "$old/manifest" > "$t/gone"
+		remove_paths "$name" "$t/gone" "$t/owners"
+	fi
+
+	# Recorded last: until here, the pending manifest is what counts
+	rec=$t/.pkg
+	rm -f "$rec/etc.list"
+	if [ -f "$old/version" ]; then
+		if [ "$(cat "$old/version")" != "$(cat "$rec/version")" ]; then
+			cp "$old/version" "$rec/previous"
+		elif [ -f "$old/previous" ]; then
+			cp "$old/previous" "$rec/previous"
+		fi
+	fi
+	mkdir -p "$DB/old"
+	rm -rf "$DB/old/$name"
+	if [ -d "$old" ]; then mv "$old" "$DB/old/$name"; fi
+	mv "$rec" "$INST/$name"
+	rm -rf "$DB/old/$name" "$PEND/$name" "$t"
+	say "installed $name $ver-$rev"
+
+	if [ -f "$INST/$name/post-install" ]; then
+		say "running $name's post-install"
+		if [ -z "$ROOT" ]; then
+			sh -e "$INST/$name/post-install"
+		elif [ "$(id -u)" = 0 ]; then
+			chroot "$ROOT" /bin/sh -e "/var/lib/pkg/installed/$name/post-install"
+		else
+			say "skipped: only root can run it inside $ROOT"
+		fi
+	fi
+}
+
+# remove_paths NAME LIST OWNERS: delete what LIST (manifest lines) holds,
+# leaving changed configuration, paths another package also has, and
+# directories that aren't empty
+remove_paths() {
+	rp=$DB/tmp/remove.$$
+	awk -F '\t' -v me="$1" '$2 != me { print $1 }' "$3" > "$rp.others"
+	: > "$rp.etc"
+	if [ -f "$INST/$1/etc" ]; then cp "$INST/$1/etc" "$rp.etc"; fi
+	# Not what another package also has; changed configuration is kept
+	awk -F '\t' 'FILENAME == ARGV[1] { other[$0]; next }
+		FILENAME == ARGV[2] { etc[$0]; next }
+		!($4 in other) { print ($4 in etc ? "etc" : "rm") "\t" $0 }' \
+		"$rp.others" "$rp.etc" "$2" > "$rp.list"
+	awk -F '\t' '$1 == "etc" && $2 == "f"' "$rp.list" |
+	while IFS="$tab" read -r x type mode s path; do
+		if [ -f "$ROOT$path" ] && [ "$(sum_of "$ROOT$path")" != "$s" ]; then
+			say "kept your changed $path"
+		else
+			rm -f "$ROOT$path"
+		fi
+	done
+	awk -F '\t' -v r="$ROOT" '$1 == "rm" && $2 != "d" { print r $5 }' "$rp.list" |
+		tr '\n' '\0' | xargs -0 -r rm -f
+	# Directories, deepest first, if they're empty
+	awk -F '\t' -v r="$ROOT" '$2 == "d" { print r $5 }' "$rp.list" | sort -r |
+		tr '\n' '\0' | xargs -0 -r rmdir --ignore-fail-on-non-empty 2> /dev/null || true
+	rm -f "$rp.others" "$rp.etc" "$rp.list"
+}
+
+# deps NAME: what NAME's recipe depends on that isn't installed. All of it
+# when NAME must be built; only what it needs to run when its package is
+# already built.
+deps() {
+	r=$(recipe "$1")
+	[ -f "$r/depends" ] || return 0
+	read_version "$r"
+	all=
+	[ -f "$PKG_CACHE/packages/$1-$ver-$rev.tar.zst" ] || all=1
+	while read -r d kind || [ -n "$d" ]; do
+		case $d in '' | '#'*) continue ;; esac
+		[ "$kind" != make ] || [ -n "$all" ] || continue
+		installed "$d" || printf '%s\n' "$d"
+	done < "$r/depends"
+}
+
+# visit NAME: adds NAME to $order after what it depends on
+visit() {
+	case " $order " in *" $1 "*) return 0 ;; esac
+	case " $visiting " in *" $1 "*) die "dependency cycle:$visiting $1" ;; esac
+	visiting="$visiting $1"
+	ds=$(deps "$1")
+	for dep in $ds; do visit "$dep"; done
+	visiting=${visiting% "$1"}
+	order="$order $1"
+}
+
+install() {
+	files= order= visiting=
+	for a; do
+		case $a in
+		*/* | *.tar.zst) [ -f "$a" ] || die "no such file: $a"; files="$files $a" ;;
+		*)
+			r=$(recipe "$a"); read_version "$r"
+			if installed "$a" && [ "$(cat "$INST/$a/version")" = "$(cat "$r/version")" ]; then
+				say "$a $ver-$rev is already installed"
+			else
+				visit "$a"
+			fi ;;
+		esac
+	done
+	lock
+	for f in $files; do install_file "$f"; done
+	for n in $order; do
+		r=$(recipe "$n"); read_version "$r"
+		p=$PKG_CACHE/packages/$n-$ver-$rev.tar.zst
+		[ -f "$p" ] || build "$n"
+		install_file "$p"
+	done
+}
+
+remove() {
+	for n; do installed "$n" || die "$n isn't installed"; done
+	# Refuse if anything staying needs one of them
+	for dep in "$INST"/*/depends; do
+		[ -f "$dep" ] || continue
+		user=${dep%/depends}; user=${user##*/}
+		case " $* " in *" $user "*) continue ;; esac
+		while read -r d kind || [ -n "$d" ]; do
+			[ "$kind" = make ] && continue
+			case " $* " in *" $d "*) printf '%s\n' "$user needs $d" ;; esac
+		done < "$dep"
+	done > "${TMPDIR:-/tmp}/pkg-needs.$$"
+	if [ -s "${TMPDIR:-/tmp}/pkg-needs.$$" ]; then
+		sed 's/^/  /' "${TMPDIR:-/tmp}/pkg-needs.$$" >&2
+		rm -f "${TMPDIR:-/tmp}/pkg-needs.$$"
+		die "refusing: installed packages need what you're removing"
+	fi
+	rm -f "${TMPDIR:-/tmp}/pkg-needs.$$"
+	lock
+	for n; do
+		t=$DB/tmp/remove.$$
+		mkdir -p "$t"
+		owners > "$t/owners"
+		remove_paths "$n" "$INST/$n/manifest" "$t/owners"
+		read_version "$INST/$n"
+		rm -rf "$INST/$n" "$t"
+		say "removed $n $ver-$rev"
+	done
+}
+
+# --- asking -----------------------------------------------------------------
+
+list() {
+	for v in "$INST"/*/version; do
+		[ -f "$v" ] || continue
+		d=${v%/version}
+		read_version "$d"
+		printf '%s %s-%s\n' "${d##*/}" "$ver" "$rev"
+	done
+}
+
+info() {
+	installed "$1" || die "$1 isn't installed"
+	d=$INST/$1
+	read_version "$d"
+	size=$(awk -F '\t' -v r="$ROOT" '$1 == "f" { print r $4 }' "$d/manifest" |
+		tr '\n' '\0' | xargs -0 -r du -cb 2> /dev/null | tail -n 1 | cut -f1)
+	printf 'name       %s\nversion    %s-%s\n' "$1" "$ver" "$rev"
+	if [ -f "$d/previous" ]; then
+		read -r pv pr < "$d/previous"
+		printf 'previous   %s-%s\n' "$pv" "${pr:-1}"
+	fi
+	printf 'depends    %s\n' "$(grep -v '^#' "$d/depends" 2> /dev/null | tr '\n' ' ')"
+	printf 'files      %s, %s bytes\n' "$(grep -vc '^d' "$d/manifest")" "${size:-0}"
+	libs_line='{ printf "%s%s (%s-bit)", sep, $2, $1; sep = ", " } END { print "" }'
+	printf 'provides   %s' "$(awk "$libs_line" "$d/provides")"; echo
+	printf 'needs      %s' "$(awk "$libs_line" "$d/needs")"; echo
+}
+
+files() {
+	installed "$1" || die "$1 isn't installed"
+	cut -f4 "$INST/$1/manifest"
+}
+
+owner() {
+	owners > "${TMPDIR:-/tmp}/pkg-owners.$$"
+	rootp=$(cd "${ROOT:-/}" && pwd -P)
+	st=0
+	for p; do
+		case $p in /*) ;; *) p=$PWD/$p ;; esac
+		# A path given from outside the root, as it is inside it
+		if [ -n "$ROOT" ]; then
+			case $p in
+			"$ROOT"/*) p=/${p#"$ROOT"/} ;;
+			"$rootp"/*) p=/${p#"$rootp"/} ;;
+			esac
+		fi
+		# Through the system's links (/lib is /usr/lib): its directory resolved
+		alt=$p
+		if [ -d "$ROOT${p%/*}" ]; then
+			alt=$(cd "$ROOT${p%/*}" && pwd -P)/${p##*/}
+			[ -z "$ROOT" ] || alt=/${alt#"$rootp"/}
+		fi
+		o=$(awk -F '\t' -v a="$p" -v b="$alt" '$1 == a || $1 == b { print $2 }' \
+			"${TMPDIR:-/tmp}/pkg-owners.$$" | sort -u | tr '\n' ' ')
+		if [ -n "$o" ]; then printf '%s: %s\n' "$p" "${o% }"; else printf '%s: no package\n' "$p"; st=1; fi
+	done
+	rm -f "${TMPDIR:-/tmp}/pkg-owners.$$"
+	return $st
+}
+
+verify() {
+	[ $# -gt 0 ] || set -- $(list | cut -d' ' -f1)
+	st=0
+	for n; do
+		installed "$n" || die "$n isn't installed"
+		out=$(
+			awk -F '\t' -v r="$ROOT" '$1 == "f" { print $3 "  " r $4 }' "$INST/$n/manifest" |
+				sha256sum -c --quiet 2> /dev/null | sed "s|^$ROOT||; s/: FAILED open or read/: missing/; s/: FAILED/: changed/"
+			awk -F '\t' '$1 == "l" { print $3 "\t" $4 }' "$INST/$n/manifest" |
+			while IFS="$tab" read -r target path; do
+				if [ ! -L "$ROOT$path" ]; then printf '%s: missing\n' "$path"
+				elif [ "$(readlink "$ROOT$path")" != "$target" ]; then printf '%s: changed\n' "$path"; fi
+			done
+		)
+		if [ -n "$out" ]; then printf '%s\n' "$out" | sed "s/^/$n: /"; st=1; fi
+	done
+	return $st
+}
+
+clean() {
+	lock
+	# Packages: keep each installed version and the one before it
+	for p in "$PKG_CACHE"/packages/*.tar.zst; do
+		[ -f "$p" ] || continue
+		f=${p##*/}; keep=
+		for v in "$INST"/*/version; do
+			[ -f "$v" ] || continue
+			d=${v%/version}; n=${d##*/}
+			read_version "$d"
+			[ "$f" != "$n-$ver-$rev.tar.zst" ] || keep=1
+			if [ -f "$d/previous" ]; then
+				read -r ver rev < "$d/previous"; : "${rev:=1}"
+				[ "$f" != "$n-$ver-$rev.tar.zst" ] || keep=1
+			fi
+		done
+		[ -n "$keep" ] || { rm -f "$p"; say "removed $f"; }
+	done
+	# Sources of installed packages: they're built, and the package is kept
+	for v in "$INST"/*/version; do
+		[ -f "$v" ] || continue
+		n=${v%/version}; n=${n##*/}
+		[ -f "$PKG_REPO/recipes/$n/sources" ] || continue
+		while read -r src arg dest || [ -n "$src" ]; do
+			case $src in *://*)
+				if [ -f "$PKG_CACHE/sources/${src##*/}" ]; then
+					rm -f "$PKG_CACHE/sources/${src##*/}"; say "removed ${src##*/}"
+				fi ;;
+			esac
+		done < "$PKG_REPO/recipes/$n/sources"
+	done
+	rm -rf "$PKG_CACHE/build" "$DB/tmp"
+}
+
 # --- main -------------------------------------------------------------------
 
+force= cmd=
+set_root ""
+while [ $# -gt 0 ]; do
+	case $1 in
+	--root | --root=*)
+		if [ "$1" = --root ]; then
+			[ $# -gt 1 ] || die "--root needs a directory"; r=$2; shift
+		else
+			r=${1#--root=}
+		fi
+		shift
+		r=$(cd "$r" 2> /dev/null && pwd) || die "no such directory for --root"
+		set_root "$r" ;;
+	--force) force=1; shift ;;
+	-h | --help) usage; exit 0 ;;
+	-*) die "unknown option: $1 (pkg --help)" ;;
+	*) break ;;
+	esac
+done
 [ $# -gt 0 ] || { usage >&2; exit 2; }
 cmd=$1; shift
+
 case $cmd in
 build)
 	[ $# -gt 0 ] || die "build what?"
@@ -277,6 +712,14 @@ build)
 checksum)
 	[ $# -eq 1 ] || die "usage: pkg checksum NAME"
 	checksum "$1" ;;
--h | --help | help) usage ;;
+install) [ $# -gt 0 ] || die "install what?"; install "$@" ;;
+remove) [ $# -gt 0 ] || die "remove what?"; remove "$@" ;;
+list) list ;;
+info) [ $# -eq 1 ] || die "usage: pkg info NAME"; info "$1" ;;
+files) [ $# -eq 1 ] || die "usage: pkg files NAME"; files "$1" ;;
+owner) [ $# -gt 0 ] || die "usage: pkg owner PATH..."; owner "$@" ;;
+verify) verify "$@" ;;
+clean) clean ;;
+help) usage ;;
 *) die "unknown command: $cmd (pkg --help)" ;;
 esac

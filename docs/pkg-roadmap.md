@@ -123,15 +123,17 @@ pkg clean                  remove downloaded sources of installed packages, and 
 - Remove: refuse if an installed package depends on it, naming them. Remove its files (keeping changed configuration), then empty directories it created.
 - A lock (`/var/lib/pkg/lock`), so two `pkg` runs can't change the system at once.
 
+Done 2026-12-01, tested on the host in a scratch root (`--root`): every check below, plus killing `pkg install xz` at eight points from 0.02s to 0.3s. A lock left by a killed `pkg` is taken over (its process is gone).
+
 ### Checks
 
-- [ ] `pkg install file` builds and installs zlib first, then file
-- [ ] Installing a package that would overwrite another's file stops before changing anything, naming both packages
-- [ ] `pkg remove zlib` refuses and lists what needs it
-- [ ] An edited `/etc` file survives an upgrade (the new one appears as `.new`) and a removal
-- [ ] `pkg verify` reports a file changed by hand
-- [ ] Killing `pkg install` halfway leaves no package half-recorded: the next run sees it as not installed and installs it again cleanly
-- [ ] `pkg clean` leaves the installed and previous packages, and removes the rest
+- [x] `pkg install file` builds and installs zlib first, then file
+- [x] Installing a package that would overwrite another's file stops before changing anything, naming both packages
+- [x] `pkg remove zlib` refuses and lists what needs it
+- [x] An edited `/etc` file survives an upgrade (the new one appears as `.new`) and a removal
+- [x] `pkg verify` reports a file changed by hand
+- [x] Killing `pkg install` halfway leaves no package half-recorded: the next run sees it as not installed and installs it again cleanly
+- [x] `pkg clean` leaves the installed and previous packages, and removes the rest
 
 ## 0.3: The base system as recipes
 
