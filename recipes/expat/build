@@ -1,0 +1,23 @@
+#!/bin/bash
+# From MLFS 13.1 chapter 8 (lfsdev/book2recipes), then checked by hand
+set -eo pipefail
+
+./configure --prefix=/usr    \
+            --disable-static \
+            --docdir=/usr/share/doc/expat-2.8.3
+make
+make DESTDIR="$1" install
+mkdir -p "$1/usr/share/doc/expat-2.8.3"
+install -v -m644 doc/*.{html,css} "$1"/usr/share/doc/expat-2.8.3
+sed -e "/^am__append_1/ s/doc//" -i Makefile
+make clean
+CC="gcc -m32"                        \
+./configure --prefix=/usr            \
+            --libdir=/usr/lib32      \
+            --host=i686-pc-linux-gnu \
+            --disable-static
+make
+make DESTDIR=$PWD/DESTDIR install
+mkdir -p "$1/usr/lib32"
+cp -Rv DESTDIR/usr/lib32/* "$1"/usr/lib32
+rm -rf DESTDIR

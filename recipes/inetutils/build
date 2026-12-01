@@ -1,0 +1,19 @@
+#!/bin/bash
+# From MLFS 13.1 chapter 8 (lfsdev/book2recipes), then checked by hand
+set -eo pipefail
+
+sed -i 's/def HAVE_TERMCAP_TGETENT/ 1/' telnet/telnet.c
+./configure --prefix=/usr        \
+            --bindir=/usr/bin    \
+            --localstatedir=/var \
+            --disable-logger     \
+            --disable-whois      \
+            --disable-rcp        \
+            --disable-rexec      \
+            --disable-rlogin     \
+            --disable-rsh        \
+            --disable-servers
+make
+make DESTDIR="$1" install
+mkdir -p "$1/usr"
+mv -v "$1"/usr/{,s}bin/ifconfig

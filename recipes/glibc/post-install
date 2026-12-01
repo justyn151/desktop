@@ -1,0 +1,4 @@
+localedef -i C -f UTF-8 C.UTF-8
+localedef -i en_US -f UTF-8 en_US.UTF-8
+localedef -i en_GB -f UTF-8 en_GB.UTF-8
+localedef -i id_ID -f UTF-8 id_ID.UTF-8

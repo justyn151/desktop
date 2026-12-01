@@ -1,0 +1,15 @@
+#!/bin/bash
+# From MLFS 13.1 chapter 8 (lfsdev/book2recipes), then checked by hand
+set -eo pipefail
+
+sed -i '/install -m.*STA/d' libcap/Makefile
+make prefix=/usr lib=lib
+make DESTDIR="$1" prefix=/usr lib=lib install
+make distclean
+make CC="gcc -m32 -march=i686"
+make CC="gcc -m32 -march=i686" lib=lib32 prefix=$PWD/DESTDIR/usr -C libcap install
+mkdir -p "$1/usr/lib32"
+cp -Rv DESTDIR/usr/lib32/* "$1"/usr/lib32
+sed -e "s|^libdir=.*|libdir=/usr/lib32|" -i "$1"/usr/lib32/pkgconfig/lib{cap,psx}.pc
+chmod -v 755 "$1"/usr/lib32/libcap.so.2.78
+rm -rf DESTDIR

@@ -1,0 +1,15 @@
+#!/bin/bash
+# From MLFS 13.1 chapter 8 (lfsdev/book2recipes), then checked by hand
+set -eo pipefail
+
+./configure --prefix=/usr
+make
+make DESTDIR="$1" install
+make DESTDIR="$1" TEXMF=/usr/share/texmf install-tex
+mkdir -p "$1/usr/share/info"
+pushd "$1"/usr/share/info
+  rm -v dir
+  for f in *
+    do install-info $f dir 2>/dev/null
+  done
+popd

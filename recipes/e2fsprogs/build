@@ -1,0 +1,21 @@
+#!/bin/bash
+# From MLFS 13.1 chapter 8 (lfsdev/book2recipes), then checked by hand
+set -eo pipefail
+
+mkdir -v build
+cd       build
+../configure --prefix=/usr       \
+             --sysconfdir=/etc   \
+             --enable-elf-shlibs \
+             --disable-libblkid  \
+             --disable-libuuid   \
+             --disable-uuidd     \
+             --disable-fsck
+make
+make DESTDIR="$1" install
+rm -fv "$1"/usr/lib/{libcom_err,libe2p,libext2fs,libss}.a
+gunzip -v "$1"/usr/share/info/libext2fs.info.gz
+makeinfo -o      doc/com_err.info ../lib/et/com_err.texinfo
+mkdir -p "$1/usr/share/info"
+install -v -m644 doc/com_err.info "$1"/usr/share/info
+sed 's/metadata_csum_seed,//' -i "$1"/etc/mke2fs.conf

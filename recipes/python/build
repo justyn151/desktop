@@ -1,0 +1,26 @@
+#!/bin/bash
+# From MLFS 13.1 chapter 8 (lfsdev/book2recipes), then checked by hand
+set -eo pipefail
+
+patch -Np1 -i "$PKG_SOURCES"/Python-3.14.7-openssl_4-1.patch
+./configure --prefix=/usr          \
+            --enable-shared        \
+            --with-system-expat    \
+            --enable-optimizations \
+            --without-static-libpython
+make
+make DESTDIR="$1" install
+mkdir -p "$1/etc"
+cat > "$1"/etc/pip.conf << EOF
+[global]
+root-user-action = ignore
+disable-pip-version-check = true
+EOF
+mkdir -p "$1/usr/share/doc/python-3.14.7/html"
+install -v -dm755 "$1"/usr/share/doc/python-3.14.7/html
+
+tar --strip-components=1  \
+    --no-same-owner       \
+    --no-same-permissions \
+    -C "$1"/usr/share/doc/python-3.14.7/html \
+    -xvf "$PKG_SOURCES"/python-3.14.7-docs-html.tar.bz2

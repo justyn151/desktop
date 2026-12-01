@@ -1,0 +1,7 @@
+#!/bin/bash
+# From MLFS 13.1 chapter 8 (lfsdev/book2recipes), then checked by hand
+set -eo pipefail
+
+CC='gcc -std=c99' ./configure --prefix=/usr -G -O3 -r
+make
+make DESTDIR="$1" install

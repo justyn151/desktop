@@ -122,15 +122,17 @@ check_sum() {
 	fi
 }
 
-# extract FILE DIR: archives unpack with their top directory stripped, other
-# files (patches and the like) are copied as they are
+# extract FILE DIR: the recipe's first source, if it's an archive, unpacks
+# with its top directory stripped; everything else (patches, data, docs) is
+# copied in as it is, for build to use through $PKG_SOURCES
 extract() {
 	mkdir -p "$2"
-	case $1 in
-	*.tar | *.tar.* | *.tgz | *.tbz2 | *.txz)
+	case $first$1 in
+	1*.tar | 1*.tar.* | 1*.tgz | 1*.tbz2 | 1*.txz)
 		tar -xf "$1" -C "$2" --strip-components=1 --no-same-owner ;;
 	*) cp "$1" "$2/" ;;
 	esac
+	first=
 }
 
 # prepare RECIPE DIR: every source checked, then unpacked or copied into DIR.
@@ -144,6 +146,7 @@ extract() {
 prepare() {
 	pass=check
 	while :; do
+		first=1
 		while read -r src arg dest || [ -n "$src" ]; do
 			case $src in '' | '#'*) continue ;; esac
 			case $src in
@@ -154,11 +157,13 @@ prepare() {
 			repo)
 				check_dest "${arg:-}"; check_dest "${dest:=.}"
 				[ -n "$arg" ] && [ -d "$PKG_REPO/$arg" ] || die "no directory $arg in $PKG_REPO"
-				if [ $pass = unpack ]; then mkdir -p "$2/$dest"; cp -R "$PKG_REPO/$arg/." "$2/$dest/"; fi ;;
+				if [ $pass = unpack ]; then mkdir -p "$2/$dest"; cp -R "$PKG_REPO/$arg/." "$2/$dest/"; fi
+				first= ;;
 			*)
 				check_dest "$src"; check_dest "${arg:=.}"
 				[ -f "$1/$src" ] || die "no file $src in the recipe"
-				if [ $pass = unpack ]; then mkdir -p "$2/$arg"; cp "$1/$src" "$2/$arg/"; fi ;;
+				if [ $pass = unpack ]; then mkdir -p "$2/$arg"; cp "$1/$src" "$2/$arg/"; fi
+				first= ;;
 			esac
 		done < "$1/sources"
 		[ $pass = check ] || break
@@ -236,7 +241,8 @@ build() {
 
 	say "building $name $ver-$rev (log: $log)"
 	start=$(date +%s)
-	if ! (cd "$work/src" && exec "$r/build" "$work/stage" "$ver") > "$log" 2>&1 < /dev/null; then
+	if ! (cd "$work/src" && PKG_SOURCES=$work/src && export PKG_SOURCES &&
+		exec "$r/build" "$work/stage" "$ver") > "$log" 2>&1 < /dev/null; then
 		tail -n 25 "$log" >&2
 		die "$name failed to build; the full log is $log"
 	fi
@@ -255,12 +261,16 @@ build() {
 	sed -n 's/^n //p' "$work/libs" | sort -u | comm -23 - "$meta/provides" > "$meta/needs"
 	printf '%s\n' "$name" > "$meta/name"
 	cp "$r/version" "$meta/version"
-	for f in depends post-install etc; do
+	for f in depends post-install; do
 		if [ -f "$r/$f" ]; then cp "$r/$f" "$meta/$f"; fi
 	done
 	mv "$meta" "$stage/.pkg"
 
-	tar --sort=name --owner=0 --group=0 --numeric-owner -C "$stage" -cf - . |
+	# Built as root (or root in a user namespace), owners are the build's:
+	# the tty group on write, say. Built as a user, everything is root's.
+	if [ "$(id -u)" = 0 ]; then owner=; else owner="--owner=0 --group=0"; fi
+	# shellcheck disable=SC2086
+	tar --sort=name $owner --numeric-owner -C "$stage" -cf - . |
 		zstd -q -T0 > "$out.part"
 	mv "$out.part" "$out"
 	files=$(grep -c "^f" "$stage/.pkg/manifest" || true)
@@ -378,8 +388,8 @@ install_file() {
 	name=$(cat "$t/.pkg/name")
 	read_version "$t/.pkg"
 	old=$INST/$name
-	: > "$t/.pkg/etc.list"
-	if [ -f "$t/.pkg/etc" ]; then cp "$t/.pkg/etc" "$t/.pkg/etc.list"; fi
+	# Every file under /etc is configuration: once installed, it's the user's
+	awk -F '\t' '$1 == "f" && $4 ~ /^\/etc\// { print $4 }' "$t/.pkg/manifest" > "$t/.pkg/etc.list"
 
 	# Paths in a package must stay inside the root
 	if awk -F '\t' '$4 !~ /^\// || $4 ~ /(^|\/)\.\.(\/|$)/ { bad = 1 } END { exit !bad }' "$t/.pkg/manifest"; then
@@ -463,8 +473,7 @@ install_file() {
 remove_paths() {
 	rp=$DB/tmp/remove.$$
 	awk -F '\t' -v me="$1" '$2 != me { print $1 }' "$3" > "$rp.others"
-	: > "$rp.etc"
-	if [ -f "$INST/$1/etc" ]; then cp "$INST/$1/etc" "$rp.etc"; fi
+	awk -F '\t' '$1 == "f" && $4 ~ /^\/etc\// { print $4 }' "$2" > "$rp.etc"
 	# Not what another package also has; changed configuration is kept
 	awk -F '\t' 'FILENAME == ARGV[1] { other[$0]; next }
 		FILENAME == ARGV[2] { etc[$0]; next }

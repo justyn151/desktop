@@ -1,0 +1,34 @@
+#!/bin/bash
+# From MLFS 13.1 chapter 8 (lfsdev/book2recipes), then checked by hand
+set -eo pipefail
+
+echo '#define SYS_VIMRC_FILE "/etc/vimrc"' >> src/feature.h
+./configure --prefix=/usr
+make
+make DESTDIR="$1" install
+mkdir -p "$1/usr/bin"
+ln -sfnv vim "$1"/usr/bin/vi
+mkdir -p "$1/usr/share/man"
+for L in  "$1"/usr/share/man/{,*/}man1/vim.1; do
+    ln -sfnv vim.1 $(dirname $L)/vi.1
+done
+mkdir -p "$1/usr/share/doc"
+ln -sfnv ../vim/vim92/doc "$1"/usr/share/doc/vim-9.2.1025
+mkdir -p "$1/etc"
+cat > "$1"/etc/vimrc << "EOF"
+" Begin /etc/vimrc
+
+" Ensure defaults are set before customizing settings, not after
+source $VIMRUNTIME/defaults.vim
+let skip_defaults_vim=1
+
+set nocompatible
+set backspace=2
+set mouse=
+syntax on
+if (&term == "xterm") || (&term == "putty")
+  set background=dark
+endif
+
+" End /etc/vimrc
+EOF

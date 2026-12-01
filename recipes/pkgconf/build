@@ -1,0 +1,38 @@
+#!/bin/bash
+# From MLFS 13.1 chapter 8 (lfsdev/book2recipes), then checked by hand
+set -eo pipefail
+
+tar -xf "$PKG_SOURCES"/meson-1.12.0.tar.gz
+mkdir build
+cd    build
+
+python3 ../meson-1.12.0/meson.py setup --prefix=/usr --buildtype=release ..
+ninja
+DESTDIR="$1" ninja install
+mkdir -p "$1/usr/share/doc"
+mv "$1"/usr/share/doc/pkgconf{,-3.0.5}
+mkdir -p "$1/usr/bin"
+ln -sfnv pkgconf   "$1"/usr/bin/pkg-config
+mkdir -p "$1/usr/share/man/man1"
+ln -sfnv pkgconf.1 "$1"/usr/share/man/man1/pkg-config.1
+ln -sfnv pkgconf "$1"/usr/bin/i686-pc-linux-gnu-pkg-config
+ln -sfnv pkgconf "$1"/usr/bin/x86_64-pc-linux-gnu-pkg-config
+
+mkdir -p "$1/usr/share/pkgconfig/personality.d"
+mkdir -pv "$1"/usr/share/pkgconfig/personality.d
+
+cat > "$1"/usr/share/pkgconfig/personality.d/i686-pc-linux-gnu.personality << EOF
+Triplet: i686-pc-linux-gnu
+SysrootDir: /
+DefaultSearchPaths: /usr/lib32/pkgconfig:/usr/share/pkgconfig
+SystemIncludePaths: /usr/include
+SystemLibraryPaths: /usr/lib32
+EOF
+
+cat > "$1"/usr/share/pkgconfig/personality.d/x86_64-pc-linux-gnu.personality << EOF
+Triplet: x86_64-pc-linux-gnu
+SysrootDir: /
+DefaultSearchPaths: /usr/lib/pkgconfig:/usr/share/pkgconfig
+SystemIncludePaths: /usr/include
+SystemLibraryPaths: /usr/lib
+EOF

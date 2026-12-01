@@ -1,0 +1,101 @@
+#!/bin/bash
+# From MLFS 13.1 chapter 8 (lfsdev/book2recipes), then checked by hand
+set -eo pipefail
+
+patch -Np1 -i "$PKG_SOURCES"/glibc-fhs-1.patch
+patch -Np1 -i "$PKG_SOURCES"/glibc-2.44-upstream_fixes-1.patch
+mkdir -v build
+cd       build
+../configure --prefix=/usr                   \
+             --disable-werror                \
+             --disable-nscd                  \
+             libc_cv_slibdir=/usr/lib        \
+             --enable-stack-protector=strong \
+             --enable-kernel=5.10
+make
+mkdir -p "$1/etc"
+touch "$1"/etc/ld.so.conf
+sed '/test-installation/s@$(PERL)@echo not running@' -i ../Makefile
+rm -f "$1"/usr/sbin/nscd
+make DESTDIR=$PWD/dest install
+mkdir -p "$1/usr/lib"
+install -vm755 dest/usr/lib/*.so.* "$1"/usr/lib
+DIR=$(dirname $(gcc -print-libgcc-file-name))
+[ -e $DIR/include/limits.h ]    || mv $DIR/include{-fixed,}/limits.h
+[ -e $DIR/include/syslimits.h ] || mv $DIR/include{-fixed,}/syslimits.h
+rm -rfv $DIR/include-fixed/*
+unset DIR
+make DESTDIR="$1" install
+sed '/RTLDLIST=/s@/usr@@g' -i "$1"/usr/bin/ldd
+cat > "$1"/etc/nsswitch.conf << "EOF"
+# Begin /etc/nsswitch.conf
+
+passwd: files
+group: files
+shadow: files
+
+hosts: files dns
+networks: files
+
+protocols: files
+services: files
+ethers: files
+rpc: files
+
+# End /etc/nsswitch.conf
+EOF
+tar -xf "$PKG_SOURCES"/tzdata2026c.tar.gz
+
+ZONEINFO=/usr/share/zoneinfo
+mkdir -pv $ZONEINFO/{posix,right}
+
+for tz in etcetera southamerica northamerica europe africa antarctica  \
+          asia australasia backward; do
+    zic -L /dev/null   -d $ZONEINFO       ${tz}
+    zic -L /dev/null   -d $ZONEINFO/posix ${tz}
+    zic -L leapseconds -d $ZONEINFO/right ${tz}
+done
+
+cp -v zone.tab zone1970.tab iso3166.tab $ZONEINFO
+zic -d $ZONEINFO -p America/New_York
+unset ZONEINFO tz
+ln -sfv /usr/share/zoneinfo/Asia/Jakarta "$1"/etc/localtime
+cat > "$1"/etc/ld.so.conf << "EOF"
+# Begin /etc/ld.so.conf
+/usr/local/lib
+/opt/lib
+
+EOF
+cat >> "$1"/etc/ld.so.conf << "EOF"
+# Add an include directory
+include /etc/ld.so.conf.d/*.conf
+
+EOF
+mkdir -p "$1/etc/ld.so.conf.d"
+mkdir -pv "$1"/etc/ld.so.conf.d
+rm -rf ./*
+find .. -name "*.a" -delete
+CC="gcc -m32" CXX="g++ -m32"             \
+../configure                             \
+      --prefix=/usr                      \
+      --host=i686-pc-linux-gnu           \
+      --build=$(../scripts/config.guess) \
+      --libdir=/usr/lib32                \
+      --libexecdir=/usr/lib32            \
+      --disable-werror                   \
+      --disable-nscd                     \
+      libc_cv_slibdir=/usr/lib32         \
+      --enable-stack-protector=strong    \
+      --enable-kernel=5.10
+make
+make DESTDIR=$PWD/DESTDIR install
+mkdir -p "$1/usr/lib32"
+cp -a DESTDIR/usr/lib32/* "$1"/usr/lib32/
+mkdir -p "$1/usr/include/gnu"
+install -vm644 DESTDIR/usr/include/gnu/{lib-names,stubs}-32.h \
+               "$1"/usr/include/gnu/
+echo "/usr/lib32" > "$1"/etc/ld.so.conf.d/lib32.conf
+echo 'int main(){}' > dummy.c
+gcc -m32 dummy.c
+readelf -l a.out | grep '/ld-linux'
+rm -v dummy.c a.out

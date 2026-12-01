@@ -1,0 +1,23 @@
+#!/bin/bash
+# From MLFS 13.1 chapter 8 (lfsdev/book2recipes), then checked by hand
+set -eo pipefail
+
+mkdir -p build
+cd       build
+
+meson setup --prefix=/usr ..    \
+            --buildtype=release \
+            -D manpages=false
+ninja
+DESTDIR="$1" ninja install
+rm -rf *
+meson setup --prefix=/usr       \
+            --buildtype=release \
+            --cross-file=lib32  \
+            -D manpages=false   \
+            ..
+ninja
+DESTDIR=$PWD/DESTDIR ninja install
+mkdir -p "$1/usr/lib32"
+cp -Rv DESTDIR/usr/lib32/* "$1"/usr/lib32
+rm -rf DESTDIR

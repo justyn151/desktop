@@ -1,0 +1,28 @@
+#!/bin/bash
+# From MLFS 13.1 chapter 8 (lfsdev/book2recipes), then checked by hand
+set -eo pipefail
+
+./config --prefix=/usr         \
+         --openssldir=/etc/ssl \
+         --libdir=lib          \
+         shared                \
+         zlib-dynamic
+make
+make DESTDIR="$1" INSTALL_LIBS= MANSUFFIX=ssl install
+mkdir -p "$1/usr/share/doc"
+mkdir -p "$1/usr/share/doc/openssl-4.0.1"
+mv -v "$1"/usr/share/doc/openssl "$1"/usr/share/doc/openssl-4.0.1
+cp -vfr doc/* "$1"/usr/share/doc/openssl-4.0.1
+make distclean
+./config --prefix=/usr         \
+         --openssldir=/etc/ssl \
+         --libdir=lib32        \
+         shared                \
+         zlib-dynamic          \
+         no-docs               \
+         linux-x86
+make
+make DESTDIR=$PWD/DESTDIR install
+mkdir -p "$1/usr/lib32"
+cp -Rv DESTDIR/usr/lib32/* "$1"/usr/lib32
+rm -rf DESTDIR

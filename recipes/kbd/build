@@ -1,0 +1,12 @@
+#!/bin/bash
+# From MLFS 13.1 chapter 8 (lfsdev/book2recipes), then checked by hand
+set -eo pipefail
+
+patch -Np1 -i "$PKG_SOURCES"/kbd-2.10.0-backspace-1.patch
+sed -i '/RESIZECONS_PROGS=/s/yes/no/' configure
+sed -i 's/resizecons.8 //' docs/man/man8/Makefile.in
+./configure --prefix=/usr --disable-vlock
+make
+make DESTDIR="$1" install
+mkdir -p "$1/usr/share/doc/kbd-2.10.0"
+cp -R -v docs/doc -T "$1"/usr/share/doc/kbd-2.10.0
