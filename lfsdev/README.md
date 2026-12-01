@@ -1,6 +1,6 @@
 # lfsdev
 
-The bootstrap for our own distro ([docs/distro-roadmap.md](../docs/distro-roadmap.md)). It covers 0.1, the cross toolchain and the temporary tools with 32-bit support built in from the start for Steam later, and 0.2, a base system that boots in QEMU with runit as init.
+The bootstrap for our own distro ([docs/distro-roadmap.md](../docs/distro-roadmap.md)). It covers 0.1, the cross toolchain and the temporary tools with 32-bit support built in from the start for Steam later, 0.2, a base system that boots in QEMU with runit as init, and since pkg 0.3 that base system built as packages: chapter 8 is `pkg install` of each recipe in `recipes/`, and the disk image is every package installed into an empty root.
 
 It follows the **Multilib Linux From Scratch 13.1 book, SysVinit edition** (<https://www.linuxfromscratch.org/mlfs/view/13.1-sysv/>), chapters 4 to 8. LFS itself is systemd-only since 13.0; MLFS's SysV edition has the same package versions as LFS 13.1 with the m32 steps added. The init comes later anyway (runit, in 0.2).
 
@@ -20,12 +20,14 @@ It takes about 15 SBU (the book's unit: the time binutils takes to build), about
 
 ```sh
 sudo pacman -S qemu-desktop zstd   # once
-sudo lfsdev/system                 # chapters 7 and 8, runit, config, kernel, then the disk image
+sudo lfsdev/system                 # chapter 7, chapter 8 through pkg, the final root, the disk image
 lfsdev/vm                          # boot it: a window, and the serial console in the terminal
 lfsdev/vm --serial                 # or only the terminal (Ctrl+A then X quits QEMU)
 ```
 
-`lfsdev/system` asks for the new system's root password first (it can't be empty: shadow's `login` refuses root without one), then builds for a while: chapter 8 is about 80 packages, most of an hour or more, the two GCC and glibc builds and Python the longest. Like the toolchain it resumes after the last finished step. Logs are inside the new system, in `~/lfsdev/lfs/var/lib/lfsdev/logs/`.
+`lfsdev/system` asks for the new system's root password first (it can't be empty: shadow's `login` refuses root without one), then builds for a while: chapter 8 is 82 packages, about 55 minutes on 12 cores, GCC, glibc, Python and the kernel the longest.
+
+Since pkg 0.3 chapter 8 goes through `pkg` (`chroot/ours.sh`): a plain `zstd` binary first (pkg packs with it, and chapter 7 has none), then `pkg install --force` of each recipe in the book's order, each built against the ones before it and installed over the chapter 7 system. Then every package again into `/final`, an empty root, with the root password set there. The disk image is `/final`: nothing of chapter 7's temporary tools comes along, and every file in it belongs to a package except what the system generates (the shadow files, the locale archive, `ld.so.cache`, the login records). Like the toolchain it resumes after the last finished step. Logs are inside the new system, in `~/lfsdev/lfs/var/lib/lfsdev/logs/`.
 
 From 0.2 on `~/lfsdev/lfs` belongs to root, as the book has it. So `lfsdev/toolchain --fresh` as the user can't clear it any more: `sudo rm -rf ~/lfsdev/lfs ~/lfsdev/state ~/lfsdev/backup` first to start over from nothing.
 
@@ -34,7 +36,7 @@ From 0.2 on `~/lfsdev/lfs` belongs to root, as the book has it. So `lfsdev/toolc
 | `sudo lfsdev/system` | Everything, resuming |
 | `sudo lfsdev/system shell` | A root shell inside the chroot |
 | `sudo lfsdev/system restore` | Back to the state right after chapter 7, to build chapter 8 again |
-| `sudo lfsdev/system image` | Rebuild `~/lfsdev/disk.img` from `~/lfsdev/lfs` (changes made inside the VM are lost) |
+| `sudo lfsdev/system image` | Rebuild `~/lfsdev/disk.img` from `~/lfsdev/lfs/final` (changes made inside the VM are lost) |
 
 ## Files
 
@@ -43,13 +45,13 @@ From 0.2 on `~/lfsdev/lfs` belongs to root, as the book has it. So `lfsdev/toolc
 | `toolchain` | The build: chapter 4's layout, chapter 5's cross toolchain, chapter 6's temporary tools, one function per book page |
 | `check` | Compiles C and C++ hello worlds, 64-bit and 32-bit, checks their loader and runs them through `$LFS`'s own; runs each temporary tool; compares `$LFS`'s file list with the first run's |
 | `lib.sh` | Shared: paths, looking up pinned versions, downloading with checksums, the step runner |
-| `system` | 0.2, as root: the chroot (MLFS 7.3 and 7.4), chapters 7 and 8, the backup after chapter 7, the disk image |
+| `system` | 0.2, as root: the chroot (MLFS 7.3 and 7.4), chapters 7 and 8, the backup after chapter 7, the disk image from `/final` |
 | `vm` | Boots the image in QEMU with KVM, the kernel passed directly (`-kernel`), so no bootloader yet |
 | `book2sh` | Generates `chroot/book.sh` from the book's pages. Everything we change from the book is in its tables at the top |
-| `chroot/book.sh` | MLFS chapters 7 and 8 as one function per page, generated, not edited by hand |
-| `chroot/ours.sh` | What isn't the book's: runit, the configuration files, the root password, the kernel |
+| `chroot/book.sh` | MLFS chapters 7 and 8 as one function per page, generated, not edited by hand. Only chapter 7's are run now |
+| `book2recipes` | Wrote the recipes in `recipes/` from `chroot/book.sh`'s chapter 8, once (pkg 0.3). The recipes have been fixed by hand since and are the source of truth; this is kept to show where they came from |
+| `chroot/ours.sh` | Chapter 8 through pkg: the package list in order, the bootstrap zstd, `/final`, the root password |
 | `chroot/run` | Runs inside the chroot: `run ch7` or `run ch8` |
-| `chroot/etc/runit/` | runit's stages 1, 2 and 3, and Ctrl+Alt+Del |
 | `wget-list`, `md5sums` | The book's source list and checksums, pinned, plus ours at the end (runit). A version changes only when these are edited |
 
 ## Layout in `~/lfsdev`
