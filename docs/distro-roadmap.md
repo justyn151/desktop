@@ -73,7 +73,7 @@ A built package is a `.tar.zst` of its files with a manifest (name, version, the
 
 ### Checks
 
-- [ ] The image boots in QEMU with KVM to a login prompt
+- [x] The image boots in QEMU with KVM to a login prompt
 - [ ] runit restarts a killed getty; `sv status` lists the services
 - [ ] A clean shutdown and reboot from inside the system
 - [ ] GCC inside the new system builds GCC's own test program, 64-bit and 32-bit
