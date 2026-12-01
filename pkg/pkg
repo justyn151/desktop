@@ -113,7 +113,7 @@ fetch() {
 }
 
 # verify FILE SHA256
-verify() {
+check_sum() {
 	[ -n "$2" ] || die "no checksum for ${1##*/} (run pkg checksum)"
 	sum=$(sha256sum < "$1") sum=${sum%% *}
 	if [ "$sum" != "$2" ]; then
@@ -150,7 +150,7 @@ prepare() {
 			*://*)
 				check_dest "${dest:=.}"
 				f=$(fetch "$src")
-				if [ $pass = check ]; then verify "$f" "$arg"; else extract "$f" "$2/$dest"; fi ;;
+				if [ $pass = check ]; then check_sum "$f" "$arg"; else extract "$f" "$2/$dest"; fi ;;
 			repo)
 				check_dest "${arg:-}"; check_dest "${dest:=.}"
 				[ -n "$arg" ] && [ -d "$PKG_REPO/$arg" ] || die "no directory $arg in $PKG_REPO"
@@ -268,7 +268,7 @@ build() {
 	say "$name $ver-$rev: $files files, $(du -h "$out" | cut -f1) packed, $(( $(date +%s) - start ))s: $out"
 }
 
-checksum() {
+cmd_checksum() {
 	r=$(recipe "$1")
 	while read -r src arg dest || [ -n "$src" ]; do
 		case $src in
@@ -513,7 +513,7 @@ visit() {
 	order="$order $1"
 }
 
-install() {
+cmd_install() {
 	files= order= visiting=
 	for a; do
 		case $a in
@@ -537,7 +537,7 @@ install() {
 	done
 }
 
-remove() {
+cmd_remove() {
 	for n; do installed "$n" || die "$n isn't installed"; done
 	# Refuse if anything staying needs one of them
 	for dep in "$INST"/*/depends; do
@@ -569,7 +569,7 @@ remove() {
 
 # --- asking -----------------------------------------------------------------
 
-list() {
+cmd_list() {
 	for v in "$INST"/*/version; do
 		[ -f "$v" ] || continue
 		d=${v%/version}
@@ -578,7 +578,7 @@ list() {
 	done
 }
 
-info() {
+cmd_info() {
 	installed "$1" || die "$1 isn't installed"
 	d=$INST/$1
 	read_version "$d"
@@ -596,12 +596,12 @@ info() {
 	printf 'needs      %s' "$(awk "$libs_line" "$d/needs")"; echo
 }
 
-files() {
+cmd_files() {
 	installed "$1" || die "$1 isn't installed"
 	cut -f4 "$INST/$1/manifest"
 }
 
-owner() {
+cmd_owner() {
 	owners > "${TMPDIR:-/tmp}/pkg-owners.$$"
 	rootp=$(cd "${ROOT:-/}" && pwd -P)
 	st=0
@@ -628,8 +628,8 @@ owner() {
 	return $st
 }
 
-verify() {
-	[ $# -gt 0 ] || set -- $(list | cut -d' ' -f1)
+cmd_verify() {
+	[ $# -gt 0 ] || set -- $(cmd_list | cut -d' ' -f1)
 	st=0
 	for n; do
 		installed "$n" || die "$n isn't installed"
@@ -647,7 +647,7 @@ verify() {
 	return $st
 }
 
-clean() {
+cmd_clean() {
 	lock
 	# Packages: keep each installed version and the one before it
 	for p in "$PKG_CACHE"/packages/*.tar.zst; do
@@ -711,15 +711,15 @@ build)
 	for n; do build "$n"; done ;;
 checksum)
 	[ $# -eq 1 ] || die "usage: pkg checksum NAME"
-	checksum "$1" ;;
-install) [ $# -gt 0 ] || die "install what?"; install "$@" ;;
-remove) [ $# -gt 0 ] || die "remove what?"; remove "$@" ;;
-list) list ;;
-info) [ $# -eq 1 ] || die "usage: pkg info NAME"; info "$1" ;;
-files) [ $# -eq 1 ] || die "usage: pkg files NAME"; files "$1" ;;
-owner) [ $# -gt 0 ] || die "usage: pkg owner PATH..."; owner "$@" ;;
-verify) verify "$@" ;;
-clean) clean ;;
+	cmd_checksum "$1" ;;
+install) [ $# -gt 0 ] || die "install what?"; cmd_install "$@" ;;
+remove) [ $# -gt 0 ] || die "remove what?"; cmd_remove "$@" ;;
+list) cmd_list ;;
+info) [ $# -eq 1 ] || die "usage: pkg info NAME"; cmd_info "$1" ;;
+files) [ $# -eq 1 ] || die "usage: pkg files NAME"; cmd_files "$1" ;;
+owner) [ $# -gt 0 ] || die "usage: pkg owner PATH..."; cmd_owner "$@" ;;
+verify) cmd_verify "$@" ;;
+clean) cmd_clean ;;
 help) usage ;;
 *) die "unknown command: $cmd (pkg --help)" ;;
 esac
