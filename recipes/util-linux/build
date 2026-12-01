@@ -23,8 +23,11 @@ set -eo pipefail
 make
 make DESTDIR="$1" install
 make distclean
-mkdir -p "$1/usr/bin"
-mv "$1"/usr/bin/ncursesw6-config{,.tmp}
+# The book hides the system's 64-bit ncursesw6-config while configuring the
+# 32-bit half; here a stand-in that fails comes first in PATH instead
+mkdir -p nohide && printf '#!/bin/sh\nexit 1\n' > nohide/ncursesw6-config
+chmod 755 nohide/ncursesw6-config
+PATH=$PWD/nohide:$PATH \
 CC="gcc -m32"                              \
 ./configure --host=i686-pc-linux-gnu       \
             --libdir=/usr/lib32            \
@@ -43,7 +46,6 @@ CC="gcc -m32"                              \
             --without-systemd              \
             --without-systemdsystemunitdir \
             ADJTIME_PATH=/var/lib/hwclock/adjtime
-mv "$1"/usr/bin/ncursesw6-config{.tmp,}
 make
 make DESTDIR=$PWD/DESTDIR install
 mkdir -p "$1/usr/lib32"

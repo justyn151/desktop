@@ -14,7 +14,7 @@ make
 make DESTDIR=$PWD/dest install
 sed -e 's/^#if.*XOPEN.*$/#if 1/' \
     -i dest/usr/include/curses.h
-cp --remove-destination -av dest/* /
+cp -av dest/* "$1"/
 for lib in ncurses form panel menu ; do
 mkdir -p "$1/usr/lib"
     ln -sfv lib${lib}w.so "$1"/usr/lib/lib${lib}.so

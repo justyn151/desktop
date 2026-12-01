@@ -2,7 +2,8 @@
 # lfsdev/chroot/run: runs inside the chroot, started by lfsdev/system.
 #
 #   /lfsdev/chroot/run ch7    MLFS chapter 7: the last temporary tools
-#   /lfsdev/chroot/run ch8    MLFS chapter 8, then ours.sh: runit, config, kernel
+#   /lfsdev/chroot/run ch8    chapter 8 through pkg (ours.sh): every recipe built and
+#                             installed, then all of them again into /final
 #
 # Steps, their logs and markers are in /var/lib/lfsdev (state/, logs/), as
 # on the host, so a rerun resumes after the last finished step.
@@ -27,7 +28,7 @@ run_list() {
 T0=$(date +%s)
 case ${1:-} in
 ch7) run_list BOOK_CH07 ;;
-ch8) run_list BOOK_CH08; run_list OURS ;;
+ch8) run_list OURS ;;
 *) die "usage: run ch7|ch8" ;;
 esac
 T1=$(date +%s)

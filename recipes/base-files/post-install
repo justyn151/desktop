@@ -1,0 +1,7 @@
+# Login records (chapter 7.6): data the system writes, so not package files
+for f in btmp lastlog faillog wtmp; do
+	[ -e "/var/log/$f" ] || : > "/var/log/$f"
+done
+chgrp utmp /var/log/lastlog
+chmod 664 /var/log/lastlog
+chmod 600 /var/log/btmp

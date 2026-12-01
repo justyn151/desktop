@@ -8,3 +8,5 @@ set -eo pipefail
             --docdir=/usr/share/doc/bash-5.3
 make
 make DESTDIR="$1" install
+# /bin/sh is bash (the book links it in chapter 6)
+ln -sfv bash "$1"/usr/bin/sh

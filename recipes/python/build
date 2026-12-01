@@ -10,6 +10,11 @@ patch -Np1 -i "$PKG_SOURCES"/Python-3.14.7-openssl_4-1.patch
             --without-static-libpython
 make
 make DESTDIR="$1" install
+# make install's ensurepip skips pip when the building system has it
+# already; install it from the bundled wheel regardless
+whl=$(echo Lib/ensurepip/_bundled/pip-*.whl)
+PYTHONPATH=$PWD/$whl python3 -m pip install --root "$1" --ignore-installed \
+	--no-index --no-deps --no-warn-script-location "$whl"
 mkdir -p "$1/etc"
 cat > "$1"/etc/pip.conf << EOF
 [global]

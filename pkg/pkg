@@ -179,11 +179,16 @@ check_stage() {
 		die "$2 installed nothing into its staging directory (does build install into \$1?)"
 	for top in "$1"/* "$1"/.[!.]*; do
 		[ -e "$top" ] || [ -L "$top" ] || continue
-		case ${top##*/} in
-		usr | etc | var | opt | boot | lib64) ;;
-		*) die "$2 installs /${top##*/}: only /usr, /etc, /var, /opt, /boot and /lib64 are allowed" ;;
+		t=${top##*/}
+		case $t in
+		# Merged /usr: these are links into /usr (base-files makes them)
+		bin | lib | lib32 | sbin)
+			[ -L "$top" ] && [ "$(readlink "$top")" = "usr/$t" ] ||
+				die "$2 installs /$t: it's a link to /usr/$t, install into /usr/$t instead" ;;
+		usr | etc | var | opt | boot | lib64 | home | mnt | media | srv | root | tmp | run | dev | proc | sys)
+			[ -d "$top" ] && [ ! -L "$top" ] || die "$2 installs /$t as something other than a directory" ;;
+		*) die "$2 installs /$t, which isn't a standard top-level directory" ;;
 		esac
-		[ -d "$top" ] && [ ! -L "$top" ] || die "$2 installs /${top##*/} as something other than a directory"
 	done
 	# These are links on the system (merged /usr); a package mustn't replace them
 	for l in usr/lib64 usr/local/lib64; do
@@ -239,6 +244,12 @@ build() {
 	mkdir -p "$work/src" "$work/stage" "$PKG_CACHE/logs" "$PKG_CACHE/packages"
 	prepare "$r" "$work/src"
 
+	# The system's merged /usr: what a build installs into /bin, /lib or
+	# /sbin lands in /usr, as it would on the system (the links go again
+	# before packing; base-files owns them)
+	mkdir -p "$work/stage/usr/bin" "$work/stage/usr/sbin" "$work/stage/usr/lib" "$work/stage/usr/lib32"
+	for l in bin lib lib32 sbin; do ln -s "usr/$l" "$work/stage/$l"; done
+
 	say "building $name $ver-$rev (log: $log)"
 	start=$(date +%s)
 	if ! (cd "$work/src" && PKG_SOURCES=$work/src && export PKG_SOURCES &&
@@ -248,6 +259,13 @@ build() {
 	fi
 
 	stage=$work/stage
+	if [ "$name" != base-files ]; then
+		for l in bin lib lib32 sbin; do
+			if [ -L "$stage/$l" ]; then rm "$stage/$l"; fi
+			rmdir "$stage/usr/$l" 2> /dev/null || true
+		done
+		rmdir "$stage/usr" 2> /dev/null || true
+	fi
 	find "$stage" -name '*.la' -type f -delete
 	rm -f "$stage/usr/share/info/dir"
 	check_stage "$stage" "$name"
@@ -455,16 +473,34 @@ install_file() {
 	rm -rf "$DB/old/$name" "$PEND/$name" "$t"
 	say "installed $name $ver-$rev"
 
-	if [ -f "$INST/$name/post-install" ]; then
-		say "running $name's post-install"
+	if [ -f "$INST/$name/post-install" ]; then posts="$posts $name"; fi
+}
+
+# Post-install scripts run once every package of the run is in place: in a
+# fresh root, glibc's needs a shell that only bash's package brings
+run_posts() {
+	# Inside another root, the scripts need /dev (null, urandom) and /proc
+	binds=
+	if [ -n "$ROOT" ] && [ -n "$posts" ] && [ "$(id -u)" = 0 ]; then
+		for m in dev proc; do
+			if [ -d "$ROOT/$m" ] && ! mountpoint -q "$ROOT/$m"; then
+				mount --rbind "/$m" "$ROOT/$m" && binds="$binds $ROOT/$m"
+			fi
+		done
+	fi
+	for n in $posts; do
+		say "running $n's post-install"
 		if [ -z "$ROOT" ]; then
-			sh -e "$INST/$name/post-install"
+			sh -e "$INST/$n/post-install" || die "$n's post-install failed"
 		elif [ "$(id -u)" = 0 ]; then
-			chroot "$ROOT" /bin/sh -e "/var/lib/pkg/installed/$name/post-install"
+			chroot "$ROOT" /bin/sh -e "/var/lib/pkg/installed/$n/post-install" ||
+				die "$n's post-install failed"
 		else
 			say "skipped: only root can run it inside $ROOT"
 		fi
-	fi
+	done
+	for m in $binds; do umount -R "$m" 2> /dev/null || umount -l "$m"; done
+	posts=
 }
 
 # remove_paths NAME LIST OWNERS: delete what LIST (manifest lines) holds,
@@ -537,6 +573,7 @@ cmd_install() {
 		esac
 	done
 	lock
+	posts=
 	for f in $files; do install_file "$f"; done
 	for n in $order; do
 		r=$(recipe "$n"); read_version "$r"
@@ -544,6 +581,7 @@ cmd_install() {
 		[ -f "$p" ] || build "$n"
 		install_file "$p"
 	done
+	run_posts
 }
 
 cmd_remove() {

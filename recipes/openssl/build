@@ -10,7 +10,6 @@ set -eo pipefail
 make
 make DESTDIR="$1" INSTALL_LIBS= MANSUFFIX=ssl install
 mkdir -p "$1/usr/share/doc"
-mkdir -p "$1/usr/share/doc/openssl-4.0.1"
 mv -v "$1"/usr/share/doc/openssl "$1"/usr/share/doc/openssl-4.0.1
 cp -vfr doc/* "$1"/usr/share/doc/openssl-4.0.1
 make distclean

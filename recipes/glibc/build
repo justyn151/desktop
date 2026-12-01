@@ -13,20 +13,21 @@ cd       build
              --enable-stack-protector=strong \
              --enable-kernel=5.10
 make
+# The book's in-place upgrade steps (installing the libraries first, moving
+# GCC's limits.h) aren't needed: this installs into a staging directory
 mkdir -p "$1/etc"
 touch "$1"/etc/ld.so.conf
 sed '/test-installation/s@$(PERL)@echo not running@' -i ../Makefile
-rm -f "$1"/usr/sbin/nscd
-make DESTDIR=$PWD/dest install
-mkdir -p "$1/usr/lib"
-install -vm755 dest/usr/lib/*.so.* "$1"/usr/lib
-DIR=$(dirname $(gcc -print-libgcc-file-name))
-[ -e $DIR/include/limits.h ]    || mv $DIR/include{-fixed,}/limits.h
-[ -e $DIR/include/syslimits.h ] || mv $DIR/include{-fixed,}/syslimits.h
-rm -rfv $DIR/include-fixed/*
-unset DIR
 make DESTDIR="$1" install
 sed '/RTLDLIST=/s@/usr@@g' -i "$1"/usr/bin/ldd
+# Generated on the system by ldconfig (post-install), not a package file
+rm -f "$1"/etc/ld.so.cache
+# The dynamic loader where programs look for it (the book makes these in chapter 5)
+mkdir -p "$1"/lib64
+ln -sfv ../lib/ld-linux-x86-64.so.2 "$1"/lib64/ld-linux-x86-64.so.2
+ln -sfv ../lib/ld-linux-x86-64.so.2 "$1"/lib64/ld-lsb-x86-64.so.3
+# And the 32-bit one
+ln -sfv ../lib32/ld-linux.so.2 "$1"/usr/lib/ld-linux.so.2
 cat > "$1"/etc/nsswitch.conf << "EOF"
 # Begin /etc/nsswitch.conf
 
@@ -46,7 +47,7 @@ rpc: files
 EOF
 tar -xf "$PKG_SOURCES"/tzdata2026c.tar.gz
 
-ZONEINFO=/usr/share/zoneinfo
+ZONEINFO="$1"/usr/share/zoneinfo
 mkdir -pv $ZONEINFO/{posix,right}
 
 for tz in etcetera southamerica northamerica europe africa antarctica  \
@@ -71,7 +72,6 @@ cat >> "$1"/etc/ld.so.conf << "EOF"
 include /etc/ld.so.conf.d/*.conf
 
 EOF
-mkdir -p "$1/etc/ld.so.conf.d"
 mkdir -pv "$1"/etc/ld.so.conf.d
 rm -rf ./*
 find .. -name "*.a" -delete
@@ -95,7 +95,3 @@ mkdir -p "$1/usr/include/gnu"
 install -vm644 DESTDIR/usr/include/gnu/{lib-names,stubs}-32.h \
                "$1"/usr/include/gnu/
 echo "/usr/lib32" > "$1"/etc/ld.so.conf.d/lib32.conf
-echo 'int main(){}' > dummy.c
-gcc -m32 dummy.c
-readelf -l a.out | grep '/ld-linux'
-rm -v dummy.c a.out

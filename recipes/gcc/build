@@ -22,22 +22,15 @@ cd       build
              --with-system-zlib
 make
 make DESTDIR="$1" install
-chown -v -R root:root $(gcc -print-file-name=include){,-fixed}
 mkdir -p "$1/usr/bin"
 mkdir -p "$1/usr/lib"
 ln -svr "$1"/usr/bin/cpp "$1"/usr/lib
 mkdir -p "$1/usr/share/man/man1"
 ln -sfnv gcc.1 "$1"/usr/share/man/man1/cc.1
 mkdir -p "$1/usr/lib/bfd-plugins"
-ln -sfvr $(gcc -print-prog-name=liblto_plugin.so) "$1"/usr/lib/bfd-plugins/
-echo 'int main(){}' | cc -x c - -v -Wl,--verbose &> dummy.log
-readelf -l a.out | grep ': /lib'
-grep -E -o '/usr/lib.*/S?crt[1in].*succeeded' dummy.log
-grep -B4 '^ /usr/include' dummy.log
-grep 'SEARCH.*/usr/lib' dummy.log |sed 's|; |\n|g'
-grep "/lib.*/libc.so.6 " dummy.log
-grep found dummy.log
-rm -v a.out dummy.log
-mkdir -p "$1/usr/share/gdb/auto-load/usr/lib"
+# The plugin of the GCC just installed, not of the one building it
+ln -sfvr "$1/usr/libexec/gcc/x86_64-pc-linux-gnu/$2/liblto_plugin.so" "$1"/usr/lib/bfd-plugins/
 mkdir -pv "$1"/usr/share/gdb/auto-load/usr/lib
 mv -v "$1"/usr/lib/*gdb.py "$1"/usr/share/gdb/auto-load/usr/lib
+# cc is gcc (the book links it in chapter 6)
+ln -sfv gcc "$1"/usr/bin/cc

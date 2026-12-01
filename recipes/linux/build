@@ -1,0 +1,20 @@
+#!/bin/sh -e
+# The kernel, for QEMU for now: everything the VM needs built in, so there's
+# no initramfs and no udev
+make mrproper
+make defconfig
+make kvm_guest.config
+scripts/config --enable DEVTMPFS --enable DEVTMPFS_MOUNT \
+               --enable EXT4_FS --enable VIRTIO_BLK --enable VIRTIO_NET \
+               --enable VIRTIO_PCI --enable VIRTIO_CONSOLE \
+               --enable SERIAL_8250 --enable SERIAL_8250_CONSOLE \
+               --enable CGROUPS --enable PSI
+make olddefconfig
+make
+make INSTALL_MOD_PATH="$1/usr" modules_install
+rm -f "$1/usr/lib/modules/$2/build"
+mkdir -p "$1/boot"
+cp -v arch/x86/boot/bzImage "$1/boot/vmlinuz-$2"
+cp -v System.map "$1/boot/System.map-$2"
+cp -v .config "$1/boot/config-$2"
+ln -sfnv "vmlinuz-$2" "$1/boot/vmlinuz"

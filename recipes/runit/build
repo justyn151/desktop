@@ -1,0 +1,10 @@
+#!/bin/sh -e
+# runit as init (in place of MLFS's SysV init); its tarball unpacks into admin/
+cd "runit-$2"
+package/compile
+install -Dvm755 -t "$1/usr/bin" command/chpst command/runsv command/runsvchdir \
+	command/runsvdir command/sv command/svlogd command/utmpset
+install -Dvm755 -t "$1/usr/sbin" command/runit command/runit-init
+ln -sfnv runit-init "$1/usr/sbin/init"
+install -Dvm644 -t "$1/usr/share/man/man8" man/*.8
+install -Dvm644 -t "$1/usr/share/doc/runit-$2" doc/*.html

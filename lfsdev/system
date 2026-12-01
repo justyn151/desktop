@@ -64,8 +64,11 @@ assert_unmounted() {
 
 # Run lfsdev/chroot/run with an argument, in the clean chroot environment (MLFS 7.4)
 in_chroot() {
-	rm -rf "${LFS:?}/lfsdev"
+	rm -rf "${LFS:?}/lfsdev" "$LFS/repo"
 	cp -r "$LFSDEV_DIR" "$LFS/lfsdev"
+	# The repo, for pkg: its recipes/ and pkg/ (git history not needed)
+	mkdir "$LFS/repo"
+	tar -C "$LFSDEV_DIR/.." --exclude=./.git -cf - . | tar -C "$LFS/repo" -xf -
 	mount_kernfs
 	chroot "$LFS" /usr/bin/env -i \
 		HOME=/root TERM="${TERM:-linux}" PATH=/usr/bin:/usr/sbin \
@@ -97,7 +100,7 @@ backup_after_ch7() {
 	assert_unmounted
 	mkdir -p "$(dirname "$BACKUP")"
 	say "backing up the system after chapter 7 to $BACKUP"
-	tar -C "$LFS" --exclude=./sources --exclude=./lfsdev -cpf - . | zstd -T0 -q -o "$BACKUP.part"
+	tar -C "$LFS" --exclude=./sources --exclude=./lfsdev --exclude=./repo -cpf - . | zstd -T0 -q -o "$BACKUP.part"
 	mv "$BACKUP.part" "$BACKUP"
 }
 
@@ -111,11 +114,12 @@ make_image() {
 	truncate -s 40G "$IMAGE"
 	mkfs.ext4 -q -F -L distro "$IMAGE"
 	mount -o loop "$IMAGE" "$mnt"
-	tar -C "$LFS" --exclude=./sources --exclude=./lfsdev --exclude=./var/lib/lfsdev \
-		-cpf - . | tar -C "$mnt" -xpf -
+	# /final: every package installed by pkg into an empty root (pkg 0.3)
+	[ -d "$LFS/final/usr" ] || die "no $LFS/final yet: run lfsdev/system first"
+	tar -C "$LFS/final" -cpf - . | tar -C "$mnt" -xpf -
 	umount "$mnt"
 	rmdir "$mnt"
-	cp -L "$LFS/boot/vmlinuz" "$LFSDEV_ROOT/vmlinuz"
+	cp -L "$LFS/final/boot/vmlinuz" "$LFSDEV_ROOT/vmlinuz"
 	chown "$OWNER": "$IMAGE" "$LFSDEV_ROOT/vmlinuz"
 	say "image ready; boot it with lfsdev/vm"
 }
@@ -164,7 +168,7 @@ all)
 	say "chapter 7, in the chroot"
 	in_chroot /bin/bash /lfsdev/chroot/run ch7
 	once 07-backup backup_after_ch7
-	say "chapter 8, runit, configuration and kernel, in the chroot"
+	say "chapter 8 through pkg, then the final root, in the chroot"
 	in_chroot /bin/bash /lfsdev/chroot/run ch8
 	make_image
 	;;
