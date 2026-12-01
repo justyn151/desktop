@@ -344,7 +344,9 @@ build() {
 	bver=$ver brev=$rev
 	if clean_mode; then
 		# The base root, made once per set of base package versions
-		key=$(for b in $(base_names); do basename "$(base_pkg "$b")"; done | sha256sum | cut -c1-12)
+		# Keyed by each base package's name and build time: a rebuilt one
+		# makes a new base, even at the same version
+		key=$(for b in $(base_names); do stat -c '%n %Y' "$(base_pkg "$b")"; done | sha256sum | cut -c1-12)
 		base=$PKG_CACHE/roots/base-$key
 		need=
 		collect "$name" all
@@ -387,6 +389,10 @@ inside_clean() {
 		done
 		ldconfig -r "$base.tmp"
 		mv "$base.tmp" "$base"
+		# Only the newest base is kept: each is a few GB
+		for old in "${base%/*}"/base-*; do
+			if [ "$old" != "$base" ]; then echo "removing the old build base $old"; rm -rf "$old"; fi
+		done
 	fi
 	root=$work/root
 	mkdir -p "$root" "$work/upper" "$work/ovl"
