@@ -76,8 +76,8 @@ A built package is a `.tar.zst` of its files with a manifest (name, version, the
 - [x] The image boots in QEMU with KVM to a login prompt
 - [ ] runit restarts a killed getty; `sv status` lists the services
 - [ ] A clean shutdown and reboot from inside the system
-- [ ] GCC inside the new system builds GCC's own test program, 64-bit and 32-bit
-- [ ] g++ inside the new system links C++ without `-lgcc_s` (0.1's cross g++ is GCC pass 1, which only links the static libgcc, so `lfsdev/check` adds the flag)
+- [x] GCC inside the new system builds GCC's own test program, 64-bit and 32-bit
+- [x] g++ inside the new system links C++ without `-lgcc_s` (0.1's cross g++ is GCC pass 1, which only links the static libgcc, so `lfsdev/check` adds the flag)
 
 ## 0.3: The package manager
 
