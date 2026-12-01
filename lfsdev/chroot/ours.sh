@@ -26,14 +26,17 @@ o_config() {
 	ln -sfnv /run/runit/stopit /etc/runit/stopit
 	ln -sfnv /run/runit/reboot /etc/runit/reboot
 
-	# Logins: two consoles, and the serial port QEMU's -nographic uses
+	# Logins: two consoles, and the serial port QEMU's -nographic uses.
+	# setsid: runsv holds the session, and agetty can only make the tty its
+	# controlling terminal as a session leader. Without one, login can't
+	# open /dev/tty to ask for the password and fails every login.
 	local tty
 	for tty in tty1 tty2 ttyS0; do
 		mkdir -pv "/etc/sv/agetty-$tty"
 		case $tty in
-		ttyS*) printf '#!/bin/sh\nexec agetty -L 115200 %s vt100\n' "$tty" ;;
-		tty1)  printf '#!/bin/sh\nexec agetty --noclear %s 38400 linux\n' "$tty" ;;
-		*)     printf '#!/bin/sh\nexec agetty %s 38400 linux\n' "$tty" ;;
+		ttyS*) printf '#!/bin/sh\nexec setsid agetty -L 115200 %s vt100\n' "$tty" ;;
+		tty1)  printf '#!/bin/sh\nexec setsid agetty --noclear %s 38400 linux\n' "$tty" ;;
+		*)     printf '#!/bin/sh\nexec setsid agetty %s 38400 linux\n' "$tty" ;;
 		esac > "/etc/sv/agetty-$tty/run"
 		printf '#!/bin/sh\nexec utmpset -w %s\n' "$tty" > "/etc/sv/agetty-$tty/finish"
 		chmod 755 "/etc/sv/agetty-$tty"/{run,finish}
