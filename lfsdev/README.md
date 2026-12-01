@@ -25,7 +25,7 @@ lfsdev/vm                          # boot it: a window, and the serial console i
 lfsdev/vm --serial                 # or only the terminal (Ctrl+A then X quits QEMU)
 ```
 
-`lfsdev/system` asks for the new system's root password first (empty means none), then builds for a while: chapter 8 is about 80 packages, most of an hour or more, the two GCC and glibc builds and Python the longest. Like the toolchain it resumes after the last finished step. Logs are inside the new system, in `~/lfsdev/lfs/var/lib/lfsdev/logs/`.
+`lfsdev/system` asks for the new system's root password first (it can't be empty: shadow's `login` refuses root without one), then builds for a while: chapter 8 is about 80 packages, most of an hour or more, the two GCC and glibc builds and Python the longest. Like the toolchain it resumes after the last finished step. Logs are inside the new system, in `~/lfsdev/lfs/var/lib/lfsdev/logs/`.
 
 From 0.2 on `~/lfsdev/lfs` belongs to root, as the book has it. So `lfsdev/toolchain --fresh` as the user can't clear it any more: `sudo rm -rf ~/lfsdev/lfs ~/lfsdev/state ~/lfsdev/backup` first to start over from nothing.
 

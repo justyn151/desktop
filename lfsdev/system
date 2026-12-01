@@ -132,17 +132,18 @@ restore() {
 ask_password() {
 	[ -e "$LFS/var/lib/lfsdev/state/09-password" ] && return 0
 	[ -n "${LFSDEV_ROOTPW:-}" ] && return 0
-	if [ -t 0 ]; then
-		local a b
-		while :; do
-			read -rsp "Root password for the new system (empty for none): " a; echo
-			[ -z "$a" ] && break
-			read -rsp "Again: " b; echo
-			[ "$a" = "$b" ] && break
-			echo "They don't match."
-		done
-		export LFSDEV_ROOTPW=$a
-	fi
+	# Not optional: shadow's login refuses root with an empty password
+	# (PREVENT_NO_AUTH superuser in /etc/login.defs)
+	[ -t 0 ] || die "no terminal to ask for the root password: set LFSDEV_ROOTPW"
+	local a b
+	while :; do
+		read -rsp "Root password for the new system: " a; echo
+		if [ -z "$a" ]; then echo "It can't be empty: login refuses root without a password."; continue; fi
+		read -rsp "Again: " b; echo
+		[ "$a" = "$b" ] && break
+		echo "They don't match."
+	done
+	export LFSDEV_ROOTPW=$a
 }
 
 # Run a host-side step once, with a marker in $STATE like the build steps

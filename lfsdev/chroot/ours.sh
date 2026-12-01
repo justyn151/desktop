@@ -98,13 +98,11 @@ EOF
 EOF
 }
 
-# The root password: from LFSDEV_ROOTPW (asked by lfsdev/system), or none.
+# The root password, from LFSDEV_ROOTPW (asked by lfsdev/system). It can't be
+# empty: shadow's login refuses root without one (PREVENT_NO_AUTH superuser).
 o_password() {
-	if [ -n "${LFSDEV_ROOTPW:-}" ]; then
-		echo "root:$LFSDEV_ROOTPW" | chpasswd
-	else
-		passwd -d root
-	fi
+	[ -n "${LFSDEV_ROOTPW:-}" ] || die "no root password given"
+	echo "root:$LFSDEV_ROOTPW" | chpasswd
 }
 
 # --- the kernel (in place of MLFS 10.3), for QEMU in 0.2 -------------------
