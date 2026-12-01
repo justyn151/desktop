@@ -13,6 +13,10 @@ mountpoint -q /sys/fs/cgroup || mount -t cgroup2 cgroup2 /sys/fs/cgroup -o nosui
 
 cat /etc/hostname > /proc/sys/kernel/hostname
 
+# Only errors and worse on the console from here on, so kernel warnings
+# don't land in the middle of a login prompt; dmesg still has everything
+dmesg -n 3
+
 # The kernel mounts / read-only: check it, then make it writable
 fsck -a -T /
 if [ $? -ge 4 ]; then
