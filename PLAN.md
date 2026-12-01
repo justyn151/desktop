@@ -448,7 +448,7 @@ Open questions: the name; what tags become in floating mode (hidden and kept, li
 
 Noted 2026-11-30: an independent Linux distribution, not based on Arch or any other distro: our own toolchain, packages, package manager and repository, with this desktop on top. The reason is control over updates. Nothing changes unless the user decides it should: packages update when a newer feature is wanted or for a security fix, never because one package moved on its own. page breaking on a libmupdf patch release (Phase 2, known issues) is the kind of thing this is meant to end.
 
-The versions, from 0.1 to 1.0, are in [docs/distro-roadmap.md](docs/distro-roadmap.md). Its early versions (the toolchain, a system booting in a VM, the package manager) can start now as experiments, since they touch nothing on the running system.
+The versions, from 0.1 to 1.0, are in [docs/distro-roadmap.md](docs/distro-roadmap.md). Its early versions (the toolchain, a system booting in a VM, the package manager) can start now as experiments, since they touch nothing on the running system. Started as an experiment on 2026-11-30: 0.1 and 0.2 are done (a toolchain, and a base system with runit booting in QEMU), in `lfsdev/`.
 
 What it has to run: this desktop, a browser (Helium), Steam with Proton, and the NVIDIA driver, as well as Mesa for the iGPU. Also:
 

@@ -4,6 +4,8 @@ Implementation plan for our own Linux distribution ([PLAN.md](../PLAN.md#phase-8
 
 It has no name yet. `distro` is the working name below.
 
+**Status (2026-12-01):** 0.1 and 0.2 done. The toolchain rebuilds from scratch to the same files, and the base system boots in QEMU with runit, logs in, compiles C and C++ for 64-bit and 32-bit, and reboots and powers off cleanly. The scripts are in [lfsdev/](../lfsdev/README.md). Next: 0.3, the package manager.
+
 ## What it is
 
 An independent distribution: our own toolchain, packages, package manager and repository, not based on Arch or any other distro. It runs this desktop, Helium, Steam with Proton, the NVIDIA driver, Tailscale, Spotify with Spicetify, Vesktop, and the usual programming tools. The point is control: nothing updates unless the user decides to, for a newer feature or a security fix.
@@ -74,8 +76,8 @@ A built package is a `.tar.zst` of its files with a manifest (name, version, the
 ### Checks
 
 - [x] The image boots in QEMU with KVM to a login prompt
-- [ ] runit restarts a killed getty; `sv status` lists the services
-- [ ] A clean shutdown and reboot from inside the system
+- [x] runit restarts a killed getty; `sv status` lists the services
+- [x] A clean shutdown and reboot from inside the system
 - [x] GCC inside the new system builds GCC's own test program, 64-bit and 32-bit
 - [x] g++ inside the new system links C++ without `-lgcc_s` (0.1's cross g++ is GCC pass 1, which only links the static libgcc, so `lfsdev/check` adds the flag)
 
