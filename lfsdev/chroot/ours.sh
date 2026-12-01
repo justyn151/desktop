@@ -39,7 +39,12 @@ o_config() {
 		*)     printf '#!/bin/sh\nexec setsid agetty %s 38400 linux\n' "$tty" ;;
 		esac > "/etc/sv/agetty-$tty/run"
 		printf '#!/bin/sh\nexec utmpset -w %s\n' "$tty" > "/etc/sv/agetty-$tty/finish"
-		chmod 755 "/etc/sv/agetty-$tty"/{run,finish}
+		# On stop, hang up the whole session first: a shell logged in there
+		# ignores runsv's TERM but exits on HUP. Exit 1 so runsv sends TERM too.
+		mkdir -pv "/etc/sv/agetty-$tty/control"
+		printf '#!/bin/sh\npkill -HUP -s "$(cat supervise/pid)" 2>/dev/null\nexit 1\n' \
+			> "/etc/sv/agetty-$tty/control/t"
+		chmod 755 "/etc/sv/agetty-$tty"/{run,finish,control/t}
 		ln -sfnv "/etc/sv/agetty-$tty" /var/service/
 	done
 
