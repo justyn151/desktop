@@ -197,6 +197,12 @@ pkg outdated            recipes whose upstream has a newer version (for informat
 - **Rewriting `pkg` in C**, if shell gets slow or hard to keep correct.
 - **Reproducible builds**: the same recipe giving the same package, byte for byte.
 
+Ideas from Nix (nixpkgs keeps 100,000+ packages in one repo, as this repo keeps its recipes), noted 2026-12-01, for when they're needed:
+
+- **Two-letter recipe directories** (`recipes/zl/zlib/`, as nixpkgs' `pkgs/by-name/zl/zlib/`), only once there are thousands of recipes and one flat directory gets unwieldy.
+- **Cache keys from a hash of the inputs.** If the binary cache above is ever built, each package is keyed by a hash of its recipe, its sources' checksums and its dependencies' own keys, as Nix's store paths are. A cached package is then used only when it's exactly what the recipe would build here.
+- **Generations.** Before each upgrade `pkg` records the list of installed packages and versions (a few KB). `pkg generations` lists them and `pkg rollback --to N` brings the whole system back to one, reinstalling from the package cache: Nix's whole-system rollback without its store. That also means keeping every package a recorded generation still needs, so `pkg clean` keeps those (or only the last few generations).
+
 ## Open questions
 
 - Whether `post-install` scripts should also run on removal (a `pre-remove`), or whether nothing in the base needs one.
