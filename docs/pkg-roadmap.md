@@ -95,12 +95,14 @@ pkg checksum NAME     print the SHA-256 lines for a recipe's sources (for writin
 - Write the manifest, the provided and needed libraries, and pack it.
 - First recipes, by hand: zlib, xz, bzip2, zstd, lz4, file. Small, with 32-bit halves, and one (bzip2) with a hand-written install.
 
+Done 2026-12-01: `pkg/pkg` and `recipes/` (zlib, bzip2, xz, lz4, zstd, file), built and checked on the host. Every file in the six packages is where the book's install put it on the 0.2 system.
+
 ### Checks
 
-- [ ] `pkg build zlib` makes a package whose manifest lists exactly what the book's install puts on the system, 64-bit and 32-bit
-- [ ] A source with a wrong checksum fails before anything is unpacked
-- [ ] A recipe that installs into `/` instead of `$1` is caught (its staging directory is empty or missing files: the build fails, naming it)
-- [ ] `libz.so.1` shows in zlib's provided libraries; `file`'s package needs it
+- [x] `pkg build zlib` makes a package whose manifest lists exactly what the book's install puts on the system, 64-bit and 32-bit
+- [x] A source with a wrong checksum fails before anything is unpacked
+- [x] A recipe that installs into `/` instead of `$1` is caught (its staging directory is empty or missing files: the build fails, naming it)
+- [x] `libz.so.1` shows in zlib's provided libraries; `file`'s package needs it
 
 ## 0.2: Installing and removing
 
@@ -156,6 +158,7 @@ pkg clean                  remove downloaded sources of installed packages, and 
 - [ ] Every base recipe builds in a clean root as `pkgbuild`
 - [ ] Removing `zlib` from the `depends` of a recipe that needs it makes its build fail
 - [ ] A build can't write anywhere on the system but its own directories
+- [ ] `file` no longer needs `libseccomp.so.2`: built on Arch in 0.1, it linked the host's, which the distro doesn't have
 
 ## 0.5: Sync and upgrades
 

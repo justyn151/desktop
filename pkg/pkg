@@ -1,0 +1,282 @@
+#!/bin/sh
+# pkg: the distro's package manager. Source-based: recipes live in this repo's
+# recipes/, and every package is built on the machine that installs it.
+# Plan: docs/pkg-roadmap.md. This is 0.1: building packages from recipes.
+#
+# POSIX shell, plus the GNU tools the base system has (find -printf, tar
+# --sort, sha256sum, readelf, zstd).
+
+set -eu
+
+usage() {
+	cat << 'EOF'
+usage: pkg build NAME...     build recipes into packages
+       pkg checksum NAME     print a recipe's sources file with the SHA-256s filled in
+
+environment:
+  PKG_REPO          the repo holding recipes/ (default: the one pkg lives in,
+                    else /var/db/pkg/repo)
+  PKG_CACHE         downloads, builds, logs and packages (default /var/cache/pkg)
+  PKG_SOURCE_PATH   directories to look in for sources before downloading,
+                    separated by ':' (default /sources)
+EOF
+}
+
+say() { printf '%s\n' "-> $*"; }
+die() { printf '%s\n' "pkg: $*" >&2; exit 1; }
+
+here=$(cd "$(dirname "$0")/.." && pwd)
+if [ -z "${PKG_REPO:-}" ]; then
+	if [ -d "$here/recipes" ]; then PKG_REPO=$here; else PKG_REPO=/var/db/pkg/repo; fi
+fi
+: "${PKG_CACHE:=/var/cache/pkg}"
+: "${PKG_SOURCE_PATH:=/sources}"
+# Every core, unless the user says otherwise
+: "${MAKEFLAGS:=-j$(nproc)}"
+export MAKEFLAGS
+tab=$(printf '\t')
+nl='
+'
+
+# --- recipes ----------------------------------------------------------------
+
+# recipe NAME: the recipe's directory, checked
+recipe() {
+	case $1 in
+	'' | .* | */* | *[!a-z0-9._+-]*) die "not a package name: $1" ;;
+	esac
+	[ -d "$PKG_REPO/recipes/$1" ] || die "no recipe for $1 in $PKG_REPO/recipes"
+	for f in version sources build; do
+		[ -f "$PKG_REPO/recipes/$1/$f" ] || die "$1's recipe has no $f file"
+	done
+	[ -x "$PKG_REPO/recipes/$1/build" ] || die "$1's build isn't executable"
+	printf '%s\n' "$PKG_REPO/recipes/$1"
+}
+
+# read_version DIR: sets ver and rev from the recipe's version file
+read_version() {
+	ver= rev=
+	read -r ver rev < "$1/version" || [ -n "$ver" ] || die "$1/version is empty"
+	: "${rev:=1}"
+}
+
+# A destination inside the build directory, as a source line gives it
+check_dest() {
+	case $1 in
+	/* | .. | ../* | */../* | */..) die "source destination leaves the build directory: $1" ;;
+	esac
+}
+
+# --- sources ----------------------------------------------------------------
+
+# fetch URL: makes sure the file is in $PKG_CACHE/sources and prints its path.
+# Looks in PKG_SOURCE_PATH first, then downloads with curl if there is one.
+fetch() {
+	file=${1##*/}
+	cached=$PKG_CACHE/sources/$file
+	if [ ! -f "$cached" ]; then
+		mkdir -p "$PKG_CACHE/sources"
+		found=
+		oldifs=$IFS; IFS=:
+		for d in $PKG_SOURCE_PATH; do
+			if [ -n "$d" ] && [ -f "$d/$file" ]; then found=$d/$file; break; fi
+		done
+		IFS=$oldifs
+		if [ -n "$found" ]; then
+			cp "$found" "$cached.part"
+		elif command -v curl > /dev/null; then
+			say "downloading $1" >&2
+			curl -fsSL --retry 3 -o "$cached.part" "$1" < /dev/null ||
+				{ rm -f "$cached.part"; die "couldn't download $1"; }
+		else
+			die "$file isn't in $PKG_SOURCE_PATH, and there's no curl to download it"
+		fi
+		mv "$cached.part" "$cached"
+	fi
+	printf '%s\n' "$cached"
+}
+
+# verify FILE SHA256
+verify() {
+	[ -n "$2" ] || die "no checksum for ${1##*/} (run pkg checksum)"
+	sum=$(sha256sum < "$1") sum=${sum%% *}
+	if [ "$sum" != "$2" ]; then
+		rm -f "$1"
+		die "${1##*/}: wrong checksum (expected $2, got $sum); removed it from the cache"
+	fi
+}
+
+# extract FILE DIR: archives unpack with their top directory stripped, other
+# files (patches and the like) are copied as they are
+extract() {
+	mkdir -p "$2"
+	case $1 in
+	*.tar | *.tar.* | *.tgz | *.tbz2 | *.txz)
+		tar -xf "$1" -C "$2" --strip-components=1 --no-same-owner ;;
+	*) cp "$1" "$2/" ;;
+	esac
+}
+
+# prepare RECIPE DIR: every source checked, then unpacked or copied into DIR.
+# Checking all of them first means a bad one stops the build before anything
+# is unpacked.
+#
+# A sources line is one of
+#   URL SHA256 [DEST]   downloaded (or found in PKG_SOURCE_PATH), checked
+#   repo DIR [DEST]     a directory of this repo, such as the desktop's own bar/
+#   FILE [DEST]         a file in the recipe's directory
+prepare() {
+	pass=check
+	while :; do
+		while read -r src arg dest || [ -n "$src" ]; do
+			case $src in '' | '#'*) continue ;; esac
+			case $src in
+			*://*)
+				check_dest "${dest:=.}"
+				f=$(fetch "$src")
+				if [ $pass = check ]; then verify "$f" "$arg"; else extract "$f" "$2/$dest"; fi ;;
+			repo)
+				check_dest "${arg:-}"; check_dest "${dest:=.}"
+				[ -n "$arg" ] && [ -d "$PKG_REPO/$arg" ] || die "no directory $arg in $PKG_REPO"
+				if [ $pass = unpack ]; then mkdir -p "$2/$dest"; cp -R "$PKG_REPO/$arg/." "$2/$dest/"; fi ;;
+			*)
+				check_dest "$src"; check_dest "${arg:=.}"
+				[ -f "$1/$src" ] || die "no file $src in the recipe"
+				if [ $pass = unpack ]; then mkdir -p "$2/$arg"; cp "$1/$src" "$2/$arg/"; fi ;;
+			esac
+		done < "$1/sources"
+		[ $pass = check ] || break
+		pass=unpack
+	done
+}
+
+# --- building ---------------------------------------------------------------
+
+# check_stage DIR NAME: the staged files must fit the system's layout
+check_stage() {
+	[ -n "$(ls -A "$1")" ] ||
+		die "$2 installed nothing into its staging directory (does build install into \$1?)"
+	for top in "$1"/* "$1"/.[!.]*; do
+		[ -e "$top" ] || [ -L "$top" ] || continue
+		case ${top##*/} in
+		usr | etc | var | opt | boot | lib64) ;;
+		*) die "$2 installs /${top##*/}: only /usr, /etc, /var, /opt, /boot and /lib64 are allowed" ;;
+		esac
+		[ -d "$top" ] && [ ! -L "$top" ] || die "$2 installs /${top##*/} as something other than a directory"
+	done
+	# These are links on the system (merged /usr); a package mustn't replace them
+	for l in usr/lib64 usr/local/lib64; do
+		[ ! -e "$1/$l" ] || die "$2 installs /$l: use /usr/lib (or /usr/lib32 for 32-bit)"
+	done
+	bad=$(find "$1" -name "*[$nl$tab\\\\]*" | head -n 1)
+	[ -z "$bad" ] || die "$2 installs a file whose name has a newline, tab or backslash: ${bad#"$1"}"
+	return 0
+}
+
+# manifest DIR: one line per path, tab-separated:
+#   type (f, l, d)  mode  SHA-256 (f), link target (l) or - (d)  path
+manifest() {
+	(
+		cd "$1"
+		find . -type f -printf '%P\0' | xargs -0 -r sha256sum -- > "$1/../sums"
+		find . -mindepth 1 \( -type d -printf 'd\t%m\t-\t/%P\n' \) \
+			-o \( -type l -printf 'l\t%m\t%l\t/%P\n' \) \
+			-o \( -type f -printf 'f\t%m\t\t/%P\n' \) |
+		awk -F '\t' -v OFS='\t' '
+			FILENAME != "-" { sum["/" substr($0, 67)] = substr($0, 1, 64); next }
+			$1 == "f" { $3 = sum[$4] }
+			{ print }
+		' "$1/../sums" - | sort -t "$tab" -k 4
+	)
+}
+
+# libs DIR: the shared libraries the package's ELF files provide (p) and need
+# (n), as "p 64 libz.so.1" lines; 32-bit and 64-bit are told apart
+libs() {
+	(
+		cd "$1"
+		find . -type f -printf '%P\0' | xargs -0 -r readelf -h -d -- 2> /dev/null |
+		awk '
+			/^ *Class:/ { bits = ($2 == "ELF64") ? 64 : 32 }
+			/\((SONAME|NEEDED)\)/ {
+				match($0, /\[[^]]*\]/)
+				print (/SONAME/ ? "p" : "n"), bits, substr($0, RSTART + 1, RLENGTH - 2)
+			}
+		' | sort -u
+	) || true
+}
+
+build() {
+	name=$1
+	r=$(recipe "$name")
+	read_version "$r"
+	work=$PKG_CACHE/build/$name
+	out=$PKG_CACHE/packages/$name-$ver-$rev.tar.zst
+	log=$PKG_CACHE/logs/$name-$ver-$rev.log
+
+	rm -rf "$work"
+	mkdir -p "$work/src" "$work/stage" "$PKG_CACHE/logs" "$PKG_CACHE/packages"
+	prepare "$r" "$work/src"
+
+	say "building $name $ver-$rev (log: $log)"
+	start=$(date +%s)
+	if ! (cd "$work/src" && exec "$r/build" "$work/stage" "$ver") > "$log" 2>&1 < /dev/null; then
+		tail -n 25 "$log" >&2
+		die "$name failed to build; the full log is $log"
+	fi
+
+	stage=$work/stage
+	find "$stage" -name '*.la' -type f -delete
+	rm -f "$stage/usr/share/info/dir"
+	check_stage "$stage" "$name"
+
+	meta=$work/meta
+	mkdir -p "$meta"
+	manifest "$stage" > "$meta/manifest"
+	libs "$stage" > "$work/libs"
+	sed -n 's/^p //p' "$work/libs" > "$meta/provides"
+	# What it needs from other packages: not what it provides itself
+	sed -n 's/^n //p' "$work/libs" | sort -u | comm -23 - "$meta/provides" > "$meta/needs"
+	printf '%s\n' "$name" > "$meta/name"
+	cp "$r/version" "$meta/version"
+	for f in depends post-install etc; do
+		if [ -f "$r/$f" ]; then cp "$r/$f" "$meta/$f"; fi
+	done
+	mv "$meta" "$stage/.pkg"
+
+	tar --sort=name --owner=0 --group=0 --numeric-owner -C "$stage" -cf - . |
+		zstd -q -T0 > "$out.part"
+	mv "$out.part" "$out"
+	files=$(grep -c "^f" "$stage/.pkg/manifest" || true)
+	rm -rf "$work"
+	say "$name $ver-$rev: $files files, $(du -h "$out" | cut -f1) packed, $(( $(date +%s) - start ))s: $out"
+}
+
+checksum() {
+	r=$(recipe "$1")
+	while read -r src arg dest || [ -n "$src" ]; do
+		case $src in
+		*://*)
+			f=$(fetch "$src")
+			sum=$(sha256sum < "$f") sum=${sum%% *}
+			printf '%s %s%s\n' "$src" "$sum" "${dest:+ $dest}" ;;
+		'') printf '\n' ;;
+		*) printf '%s%s%s\n' "$src" "${arg:+ $arg}" "${dest:+ $dest}" ;;
+		esac
+	done < "$r/sources"
+}
+
+# --- main -------------------------------------------------------------------
+
+[ $# -gt 0 ] || { usage >&2; exit 2; }
+cmd=$1; shift
+case $cmd in
+build)
+	[ $# -gt 0 ] || die "build what?"
+	for n; do build "$n"; done ;;
+checksum)
+	[ $# -eq 1 ] || die "usage: pkg checksum NAME"
+	checksum "$1" ;;
+-h | --help | help) usage ;;
+*) die "unknown command: $cmd (pkg --help)" ;;
+esac
