@@ -1,0 +1,56 @@
+# The build base: in every clean build root, and on every system, so
+# recipes don't list these in depends. The toolchain and core tools, and
+# everything they need to run (from the book's appendix C and the libraries
+# each package links). pkg 0.4, 2026-12-02.
+acl
+attr
+autoconf
+automake
+base-files
+bash
+binutils
+bison
+bzip2
+coreutils
+diffutils
+expat
+file
+findutils
+flex
+gawk
+gcc
+gdbm
+gettext
+glibc
+gmp
+grep
+gzip
+isl
+libcap
+libelf
+libffi
+libtool
+libxcrypt
+linux-headers
+lz4
+m4
+make
+mpc
+mpdecimal
+mpfr
+ncurses
+openssl
+patch
+pcre2
+perl
+pkgconf
+python
+readline
+sed
+sqlite
+tar
+texinfo
+util-linux
+xz
+zlib
+zstd

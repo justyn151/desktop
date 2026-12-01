@@ -232,6 +232,96 @@ libs() {
 	) || true
 }
 
+# --- clean roots (0.4) ------------------------------------------------------
+#
+# A build runs in a root of its own: the build base (recipes/.build-base:
+# the toolchain, core tools and what they need) with the recipe's
+# dependencies installed on top, through overlayfs, in its own user, mount,
+# PID and network namespaces. It sees nothing else of the system, can't
+# write outside its directories, and can't download anything. A recipe that
+# forgets a dependency fails here, instead of using whatever the system has.
+#
+# PKG_CLEAN=0 builds on the system itself instead: lfsdev's bootstrap does,
+# before there are packages to make a root from.
+
+# The id range root inside a build maps to when pkg runs as root
+NSID=524288
+
+base_names() { sed -e '/^#/d' -e '/^$/d' "$PKG_REPO/recipes/.build-base"; }
+
+# pkg_path NAME: the package its recipe would build (sets ver, rev)
+pkg_path() {
+	_r=$(recipe "$1")
+	read_version "$_r"
+	printf '%s\n' "$PKG_CACHE/packages/$1-$ver-$rev.tar.zst"
+}
+
+# collect NAME all|run: adds to $need what NAME's build (all) or NAME at run
+# time (run) needs beyond the build base, and what those need to run
+collect() {
+	_r=$(recipe "$1")
+	[ -f "$_r/depends" ] || return 0
+	while read -r d kind || [ -n "$d" ]; do
+		case $d in '' | '#'*) continue ;; esac
+		[ "$2" = run ] && [ "$kind" = make ] && continue
+		base_names | grep -qxF -- "$d" && continue
+		case " $need " in *" $d "*) continue ;; esac
+		need="$need $d"
+		collect "$d" run
+	done < "$_r/depends"
+}
+
+# base_pkg NAME: the newest built package of a base package, whatever its
+# recipe says now: a new python builds in a root with the old one
+base_pkg() {
+	# shellcheck disable=SC2012
+	ls -t "$PKG_CACHE/packages/$1"-[0-9]*.tar.zst 2> /dev/null | head -n 1
+}
+
+# Whether this build goes into a clean root: the default once every package
+# of the build base is built
+clean_mode() {
+	case ${PKG_CLEAN:-auto} in 0) return 1 ;; esac
+	missing=
+	for b in $(base_names); do
+		[ -n "$(base_pkg "$b")" ] || missing="$missing $b"
+	done
+	[ -z "$missing" ] && command -v unshare > /dev/null && return 0
+	[ "${PKG_CLEAN:-auto}" = 1 ] && die "no clean root: the build base lacks$missing"
+	return 1
+}
+
+# The command that enters a build's namespaces
+ns() {
+	if [ "$(id -u)" = 0 ]; then
+		unshare --user --map-users "0:$NSID:65536" --map-groups "0:$NSID:65536" \
+			--mount --pid --fork --net "$@"
+	else
+		unshare --map-auto --map-root-user --mount --pid --fork --net "$@"
+	fi
+}
+
+# wipe DIR: what a clean build made can belong to ids that only exist inside
+# its namespace; those files go from inside one
+wipe() {
+	[ -e "$1" ] || return 0
+	rm -rf "$1" 2> /dev/null || ns rm -rf "$1"
+}
+
+# build_needed NAME: builds what NAME needs that has no package yet, then NAME
+build_needed() {
+	case " $building " in *" $1 "*) die "dependency cycle:$building $1" ;; esac
+	building="$building $1"
+	need=
+	collect "$1" all
+	_ds=$need
+	for _d in $_ds; do
+		[ -f "$(pkg_path "$_d")" ] || build_needed "$_d"
+	done
+	building=${building% "$1"}
+	build "$1"
+}
+
 build() {
 	name=$1
 	r=$(recipe "$name")
@@ -240,7 +330,7 @@ build() {
 	out=$PKG_CACHE/packages/$name-$ver-$rev.tar.zst
 	log=$PKG_CACHE/logs/$name-$ver-$rev.log
 
-	rm -rf "$work"
+	wipe "$work"
 	mkdir -p "$work/src" "$work/stage" "$PKG_CACHE/logs" "$PKG_CACHE/packages"
 	prepare "$r" "$work/src"
 
@@ -250,14 +340,88 @@ build() {
 	mkdir -p "$work/stage/usr/bin" "$work/stage/usr/sbin" "$work/stage/usr/lib" "$work/stage/usr/lib32"
 	for l in bin lib lib32 sbin; do ln -s "usr/$l" "$work/stage/$l"; done
 
-	say "building $name $ver-$rev (log: $log)"
 	start=$(date +%s)
-	if ! (cd "$work/src" && PKG_SOURCES=$work/src && export PKG_SOURCES &&
-		exec "$r/build" "$work/stage" "$ver") > "$log" 2>&1 < /dev/null; then
+	bver=$ver brev=$rev
+	if clean_mode; then
+		# The base root, made once per set of base package versions
+		key=$(for b in $(base_names); do basename "$(base_pkg "$b")"; done | sha256sum | cut -c1-12)
+		base=$PKG_CACHE/roots/base-$key
+		need=
+		collect "$name" all
+		for d in $need; do pkg_path "$d"; done > "$work/deps"
+		mkdir -p "$PKG_CACHE/roots"
+		if [ "$(id -u)" = 0 ]; then chown -R "$NSID:$NSID" "$work" "$PKG_CACHE/roots"; fi
+		say "building $name $bver-$brev in a clean root${need:+ with$need} (log: $log)"
+		ok=1
+		ns "$0" _clean "$name" "$bver" "$base" > "$log" 2>&1 < /dev/null || ok=
+	else
+		say "building $name $bver-$brev on this system (log: $log)"
+		ok=1
+		(
+			cd "$work/src" && PKG_SOURCES=$work/src && export PKG_SOURCES &&
+			exec "$r/build" "$work/stage" "$ver"
+		) > "$log" 2>&1 < /dev/null && finish >> "$log" 2>&1 || ok=
+	fi
+	if [ -z "$ok" ]; then
 		tail -n 25 "$log" >&2
 		die "$name failed to build; the full log is $log"
 	fi
+	mv "$work/package.tar.zst" "$out"
+	files=$(zstd -dcq "$out" | tar -xOf - ./.pkg/manifest | grep -c "^f" || true)
+	wipe "$work"
+	say "$name $bver-$brev: $files files, $(du -h "$out" | cut -f1) packed, $(( $(date +%s) - start ))s: $out"
+}
 
+# _clean NAME VERSION BASE: inside the namespaces, as root there. Makes the
+# base root if it isn't there, the build's root over it, runs the recipe's
+# build in it, then finishes the package.
+inside_clean() {
+	name=$1 ver=$2 base=$3
+	r=$(recipe "$name")
+	work=$PKG_CACHE/build/$name
+	if [ ! -d "$base" ]; then
+		echo "making the build base $base"
+		rm -rf "$base.tmp"; mkdir -p "$base.tmp"
+		for b in $(base_names); do
+			zstd -dcq "$(base_pkg "$b")" | tar -xpf - -C "$base.tmp" --exclude=./.pkg
+		done
+		ldconfig -r "$base.tmp"
+		mv "$base.tmp" "$base"
+	fi
+	root=$work/root
+	mkdir -p "$root" "$work/upper" "$work/ovl"
+	mount -t overlay overlay -o "lowerdir=$base,upperdir=$work/upper,workdir=$work/ovl" "$root"
+	if [ -s "$work/deps" ]; then
+		while read -r p; do
+			echo "installing ${p##*/} into the build root"
+			zstd -dcq "$p" | tar -xpf - -C "$root" --exclude=./.pkg
+		done < "$work/deps"
+		ldconfig -r "$root"
+	fi
+	# A minimal /dev: the usual devices from the system, nothing else
+	mount -t tmpfs -o mode=755 dev "$root/dev"
+	for d in null zero full random urandom tty; do
+		: > "$root/dev/$d"
+		mount --bind "/dev/$d" "$root/dev/$d"
+	done
+	ln -s /proc/self/fd "$root/dev/fd"
+	ln -s fd/0 "$root/dev/stdin"; ln -s fd/1 "$root/dev/stdout"; ln -s fd/2 "$root/dev/stderr"
+	mkdir -p "$root/dev/shm" "$root/proc" "$root/tmp" "$root/build" "$root/stage" "$root/recipe"
+	mount -t tmpfs shm "$root/dev/shm"
+	mount -t proc proc "$root/proc"
+	mount -t tmpfs tmp "$root/tmp"
+	mount --bind "$work/src" "$root/build"
+	mount --bind "$work/stage" "$root/stage"
+	mount --bind "$r" "$root/recipe"
+	chroot "$root" /usr/bin/env -i PATH=/usr/bin:/usr/sbin HOME=/build TERM=dumb \
+		MAKEFLAGS="$MAKEFLAGS" PKG_SOURCES=/build \
+		/bin/sh -c 'cd /build && exec /recipe/build /stage "$1"' sh "$ver" < /dev/null
+	finish
+}
+
+# finish: the staged files checked, described and packed into
+# $work/package.tar.zst ($name, $r, $work set)
+finish() {
 	stage=$work/stage
 	if [ "$name" != base-files ]; then
 		for l in bin lib lib32 sbin; do
@@ -289,11 +453,7 @@ build() {
 	if [ "$(id -u)" = 0 ]; then owner=; else owner="--owner=0 --group=0"; fi
 	# shellcheck disable=SC2086
 	tar --sort=name $owner --numeric-owner -C "$stage" -cf - . |
-		zstd -q -T0 > "$out.part"
-	mv "$out.part" "$out"
-	files=$(grep -c "^f" "$stage/.pkg/manifest" || true)
-	rm -rf "$work"
-	say "$name $ver-$rev: $files files, $(du -h "$out" | cut -f1) packed, $(( $(date +%s) - start ))s: $out"
+		zstd -q -T0 > "$work/package.tar.zst"
 }
 
 cmd_checksum() {
@@ -539,7 +699,9 @@ deps() {
 	[ -f "$r/depends" ] || return 0
 	read_version "$r"
 	all=
-	[ -f "$PKG_CACHE/packages/$1-$ver-$rev.tar.zst" ] || all=1
+	# Building on the system needs everything the build needs installed;
+	# a clean root brings its own
+	if [ ! -f "$PKG_CACHE/packages/$1-$ver-$rev.tar.zst" ] && ! clean_mode; then all=1; fi
 	while read -r d kind || [ -n "$d" ]; do
 		case $d in '' | '#'*) continue ;; esac
 		[ "$kind" != make ] || [ -n "$all" ] || continue
@@ -578,7 +740,7 @@ cmd_install() {
 	for n in $order; do
 		r=$(recipe "$n"); read_version "$r"
 		p=$PKG_CACHE/packages/$n-$ver-$rev.tar.zst
-		[ -f "$p" ] || build "$n"
+		if [ ! -f "$p" ]; then building=; build_needed "$n"; fi
 		install_file "$p"
 	done
 	run_posts
@@ -725,7 +887,8 @@ cmd_clean() {
 			esac
 		done < "$PKG_REPO/recipes/$n/sources"
 	done
-	rm -rf "$PKG_CACHE/build" "$DB/tmp"
+	wipe "$PKG_CACHE/build"
+	rm -rf "$DB/tmp"
 }
 
 # --- main -------------------------------------------------------------------
@@ -755,7 +918,9 @@ cmd=$1; shift
 case $cmd in
 build)
 	[ $# -gt 0 ] || die "build what?"
-	for n; do build "$n"; done ;;
+	building=
+	for n; do build_needed "$n"; done ;;
+_clean) inside_clean "$@" ;;
 checksum)
 	[ $# -eq 1 ] || die "usage: pkg checksum NAME"
 	cmd_checksum "$1" ;;

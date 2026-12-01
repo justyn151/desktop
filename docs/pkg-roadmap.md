@@ -159,12 +159,19 @@ Changes to pkg on the way: only the first source unpacks (the rest are copied in
 - A recipe that forgets a dependency now fails at build time, instead of quietly using whatever the system has.
 - A `pkgbuild` user owns the build directories and the package cache.
 
+Built 2026-12-02. How it turned out, against the plan above:
+- **Dependencies:** `recipes/.build-base` lists 52 packages, generated from the book's appendix C plus the libraries each package links, and closed under what they need to run. 13 recipes outside it got `depends`.
+- **No `pkgbuild` user:** a root-run build maps root to an unused ID range (524288 up) instead.
+- **Overlayfs:** layers the dependencies over a shared base root, unpacked once.
+- **`linux` revision 2:** enables `USER_NS` and `OVERLAY_FS`.
+- **sqlite revision 2:** `--soname=legacy`. Found while deriving dependencies: without it the library had no soname, and python linked the bare `libsqlite3.so`. python is revision 2 to relink against it.
+
 ### Checks
 
 - [ ] Every base recipe builds in a clean root as `pkgbuild`
-- [ ] Removing `zlib` from the `depends` of a recipe that needs it makes its build fail
-- [ ] A build can't write anywhere on the system but its own directories
-- [ ] `file` no longer needs `libseccomp.so.2`: built on Arch in 0.1, it linked the host's, which the distro doesn't have
+- [x] Removing a dependency from a recipe's `depends` makes its build fail (expect without tcl: configure can't find tclConfig.sh; zlib is in the build base, so it can't be the example)
+- [x] A build can't write anywhere on the system but its own directories (a test recipe: home, the repo and /sources aren't there, the network is unreachable, a write to /usr/bin lands in the throwaway overlay)
+- [x] `file` no longer needs `libseccomp.so.2`: built on Arch in 0.1, it linked the host's, which the distro doesn't have (built on Arch in a clean root: gone)
 
 ## 0.5: Sync and upgrades
 

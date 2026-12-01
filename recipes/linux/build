@@ -1,6 +1,7 @@
 #!/bin/sh -e
 # The kernel, for QEMU for now: everything the VM needs built in, so there's
-# no initramfs and no udev
+# no initramfs and no udev. User namespaces and overlayfs: pkg's clean build
+# roots (pkg 0.4)
 make mrproper
 make defconfig
 make kvm_guest.config
@@ -8,7 +9,8 @@ scripts/config --enable DEVTMPFS --enable DEVTMPFS_MOUNT \
                --enable EXT4_FS --enable VIRTIO_BLK --enable VIRTIO_NET \
                --enable VIRTIO_PCI --enable VIRTIO_CONSOLE \
                --enable SERIAL_8250 --enable SERIAL_8250_CONSOLE \
-               --enable CGROUPS --enable PSI
+               --enable CGROUPS --enable PSI \
+               --enable USER_NS --enable OVERLAY_FS
 make olddefconfig
 make
 make INSTALL_MOD_PATH="$1/usr" modules_install
