@@ -1,3 +1,2 @@
 markupsafe
-setuptools make
-wheel make
+flit-core make
