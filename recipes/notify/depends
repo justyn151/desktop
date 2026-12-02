@@ -1,0 +1,7 @@
+wayland
+freetype
+fontconfig
+libpng
+libjpeg-turbo
+elogind
+wayland-protocols make

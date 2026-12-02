@@ -1,0 +1,5 @@
+#!/bin/sh -e
+# dwl, from this repo's dwl/ (pkg 1.0): its version is the last commit to it
+cd dwl
+make
+make PREFIX=/usr DESTDIR="$1" install

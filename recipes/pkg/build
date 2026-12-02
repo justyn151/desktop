@@ -1,0 +1,7 @@
+#!/bin/sh -e
+# pkg itself, from this repo's pkg/ (a plain version: it has to work where
+# there is no git yet). On a system it finds the recipes in
+# /var/db/pkg/repo, a clone of this repo
+install -Dm755 pkg "$1/usr/bin/pkg"
+install -Dm644 README.md "$1/usr/share/doc/pkg/README.md"
+if [ -f pkg.8 ]; then install -Dm644 pkg.8 "$1/usr/share/man/man8/pkg.8"; fi

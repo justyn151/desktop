@@ -208,6 +208,29 @@ Built 2026-12-02 and tested on the host: a throwaway upstream copy of the repo, 
 - Fuzzing what comes from elsewhere: recipe files, manifests, packages (malformed lines, paths with `..`, absurd sizes). Paths in packages are checked never to leave the root.
 - README: writing a recipe, every command, the files on disk. A man page. Tag `pkg-1.0.0`.
 
+Built 2026-12-02, apart from the week of use and the tag:
+- [x] **The apps as recipes:** dwl, bar, run, wall, net, deal, lead, files, view, page, mark, vol, blue, notify and shot. clip isn't in the repo yet; desk is a library the others copy in, not a package.
+  - Each has `version` `git 1`: the date and hash of the last commit to it, so a commit is a new version.
+  - `repo` sources copy only what git knows about, not a developer's build products.
+  - shot also takes `dwl/protocols`.
+  - All 15 built as packages on Arch (`PKG_CLEAN=0`); in clean roots they wait for the graphics recipes in distro 0.6.
+  - Their `depends` name those recipes: wayland, libxkbcommon, freetype, fontconfig, libpng, libjpeg-turbo, libwebp, mesa, pulseaudio, mupdf, libinput, wlroots, elogind.
+  - The apps ask pkg-config for `libsystemd` (sd-bus and sd-event), which elogind calls `libelogind`: 0.6 settles that.
+- [x] **`pkg` as a recipe** (version 1.0.0, plain, since the VM has no git yet). `lfsdev/system image` installs it into the image, with a clone of this repo at `/var/db/pkg/repo` (origin over HTTPS) and chapter 8's packages and sources in `/var/cache/pkg`.
+- [x] **Packages are checked before use.** Each of these was made by breaking a good package, and each was refused with nothing written:
+  - `..` in a path, a relative path, a path below a link the package makes
+  - a name that escapes or has two lines, a bad version or revision
+  - an unlisted file, a missing file, a wrong SHA-256, a file swapped for a link
+  - a bad mode, a bad type, a line listed twice, a short line, a malformed `needs` line
+  - not zstd, a truncated package
+  - under `--root`: a link in the root that leads out of it
+  - Too big to unpack: checked against free space, not tried.
+  - All 85 real packages from the 0.4 run pass the checks.
+- [x] **Recipes are checked.** These were refused: an empty version, a URL with no file name, `..` or absolute paths in a destination or a `repo` directory, a missing or escaping dependency, a cycle, a non-executable `build`, a wrong checksum.
+- [x] **README and `pkg.8`.**
+- [ ] **A week of using it on the distro in QEMU:** installing, removing, upgrading (`pkg upgrade` picks up the 0.4 rebuilds: sqlite, python, linux, pkgconf, kmod, jinja2), rolling back. `pkg sync` there needs git, which comes with distro 0.5.
+- [ ] Tag `pkg-1.0.0` after that week.
+
 ## Later, not scheduled
 
 - **Stripping, with separate debug files.** `pkg build` strips binaries and libraries (`--strip-unneeded` for libraries, `--strip-all` for programs, as LFS's stripping page does) once the system works well, and keeps the debug symbols in a separate `<name>-debug` package for when they're wanted.

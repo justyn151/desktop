@@ -1,0 +1,6 @@
+wayland
+libxkbcommon
+libpng
+libjpeg-turbo
+libwebp
+wayland-protocols make

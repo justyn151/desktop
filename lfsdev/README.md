@@ -29,6 +29,8 @@ lfsdev/vm --serial                 # or only the terminal (Ctrl+A then X quits Q
 
 Since pkg 0.3 chapter 8 goes through `pkg` (`chroot/ours.sh`): a plain `zstd` binary first (pkg packs with it, and chapter 7 has none), then `pkg install --force` of each recipe in the book's order, each built against the ones before it and installed over the chapter 7 system. Then every package again into `/final`, an empty root, with the root password set there. The disk image is `/final`: nothing of chapter 7's temporary tools comes along, and every file in it belongs to a package except what the system generates (the shadow files, the locale archive, `ld.so.cache`, the login records). Like the toolchain it resumes after the last finished step. Logs are inside the new system, in `~/lfsdev/lfs/var/lib/lfsdev/logs/`.
 
+Since pkg 1.0 the image also has `pkg` itself (`/usr/bin/pkg`, `man pkg`). It also has a clone of this repo at `/var/db/pkg/repo`, where `pkg` looks for recipes, and chapter 8's packages and sources in `/var/cache/pkg`, so installs and rollbacks in the VM don't rebuild. The clone is of this repo's last commit, not uncommitted changes.
+
 From 0.2 on `~/lfsdev/lfs` belongs to root, as the book has it. So `lfsdev/toolchain --fresh` as the user can't clear it any more: `sudo rm -rf ~/lfsdev/lfs ~/lfsdev/state ~/lfsdev/backup` first to start over from nothing.
 
 | Command | What |

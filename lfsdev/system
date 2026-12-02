@@ -117,6 +117,23 @@ make_image() {
 	# /final: every package installed by pkg into an empty root (pkg 0.3)
 	[ -d "$LFS/final/usr" ] || die "no $LFS/final yet: run lfsdev/system first"
 	tar -C "$LFS/final" -cpf - . | tar -C "$mnt" -xpf -
+	# pkg on the system (pkg 1.0): itself, a clone of this repo where it looks
+	# for recipes, and the packages and sources chapter 8 made, so installing
+	# and rolling back there needs no rebuild
+	local repo
+	repo=$(cd "$LFSDEV_DIR/.." && pwd)
+	PKG_REPO=$repo PKG_CACHE=$LFS/var/cache/pkg PKG_CLEAN=0 "$repo/pkg/pkg" --root "$mnt" install pkg
+	mkdir -p "$mnt/var/db/pkg" "$mnt/var/cache/pkg"
+	# (as root, of the user's repo: git's ownership check is told it's fine)
+	git -c safe.directory="$repo" clone -q "$repo" "$mnt/var/db/pkg/repo"
+	local origin
+	origin=$(git -c safe.directory="$repo" -C "$repo" remote get-url origin 2> /dev/null || true)
+	# The VM has no SSH key: it pulls over HTTPS
+	origin=$(printf '%s\n' "$origin" | sed 's|^git@github.com:|https://github.com/|')
+	if [ -n "$origin" ]; then git -C "$mnt/var/db/pkg/repo" remote set-url origin "$origin"; fi
+	chown -R 0:0 "$mnt/var/db/pkg/repo"
+	cp -a "$LFS/var/cache/pkg/packages" "$mnt/var/cache/pkg/"
+	cp -a "$LFS/sources" "$mnt/var/cache/pkg/sources"
 	umount "$mnt"
 	rmdir "$mnt"
 	cp -L "$LFS/final/boot/vmlinuz" "$LFSDEV_ROOT/vmlinuz"

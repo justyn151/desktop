@@ -1,0 +1,5 @@
+#!/bin/sh -e
+# deal, from this repo's deal/ (pkg 1.0): its version is the last commit to it
+cd deal
+make
+make PREFIX=/usr DESTDIR="$1" install

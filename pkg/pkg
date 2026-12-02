@@ -1,8 +1,9 @@
 #!/bin/sh
 # pkg: the distro's package manager. Source-based: recipes live in this repo's
 # recipes/, and every package is built on the machine that installs it.
-# Plan: docs/pkg-roadmap.md. This is 0.5: building in clean roots,
-# installing, removing, syncing, upgrading and rolling back.
+# Plan: docs/pkg-roadmap.md. This is 1.0: building in clean roots,
+# installing, removing, syncing, upgrading and rolling back, the desktop's
+# own apps from this repo, and nothing trusted in a package or recipe.
 #
 # POSIX shell, plus the GNU tools the base system has (find -printf, tar
 # --sort, mv -T, sha256sum, readelf, zstd).
@@ -30,6 +31,8 @@ usage: pkg [options] COMMAND [ARG...]
                          whatever links to a library that goes; all or nothing
   rollback NAME          reinstall the previous version from the package cache
   outdated [NAME...]     newer upstream versions (release-monitoring.org), for information
+
+The manual: man pkg (pkg/pkg.8)
 
 options:
   --root DIR   act on the system in DIR instead of /
@@ -81,6 +84,24 @@ read_version() {
 	ver= rev=
 	read -r ver rev < "$1/version" || [ -n "$ver" ] || die "$1/version is empty"
 	: "${rev:=1}"
+	if [ "$ver" = git ] && [ -f "$1/sources" ]; then ver=$(git_version "$1"); fi
+	case $ver in '' | *[!A-Za-z0-9._+~]*) die "$1/version: not a version: '$ver'" ;; esac
+	case $rev in *[!0-9]*) die "$1/version: not a revision: '$rev'" ;; esac
+}
+
+# git_version DIR: for a recipe whose version is "git" (the desktop's own
+# apps): the date and hash of the last commit to the recipe or its repo
+# sources, so a change to the app is a new version
+git_version() {
+	command -v git > /dev/null || die "$1: its version comes from git, which isn't installed"
+	_dirs=$1
+	while read -r _a _b _c; do
+		if [ "$_a" = repo ]; then _dirs="$_dirs $PKG_REPO/$_b"; fi
+	done < "$1/sources"
+	# shellcheck disable=SC2086
+	_v=$(git -C "$PKG_REPO" log -1 --format=%cd.%h --date=format:%Y%m%d -- $_dirs 2> /dev/null) || true
+	[ -n "$_v" ] || die "$1: its version comes from git, and $PKG_REPO has no commits for it"
+	printf '%s\n' "$_v"
 }
 
 # A destination inside the build directory, as a source line gives it
@@ -96,6 +117,9 @@ check_dest() {
 # Looks in PKG_SOURCE_PATH first, then downloads with curl if there is one.
 fetch() {
 	file=${1##*/}
+	case $file in
+	'' | .* | *[!A-Za-z0-9._+~-]*) die "can't tell a file name from $1" ;;
+	esac
 	cached=$PKG_CACHE/sources/$file
 	if [ ! -f "$cached" ]; then
 		mkdir -p "$PKG_CACHE/sources"
@@ -164,7 +188,17 @@ prepare() {
 			repo)
 				check_dest "${arg:-}"; check_dest "${dest:=.}"
 				[ -n "$arg" ] && [ -d "$PKG_REPO/$arg" ] || die "no directory $arg in $PKG_REPO"
-				if [ $pass = unpack ]; then mkdir -p "$2/$dest"; cp -R "$PKG_REPO/$arg/." "$2/$dest/"; fi
+				if [ $pass = unpack ]; then
+					mkdir -p "$2/$dest"
+					if git -C "$PKG_REPO" rev-parse --is-inside-work-tree > /dev/null 2>&1; then
+						# What git knows about, as it is in the working tree: not
+						# the build products a developer's make left there
+						(cd "$PKG_REPO/$arg" && git ls-files -z --cached --others --exclude-standard |
+							tar --null -T - --ignore-failed-read -cf - 2> /dev/null) | tar -xf - -C "$2/$dest"
+					else
+						cp -R "$PKG_REPO/$arg/." "$2/$dest/"
+					fi
+				fi
 				first= ;;
 			*)
 				check_dest "$src"; check_dest "${arg:=.}"
@@ -338,6 +372,8 @@ build() {
 	log=$PKG_CACHE/logs/$name-$ver-$rev.log
 
 	wipe "$work"
+	mkdir -p "$work"
+	printf '%s %s\n' "$ver" "$rev" > "$work/version"
 	mkdir -p "$work/src" "$work/stage" "$PKG_CACHE/logs" "$PKG_CACHE/packages"
 	prepare "$r" "$work/src"
 
@@ -455,7 +491,7 @@ finish() {
 	# What it needs from other packages: not what it provides itself
 	sed -n 's/^n //p' "$work/libs" | sort -u | comm -23 - "$meta/provides" > "$meta/needs"
 	printf '%s\n' "$name" > "$meta/name"
-	cp "$r/version" "$meta/version"
+	cp "$work/version" "$meta/version"
 	for f in depends post-install; do
 		if [ -f "$r/$f" ]; then cp "$r/$f" "$meta/$f"; fi
 	done
@@ -571,21 +607,72 @@ conflicts() {
 }
 
 # install_file PACKAGE.tar.zst
+# unpack_pkg FILE DIR: unpacks a package and checks it before anything of
+# it is used. A package may come from elsewhere one day (a binary cache), so
+# nothing in it is trusted: not its size, its names, its paths or its
+# manifest.
+unpack_pkg() {
+	[ -f "$1" ] || die "no such package: $1"
+	# Absurd sizes: what it unpacks to must fit, with room to spare
+	size=$(zstd -lv "$1" 2> /dev/null | sed -n 's/.*Decompressed Size:.*(\([0-9]*\) B).*/\1/p' | head -n 1)
+	free=$(df -Pk "$2" | awk 'NR == 2 { print $4 * 1024 }')
+	if [ -n "$size" ] && [ -n "$free" ] && [ "$size" -gt $((free - free / 10)) ]; then
+		die "$1 unpacks to $size bytes, more than there's room for"
+	fi
+	zstd -dcq "$1" 2> /dev/null | tar -xpf - -C "$2" 2> /dev/null ||
+		die "$1 isn't a zstd tar archive, or is damaged"
+	[ -f "$2/.pkg/name" ] && [ -f "$2/.pkg/version" ] && [ -f "$2/.pkg/manifest" ] ||
+		die "$1 isn't a pkg package"
+	_n=$(cat "$2/.pkg/name")
+	case $_n in
+	'' | .* | */* | *[!a-z0-9._+-]*) die "$1: not a package name: $_n" ;;
+	esac
+	[ "$(wc -l < "$2/.pkg/name")" -eq 1 ] || die "$1: its name file has more than one line"
+	read -r _v _r < "$2/.pkg/version" || true
+	case $_v in '' | *[!A-Za-z0-9._+~]*) die "$1: not a version: $_v" ;; esac
+	case ${_r:-1} in *[!0-9]*) die "$1: not a revision: $_r" ;; esac
+	for f in depends provides needs; do
+		[ ! -f "$2/.pkg/$f" ] || ! grep -qvE '^($|#|[a-z0-9][a-z0-9._+-]*([ \t]+make)?$|(32|64) [A-Za-z0-9._+-]+$)' "$2/.pkg/$f" ||
+			die "$1: its $f has a malformed line"
+	done
+	# The manifest: one line per path, each well formed, in the root, and
+	# never below a link the package itself makes (that could point anywhere)
+	awk -F '\t' '
+		function bad(why) { print "line " NR ": " why; exit 1 }
+		NF != 4 { bad("not four fields") }
+		$1 !~ /^[dfl]$/ { bad("unknown type " $1) }
+		$2 !~ /^[0-7]?[0-7][0-7][0-7]$/ { bad("not a mode: " $2) }
+		$1 == "f" && $3 !~ /^[0-9a-f]{64}$/ { bad("not a sha256: " $3) }
+		$1 == "l" && $3 == "" { bad("a link to nothing") }
+		$4 !~ /^\/./ || $4 ~ /\/$/ || $4 ~ /\/\// { bad("not a path: " $4) }
+		$4 ~ /(^|\/)\.\.?(\/|$)/ { bad("leaves the root: " $4) }
+		$4 ~ /^\/\.pkg(\/|$)/ { bad("in .pkg: " $4) }
+		seen[$4]++ { bad("twice: " $4) }
+		{ p = $4; while (sub(/\/[^\/]*$/, "", p) && p != "") if (p in link) bad("below a link: " $4) }
+		$1 == "l" { link[$4] }
+	' "$2/.pkg/manifest" > "$2/.pkg/bad" || die "$1: malformed manifest, $(cat "$2/.pkg/bad")"
+	rm -f "$2/.pkg/bad"
+	# And it must say what's really there: every file, link and directory
+	# in it, of its type, with its content
+	(cd "$2" && find . -path ./.pkg -prune -o ! -path . -printf '%y\t/%P\n') | sed 's|\t/\./|\t/|' | sort > "$2/.pkg/have"
+	awk -F '\t' '{ print $1 "\t" $4 }' "$2/.pkg/manifest" | sort > "$2/.pkg/want"
+	if ! cmp -s "$2/.pkg/have" "$2/.pkg/want"; then
+		die "$1: its manifest doesn't match its contents: $(diff "$2/.pkg/want" "$2/.pkg/have" | sed -n '/^[<>]/{s/\t/ /;p;q}')"
+	fi
+	awk -F '\t' '$1 == "f" { print $3 "  ." $4 }' "$2/.pkg/manifest" > "$2/.pkg/sums"
+	(cd "$2" && sha256sum --quiet -c .pkg/sums > /dev/null 2>&1) || die "$1: a file doesn't match its sha256 in the manifest"
+	rm -f "$2/.pkg/have" "$2/.pkg/want" "$2/.pkg/sums"
+}
+
 install_file() {
 	t=$DB/tmp/install.$$
 	rm -rf "$t"; mkdir -p "$t"
-	zstd -dcq "$1" | tar -xpf - -C "$t"
-	[ -f "$t/.pkg/name" ] && [ -f "$t/.pkg/manifest" ] || die "$1 isn't a pkg package"
+	unpack_pkg "$1" "$t"
 	name=$(cat "$t/.pkg/name")
 	read_version "$t/.pkg"
 	old=$INST/$name
 	# Every file under /etc is configuration: once installed, it's the user's
 	awk -F '\t' '$1 == "f" && $4 ~ /^\/etc\// { print $4 }' "$t/.pkg/manifest" > "$t/.pkg/etc.list"
-
-	# Paths in a package must stay inside the root
-	if awk -F '\t' '$4 !~ /^\// || $4 ~ /(^|\/)\.\.(\/|$)/ { bad = 1 } END { exit !bad }' "$t/.pkg/manifest"; then
-		die "$1 has paths outside the root"
-	fi
 
 	# What it needs to run must be there already
 	if [ -f "$t/.pkg/depends" ]; then
@@ -596,6 +683,13 @@ install_file() {
 	fi
 
 	conflicts "$name" "$t"
+	# Under --root, a link already in the root could lead out of it
+	if [ -n "$ROOT" ]; then
+		rr=$(realpath "$ROOT")
+		out=$(awk -F '\t' -v r="$ROOT" '{ p = $4; sub(/\/[^\/]*$/, "", p); print r p }' "$t/.pkg/manifest" |
+			sort -u | tr '\n' '\0' | xargs -0 realpath -m -- | grep -v -e "^$rr\$" -e "^$rr/" | head -n 1) || true
+		[ -z "$out" ] || die "$name would install into $out, outside $ROOT (a link in the root leads there)"
+	fi
 	cp "$t/.pkg/manifest" "$PEND/$name"
 
 	# Into place. Directories are made as needed; files and links each
@@ -740,7 +834,7 @@ cmd_install() {
 		*/* | *.tar.zst) [ -f "$a" ] || die "no such file: $a"; files="$files $a" ;;
 		*)
 			r=$(recipe "$a"); read_version "$r"
-			if installed "$a" && [ "$(cat "$INST/$a/version")" = "$(cat "$r/version")" ]; then
+			if installed "$a" && [ "$(norm "$INST/$a/version")" = "$ver-$rev" ]; then
 				say "$a $ver-$rev is already installed"
 			else
 				visit "$a"
@@ -926,7 +1020,7 @@ differing() {
 		[ -f "$v" ] || continue
 		n=${v%/version}; n=${n##*/}
 		[ -f "$PKG_REPO/recipes/$n/version" ] || continue
-		[ "$(norm "$v")" = "$(norm "$PKG_REPO/recipes/$n/version")" ] || printf '%s\n' "$n"
+		[ "$(norm "$v")" = "$(recipe_version "$n")" ] || printf '%s\n' "$n"
 	done
 }
 
@@ -991,7 +1085,7 @@ cmd_upgrade() {
 		set_=
 		for n; do
 			installed "$n" || die "$n isn't installed"
-			if [ "$(norm "$INST/$n/version")" = "$(norm "$PKG_REPO/recipes/$n/version")" ]; then
+			if [ "$(norm "$INST/$n/version")" = "$(recipe_version "$n")" ]; then
 				say "$n is at its recipe's version already"
 			else
 				set_="$set_ $n"
@@ -1005,7 +1099,7 @@ cmd_upgrade() {
 	plan=$(order $set_ | tr '\n' ' ')
 	say "to upgrade, in this order:"
 	for n in $plan; do
-		printf '   %-16s %s -> %s\n' "$n" "$(norm "$INST/$n/version")" "$(norm "$PKG_REPO/recipes/$n/version")"
+		printf '   %-16s %s -> %s\n' "$n" "$(norm "$INST/$n/version")" "$(recipe_version "$n")"
 	done
 	confirm "Build and install them?"
 	lock
@@ -1157,6 +1251,7 @@ build)
 	building=
 	for n; do build_needed "$n"; done ;;
 _clean) inside_clean "$@" ;;
+_check) for f; do t=$(mktemp -d "${TMPDIR:-/tmp}/pkg.XXXXXX"); (unpack_pkg "$f" "$t") || echo "  ($f)"; rm -rf "$t"; done ;;
 checksum)
 	[ $# -eq 1 ] || die "usage: pkg checksum NAME"
 	cmd_checksum "$1" ;;

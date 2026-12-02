@@ -1,0 +1,6 @@
+wayland
+libxkbcommon
+freetype
+fontconfig
+mupdf
+wayland-protocols make

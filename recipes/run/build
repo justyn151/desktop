@@ -1,0 +1,5 @@
+#!/bin/sh -e
+# run, from this repo's run/ (pkg 1.0): its version is the last commit to it
+cd run
+make
+make PREFIX=/usr DESTDIR="$1" install

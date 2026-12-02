@@ -1,0 +1,5 @@
+#!/bin/sh -e
+# net, from this repo's net/ (pkg 1.0): its version is the last commit to it
+cd net
+make
+make PREFIX=/usr DESTDIR="$1" install

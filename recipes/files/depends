@@ -1,0 +1,9 @@
+wayland
+libxkbcommon
+freetype
+fontconfig
+libpng
+libjpeg-turbo
+libwebp
+elogind
+wayland-protocols make

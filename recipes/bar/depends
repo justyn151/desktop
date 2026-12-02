@@ -1,0 +1,5 @@
+wayland
+freetype
+fontconfig
+elogind
+wayland-protocols make
