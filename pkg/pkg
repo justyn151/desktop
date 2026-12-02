@@ -327,9 +327,24 @@ clean_mode() {
 	for b in $(base_names); do
 		[ -n "$(base_pkg "$b")" ] || missing="$missing $b"
 	done
-	[ -z "$missing" ] && command -v unshare > /dev/null && return 0
-	[ "${PKG_CLEAN:-auto}" = 1 ] && die "no clean root: the build base lacks$missing"
-	return 1
+	if [ -n "$missing" ]; then
+		[ "${PKG_CLEAN:-auto}" = 1 ] && die "no clean root: the build base lacks$missing"
+		return 1
+	fi
+	# The kernel must have user namespaces and overlayfs (linux revision 2)
+	if [ -z "${ns_ok:-}" ]; then
+		ns_ok=yes
+		if ! command -v unshare > /dev/null; then ns_ok="there's no unshare"
+		elif ! ns true > /dev/null 2>&1; then ns_ok="the kernel has no user namespaces"
+		elif ! grep -qw overlay /proc/filesystems 2> /dev/null && ! modprobe -q overlay 2> /dev/null; then
+			ns_ok="the kernel has no overlayfs"
+		fi
+		if [ "$ns_ok" != yes ]; then
+			[ "${PKG_CLEAN:-auto}" = 1 ] && die "no clean root: $ns_ok"
+			say "no clean root ($ns_ok): building on this system" >&2
+		fi
+	fi
+	[ "$ns_ok" = yes ]
 }
 
 # The command that enters a build's namespaces
@@ -1049,6 +1064,13 @@ order() {
 		if [ -f "$INST/$n/needs" ]; then
 			deps="$deps $(awk -F '\t' 'FILENAME == ARGV[1] { p[$1] = $2; next }
 				($0 in p) { print p[$0] }' "$DB/tmp/provmap" "$INST/$n/needs")"
+			# A library without a soname isn't in provides: its file's owner
+			deps="$deps $(awk -F '\t' 'FILENAME == ARGV[1] { p[$1] = $2; next } !($0 in p) { print }' \
+				"$DB/tmp/provmap" "$INST/$n/needs" | while read -r _b _l; do
+					case $_b in 32) _f=/usr/lib32/$_l ;; *) _f=/usr/lib/$_l ;; esac
+					awk -F '\t' -v f="$_f" '$4 == f { print FILENAME; nextfile }' "$INST"/*/manifest |
+						sed 's|/manifest$||; s|.*/||'
+				done)"
 		fi
 		for d in $deps; do
 			case " $* " in *" $d "*) [ "$d" = "$n" ] || printf '%s %s\n' "$d" "$n" ;; esac
@@ -1104,9 +1126,12 @@ cmd_upgrade() {
 	confirm "Build and install them?"
 	lock
 
-	# Everything is built before anything is installed
-	building=
-	for n in $plan; do build_needed "$n"; done
+	# Everything is built before anything is installed; a package already
+	# in the cache at the recipe's version is used as it is
+	for n in $plan; do
+		building=
+		[ -f "$(pkg_path "$n")" ] || build_needed "$n"
+	done
 
 	# A library a new version no longer provides: what links to it is
 	# rebuilt in the same upgrade
