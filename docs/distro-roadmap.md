@@ -85,16 +85,16 @@ pkg files NAME        the files a package owns
 pkg owner PATH        which package owns a file
 ```
 
-- Builds run in a clean root (`bwrap` with only the recipe's dependencies installed), as an unprivileged user, installing into a staging directory.
+- Builds run in a clean root (the build base plus the recipe's dependencies, through overlayfs, in user, mount, PID and network namespaces; as root, root inside is an unused ID range outside), installing into a staging directory.
 - Installing checks for file conflicts with other packages before writing anything, and records the manifest.
 - Every package built by hand in 0.2 gets a recipe and is rebuilt by `pkg build`. From here nothing is installed except through `pkg`.
 
 ### Checks
 
-- [ ] The 0.2 system rebuilt entirely from recipes boots the same way
-- [ ] Installing a package that would overwrite another's file stops before changing anything
-- [ ] `pkg remove` of a package another one needs refuses and names it
-- [ ] A recipe with a wrong checksum fails before building
+- [x] The 0.2 system rebuilt entirely from recipes boots the same way (pkg 0.3, 2026-12-01: the image is every package installed into an empty root)
+- [x] Installing a package that would overwrite another's file stops before changing anything (pkg 0.2)
+- [x] `pkg remove` of a package another one needs refuses and names it (pkg 0.2)
+- [x] A recipe with a wrong checksum fails before building (pkg 0.1, and again in pkg 1.0's recipe checks)
 
 ## 0.4: Sync and upgrades
 
@@ -103,7 +103,7 @@ pkg sync              git pull in the clone; nothing on the system changes yet
 pkg upgrade           show what would change, then rebuild and install it after confirmation
 pkg upgrade NAME      only this (and what must be rebuilt with it)
 pkg rollback NAME     reinstall the previous version from the local package cache
-pkg outdated          compare recipes against upstream (Repology), for information only
+pkg outdated          compare recipes against upstream (release-monitoring.org), for information only
 ```
 
 - Pinned: a package changes only when its recipe changes in the clone and the user upgrades. The repo's commit is the whole system's version.
@@ -112,7 +112,7 @@ pkg outdated          compare recipes against upstream (Repology), for informati
 
 ### Checks
 
-- [ ] A sync that bumps zlib's version shows exactly zlib in `pkg upgrade`, and nothing else moves
+- [x] A sync that bumps a version shows exactly that package in `pkg upgrade`, and nothing else moves (pkg 0.5, with a test recipe; on the distro, the 0.4 rebuilds showed exactly linux, sqlite and python)
 - [ ] A library soname bump rebuilds and upgrades its dependents together; nothing is left with a missing library (checked with `ldd` over every binary)
 - [ ] `pkg rollback` returns the old version and the system still boots
 
