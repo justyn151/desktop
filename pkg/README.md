@@ -35,6 +35,7 @@ pkg outdated [NAME...]     newer upstream versions, for information
 --root DIR                 act on the system in DIR instead of /
 --force                    let install overwrite files no package owns
 -y, --yes                  don't ask before upgrading or rolling back
+-v, --verbose              show a build's output as it runs
 ```
 
 ## A recipe
@@ -82,7 +83,7 @@ Their dependencies are the graphics, font and session recipes, which arrive with
 ## What `pkg build` does
 
 1. Checks every source's SHA-256 before unpacking any of them.
-2. Runs `build` with a fresh staging directory, quietly, into a log.
+2. Runs `build` with a fresh staging directory, its output into a log. On a terminal, one line shows the time so far and the build's latest line of output; `-v` shows all of it instead.
 3. Removes `.la` files and `/usr/share/info/dir`. Refuses a package that installs nothing (its build wrote into `/` instead), a top-level path that isn't a standard directory (`/usr`, `/etc`, `/var`, `/boot`, ...), `/bin`, `/lib`, `/lib32` or `/sbin` as anything but base-files' links into `/usr`, `/usr/lib64`, or file names with a newline, tab or backslash.
 4. Packs `<name>-<version>-<revision>.tar.zst`, with `.pkg/` at the top holding the recipe's `version` and `depends`, and:
    - `manifest`: every path, tab-separated: type (`f`, `l`, `d`), mode, SHA-256 or link target, path

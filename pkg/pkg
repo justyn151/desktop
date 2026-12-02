@@ -38,6 +38,8 @@ options:
   --root DIR   act on the system in DIR instead of /
   --force      let install overwrite files no package owns
   -y, --yes    don't ask before upgrading or rolling back
+  -v           show a build's output as it runs (otherwise: one line of
+               progress, and the output in its log)
 
 environment:
   PKG_REPO          the repo holding recipes/ (default: the one pkg lives in,
@@ -383,6 +385,42 @@ build_needed() {
 	build "$1"
 }
 
+# The build, in its clean root. It starts in its own directory: as root,
+# the build's root can't enter the one pkg was started in (/root)
+clean_build() {
+	cd "$work" && PKG_REPO=$work/repo ns "$work/pkg" _clean "$name" "$bver" "$base"
+}
+host_build() {
+	(
+		cd "$work/src" && PKG_SOURCES=$work/src && export PKG_SOURCES &&
+		exec "$r/build" "$work/stage" "$ver"
+	) && finish
+}
+
+# logged LOG CMD...: runs CMD with its output in LOG. On a terminal it shows
+# that something's happening: with -v the output itself, otherwise one line,
+# redrawn every second, with the time so far and the latest line of output
+logged() {
+	_log=$1; shift
+	"$@" > "$_log" 2>&1 < /dev/null &
+	_pid=$!
+	if [ -n "$verbose" ]; then
+		tail -n +1 -f --pid="$_pid" "$_log" 2> /dev/null
+	elif [ -t 2 ]; then
+		_t0=$(date +%s)
+		_w=$(stty size < /dev/tty 2> /dev/null | cut -d ' ' -f 2)
+		[ -n "$_w" ] && [ "$_w" -gt 20 ] || _w=80
+		while kill -0 "$_pid" 2> /dev/null; do
+			_s=$(($(date +%s) - _t0))
+			_l=$(tail -n 1 "$_log" 2> /dev/null | tr -d '\r' | tr '\t' ' ' | cut -c 1-$((_w - 12)))
+			printf '\r\033[K   %d:%02d  %s' $((_s / 60)) $((_s % 60)) "$_l" >&2
+			sleep 1
+		done
+		printf '\r\033[K' >&2
+	fi
+	wait "$_pid"
+}
+
 build() {
 	name=$1
 	r=$(recipe "$name")
@@ -424,14 +462,11 @@ build() {
 		if [ "$(id -u)" = 0 ]; then chown -R "$NSID:$NSID" "$work" "$PKG_CACHE/roots"; fi
 		say "building $name $bver-$brev in a clean root${need:+ with$need} (log: $log)"
 		ok=1
-		PKG_REPO=$work/repo ns "$work/pkg" _clean "$name" "$bver" "$base" > "$log" 2>&1 < /dev/null || ok=
+		logged "$log" clean_build || ok=
 	else
 		say "building $name $bver-$brev on this system (log: $log)"
 		ok=1
-		(
-			cd "$work/src" && PKG_SOURCES=$work/src && export PKG_SOURCES &&
-			exec "$r/build" "$work/stage" "$ver"
-		) > "$log" 2>&1 < /dev/null && finish >> "$log" 2>&1 || ok=
+		logged "$log" host_build || ok=
 	fi
 	if [ -z "$ok" ]; then
 		tail -n 25 "$log" >&2
@@ -1258,7 +1293,7 @@ print(i.get("stable_version") or (i.get("stable_versions") or [""])[0] or i.get(
 
 # --- main -------------------------------------------------------------------
 
-force= yes= cmd=
+force= yes= verbose= cmd=
 set_root ""
 while [ $# -gt 0 ]; do
 	case $1 in
@@ -1273,6 +1308,7 @@ while [ $# -gt 0 ]; do
 		set_root "$r" ;;
 	--force) force=1; shift ;;
 	-y | --yes) yes=1; shift ;;
+	-v | --verbose) verbose=1; shift ;;
 	-h | --help) usage; exit 0 ;;
 	-*) die "unknown option: $1 (pkg --help)" ;;
 	*) break ;;

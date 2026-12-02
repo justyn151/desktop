@@ -7,6 +7,7 @@ pkg \- build, install and upgrade the distro's packages from recipes
 .IR DIR ]
 .RB [ \-\-force ]
 .RB [ \-y ]
+.RB [ \-v ]
 .I COMMAND
 .RI [ ARG ...]
 .SH DESCRIPTION
@@ -92,6 +93,11 @@ go ahead when it would leave a library missing.
 .TP
 .BR \-y ", " \-\-yes
 Don't ask before upgrading or rolling back.
+.TP
+.BR \-v ", " \-\-verbose
+Show a build's output as it runs.
+Otherwise a terminal gets one line, with the time so far and the build's latest line of output, and the full output goes to the log in
+.IR $PKG_CACHE/logs .
 .SH RECIPES
 A recipe is a directory
 .IR recipes/NAME/ :
