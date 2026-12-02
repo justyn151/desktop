@@ -1,7 +1,8 @@
 #!/bin/sh
 # pkg: the distro's package manager. Source-based: recipes live in this repo's
 # recipes/, and every package is built on the machine that installs it.
-# Plan: docs/pkg-roadmap.md. This is 0.2: building, installing, removing.
+# Plan: docs/pkg-roadmap.md. This is 0.5: building in clean roots,
+# installing, removing, syncing, upgrading and rolling back.
 #
 # POSIX shell, plus the GNU tools the base system has (find -printf, tar
 # --sort, mv -T, sha256sum, readelf, zstd).
@@ -24,10 +25,16 @@ usage: pkg [options] COMMAND [ARG...]
   verify [NAME...]       files changed or missing since they were installed
   clean                  remove cached sources of installed packages, and packages
                          that are neither installed nor the previous version
+  sync                   git pull in the repo; lists what changed, installs nothing
+  upgrade [NAME...]      rebuild and install what differs from its recipe, and
+                         whatever links to a library that goes; all or nothing
+  rollback NAME          reinstall the previous version from the package cache
+  outdated [NAME...]     newer upstream versions (release-monitoring.org), for information
 
 options:
   --root DIR   act on the system in DIR instead of /
   --force      let install overwrite files no package owns
+  -y, --yes    don't ask before upgrading or rolling back
 
 environment:
   PKG_REPO          the repo holding recipes/ (default: the one pkg lives in,
@@ -897,9 +904,231 @@ cmd_clean() {
 	rm -rf "$DB/tmp"
 }
 
+# --- sync and upgrades (0.5) -------------------------------------------------
+#
+# Nothing changes on the system until the user asks: sync only moves the
+# clone of the repo; upgrade shows what differs, builds all of it, and
+# installs it only if every build worked and no program would be left
+# without a library.
+
+# The version an installed package has, and the one its recipe has now
+inst_version() { tr ' ' - < "$INST/$1/version"; }
+recipe_version() {
+	read_version "$PKG_REPO/recipes/$1"
+	printf '%s-%s\n' "$ver" "${rev:-1}"
+}
+# installed version files can be "1.2 1" or "1.2" (revision 1)
+norm() { read -r _v _r < "$1"; printf '%s-%s\n' "$_v" "${_r:-1}"; }
+
+# differing: installed packages whose recipe is at another version
+differing() {
+	for v in "$INST"/*/version; do
+		[ -f "$v" ] || continue
+		n=${v%/version}; n=${n##*/}
+		[ -f "$PKG_REPO/recipes/$n/version" ] || continue
+		[ "$(norm "$v")" = "$(norm "$PKG_REPO/recipes/$n/version")" ] || printf '%s\n' "$n"
+	done
+}
+
+# pkg_meta FILE PART: a part of a package's .pkg/ (provides, needs)
+pkg_meta() { zstd -dcq "$1" | tar -xOf - "./.pkg/$2" 2> /dev/null || true; }
+
+# The installed packages' libraries: "64 libz.so.1<TAB>zlib"
+provmap() {
+	for f in "$INST"/*/provides; do
+		[ -f "$f" ] || continue
+		n=${f%/provides}; n=${n##*/}
+		sed "s/\$/$tab$n/" "$f"
+	done
+}
+
+# order NAME...: build and install order among these: a package after what
+# it depends on, and after the packages whose libraries it links
+order() {
+	provmap > "$DB/tmp/provmap"
+	for n; do
+		printf '%s %s\n' "$n" "$n"
+		deps=
+		if [ -f "$PKG_REPO/recipes/$n/depends" ]; then
+			deps=$(sed -e '/^#/d' -e 's/[ \t].*//' "$PKG_REPO/recipes/$n/depends")
+		fi
+		if [ -f "$INST/$n/needs" ]; then
+			deps="$deps $(awk -F '\t' 'FILENAME == ARGV[1] { p[$1] = $2; next }
+				($0 in p) { print p[$0] }' "$DB/tmp/provmap" "$INST/$n/needs")"
+		fi
+		for d in $deps; do
+			case " $* " in *" $d "*) [ "$d" = "$n" ] || printf '%s %s\n' "$d" "$n" ;; esac
+		done
+	done | tsort 2> /dev/null
+}
+
+confirm() {
+	[ -z "$yes" ] || return 0
+	printf '%s [y/N] ' "$1"
+	read -r answer < /dev/tty || answer=
+	case $answer in y | Y | yes) return 0 ;; esac
+	die "nothing was changed"
+}
+
+cmd_sync() {
+	[ -e "$PKG_REPO/.git" ] || die "$PKG_REPO isn't a git clone"
+	command -v git > /dev/null || die "sync needs git"
+	before=$(git -C "$PKG_REPO" rev-parse HEAD)
+	git -C "$PKG_REPO" pull --ff-only --quiet || die "git pull failed; nothing was changed"
+	after=$(git -C "$PKG_REPO" rev-parse HEAD)
+	if [ "$before" = "$after" ]; then say "already up to date"; return 0; fi
+	changed=$(git -C "$PKG_REPO" diff --name-only "$before" "$after" -- recipes |
+		cut -d/ -f2 | sort -u | tr '\n' ' ')
+	say "synced to $(git -C "$PKG_REPO" log -1 --format='%h %s' "$after")"
+	say "recipes changed: ${changed:-none}"
+	d=$(differing | tr '\n' ' ')
+	if [ -n "$d" ]; then say "installed and not at their recipe's version: $d(pkg upgrade)"; fi
+}
+
+cmd_upgrade() {
+	mkdir -p "$DB/tmp"
+	if [ $# -gt 0 ]; then
+		set_=
+		for n; do
+			installed "$n" || die "$n isn't installed"
+			if [ "$(norm "$INST/$n/version")" = "$(norm "$PKG_REPO/recipes/$n/version")" ]; then
+				say "$n is at its recipe's version already"
+			else
+				set_="$set_ $n"
+			fi
+		done
+	else
+		set_=$(differing | tr '\n' ' ')
+	fi
+	[ -n "$(printf '%s' "$set_" | tr -d ' ')" ] || { say "nothing to upgrade"; return 0; }
+	# shellcheck disable=SC2086
+	plan=$(order $set_ | tr '\n' ' ')
+	say "to upgrade, in this order:"
+	for n in $plan; do
+		printf '   %-16s %s -> %s\n' "$n" "$(norm "$INST/$n/version")" "$(norm "$PKG_REPO/recipes/$n/version")"
+	done
+	confirm "Build and install them?"
+	lock
+
+	# Everything is built before anything is installed
+	building=
+	for n in $plan; do build_needed "$n"; done
+
+	# A library a new version no longer provides: what links to it is
+	# rebuilt in the same upgrade
+	todo=$plan
+	while [ -n "$todo" ]; do
+		: > "$DB/tmp/dropped"
+		for n in $todo; do
+			pkg_meta "$(pkg_path "$n")" provides > "$DB/tmp/new"
+			sort "$INST/$n/provides" | comm -23 - "$(sort "$DB/tmp/new" > "$DB/tmp/new.s"; echo "$DB/tmp/new.s")" |
+				sed "s/\$/$tab$n/" >> "$DB/tmp/dropped"
+		done
+		todo=
+		[ -s "$DB/tmp/dropped" ] || break
+		for f in "$INST"/*/needs; do
+			u=${f%/needs}; u=${u##*/}
+			case " $plan " in *" $u "*) continue ;; esac
+			hit=$(awk -F '\t' 'FILENAME == ARGV[1] { d[$1] = $2; next } ($0 in d) { print $0 " (" d[$0] ")"; exit }' \
+				"$DB/tmp/dropped" "$f")
+			[ -n "$hit" ] || continue
+			say "$u links to $hit, which goes in this upgrade: rebuilding $u too"
+			todo="$todo $u"
+		done
+		for n in $todo; do build "$n"; done
+		plan="$plan$todo"
+	done
+
+	# No program may be left without a library it had
+	provmap | cut -f1 | sort -u > "$DB/tmp/prov.before"
+	cat "$INST"/*/needs | sort -u | comm -23 - "$DB/tmp/prov.before" > "$DB/tmp/unmet.before"
+	{
+		for f in "$INST"/*/provides; do
+			u=${f%/provides}; u=${u##*/}
+			case " $plan " in *" $u "*) ;; *) cat "$f" ;; esac
+		done
+		for n in $plan; do pkg_meta "$(pkg_path "$n")" provides; done
+	} | sort -u > "$DB/tmp/prov.after"
+	{
+		for f in "$INST"/*/needs; do
+			u=${f%/needs}; u=${u##*/}
+			case " $plan " in *" $u "*) ;; *) cat "$f" ;; esac
+		done
+		for n in $plan; do pkg_meta "$(pkg_path "$n")" needs; done
+	} | sort -u | comm -23 - "$DB/tmp/prov.after" | comm -23 - "$DB/tmp/unmet.before" > "$DB/tmp/unmet"
+	if [ -s "$DB/tmp/unmet" ]; then
+		sed 's/^/  /' "$DB/tmp/unmet" >&2
+		die "after this upgrade nothing would provide the libraries above; nothing was installed"
+	fi
+
+	posts=
+	for n in $plan; do install_file "$(pkg_path "$n")"; done
+	run_posts
+}
+
+cmd_rollback() {
+	installed "$1" || die "$1 isn't installed"
+	mkdir -p "$DB/tmp"
+	[ -f "$INST/$1/previous" ] || die "$1 has no previous version recorded"
+	pv=$(norm "$INST/$1/previous")
+	p=$PKG_CACHE/packages/$1-$pv.tar.zst
+	[ -f "$p" ] || die "$1 $pv isn't in the package cache any more"
+	# Refuse if the old version lacks a library something installed links to
+	sort "$INST/$1/provides" | comm -23 - "$(pkg_meta "$p" provides | sort > "$DB/tmp/old.s" 2> /dev/null; echo "$DB/tmp/old.s")" > "$DB/tmp/lost" 2> /dev/null || true
+	if [ -s "$DB/tmp/lost" ] && [ -z "$force" ]; then
+		users=$(grep -lxF -f "$DB/tmp/lost" "$INST"/*/needs 2> /dev/null | sed 's|/needs$||; s|.*/||' | grep -vxF "$1" | tr '\n' ' ' || true)
+		if [ -n "$users" ]; then
+			die "$1 $pv doesn't provide $(tr '\n' ' ' < "$DB/tmp/lost")which these need: ${users% } (--force to roll back anyway)"
+		fi
+	fi
+	# And the old version must find its own libraries
+	provmap | cut -f1 | sort -u > "$DB/tmp/prov.now"
+	pkg_meta "$p" needs | sort -u | comm -23 - "$DB/tmp/prov.now" |
+		comm -23 - "$(sort -u "$INST/$1/needs" > "$DB/tmp/needs.s"; echo "$DB/tmp/needs.s")" > "$DB/tmp/unmet"
+	if [ -s "$DB/tmp/unmet" ] && [ -z "$force" ]; then
+		die "$1 $pv links to $(tr '\n' ' ' < "$DB/tmp/unmet")which nothing installed provides now (--force to roll back anyway)"
+	fi
+	say "rolling $1 back from $(inst_version "$1") to $pv"
+	confirm "Go ahead?"
+	lock
+	posts=
+	install_file "$p"
+	run_posts
+}
+
+# outdated: upstream versions newer than the recipes', from Fedora's
+# release-monitoring.org (Anitya). Repology blocks automated requests since
+# 2026. A recipe is looked up by its name among Fedora's packages, or by the
+# Anitya project id in its file called anitya, where the names differ.
+cmd_outdated() {
+	command -v curl > /dev/null || die "outdated needs curl"
+	api=https://release-monitoring.org/api/v2
+	for d in "$PKG_REPO"/recipes/*/; do
+		n=${d%/}; n=${n##*/}
+		[ $# -eq 0 ] || case " $* " in *" $n "*) ;; *) continue ;; esac
+		# Ours (base-files, the desktop's apps): no upstream to ask
+		grep -q '://' "$d/sources" || continue
+		read_version "$d"
+		if [ -f "$d/anitya" ]; then
+			url="https://release-monitoring.org/api/project/$(cat "$d/anitya")"
+		else
+			url="$api/packages/?name=$n&distribution=Fedora"
+		fi
+		newest=$(curl -fsS -A "pkg/0.5" "$url" 2> /dev/null |
+			python3 -c 'import json, sys
+d = json.load(sys.stdin)
+items = d.get("items", [])
+i = items[0] if items else {}
+if not items and "name" in d: i = d  # a project looked up by its id
+print(i.get("stable_version") or (i.get("stable_versions") or [""])[0] or i.get("version") or "")' 2> /dev/null || true)
+		if [ -z "$newest" ]; then printf '%-16s %-12s (not found: add an anitya file)\n' "$n" "$ver"
+		elif [ "$newest" != "$ver" ]; then printf '%-16s %-12s -> %s\n' "$n" "$ver" "$newest"; fi
+	done
+}
+
 # --- main -------------------------------------------------------------------
 
-force= cmd=
+force= yes= cmd=
 set_root ""
 while [ $# -gt 0 ]; do
 	case $1 in
@@ -913,6 +1142,7 @@ while [ $# -gt 0 ]; do
 		r=$(cd "$r" 2> /dev/null && pwd) || die "no such directory for --root"
 		set_root "$r" ;;
 	--force) force=1; shift ;;
+	-y | --yes) yes=1; shift ;;
 	-h | --help) usage; exit 0 ;;
 	-*) die "unknown option: $1 (pkg --help)" ;;
 	*) break ;;
@@ -938,6 +1168,10 @@ files) [ $# -eq 1 ] || die "usage: pkg files NAME"; cmd_files "$1" ;;
 owner) [ $# -gt 0 ] || die "usage: pkg owner PATH..."; cmd_owner "$@" ;;
 verify) cmd_verify "$@" ;;
 clean) cmd_clean ;;
+sync) cmd_sync ;;
+upgrade) cmd_upgrade "$@" ;;
+rollback) [ $# -eq 1 ] || die "usage: pkg rollback NAME"; cmd_rollback "$1" ;;
+outdated) cmd_outdated "$@" ;;
 help) usage ;;
 *) die "unknown command: $cmd (pkg --help)" ;;
 esac

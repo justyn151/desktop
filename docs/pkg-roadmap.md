@@ -190,12 +190,16 @@ pkg outdated            recipes whose upstream has a newer version (for informat
 - Rollback: `pkg rollback` reinstalls the previous version from the package cache, with no rebuild. For a whole-system step back, check out an older commit in the clone and `pkg upgrade` to it.
 - `pkg outdated` asks Repology for the newest upstream versions; it never changes anything.
 
+Built 2026-12-02 and tested on the host: a throwaway upstream copy of the repo, a clone of it as `PKG_REPO`, a scratch root, and two test recipes (libt, a library whose soname follows its version, and tapp, which links it). Differences from the plan above:
+- `pkg outdated` asks release-monitoring.org (Fedora's Anitya), since Repology now blocks automated requests. Recipes whose names differ from Fedora's carry an `anitya` file with the project id.
+- `rollback` also checks the other direction: the old version must find its own libraries.
+
 ### Checks
 
-- [ ] A sync that bumps zlib's version shows exactly zlib in `pkg upgrade`, and nothing else moves
-- [ ] A soname bump (a test library at version 1, then 2) rebuilds and upgrades its dependents in the same run; after it, `ldd` finds every library of every program
-- [ ] A dependent that fails to build stops the whole upgrade before anything is installed
-- [ ] `pkg rollback` returns the old version without building, and the system still boots
+- [x] A sync that bumps a package's version shows exactly it in `pkg upgrade`, and nothing else moves (a test recipe, tapp: its revision went up upstream, the upgrade listed only tapp)
+- [x] A soname bump (a test library at version 1, then 2) rebuilds and upgrades its dependents in the same run (libt 1 → 2: tapp was rebuilt and now needs libt.so.2; the check for missing libraries found none). `ldd` over a whole system comes with 1.0, when pkg is on the distro
+- [x] A dependent that fails to build stops the whole upgrade before anything is installed (libt 2 → 3 with a tapp that doesn't build against it: libt 2 and tapp stayed as they were)
+- [x] `pkg rollback` returns the old version without building (tapp 1-3 → 1-2); it refuses when the old version lacks a library others need (libt 2 → 1) or needs one that's gone (tapp's build from before the soname bump). Booting after a rollback: with 1.0, when pkg is on the distro
 
 ## 1.0
 
