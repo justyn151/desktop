@@ -336,6 +336,8 @@ clean_mode() {
 		ns_ok=yes
 		if ! command -v unshare > /dev/null; then ns_ok="there's no unshare"
 		elif ! ns true > /dev/null 2>&1; then ns_ok="the kernel has no user namespaces"
+		elif ! ns test -r "$(base_pkg glibc)" > /dev/null 2>&1; then
+			ns_ok="the build's root can't read $PKG_CACHE/packages (as root, every directory above it must be open to others)"
 		elif ! grep -qw overlay /proc/filesystems 2> /dev/null && ! modprobe -q overlay 2> /dev/null; then
 			ns_ok="the kernel has no overlayfs"
 		fi
@@ -350,8 +352,11 @@ clean_mode() {
 # The command that enters a build's namespaces
 ns() {
 	if [ "$(id -u)" = 0 ]; then
+		# Root outside isn't mapped, so it has to become the mapped root
+		# inside: otherwise it's nobody there, and loses every capability at
+		# its first exec
 		unshare --user --map-users "0:$NSID:65536" --map-groups "0:$NSID:65536" \
-			--mount --pid --fork --net "$@"
+			--setuid 0 --setgid 0 --mount --pid --fork --net "$@"
 	else
 		unshare --map-auto --map-root-user --mount --pid --fork --net "$@"
 	fi
@@ -410,10 +415,16 @@ build() {
 		collect "$name" all
 		for d in $need; do pkg_path "$d"; done > "$work/deps"
 		mkdir -p "$PKG_CACHE/roots"
+		# pkg and the recipe go with the build: as root, the build's root is
+		# another user outside, who may not see into a home directory
+		mkdir -p "$work/repo/recipes"
+		cp "$0" "$work/pkg"
+		cp -R "$r" "$work/repo/recipes/$name"
+		cp "$PKG_REPO/recipes/.build-base" "$work/repo/recipes/"
 		if [ "$(id -u)" = 0 ]; then chown -R "$NSID:$NSID" "$work" "$PKG_CACHE/roots"; fi
 		say "building $name $bver-$brev in a clean root${need:+ with$need} (log: $log)"
 		ok=1
-		ns "$0" _clean "$name" "$bver" "$base" > "$log" 2>&1 < /dev/null || ok=
+		PKG_REPO=$work/repo ns "$work/pkg" _clean "$name" "$bver" "$base" > "$log" 2>&1 < /dev/null || ok=
 	else
 		say "building $name $bver-$brev on this system (log: $log)"
 		ok=1
