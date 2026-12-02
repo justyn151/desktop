@@ -1,0 +1,17 @@
+#!/bin/sh -e
+# A DHCP client: an address on a wired (or QEMU's) network. Privilege
+# separation runs as the dhcpcd user, which post-install makes.
+#
+# A runit service, not enabled: ln -s /etc/sv/dhcpcd /var/service/
+./configure --prefix=/usr                \
+            --sysconfdir=/etc            \
+            --libexecdir=/usr/lib/dhcpcd \
+            --dbdir=/var/lib/dhcpcd      \
+            --runstatedir=/run           \
+            --privsepuser=dhcpcd
+make
+make DESTDIR="$1" install
+mkdir -p "$1/etc/sv/dhcpcd"
+# -B: stay in the foreground, under runsv; -q: quiet on the console
+printf '#!/bin/sh\nexec dhcpcd -B -q 2>&1\n' > "$1/etc/sv/dhcpcd/run"
+chmod 755 "$1/etc/sv/dhcpcd/run"

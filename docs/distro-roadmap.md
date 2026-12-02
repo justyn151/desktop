@@ -118,6 +118,20 @@ pkg outdated          compare recipes against upstream (release-monitoring.org),
 
 ## 0.5: Base system on real hardware
 
+In two steps. First the network in QEMU, because pkg needs it there too: `pkg sync` needs git, `pkg outdated` curl. Then the laptop.
+
+**In QEMU (started 2026-12-02):**
+- ca-certificates: curl's extract of Mozilla's bundle, in `/usr/share/ca-certificates`, linked from `/etc/ssl`.
+- curl over OpenSSL.
+- git, without Rust (optional until git 3.0) or man pages.
+- dhcpcd, as a runit service that isn't enabled until linked into `/var/service`.
+
+All four build in clean roots. Checks:
+- [ ] The VM gets an address from QEMU with dhcpcd, and resolves names
+- [ ] `pkg sync` pulls from GitHub over HTTPS, and `pkg outdated` answers
+
+**On the laptop:**
+
 - **Devices and sessions:** eudev, D-Bus, elogind, basu, polkit.
 - **Networking:** NetworkManager with `wpa_supplicant`, the MT7921 firmware, `wireless-regdb`, nftables, a time service (chrony or `ntpd`).
 - **The kernel for this laptop:** `i915`, `mt7921e`, `btusb`/`btmtk`, NVMe, USB, the touchpad, audio (SOF for Tiger Lake), `tun`, power management. The NVIDIA module comes in 0.6.

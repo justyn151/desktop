@@ -1,0 +1,3 @@
+getent group dhcpcd > /dev/null || groupadd -g 52 dhcpcd
+getent passwd dhcpcd > /dev/null || useradd -c "dhcpcd privilege separation" -g dhcpcd \
+	-s /bin/false -u 52 -d /var/lib/dhcpcd dhcpcd

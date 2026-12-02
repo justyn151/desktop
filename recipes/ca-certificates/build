@@ -1,0 +1,10 @@
+#!/bin/sh -e
+# The CA certificates Mozilla trusts, as curl's project extracts them
+# (https://curl.se/docs/caextract.html): one PEM bundle. It lives in /usr,
+# so an upgrade replaces it; /etc only links to it, where OpenSSL (cert.pem)
+# and everything else (certs/ca-certificates.crt) look.
+install -Dm644 cacert-"$(echo "$2" | sed 's/\(....\)\(..\)\(..\)/\1-\2-\3/')".pem \
+	"$1/usr/share/ca-certificates/cacert.pem"
+mkdir -p "$1/etc/ssl/certs"
+ln -s ../../usr/share/ca-certificates/cacert.pem "$1/etc/ssl/cert.pem"
+ln -s ../../../usr/share/ca-certificates/cacert.pem "$1/etc/ssl/certs/ca-certificates.crt"
