@@ -34,7 +34,7 @@ dwl already creates almost every protocol the new compositor needs, which makes 
 - **The mode is global, not per tag.** Floating or tiling applies to the whole desktop, so bar doesn't jump between the bottom and the top when changing tags. Windows that float in dwl today (dialogs, page, blue, rule-floated apps) still float over the tiles in tiling mode.
 - **Floating behaves like a regular desktop.** Click to focus and raise. New windows open centered on the monitor under the mouse, or where that app was last. Title bars for apps that don't draw their own. Tiling keeps dwl's focus-follows-mouse and borders only.
 - **Everything is in the config, and it applies on save.** Keys, window rules, monitors, the touchpad and the keyboard included. No recompiling. `config.h` only holds the built-in defaults written out on first start. The config reader is desk's INI parser, with `DeskWatch` for the reload.
-- **The same IPC bar reads now.** `dwl-ipc-unstable-v2` stays as is, so bar's tiling layout doesn't change. The mode and the window list are added on top (0.8).
+- **Standard protocols for the shell, not dwl's IPC.** bar becomes `bar.lua` in caliv ([caliv-roadmap.md](caliv-roadmap.md)), whose `compositor` service has a backend per compositor. This one gives it `ext-workspace-v1` for workspaces and `wlr-foreign-toplevel-management-unstable-v1` for the window list, plus a small protocol of its own for the floating/tiling mode, which no standard covers (0.8). `dwl-ipc-unstable-v2` is spoken too while switching over, so caliv's dwl backend keeps working, and dropped after 1.0 (decided 2026-12-03).
 - **Attention doesn't steal focus.** An `xdg-activation-v1` request from a window that isn't focused marks it urgent instead of raising it. A token from a key press or a click that the user just made still focuses it, so launching from run or a link from deal works as expected.
 - **No dwl fallback session after 1.0.** dwl is removed at the switch-over. The cost is that a crash takes every open window with it, so 1.0 requires headless tests and weeks of daily use first.
 
@@ -139,7 +139,7 @@ A short list, nothing complicated. Super is the modifier.
 
 - Layer shell for bar, run, wall and notify, with exclusive zones and keyboard focus for run.
 - `ext-session-lock-v1` for lock, with every output covered and nothing shown on a crash of the locker.
-- The `dwl-ipc-unstable-v2` IPC, the same as dwl's, so bar's tiling layout works without changes.
+- `ext-workspace-v1` for caliv's workspaces, and the `dwl-ipc-unstable-v2` IPC as a stopgap, so caliv's dwl backend works unchanged until its own backend is done.
 - Screencopy and `ext-image-copy-capture` for shot, data control and primary selection for clip, idle notify and idle inhibit, gamma control, output management and output power, cursor shape, xdg-activation (focus for now, attention in 0.8), viewporter, fractional scale, presentation time, single-pixel buffers, DRM syncobj, virtual keyboard and pointer.
 - From here it runs as a real session from a TTY, not only nested.
 
@@ -183,12 +183,12 @@ A short list, nothing complicated. Super is the modifier.
 
 - `wlr-foreign-toplevel-management-unstable-v1`, so bar can list windows and focus, minimize, restore and close them. The existing `ext-foreign-toplevel-list` stays for anything that only reads the list.
 - Minimize: the window leaves the scene but stays in the list. Restoring brings it back where it was.
-- Attention: an `xdg-activation-v1` request without a fresh user token sets the window urgent instead of focusing it. Urgency is sent to bar through both the IPC (per tag) and the toplevel handle's state.
+- Attention: an `xdg-activation-v1` request without a fresh user token sets the window urgent instead of focusing it. Urgency is sent to caliv through both the workspace's urgent state and the toplevel handle's state.
 
 ### bar's side
 
-- A second layout, chosen by the mode from the IPC: at the bottom, a super button on the left, a button per window (icon from its desktop entry, its title, the focused one highlighted, urgent ones flashing), the tray and the clock on the right.
-- The super button and the super key alone open the menu: run's `--menu` mode fed with the desktop entries, placed above the button.
+- A second layout of `bar.lua` in caliv, chosen by the mode from the compositor's mode protocol: at the bottom, a super button on the left, a button per window (icon from its desktop entry, its title, the focused one highlighted, urgent ones flashing), the tray and the clock on the right.
+- The super button and the super key alone open the menu: caliv's launcher, placed above the button.
 - A click on a window's button focuses it, or minimizes it if it's already focused. Middle click closes it.
 - In tiling mode bar is the top bar it is today, with urgent workspaces highlighted.
 

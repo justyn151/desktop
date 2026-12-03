@@ -1,0 +1,177 @@
+# caliv roadmap
+
+Implementation plan for caliv, the desktop shell (project 31 in [PLAN.md](../PLAN.md#the-30-projects)), from 0.1 to 1.0. Decided on 2026-12-03. caliv takes after [Quickshell](https://quickshell.org): one process in C draws every panel, popup and bar on the edge of the screen, and the panels themselves are Lua scripts that reload the moment they're saved, with animations as fluid as Quickshell's.
+
+## Why
+
+The desktop's surfaces (bar, run, notify's cards and OSD, vol's mixer, blue, net, wall's browser, and later clip's picker, power, cal and todo) are each a C program today: their own event loop, layer-shell setup, D-Bus code, config parser and drawing. Their config files reload, but anything past a setting (a new module in bar, a different layout for the OSD) means editing C, rebuilding, reinstalling and restarting. With 20 of them that is 20 builds to keep working and 20 places to change when desk changes.
+
+caliv splits that in two:
+
+- **The host, in C on desk.** Wayland surfaces, a GPU renderer, input, animation, and the services that talk to the system (dwl, D-Bus, PipeWire, BlueZ, NetworkManager, files, processes). Written once, rebuilt rarely.
+- **Components, in Lua.** A bar, a popup, a panel is a file that declares its widgets and binds them to services. Saving it reloads that component only, in place, while the rest keep running.
+
+## Starting point (2026-12-03)
+
+- bar, run and wall's browser have their own fonts, shm buffers and layer-shell code; notify, files, view and page are on desk's (`-DDESK_FONT`, `-DDESK_WAYLAND`, `-DDESK_LAYER`, `-DDESK_WINDOW`). Everything draws on the CPU into shm buffers, except deal, which renders with OpenGL and a glyph atlas.
+- bar reads workspaces and the focused window over `dwl-ipc-unstable-v2` (`bar/dwl-ipc-protocol.c`), which only dwl speaks. dwl also has `ext-foreign-toplevel-list-v1` (a read-only window list) and none of `ext-workspace-v1` or `wlr-foreign-toplevel-management`.
+- notify (sd-bus), vol (libpulse), blue (BlueZ over sd-bus), net (NetworkManager over sd-bus) and files' portal hold the service code caliv's services start from.
+- Lua 5.4 (`lua54`), Lua 5.5 (`lua`) and LuaJIT are installed. Mesa's EGL and GLES are there for deal.
+
+## Decisions
+
+- **One process, one `poll` loop.** Wayland, sd-bus, libpulse, timers, file watches and child processes on one loop; worker threads only for slow work in C (thumbnails, folder scans, image decoding), handing results back through an eventfd. One process instead of five or six also saves the memory of each one's fonts, buffers and libraries.
+- **Lua 5.4.** About 30,000 lines of C, built to be embedded, starts in a millisecond, one small dependency (it fits Phase 8's small base as a recipe). 5.4 over 5.5 for the tooling: lua-language-server and StyLua support it fully. Pinned like everything else. LuaJIT was considered and left out: it's stuck at 5.1's language, and speed isn't where the time goes (the renderer and layout are in C).
+- **Declarative trees with bindings, as in QML.** A component returns a tree of widgets as nested tables. Any property can be a function instead of a value; caliv records which service values the function read and runs it again only when one of them changes. Scripts don't write update loops.
+
+  ```lua
+  return Bar {
+    anchor = "top", height = 28,
+    Row {
+      Workspaces { },
+      Spacer { },
+      Text { text = function() return clock.format("%H:%M") end },
+      Text {
+        text  = function() return ("Vol %d%%"):format(audio.sink.volume) end,
+        color = function() return audio.sink.muted and theme.muted or theme.fg end,
+        on_click  = function() caliv.open("mixer") end,
+        on_scroll = function(d) audio.sink.volume = audio.sink.volume + d * 5 end,
+      },
+    },
+  }
+  ```
+
+- **Reload per component, never a blank screen.** Each component runs in its own Lua environment. Saving its file rebuilds its tree; state it marks as kept (`caliv.keep`) survives the reload. An error, at load or later in a callback, leaves the last working tree on screen with the error drawn over it in the palette's urgent color, and the message in caliv's log. A component stuck in a loop is stopped by an instruction-count hook after 50 ms.
+- **The GPU renders, not the CPU.** EGL and GLES 2 on `wl_egl_window`, as deal does. Animation at 60 Hz (more on faster outputs) over full-width panels, with rounded corners, soft shadows, gradients and fading, is too much to redraw on the CPU every frame. The renderer draws a retained scene: rectangles with per-corner radius, borders and gradients from one signed-distance shader, shadows from the same shader blurred analytically, text from a glyph atlas filled by desk's FreeType code, images as textures, clipping and opacity layers for fading whole groups. Only damaged regions are redrawn, and the damage is passed to the compositor.
+- **Animation is built in, not added by each component.** Driven by the output's frame callback, so frames come only while something moves and an idle shell costs nothing.
+  - Every numeric and color property can animate: position, size, opacity, scale, rotation, corner radius, colors, clip, scroll offset.
+  - `animate = { volume = spring() }` on a widget makes every change to that property animate (QML's `Behavior`). `spring { stiffness, damping }` and `ease { duration, curve }` are the two kinds; curves are the usual set (out-cubic, out-expo, in-out, a cubic-bezier of your own).
+  - Interruptible: a new target starts from the current value and, for springs, the current velocity, so reversing halfway through never jumps.
+  - Enter and exit: a component or widget can have `enter` and `exit` animations. On hide, its surface stays mapped until the exit animation has played, then unmaps.
+  - Lists animate: items added fade and grow in, removed ones fade and shrink out, and moved ones slide, keyed by an `id` (notifications, the clip history, the window list).
+  - `[animation] speed` scales every duration, and `enabled = false` makes everything instant, for checks and for slow days.
+- **Surfaces don't resize every frame.** Growing a popup on Wayland by resizing its layer surface means a configure round trip per frame, and that stutters. A surface is created at the largest size its component can take; the visible shape animates inside it, the input region follows the visible shape so clicks fall through elsewhere, and the exclusive zone is set on its own.
+- **Services, in C, for the scripts to bind to.** Each one is a table of values that changes and functions to call:
+
+  | Service | What it gives | From |
+  |---|---|---|
+  | `compositor` | Outputs, workspaces, windows (title, app ID, focus, urgent), the layout, the mode (floating or tiling), and focus, close, minimize, move to workspace | dwl's IPC now; standard protocols on the new compositor (see below) |
+  | `theme` | The palette, following the wallpaper live; fonts and opacity from `desktop.conf` | desk's palette and watch |
+  | `clock`, `timer` | Time with formatting, timers and intervals | timerfd |
+  | `exec` | Running commands, their output as lines or whole, detached launching | desk's spawn |
+  | `apps` | Desktop entries, `mimeapps.list`, icons as Nerd Font glyphs, fuzzy matching | desk (`-DDESK_APPS`), run's ranking |
+  | `audio` | Outputs, inputs, streams, volume, mute, peak levels, the default | vol's libpulse code |
+  | `bluetooth` | Adapter, devices, battery, connect, pair (as BlueZ's agent), search | blue |
+  | `network` | Wi-Fi state, networks, connect with a password field, wired | net |
+  | `notifications` | The `org.freedesktop.Notifications` server itself, the history, do not disturb | notify's server code |
+  | `clipboard` | clip's history and its `Copy` and `Delete` over `org.desk.Clip` | clip's daemon |
+  | `wallpaper` | The image list, thumbnails from a worker, setting the wallpaper through wall's socket | wall's browser |
+  | `battery`, `brightness` | `/sys/class/power_supply`, logind's `SetBrightness` | dwl's brightness key code |
+  | `files` | Reading, writing and watching files the component names | desk's atomic write and watch |
+  | `dbus` | Any other D-Bus call or property, for one-off widgets | sd-bus |
+
+- **The compositor service hides the compositor.** Components only ever see `compositor.workspaces`, `compositor.windows`, `compositor.mode` and its functions. Behind it is one backend per compositor:
+  - **dwl:** `dwl-ipc-unstable-v2`, as bar reads it today, with `ext-foreign-toplevel-list-v1` for the window list.
+  - **The new compositor (Phase 7):** only standard protocols, `ext-workspace-v1` for workspaces and `wlr-foreign-toplevel-management-unstable-v1` for the window list with focus, minimize and close, plus a small extension of its own for the floating/tiling mode, which no standard covers.
+
+  The backend is picked by which globals the compositor advertises, so the same scripts run on both, and moving to the new compositor changes no component.
+- **Only standard protocols outside that service.** Layer shell, xdg popups and positioners, fractional scale and viewporter, cursor shape, data control, xdg-activation (to start apps with a token, so they get focus), idle notify. Everything the new compositor has to support anyway.
+- **Keyboard focus only when asked.** Surfaces take no keyboard focus by default. A component sets `keyboard = "exclusive"` (run, the clip picker) or `"on_demand"` (a panel with a password field) while it needs it.
+- **What stays in C.** Real applications and anything that isn't a panel on the edge of the screen: dwl and the new compositor, deal, lead, files, page, view, mark, shot, lock (the session lock has to be as small and certain as possible), wall's renderer and palette generation, and clip's daemon. Daemons whose state must outlive a reload are services in caliv's C side, not scripts.
+- **The source layout is an exception to one `.c` and one `.h`.** Like the compositor, caliv is split by file: the host, the renderer, the Lua bindings, the animation, and one file per service. Components ship in `caliv/shell/` and install to `~/.config/caliv/`, where they're yours to change; `caliv --defaults` shows what changed against the shipped ones.
+- **Started by dwl.** dwl's startup command starts caliv in place of bar. A crash restarts it (dwl's `-s` child, as bar is now).
+
+## What moves into it
+
+Each one moves when caliv has what it needs, runs beside the old program until it does everything the old one did, and then the old one is removed.
+
+| Today | In caliv | Version |
+|---|---|---|
+| bar | `bar.lua`, and in Phase 7 its floating-mode taskbar layout | 0.3 |
+| notify's OSD (volume and brightness) | `osd.lua` | 0.4 |
+| run | `launcher.lua` | 0.4 |
+| vol's mixer window, blue, net | `mixer.lua`, `bluetooth.lua`, `wifi.lua` as panels from bar | 0.5 |
+| notify's cards, history panel and server | `notifications.lua`, the server in caliv's C side | 0.6 |
+| clip's picker (clip 0.3) | `clipboard.lua` on Super+V | 0.7 |
+| wall's browser | `wallpapers.lua` on Super+W | 0.7 |
+| power (project 14) | `power.lua` | 0.7 |
+| cal and todo (projects 28, 29) | Widgets and panels, once their stores exist | After 1.0 |
+
+vol and blue keep their command lines (`vol up`, `blue connect …`) for scripts and keys. net and blue's TUIs can stay for use over SSH.
+
+---
+
+## 0.1: The host
+
+- `caliv` starts, loads every component in `~/.config/caliv/`, and draws them.
+- Layer surfaces per component and per output, scale and fractional scale, the palette.
+- The renderer: rectangles with radius, borders and gradients, text from the atlas with desk's fallback fonts, images, clipping, opacity, damage.
+- Widgets: `Box`, `Row`, `Column`, `Stack`, `Spacer`, `Text`, `Icon`, `Image`. Layout in C: sizes, padding, gaps, alignment, flex.
+- Reload on save, the error overlay, the instruction-count hook.
+- Check: a bar-shaped component with the clock, edited live without a restart.
+
+## 0.2: Bindings and animation
+
+- Bindings that track what they read and rerun on change; `caliv.keep`.
+- `clock`, `timer`, `exec`, `files`, `theme`.
+- Springs and eased tweens, `animate` per property, enter and exit, interruptible, `[animation] speed` and `enabled`.
+- Shadows, soft edges, scale and rotation about a point.
+- Check: no dropped frames at 60 Hz on the iGPU with a full-width panel sliding and fading; zero wakeups when idle (`powertop`).
+
+## 0.3: Input and the bar
+
+- Pointer: hover, press, click, scroll and touchpad scroll, the cursor shape, `on_*` handlers; the input region following the visible shape.
+- `compositor` with the dwl backend, `audio` (levels only), `battery`.
+- `bar.lua` with every module bar has today (workspaces, title, network, Bluetooth, volume, notify's unread count, clock), run beside bar until it matches, then bar is removed and dwl starts caliv.
+- Check: bar's README checklist, passed by `bar.lua`.
+
+## 0.4: Popups, keyboard, the launcher and the OSD
+
+- xdg popups from a component, keyboard focus modes, xkb with key repeat (desk's), the text field (desk's `DeskText`).
+- `List` with keyed items that animate in, out and between places; scrolling with momentum.
+- `apps` with run's matching and ranking; `launcher.lua` replaces run, Super+D unchanged.
+- `osd.lua`: the volume and brightness popup; vol and dwl's keys send to caliv instead of `notify osd`.
+
+## 0.5: Services over D-Bus, and the panels
+
+- `dbus`, then `audio` in full, `bluetooth` (with the pairing agent), `network`, `brightness`.
+- `mixer.lua`, `bluetooth.lua` and `wifi.lua` as panels dropping from bar, replacing the mixer window and the TUIs as the default; bar's clicks open them.
+- Check: vol's and blue's open checks in `docs/sound-roadmap.md`, passed in the panels.
+
+## 0.6: Notifications
+
+- notify's server moves into caliv's C side as `notifications`; the `notify` binary keeps its command mode (`notify send`) and the daemon is removed.
+- `notifications.lua`: cards, actions, markup, icons, urgency, do not disturb and the history panel, with cards sliding in and the stack moving up as one closes.
+- Check: notify's 1.0 checks against caliv.
+
+## 0.7: The picker, the wallpaper browser and power
+
+- `clipboard` and `clipboard.lua` on Super+V (clip 0.3's picker, in caliv instead of `run --menu`).
+- `wallpaper` with thumbnails on a worker and the disk cache wall's browser has; `wallpapers.lua` on Super+W, wall's browser removed, its renderer unchanged.
+- `power.lua`: lock, logout, suspend, reboot, shut down.
+
+## 0.8: Polish
+
+- Several outputs: components per output or on the focused one, outputs coming and going.
+- `caliv --defaults`, a reference of every widget, property and service in `caliv/README.md`, type annotations for lua-language-server.
+- Measuring: memory against the programs it replaced, startup time, frame times.
+
+## 1.0
+
+- A week as the only shell.
+- Fuzzing what comes from elsewhere: D-Bus input to the notification server, markup, the thumbnail decoder, IPC messages, under ASan and UBSan.
+- A component written to fail in every way (errors, loops, huge trees) never takes down the others or the host.
+- README, tag `caliv-1.0.0`.
+
+## Later, not scheduled
+
+- cal and todo widgets once they exist.
+- The floating-mode taskbar layout of `bar.lua`, with the new compositor (Phase 7).
+- Blur behind caliv's surfaces, which comes from the compositor (dwl's effects plan, scenefx), not from caliv.
+- A system tray (`StatusNotifierItem`), if an app that needs one shows up.
+
+## Open questions
+
+- Whether components can share code (`require` of a shared module) and how a reload of the shared module reaches its users.
+- How much of bar.conf-style configuration survives, or whether editing the Lua is the configuration.
+- Whether lock's appearance should be a caliv component after all, with the locking itself in a separate small C program.

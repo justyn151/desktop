@@ -17,7 +17,8 @@ Ground rules that apply to every phase:
 
 **Next, in order:**
 
-1. `clip`, the clipboard manager, pulled forward next (2026-11-30). A window of its own with `run` as its backbone: run's search-as-you-type list fed with clipboard history instead of desktop entries, where picking one puts it back on the clipboard. The plan is [docs/clip-roadmap.md](docs/clip-roadmap.md) (a daemon on `ext_data_control_v1` that keeps copies alive, history on disk, `run --menu` as the picker on Super+V, passwords left out); 0.1 is next. See its section in Phase 5
+1. `clip`, the clipboard manager, pulled forward next (2026-11-30): the daemon on `ext_data_control_v1` that keeps copies alive (0.1) and its history on disk (0.2). Its picker on Super+V (0.3) is no longer `run --menu`: it waits for `caliv` 0.7 and is built there. The plan is [docs/clip-roadmap.md](docs/clip-roadmap.md); 0.1 is next. See its section in Phase 5
+   - Then `caliv`, the desktop shell (decided 2026-12-03, plan only, not started): one C process on desk that draws bar, run, the popups and the panels, with the panels written in Lua and reloaded on save, and animations built in. It replaces bar, run, notify's drawing, vol's mixer window, blue's and net's TUIs and wall's browser one by one. The plan is [docs/caliv-roadmap.md](docs/caliv-roadmap.md). See its section in Phase 5
 2. Alongside `clip`, `notify` toward 1.0 (see its section in Phase 5). 0.1 to 0.4 are in and installed (activated on first use): cards, the volume and brightness popup, `notify.conf` with live reload, do not disturb, a history panel (`notify history`) and bar's `[notify]` module. Left by hand: restart bar (dwl's `-s` child) for the module, the panel's clicks, Escape and wheel, Helium's notifications. Next is 1.0: checks on real senders, fuzzing, a week of use. The plan is [docs/notify-roadmap.md](docs/notify-roadmap.md)
 3. Alongside `notify`, `page` toward 1.0: its features (0.1 to 0.6) are in. Left: restart dwl (the float rule and brightness keys), the checks on dwl in `page/README.md`, a week as the only PDF and EPUB reader, fuzzing its own input (the places file, the config, the go-to field), README, tag `page-1.0.0`. One known crash is outside page: MuPDF 1.28.6's repair of some cut-off PDFs frees memory twice; reloads avoid it, opening such a file directly doesn't. The plan is [docs/page-roadmap.md](docs/page-roadmap.md)
 4. Alongside `page`, `vol` and `blue` toward 1.0 (hands-on, see [docs/sound-roadmap.md](docs/sound-roadmap.md)):
@@ -243,7 +244,8 @@ Rough order, based on what gets touched most often day to day:
 
 1. `lock`
 2. `notify`: pulled forward (2026-11-29), ahead of `lock`, because the volume and brightness keys have no feedback without it; 0.1 to 0.4 done, 1.0 in progress
-3. `clip`: pulled forward next (2026-11-30), after notify 0.4
+3. `clip`: pulled forward next (2026-11-30), after notify 0.4; its picker moves to `caliv`
+   - `caliv` follows clip 0.2 (decided 2026-12-03), the shell the edge-of-screen apps move into
 4. `vol`, with `blue` beside it: both pulled forward after the browser; features done, 1.0 in progress (see [docs/sound-roadmap.md](docs/sound-roadmap.md))
    - `page` follows them, pulled forward ahead of the rest of this list (see below)
 5. `power`
@@ -334,6 +336,27 @@ A terminal markdown viewer, started once `view`'s features were done (0.5), whil
 | 0.5 | Config, palette colors, reload on save, `e` to edit, desktop entry | Done (live checks in deal pending) |
 | 1.0 | Spec corpus, fuzzing, a week of use, README, tag | In progress alongside `files` |
 
+### caliv (decided 2026-12-03)
+
+The desktop shell, after Quickshell. Today every surface on the edge of the screen is a C program of its own, and anything beyond a config setting means editing C, rebuilding and restarting it; with 20 of them that's 20 builds to keep up. caliv is one C process on desk (Wayland surfaces, a GPU renderer on EGL and GLES, input, animation, and services for dwl, D-Bus, audio, Bluetooth, Wi-Fi, notifications, the clipboard and wallpapers) with the panels themselves written in Lua 5.4 as declarative trees with bindings, as in QML. Saving a component reloads it in place; an error keeps the last working version on screen with the error over it. The detailed plan is [docs/caliv-roadmap.md](docs/caliv-roadmap.md).
+
+- **Fluid animation is part of the host, not each component:** springs and eased tweens on any property, interruptible from the current value and velocity, enter and exit animations, lists whose items animate in, out and between places, all paced by the output's frame callback so an idle shell costs nothing.
+- **It outlives dwl.** Components only see a `compositor` service (workspaces, windows, the mode); behind it, a dwl backend reads `dwl-ipc-unstable-v2`, and the new compositor's backend reads standard protocols (`ext-workspace-v1`, `wlr-foreign-toplevel-management`) plus a small extension for the floating/tiling mode. Everything else caliv uses is standard, so moving to the new compositor changes no component.
+- **What moves into it:** bar, run, notify's cards, OSD and server, vol's mixer, blue and net as panels, clip's picker, wall's browser, power, and later cal and todo widgets. **What stays in C:** real applications (deal, lead, files, page, view, mark, shot), lock, wall's renderer, clip's daemon, and the compositor.
+- It changes Phase 3 for the apps it replaces: bar and run move into caliv rather than onto desk, and desk becomes caliv's foundation.
+
+| Version | Milestone | Status |
+|---|---|---|
+| 0.1 | The host: layer surfaces, the GPU renderer, basic widgets and layout, Lua components reloaded on save, the error overlay | Planned |
+| 0.2 | Bindings, clock, timers, commands, the palette; springs, tweens, enter and exit animations | Planned |
+| 0.3 | Pointer input, the `compositor` service on dwl; `bar.lua` replaces bar | Planned |
+| 0.4 | Popups, keyboard, animated lists; the launcher replaces run; the OSD | Planned |
+| 0.5 | D-Bus services; the mixer, Bluetooth and Wi-Fi panels | Planned |
+| 0.6 | The notification server and cards; notify's daemon removed | Planned |
+| 0.7 | The clipboard picker, the wallpaper browser, power | Planned |
+| 0.8 | Several outputs, reference docs, measuring | Planned |
+| 1.0 | A week of use, fuzzing, failure checks, README, tag | Planned |
+
 ### note (idea, not scheduled)
 
 Noted 2026-11-28 so it isn't forgotten. No roadmap yet, and no place in the order above.
@@ -380,7 +403,7 @@ Open questions: whether scenefx's API covers dwl's patches (the IPC, gaps, direc
 
 ## Phase 6: Gaps (last)
 
-These are the pieces a laptop daily driver needs that aren't one of the 30 projects. They come after the core apps exist.
+These are the pieces a laptop daily driver needs that aren't one of the 31 projects. They come after the core apps exist.
 
 | Gap | Current state | Route |
 |---|---|---|
@@ -413,12 +436,12 @@ What it has to be:
 - **Title bars in floating mode.** A floating desktop needs them: the compositor draws a thin title bar with the app's name and minimize, maximize and close buttons, for apps that don't draw their own (deal, Steam's games, most terminal-style apps; GTK apps keep their own through the decoration protocol). Dragging it moves the window, double-clicking it maximizes. Colors come from the palette, text through desk's fonts. Tiling mode hides them and keeps dwl's borders only.
 - **Floating behaves like a regular desktop.** New windows open centered on the monitor under the mouse, or at the app's remembered place, never piled in a corner. Clicking a window focuses and raises it; tiling keeps dwl's focus-follows-mouse. A window can be kept always on top, or shown on every workspace (both one flag per window, from a key or a rule).
 - **Idle inhibit.** A video or game playing keeps the screen from dimming and locking (`idle-inhibit-unstable-v1`, a few lines).
-- **A taskbar variant of bar for floating.** In floating mode bar looks more like a regular Windows desktop: at the bottom of the screen, a super button on the left (opening a menu on the super key or a click, probably built on `run`), and a button for each open window that focuses, minimizes or restores it, with the tray and clock on the right. Tiling keeps today's bar at the top: workspaces and the rest of the information. Switching modes switches bar's layout with it. The compositor tells bar which mode the tag is in and sends it the window list over the IPC (the foreign toplevel protocol is the standard route for the window list).
+- **A taskbar variant of bar for floating.** In floating mode bar looks more like a regular Windows desktop: at the bottom of the screen, a super button on the left (opening a menu on the super key or a click, caliv's launcher), and a button for each open window that focuses, minimizes or restores it, with the tray and clock on the right. Tiling keeps today's bar at the top: workspaces and the rest of the information. Switching modes switches bar's layout with it. bar is `bar.lua` in caliv by then; caliv's compositor backend for the new compositor reads workspaces from `ext-workspace-v1`, the window list from `wlr-foreign-toplevel-management`, and the mode from a small protocol of the compositor's own, so no script depends on dwl's IPC.
 - **A short list of shortcuts.** Nothing complicated by default. Super + `hjkl` moves focus between windows, super + shift + `hjkl` swaps them; super + number goes to a workspace, super + shift + number sends the window there; super + `f` is fullscreen, super + shift + `f` maximizes, super + `q` closes the window. Launchers keep today's keys: super + Return for deal, super + `e` for files, super + `d` for run, super + `w` for wall's browser, super + shift + `s` for shot, and the volume and brightness keys. Super + left drag moves and super + right drag resizes, as above. The floating/tiling toggle needs a key of its own (super + space, which toggles one window's floating in dwl now, is the obvious one; rules and super + middle click still float single windows).
 - **No recompiling for config.** Every setting lives in the config file and applies on save, keys and window rules included, the way `dwl.conf`'s theme and gaps already reload today. `config.h` only holds built-in defaults. That covers the touchpad and keyboard too, which dwl keeps in `config.h` now: tap to click, natural scrolling, pointer speed and acceleration, keyboard layout and key repeat.
 - **Window rules in the config.** Matched by app ID or window title, a rule can set floating, size, position, workspace, monitor, always on top, or no title bar. dwl's rules do part of this but live in `config.h`; these reload on save like everything else.
 - **Windows asking for attention.** An app that wants the user (a finished download, a message) through `xdg-activation-v1` doesn't steal focus: its taskbar button flashes in floating mode, its workspace is highlighted in tiling mode's bar, and a click or a key jumps to it.
-- **Works with everything dwl does today.** Steam and other X11 apps through XWayland; the layer shell (bar, run, wall, notify), `ext-session-lock-v1` (lock), the IPC bar reads, screencopy for shot, the portals, idle notify, gamma control, output management, pointer constraints and relative pointer for games, the cursor shape protocol, wallpaper-derived borders and `dwl.conf`'s settings.
+- **Works with everything dwl does today.** Steam and other X11 apps through XWayland; the layer shell (bar, run, wall, notify), `ext-session-lock-v1` (lock), `ext-workspace-v1` and foreign toplevel management for caliv (in place of dwl's IPC), screencopy for shot, the portals, idle notify, gamma control, output management, pointer constraints and relative pointer for games, the cursor shape protocol, wallpaper-derived borders and `dwl.conf`'s settings.
 - **The effects planned for dwl** (animations, then blur through scenefx) carry over, outside the line budget. Whatever is built for dwl first should be written so it can move across.
 
 | Step | What | Notes |
@@ -427,7 +450,7 @@ What it has to be:
 | 2 | Floating | Move and resize, snapping, title bars, placement, click to focus, always on top and sticky, tags, fullscreen and maximize, per-app rules |
 | 3 | Tiling | The toggle, master and stack, directional focus and swap, gaps |
 | 3b | Taskbar | bar's bottom variant: super menu, a button per window, minimize and restore; switches with the mode |
-| 4 | Desktop protocols | Layer shell, IPC (the same one bar reads now, so bar doesn't change), session lock, screencopy, idle and idle inhibit, gamma, output management, decorations, activation (attention) |
+| 4 | Desktop protocols | Layer shell, `ext-workspace-v1` and foreign toplevel management for caliv (dwl's IPC only as a stopgap while switching), session lock, screencopy, idle and idle inhibit, gamma, output management, decorations, activation (attention) |
 | 5 | XWayland and games | Steam, its games, pointer constraints, relative pointer, tearing control |
 | 6 | Config and colors | `dwl.conf`'s settings through desk's config, keys, window rules, touchpad and keyboard settings, all reloading on save; live palette from wall |
 | 7 | Switch over | Daily driver for a while beside dwl, then the session and `login` start it instead and dwl is removed. No fallback session is kept, so it has to be solid before this step (a crash takes every open window with it) |
@@ -501,7 +524,7 @@ Open questions: the name; our own init in place of runit, much later, if ever; t
 
 ---
 
-## The 30 projects
+## The 31 projects
 
 ### Existing (7)
 
@@ -515,7 +538,7 @@ Open questions: the name; our own init in place of runit, much later, if ever; t
 | 6 | `deal` | Terminal emulator, native Wayland, tabs, wallpaper colors | 0.13.3, Phase 1 |
 | 7 | `lead` | Modal terminal text editor (installed as `editor`) | Early (Phase 0.3) |
 
-### Planned (23)
+### Planned (24)
 
 | # | Project | What it does |
 |---|---|---|
@@ -542,3 +565,4 @@ Open questions: the name; our own init in place of runit, much later, if ever; t
 | 28 | `todo` | To-do list; tasks with due dates, connected to `cal` later |
 | 29 | `cal` | Calendar with month, week and day views; shows `todo`'s due tasks once they're connected |
 | 30 | `blue` | Bluetooth manager TUI over BlueZ's D-Bus API: power, scan, pair, connect (0.3 done); roadmap in `docs/sound-roadmap.md` |
+| 31 | `caliv` | Desktop shell after Quickshell: one C host with a GPU renderer and built-in animation, panels written in Lua and reloaded on save; bar, run, the popups and panels move into it; roadmap in `docs/caliv-roadmap.md` |
