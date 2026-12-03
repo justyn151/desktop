@@ -5,8 +5,9 @@
 #
 # The ISO is found by its volume label (live=LABEL on the command line):
 #   - as a block device: a CD, QEMU's -cdrom, Ventoy's /dev/mapper/ventoy
-#   - as a .iso file on any partition (up to two folders deep): a Ventoy stick
-#     in its normal mode, where Linux sees only the stick's exFAT partition
+#   - as a .iso file on a USB or virtual disk's partition (up to two folders
+#     deep): a Ventoy stick in its normal mode, where Linux sees only the
+#     stick's exFAT partition. NVMe disks (the laptop's own) are never mounted.
 # USB sticks take a moment to appear, so it keeps looking for 30 seconds.
 
 PATH=/bin
@@ -41,15 +42,19 @@ while [ -z "$found" ] && [ $tries -lt 30 ]; do
 			break
 		fi
 	done
-	# An .iso file with the label on a partition
+	# An .iso file with the label on a partition. Never on an NVMe disk:
+	# that's the laptop's own (Arch's), and it isn't even mounted read-only.
+	# ext* is mounted with noload, so a journal isn't replayed either.
 	if [ -z "$found" ]; then
-		for d in /dev/vd* /dev/sd* /dev/nvme*; do
+		for d in /dev/vd* /dev/sd*; do
 			[ -b "$d" ] || continue
+			opts=ro
 			case $(blkid -o value -s TYPE "$d" 2> /dev/null) in
-			exfat | vfat | ntfs | ntfs3 | ext4 | ext3 | ext2) ;;
+			exfat | vfat | ntfs | ntfs3) ;;
+			ext4 | ext3 | ext2) opts=ro,noload ;;
 			*) continue ;;
 			esac
-			mount -o ro "$d" /part 2> /dev/null || continue
+			mount -o "$opts" "$d" /part 2> /dev/null || continue
 			for f in /part/*.iso /part/*/*.iso /part/*/*/*.iso; do
 				[ -f "$f" ] || continue
 				if [ "$(blkid -o value -s LABEL "$f" 2> /dev/null)" = "$label" ] &&
