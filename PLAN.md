@@ -448,7 +448,11 @@ Open questions: the name; what tags become in floating mode (hidden and kept, li
 
 Noted 2026-11-30: an independent Linux distribution, not based on Arch or any other distro: our own toolchain, packages, package manager and repository, with this desktop on top. The reason is control over updates. Nothing changes unless the user decides it should: packages update when a newer feature is wanted or for a security fix, never because one package moved on its own. page breaking on a libmupdf patch release (Phase 2, known issues) is the kind of thing this is meant to end.
 
-The versions, from 0.1 to 1.0, are in [docs/distro-roadmap.md](docs/distro-roadmap.md). Its early versions (the toolchain, a system booting in a VM, the package manager) can start now as experiments, since they touch nothing on the running system. Started as an experiment on 2026-11-30: 0.1 and 0.2 are done (a toolchain, and a base system with runit booting in QEMU), in `lfsdev/`.
+The versions, from 0.1 to 1.0, are in [docs/distro-roadmap.md](docs/distro-roadmap.md). Its early versions (the toolchain, a system booting in a VM, the package manager) can start now as experiments, since they touch nothing on the running system. Started as an experiment on 2026-11-30, in `lfsdev/`. As of 2026-12-03:
+
+- **Done:** 0.1 to 0.4: a toolchain, a base system with runit booting in QEMU, `pkg` building every package from `recipes/` in a clean root, and sync, upgrade and rollback on the system. pkg 1.0 is built (the apps as recipes, packages checked before use, a man page); its week of use and tag are left.
+- **0.5, half done:** the network in QEMU (curl, git, dhcpcd), and a live ISO (Limine, squashfs) that boots on the laptop from the Ventoy stick with the screen, Wi-Fi, the touchpad and sound working. Arch's disk isn't touched.
+- **Next:** the rest of 0.5, in order: eudev, D-Bus, Linux-PAM and elogind, GLib, polkit, NetworkManager with nftables and chrony, BlueZ, then a new ISO for the laptop. All of it in QEMU first. The steps are in the roadmap's 0.5.
 
 What it has to run: this desktop, a browser (Helium), Steam with Proton, and the NVIDIA driver, as well as Mesa for the iGPU. Also:
 
@@ -462,7 +466,7 @@ What it has to run: this desktop, a browser (Helium), Steam with Proton, and the
 - **No Flatpak.** Everything is a native package, Steam included.
 - **glibc stays.** Steam and NVIDIA's driver need it.
 - **runit, not systemd (decided 2026-11-30).** runit as init and supervisor, elogind for logind's API, eudev for devices, basu for sd-bus, as Void runs them. The reason is the distro's own: a service is a directory with a short `run` script that can be read and understood whole, and pinned versions take away elogind's usual risk of lagging behind systemd. The costs: PipeWire and WirePlumber, normally systemd user services, are started by the compositor at login as bar is now; a few packages need flags or small patches to build without systemd (Void's templates show which); and most documentation online assumes `systemctl`.
-- **A small base.** The kernel, glibc, the toolchain, systemd, Mesa, the NVIDIA kernel module and user-space driver, the wlroots stack, PipeWire, NetworkManager, BlueZ, MuPDF, fonts, and this desktop's apps. Roughly 300 to 500 packages, against Arch's 14,000. Nothing goes in that the desktop doesn't use.
+- **A small base.** The kernel, glibc, the toolchain, eudev, elogind and D-Bus, Mesa, the NVIDIA kernel module and user-space driver, the wlroots stack, PipeWire, NetworkManager, BlueZ, MuPDF, fonts, and this desktop's apps. Roughly 300 to 500 packages, against Arch's 14,000. Nothing goes in that the desktop doesn't use.
 - **Wi-Fi from the start.** The laptop's card is a MediaTek MT7921 (`mt7921e` driver), which also carries the Bluetooth (`btusb` with `btmtk`). It needs the driver built into the kernel config, its firmware (`mediatek/WIFI_MT7961_*` and `BT_RAM_CODE_MT7961_*`, packaged from linux-firmware: only what the hardware uses, not the whole 1 GB set), `wireless-regdb` for the country's channels and power limits, and `wpa_supplicant` as NetworkManager's backend, as on Arch today. net and blue run on top unchanged. The installer needs Wi-Fi too, so the ISO carries the same pieces and a way to connect before installing (net, or `nmcli`).
 - **32-bit libraries for Steam.** Steam is a 32-bit client and needs a 32-bit set beside the 64-bit one: glibc, libgcc, Mesa and its Vulkan drivers, NVIDIA's 32-bit user-space libraries, libdrm, and a few X11 and audio libraries, built from the same recipes (Arch has 78 `lib32-*` packages installed for Steam today, which is the checklist). Proton and games run in Steam's own runtime container (pressure-vessel), so the host needs little beyond that.
 - **Steam and the browser update themselves.** Steam's client updates in the user's home and Proton versions are picked inside Steam; neither touches the system. Helium is packaged from its prebuilt release, never compiled from source (Chromium takes hours), and updated by hand like everything else. A browser is the most exposed program on the system, so its security releases are worth taking promptly.
@@ -474,7 +478,7 @@ What it has to run: this desktop, a browser (Helium), Steam with Proton, and the
 |---|---|---|
 | 1 | Bootstrap | A cross toolchain and a first minimal system, following the Linux From Scratch book, booting to a shell in a VM |
 | 2 | Package manager | Recipes, building from source, clean-root builds, install, remove, sync with git, upgrade, rollback |
-| 3 | Base system | systemd, the kernel config for this laptop, firmware, Wi-Fi (NetworkManager, wpa_supplicant, the MT7921 firmware, wireless-regdb) and wired networking, all as packages built by the package manager. Connecting to Wi-Fi is the check that ends this step |
+| 3 | Base system | eudev, D-Bus and elogind, the kernel config for this laptop, firmware, Wi-Fi (NetworkManager, wpa_supplicant, the MT7921 firmware, wireless-regdb) and wired networking, all as packages built by the package manager. Connecting to Wi-Fi is the check that ends this step |
 | 4 | Graphics and sound | Mesa, the NVIDIA module and libraries, the wlroots stack, PipeWire, BlueZ |
 | 5 | The desktop | The compositor and every app as packages, their configs as defaults |
 | 6 | Steam and the browser | The 32-bit set, Steam, Helium; Proton and a few games as the check |
@@ -493,7 +497,7 @@ What it has to run: this desktop, a browser (Helium), Steam with Proton, and the
 
 Writing our own init is possible later (PID 1 and a supervisor are small), but the work is in logind, not init, and elogind already exists. The idle RAM saved is modest, tens of MB.
 
-Open questions: the name; our own init in place of runit, much later, if ever; the kernel (mainline, LTS, or both); the bootloader (systemd-boot is the simple choice); and how much of the toolchain bootstrap to automate.
+Open questions: the name; our own init in place of runit, much later, if ever; the kernel (mainline, LTS, or both); the bootloader (Limine boots the live ISO; for an installed system, Limine or systemd-boot); and how much of the toolchain bootstrap to automate.
 
 ---
 

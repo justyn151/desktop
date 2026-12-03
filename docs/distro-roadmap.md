@@ -4,7 +4,11 @@ Implementation plan for our own Linux distribution ([PLAN.md](../PLAN.md#phase-8
 
 It has no name yet. `distro` is the working name below.
 
-**Status (2026-12-01):** 0.1 and 0.2 done. The toolchain rebuilds from scratch to the same files, and the base system boots in QEMU with runit, logs in, compiles C and C++ for 64-bit and 32-bit, and reboots and powers off cleanly. The scripts are in [lfsdev/](../lfsdev/README.md). Next: 0.3, the package manager.
+**Status (2026-12-03):** 0.1 to 0.4 done, 0.5 half done.
+- The toolchain rebuilds from scratch to the same files, and the base system boots in QEMU with runit. The scripts are in [lfsdev/](../lfsdev/README.md).
+- Every package is built by `pkg` from `recipes/` in a clean root, and `pkg` itself is on the system; sync, upgrade and rollback work there (pkg 1.0, apart from its week of use and tag).
+- 0.5 so far: the network in QEMU (curl, git, dhcpcd), and a live ISO that boots on the laptop from the Ventoy stick, with the screen, Wi-Fi, the touchpad and sound working.
+- Next: the rest of 0.5, devices and sessions first (eudev, D-Bus, elogind, polkit), then NetworkManager and BlueZ. The plan is under 0.5 below.
 
 ## What it is
 
@@ -35,7 +39,7 @@ What Arch carries for Steam today is a measure of the 32-bit work: 78 `lib32-*` 
 - **Source-based, recipes in this repo** (decided 2026-12-01). `recipes/<name>/` at the top of this repo, for the base system and the desktop's apps alike; each machine keeps a clone and builds from it, downloading third-party sources when a package is built. Prebuilt software (Steam, Helium, NVIDIA's libraries) is a recipe whose source is the upstream archive. The bootstrap's own sources, build roots and logs live in `~/lfsdev/` (`lfs/` with `lfs/sources/`, `build/`, `logs/`), not in git. Details in [docs/pkg-roadmap.md](pkg-roadmap.md).
 - **Versions are pinned, and changes are chosen.** Every recipe names one version and one checksum. Nothing moves until its recipe is edited.
 - **A library change rebuilds what links to it.** When a library's soname changes (`libmupdf.so.28.6` to `.28.7`), the package manager finds every package that links it (from each package's `NEEDED` entries) and rebuilds them in the same upgrade. That's what keeps page's libmupdf breakage (PLAN.md, Phase 2) from happening here.
-- **Testing in QEMU first, then on a USB drive.** QEMU with KVM covers everything up to the desktop. Wi-Fi, the NVIDIA GPU and suspend need the real laptop, so from 0.5 the system is installed on an external USB SSD and booted on the laptop, leaving the Arch install untouched until 1.0.
+- **Testing in QEMU first, then on the laptop from a live ISO.** QEMU with KVM covers everything up to the desktop. Wi-Fi, the NVIDIA GPU and suspend need the real laptop. The plan was an external USB SSD; there's none, and the laptop's own SSD stays Arch's, so since 2026-12-03 the system runs live from the Ventoy stick (`lfsdev/iso`). Arch stays untouched until 1.0.
 
 ### Recipe layout
 
@@ -151,13 +155,28 @@ Tested in QEMU 2026-12-03: BIOS from CD, UEFI from CD (OVMF), and the ISO as a f
   - 2026-12-03: the screen, Wi-Fi (WPA2, a DHCP address, HTTPS to github.com), the touchpad (ELAN1203 through i2c-hid) and sound (the ALC256 codec) work. Bluetooth not looked at yet. Ethernet skipped: no cable to test with.
   - Under Ventoy's normal mode the firmware isn't there while the built-in drivers probe: Ventoy unpacks the initramfs itself, in userspace, after they start. mt7921e retries and gets it; `regulatory.db` and i915's DMC are asked for once. Booted from a CD or a disk, the kernel unpacks it first and nothing fails (QEMU shows none).
 
-**Later in 0.5, on the laptop:**
+Left from the laptop for the check above, next time the stick is booted: Bluetooth (`hci0` in `/sys/class/bluetooth`, btmtk's firmware in `dmesg`) and whether i915 got its DMC firmware under Ventoy. Ethernet is skipped: no cable.
 
-- **Devices and sessions:** eudev, D-Bus, elogind, basu, polkit.
-- **Networking:** NetworkManager with `wpa_supplicant`, the MT7921 firmware, `wireless-regdb`, nftables, a time service (chrony or `ntpd`).
-- **The kernel for this laptop:** `i915`, `mt7921e`, `btusb`/`btmtk`, NVMe, USB, the touchpad, audio (SOF for Tiger Lake), `tun`, power management. The NVIDIA module comes in 0.6.
-- **Bluetooth:** BlueZ.
-- Run live from the Ventoy stick (above); installed to a disk with the installer in 0.9.
+**Already done from the original 0.5 list:** the kernel for this laptop (every driver built in, `tun` included; the NVIDIA module comes in 0.6), the MT7921 firmware, `wireless-regdb`, `wpa_supplicant`.
+
+**The rest of 0.5 (planned 2026-12-03, not started).** Each step's recipes build in clean roots and are checked in QEMU first, on the 0.4 disk image or the ISO; the laptop comes once, at the end, from a new ISO.
+
+1. **eudev:** devices handled in user space. Today `/dev` is only the kernel's devtmpfs: no `/dev/disk/by-*` links, no rules, no device groups. eudev's `udevd` starts in stage 1 before the services, then `udevadm trigger` and `settle`, as Void does. It brings `libudev`, which libinput, Mesa and wlroots need in 0.6, and the groups and modes (`input`, `video`, `audio`) that let a user's session reach devices. Firmware doesn't go through it: the kernel loads that itself.
+   - Checks in QEMU: `udevadm info` on the disk, `/dev/disk/by-label`, `/dev/input/*` in group `input`.
+2. **D-Bus:** the reference `dbus-daemon` over expat, as a runit service, with its `messagebus` user made by `post-install` and a machine ID.
+   - Check in QEMU: `dbus-send --system` lists the bus's names.
+3. **Linux-PAM, then elogind:** elogind registers a session only through PAM (`pam_elogind` at login), and LFS's base has no PAM. So Linux-PAM comes first, then shadow and util-linux rebuilt against it. This is the riskiest step, since it changes how everyone logs in: a wrong PAM file locks root out. The 0.4 disk image is tested on a throwaway overlay, as with the rollback check. Then elogind as a runit service.
+   - Checks in QEMU: logging in on tty1 still works, `loginctl` shows the session with its seat, `loginctl suspend` reaches the kernel.
+4. **GLib:** NetworkManager, BlueZ and polkit all need it, and it's large (meson, with PCRE2 and libffi).
+5. **polkit:** with duktape as its JavaScript engine (not mozjs). NetworkManager, elogind's suspend and BlueZ ask it whether a user may act.
+   - Check: `pkcheck` answers for the logged-in user.
+6. **NetworkManager:** with elogind for sessions, its internal DHCP client (dhcpcd stays as the simple option), and `wpa_supplicant` rebuilt with its D-Bus interface. nftables (libmnl, libnftnl) beside it, and chrony for the time. Each a runit service.
+   - Checks in QEMU: `nmcli` sees the virtual card and connects, names resolve, `chronyc tracking` is synchronised.
+7. **BlueZ:** `bluetoothd` as a runit service, without OBEX (file transfer) for now.
+   - Check in QEMU: `bluetoothctl` starts and says there's no controller.
+8. **A new ISO and the laptop:** the 0.5 checks below, from the stick. Under Ventoy, btmtk's firmware may meet the same early-load problem as i915's; if it does, Bluetooth needs a retry once the root is up (rebinding the device), or the firmware built into the kernel.
+
+Open in this plan: whether elogind's `libelogind` is given a `libsystemd.pc` for the apps, or the apps build against basu's sd-bus (decided in 0.6, when the apps first build here).
 
 ### Checks
 
@@ -240,6 +259,6 @@ Tested in QEMU 2026-12-03: BIOS from CD, UEFI from CD (OVMF), and the ISO as a f
 
 - **The name.**
 - **The kernel:** mainline, LTS, or both installed.
-- **The bootloader:** systemd-boot (simple, works without systemd as init) or GRUB.
+- **The bootloader:** Limine boots the live ISO (UEFI and BIOS) since 0.5; for an installed system, Limine too, systemd-boot or GRUB.
 - **The root filesystem:** ext4, or btrfs for snapshots before upgrades.
 - **How much of the bootstrap to automate** beyond 0.1's scripts.

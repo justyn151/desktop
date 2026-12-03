@@ -228,7 +228,7 @@ Built 2026-12-02, apart from the week of use and the tag:
   - All 85 real packages from the 0.4 run pass the checks.
 - [x] **Recipes are checked.** These were refused: an empty version, a URL with no file name, `..` or absolute paths in a destination or a `repo` directory, a missing or escaping dependency, a cycle, a non-executable `build`, a wrong checksum.
 - [x] **README and `pkg.8`.**
-- [ ] **A week of using it on the distro in QEMU:** installing, removing, upgrading (`pkg upgrade` picks up the 0.4 rebuilds: sqlite, python, linux, pkgconf, kmod, jinja2), rolling back. `pkg sync` there needs git, which comes with distro 0.5.
+- [ ] **A week of using it on the distro in QEMU:** installing, removing, upgrading (`pkg upgrade` picks up the 0.4 rebuilds: sqlite, python, linux, pkgconf, kmod, jinja2), rolling back. Git is on the system since distro 0.5 (2026-12-03), so `pkg sync` works there too and the week can start.
 - [ ] Tag `pkg-1.0.0` after that week.
 
 ## Later, not scheduled
