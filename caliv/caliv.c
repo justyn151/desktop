@@ -53,6 +53,8 @@ struct component {
     char *path;
     Tree tree;   /* The last one that loaded; root NULL when none has. */
     char *error; /* Why the latest load failed, or NULL. */
+    char *saved; /* The source of the last good load, as written to the saved copy. */
+    size_t saved_length;
     struct wl_list surfaces;
 };
 
@@ -66,6 +68,7 @@ static struct {
     struct component errors; /* The panel listing failed components. */
 
     char *directory;
+    char *saved_directory; /* Each component's last good source, or NULL with -d. */
     int inotify;
     char *palette_path;
     DeskWatch palette_watch;
@@ -325,7 +328,7 @@ static void errors_update(void)
             break;
         char heading[PATH_MAX + 64];
         snprintf(heading, sizeof heading, "%s didn't load%s", component->name,
-                 component->tree.root ? ": showing its last version" : "");
+                 component->tree.root ? ": showing the last version that loaded" : "");
         title->text = tree_strdup(&tree, heading);
         title->font = tree_strdup(&tree, "monospace:bold");
         title->size = 14;
@@ -353,11 +356,12 @@ static void errors_update(void)
         }
     }
     tree.root = root;
+    /* Top right, below the bars (it keeps clear of their exclusive zones). */
     tree.layer = (LayerConfig){
         .layer = ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY,
-        .anchor = ANCHOR_TOP,
-        .margin = {40, 0, 0, 0},
-        .exclusive = -1,
+        .anchor = ANCHOR_TOP | ANCHOR_RIGHT,
+        .margin = {8, 8, 0, 0},
+        .exclusive = 0,
         .output = "focused",
         .name_space = "caliv-errors",
     };
@@ -379,18 +383,92 @@ static struct component *component_find(const char *name)
     return NULL;
 }
 
+static char *saved_path(const struct component *component)
+{
+    char *path = NULL;
+    if (!caliv.saved_directory || asprintf(&path, "%s/%s", caliv.saved_directory, component->name) < 0)
+        return NULL;
+    return path;
+}
+
+/* Keep a copy of source as the component's last good version, written only
+   when it changed, so reloading after a palette change doesn't write. */
+static void component_save(struct component *component, char *source, size_t length)
+{
+    if (component->saved && component->saved_length == length && memcmp(component->saved, source, length) == 0) {
+        free(source);
+        return;
+    }
+    free(component->saved);
+    component->saved = source;
+    component->saved_length = length;
+    char *path = saved_path(component);
+    if (!path)
+        return;
+    DeskAtomic atomic;
+    int error = desk_mkdirs(caliv.saved_directory, 0700);
+    if (error == 0)
+        error = desk_atomic_open(&atomic, path, 0600);
+    if (error == 0) {
+        fwrite(source, 1, length, atomic.file);
+        error = desk_atomic_commit(&atomic, true);
+        desk_atomic_abort(&atomic);
+    }
+    if (error)
+        fprintf(stderr, "caliv: can't keep a copy of %s in %s: %s\n", component->name, caliv.saved_directory,
+                strerror(error));
+    free(path);
+}
+
+/* When a component fails before any version of it has loaded, as when
+   caliv starts with a broken file, show the copy saved the last time it
+   loaded, so a mistake never leaves the screen without its bar. */
+static bool component_load_saved(struct component *component, Tree *tree)
+{
+    char *path = saved_path(component);
+    if (!path)
+        return false;
+    char error[2048];
+    size_t length;
+    char *source = tree_read(path, &length, error, sizeof error);
+    free(path);
+    bool ok = source && tree_load(component->name, source, length, &caliv.theme, tree, error, sizeof error);
+    if (ok) {
+        free(component->saved);
+        component->saved = source;
+        component->saved_length = length;
+    } else {
+        free(source);
+    }
+    return ok;
+}
+
 static void component_load(struct component *component)
 {
     Tree tree;
-    char error[2048];
-    if (!tree_load(component->path, &caliv.theme, &tree, error, sizeof error)) {
+    char error[2048], reason[1024];
+    size_t length = 0;
+    char *source = tree_read(component->path, &length, reason, sizeof reason);
+    bool ok = false;
+    if (!source)
+        snprintf(error, sizeof error, "%s: %s", component->name, reason);
+    else
+        ok = tree_load(component->name, source, length, &caliv.theme, &tree, error, sizeof error);
+    if (!ok) {
+        free(source);
         fprintf(stderr, "caliv: %s\n", error);
         free(component->error);
         component->error = strdup(error);
+        if (!component->tree.root && component_load_saved(component, &tree)) {
+            fprintf(stderr, "caliv: %s: showing the last version that loaded\n", component->name);
+            component->tree = tree;
+            component_apply(component, &(Tree){0});
+        }
         struct surface *surface;
         wl_list_for_each(surface, &component->surfaces, link) desk_window_redraw(&surface->window);
         return;
     }
+    component_save(component, source, length);
     free(component->error);
     component->error = NULL;
     Tree old = component->tree;
@@ -421,8 +499,16 @@ static void component_add(const char *name)
     component_load(component);
 }
 
-static void component_remove(struct component *component)
+/* forget drops the saved copy too: the file was removed, not just closed. */
+static void component_remove(struct component *component, bool forget)
 {
+    if (forget) {
+        char *path = saved_path(component);
+        if (path)
+            unlink(path);
+        free(path);
+    }
+    free(component->saved);
     component_close_surfaces(component);
     tree_free(&component->tree);
     wl_list_remove(&component->link);
@@ -495,7 +581,7 @@ static void directory_changed(void)
                 struct component *component = component_find(event->name);
                 if (component) {
                     fprintf(stderr, "caliv: %s removed\n", event->name);
-                    component_remove(component);
+                    component_remove(component, true);
                     changed = true;
                 }
             } else {
@@ -775,7 +861,7 @@ static int run(const char *directory)
     }
 
     struct component *component, *next;
-    wl_list_for_each_safe(component, next, &caliv.components, link) component_remove(component);
+    wl_list_for_each_safe(component, next, &caliv.components, link) component_remove(component, false);
     component_close_surfaces(&caliv.errors);
     tree_free(&caliv.errors.tree);
     struct output *output, *following;
@@ -793,6 +879,7 @@ static int run(const char *directory)
         close(signal_fd);
     free(caliv.palette_path);
     free(caliv.directory);
+    free(caliv.saved_directory);
     return status;
 }
 
@@ -807,11 +894,20 @@ static int snapshot(const char *path, const char *png, int width, int height, do
         return 1;
     }
     Tree tree;
-    if (!tree_load(path, &caliv.theme, &tree, error, sizeof error)) {
+    const char *slash = strrchr(path, '/');
+    const char *name = slash ? slash + 1 : path;
+    size_t length;
+    char reason[1024];
+    char *source = tree_read(path, &length, reason, sizeof reason);
+    if (!source)
+        snprintf(error, sizeof error, "%s: %s", name, reason);
+    if (!source || !tree_load(name, source, length, &caliv.theme, &tree, error, sizeof error)) {
         fprintf(stderr, "caliv: %s\n", error);
+        free(source);
         render_finish();
         return 1;
     }
+    free(source);
     tree_layout(tree.root, 0, 0, scale);
     bool fill_w = (tree.layer.anchor & ANCHOR_LEFT) && (tree.layer.anchor & ANCHOR_RIGHT);
     float w = width > 0 ? (float)width : tree.root->width >= 0 ? tree.root->width : fill_w ? 1280 : tree.root->measured_w;
@@ -932,6 +1028,16 @@ int main(int argc, char **argv)
             return 1;
         }
         write_defaults(default_directory);
+        /* Saved copies only for the default directory, so trying components
+           elsewhere with -d doesn't replace them. */
+        const char *state = getenv("XDG_STATE_HOME"), *home = getenv("HOME");
+        if (state && state[0] == '/') {
+            if (asprintf(&caliv.saved_directory, "%s/caliv/last-good", state) < 0)
+                caliv.saved_directory = NULL;
+        } else if (home && home[0]) {
+            if (asprintf(&caliv.saved_directory, "%s/.local/state/caliv/last-good", home) < 0)
+                caliv.saved_directory = NULL;
+        }
         directory = default_directory;
     }
     int status = run(directory);

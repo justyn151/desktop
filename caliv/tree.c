@@ -828,7 +828,31 @@ static int load_protected(lua_State *L)
     return 0;
 }
 
-bool tree_load(const char *path, const Theme *theme, Tree *tree, char *error, size_t error_size)
+char *tree_read(const char *path, size_t *length, char *error, size_t error_size)
+{
+    FILE *file = fopen(path, "rb");
+    if (!file) {
+        snprintf(error, error_size, "%s", strerror(errno));
+        return NULL;
+    }
+    char *source = malloc(SOURCE_BYTES + 1);
+    *length = source ? fread(source, 1, SOURCE_BYTES + 1, file) : 0;
+    bool failed = ferror(file);
+    fclose(file);
+    if (!source || failed) {
+        snprintf(error, error_size, "can't read it");
+    } else if (*length > SOURCE_BYTES) {
+        snprintf(error, error_size, "larger than %d MiB", SOURCE_BYTES >> 20);
+    } else {
+        source[*length] = 0;
+        return source;
+    }
+    free(source);
+    return NULL;
+}
+
+bool tree_load(const char *name, const char *source, size_t length, const Theme *theme, Tree *tree, char *error,
+               size_t error_size)
 {
     struct load load = {.theme = theme};
     if (!tree_init(tree)) {
@@ -853,31 +877,11 @@ bool tree_load(const char *path, const Theme *theme, Tree *tree, char *error, si
     lua_sethook(L, time_hook, LUA_MASKCOUNT, 10000);
 
     /* Messages name the file as "bar.lua:3:", not by its whole path. */
-    const char *slash = strrchr(path, '/');
-    const char *name = slash ? slash + 1 : path;
     char chunk_name[256];
     snprintf(chunk_name, sizeof chunk_name, "=%s", name);
     bool ok = false;
-    int status = LUA_ERRFILE;
     lua_pushcfunction(L, load_protected);
-    FILE *file = fopen(path, "rb");
-    char *source = NULL;
-    size_t length = 0;
-    if (file) {
-        source = malloc(SOURCE_BYTES + 1);
-        length = source ? fread(source, 1, SOURCE_BYTES + 1, file) : 0;
-        bool failed = ferror(file);
-        fclose(file);
-        if (!source || failed)
-            lua_pushfstring(L, "can't read it");
-        else if (length > SOURCE_BYTES)
-            lua_pushfstring(L, "larger than %d MiB", SOURCE_BYTES >> 20);
-        else
-            status = luaL_loadbufferx(L, source, length, chunk_name, "t");
-    } else {
-        lua_pushstring(L, strerror(errno));
-    }
-    free(source);
+    int status = luaL_loadbufferx(L, source, length, chunk_name, "t");
     if (status == LUA_OK) {
         status = lua_pcall(L, 1, 0, 0);
         ok = status == LUA_OK;

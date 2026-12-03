@@ -120,9 +120,15 @@ typedef struct {
     const char *icon_font;
 } Theme;
 
-/* Run the component at path and build its tree. On failure return false
-   with a message in error (the file and line where Lua gives one). */
-bool tree_load(const char *path, const Theme *theme, Tree *tree, char *error, size_t error_size);
+/* Read a component's source (at most 4 MiB, NUL-terminated) to give to
+   tree_load. Return it (free it), or NULL with a message in error. */
+char *tree_read(const char *path, size_t *length, char *error, size_t error_size);
+
+/* Run a component's source and build its tree. name ("bar.lua") is how
+   messages call it. On failure return false with a message in error, naming
+   the file and the line where Lua gives one. */
+bool tree_load(const char *name, const char *source, size_t length, const Theme *theme, Tree *tree, char *error,
+               size_t error_size);
 
 void tree_free(Tree *tree);
 

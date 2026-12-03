@@ -34,11 +34,16 @@ directory doesn't exist, it's created with the shipped `bar.lua`
 - **Saving a file reloads that component** and nothing else. Adding a file
   loads it; removing or renaming it away closes it.
 - **A component that fails keeps its last working version on screen** with
-  an outline in the palette's urgent color, and a panel at the top of the
-  focused output names the file and the error, such as
+  an outline in the palette's urgent color, and a panel at the top right of
+  the focused output, below the bars, names the file and the error, such as
   `bar.lua:12: '}' expected` or `bar.lua: Layer > Row > Text: unknown
   property "colr"`. It goes away when the file loads again. Errors go to
   stderr too.
+- **That holds across restarts.** Each time a component loads, caliv keeps a
+  copy of it in `~/.local/state/caliv/last-good/` (`$XDG_STATE_HOME`). If
+  caliv starts while a file is broken, it shows that copy, with the outline
+  and the error, until the file is fixed. Removing a component removes its
+  copy. With `-d`, no copies are kept or used.
 - **Limits:** a component that runs longer than 50 ms while loading is
   stopped (`while true do end` can't hang the shell), and one may use 64 MiB.
 - **The palette** is wall's (`~/.cache/wall/colors.conf`). When it changes,
@@ -168,8 +173,9 @@ Automated, in a headless dwl and offscreen (2026-12-03): the shipped bar
 draws as designed; errors are reported with the file, line and widget for a
 syntax error, an unknown property, a bad color, a plain table, a wrong root,
 an endless loop and a 512 MiB allocation; saving resizes the bar in place,
-a broken file brings up the error panel and fixing it takes it away, removing
-a file closes its surface; clean under ASan and UBSan with two outputs.
+a broken file brings up the error panel at the top right and fixing it takes
+it away, removing a file closes its surface; starting with a broken file
+shows the saved copy; clean under ASan and UBSan with two outputs.
 
 By hand, on the real session:
 
