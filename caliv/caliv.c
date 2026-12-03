@@ -249,6 +249,21 @@ static AnimStore *surface_anims(struct surface *surface)
 
 static void set_error(struct component *component, const char *message, bool runtime);
 
+/* Lay the tree out where the next frame will draw it, now rather than at
+   that frame: pointer events that come first (a wheel sends steps faster
+   than frames) are tested against it. */
+static void surface_layout(struct surface *surface)
+{
+    Node *root = surface_tree(surface)->root;
+    if (!root)
+        return;
+    double scale = desk_window_scale(&surface->window);
+    AnimStore *anims = surface_anims(surface);
+    if (anims)
+        anim_apply(anims, root, now_seconds(), scale);
+    tree_layout(root, (float)surface->window.width, (float)surface->window.height, scale);
+}
+
 /* Build the surface's own tree from the script, for its output and with
    the pointer's hover. A failure keeps the tree it has. */
 static bool surface_build(struct surface *surface)
@@ -275,6 +290,7 @@ static bool surface_build(struct surface *surface)
     tree_free(&old);
     if (surface->anims)
         anim_reconcile(surface->anims, tree.root, now_seconds());
+    surface_layout(surface);
     return true;
 }
 
@@ -309,6 +325,7 @@ static void surface_update_size(struct surface *surface)
         surface->exclusive = exclusive;
     }
     surface_set_input(surface, tree->layer.input);
+    surface_layout(surface); /* surface_request laid it out at its content's size. */
     desk_window_redraw(&surface->window);
 }
 

@@ -333,11 +333,20 @@ static bool untransform(const Node *node, float *x, float *y)
     return true;
 }
 
+/* To 1/64 px: an edge that springs into place lands a hair either side of
+   the pointer from one frame to the next, and hovering it mustn't flicker. */
+static float snap(float v)
+{
+    return roundf(v * 64) / 64;
+}
+
 static int hit(Node *node, float x, float y, Node **path, int depth, int max)
 {
     if (node->opacity <= 0.001f || !untransform(node, &x, &y))
         return 0;
-    bool inside = x >= node->x && y >= node->y && x < node->x + node->w && y < node->y + node->h;
+    x = snap(x), y = snap(y);
+    bool inside = x >= snap(node->x) && y >= snap(node->y) && x < snap(node->x + node->w) &&
+                  y < snap(node->y + node->h);
     if (!inside && node->clip)
         return 0;
     /* The last child is drawn on top: it's hit first. */
