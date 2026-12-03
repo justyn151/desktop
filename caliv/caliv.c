@@ -14,6 +14,7 @@
 #include <sys/inotify.h>
 #include <sys/signalfd.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 #include <dirent.h>
 
@@ -21,6 +22,10 @@
 
 #include "desk.h"
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
+
+/* How long the error panel stays, and how long it takes to fade at the end. */
+#define ERRORS_SECONDS 5.0
+#define ERRORS_FADE 0.25
 
 /* The component written on the first start, from shell/bar.lua. */
 static const unsigned char default_bar[] = {
@@ -53,8 +58,6 @@ struct component {
     char *path;
     Tree tree;   /* The last one that loaded; root NULL when none has. */
     char *error; /* Why the latest load failed, or NULL. */
-    char *saved; /* The source of the last good load, as written to the saved copy. */
-    size_t saved_length;
     struct wl_list surfaces;
 };
 
@@ -66,15 +69,24 @@ static struct {
     struct wl_list outputs;
     struct wl_list components;
     struct component errors; /* The panel listing failed components. */
+    double errors_until;     /* When it goes; 0 while it isn't shown. */
+    bool errors_new;         /* A load failed since the panel was last built. */
+    Node *errors_track, *errors_left; /* Its countdown: the track, and what's left of it. */
 
     char *directory;
-    char *saved_directory; /* Each component's last good source, or NULL with -d. */
     int inotify;
     char *palette_path;
     DeskWatch palette_watch;
     Theme theme;
     bool running;
 } caliv;
+
+static double now_seconds(void)
+{
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return (double)now.tv_sec + now.tv_nsec / 1e9;
+}
 
 static const DeskPalette fallback_palette = {{
     0x1e1e2e, 0xcdd6f4, 0x89b4fa, 0xf9e2af, 0x6c7086, 0x45475a, 0xcdd6f4, 0x89b4fa, 0x313244, 0xf38ba8,
@@ -156,11 +168,21 @@ static void surface_draw(void *data, DeskWindow *window)
         }
     }
     tree_layout(component->tree.root, (float)window->width, (float)window->height, scale);
+    /* The error panel counts down: the bar shrinks, then the panel fades. */
+    double left = -1;
+    if (component == &caliv.errors && caliv.errors_left) {
+        left = caliv.errors_until - now_seconds();
+        double fraction = left <= 0 ? 0 : left / ERRORS_SECONDS;
+        caliv.errors_left->w = (float)(caliv.errors_track->w * fraction);
+        component->tree.root->opacity = (float)(left >= ERRORS_FADE ? 1 : left <= 0 ? 0 : left / ERRORS_FADE);
+    }
     render_draw(surface->target, width, height, scale, component->tree.root, component->error != NULL,
                 role_color(DESK_URGENT));
     desk_window_present(window);
     if (!render_swap(surface->target))
         fprintf(stderr, "caliv: %s: can't show a frame\n", component->name);
+    if (left > 0)
+        window->dirty = true; /* Draw again on the next frame callback. */
 }
 
 static void surface_closed(void *data, DeskWindow *window)
@@ -274,6 +296,18 @@ static void component_apply(struct component *component, Tree *old)
 
 /* The error panel */
 
+static void errors_hide(void)
+{
+    Tree old = caliv.errors.tree;
+    caliv.errors.tree = (Tree){0};
+    caliv.errors_track = caliv.errors_left = NULL;
+    caliv.errors_until = 0;
+    component_close_surfaces(&caliv.errors);
+    tree_free(&old);
+}
+
+/* Show the components that failed, for ERRORS_SECONDS; each new failure
+   shows it again. */
 static void errors_update(void)
 {
     struct component *errors = &caliv.errors;
@@ -283,12 +317,10 @@ static void errors_update(void)
     int count = 0;
     struct component *component;
     wl_list_for_each(component, &caliv.components, link) count += component->error != NULL;
-    if (count == 0) {
+    if (count == 0 || (!caliv.errors_new && caliv.errors_until == 0)) {
+        /* Nothing failed, or nothing new failed while the panel is gone. */
         tree_free(&tree);
-        Tree old = errors->tree;
-        errors->tree = (Tree){0};
-        component_close_surfaces(errors);
-        tree_free(&old);
+        errors_hide();
         return;
     }
     /* A column of lines: the file in the urgent color, then its message. */
@@ -302,7 +334,13 @@ static void errors_update(void)
         lines += 1;
     }
     Node *root = tree_node(&tree, NODE_BOX, 1);
-    Node *column = tree_node(&tree, NODE_COLUMN, lines + 1);
+    Node *column = tree_node(&tree, NODE_COLUMN, lines + 2);
+    Node *track = tree_node(&tree, NODE_BOX, 1), *left = tree_node(&tree, NODE_BOX, 0);
+    Node *space = tree_node(&tree, NODE_SPACER, 0);
+    if (!track || !left || !space) {
+        tree_free(&tree);
+        return;
+    }
     if (!root || !column) {
         tree_free(&tree);
         return;
@@ -355,6 +393,23 @@ static void errors_update(void)
             start = end + 1;
         }
     }
+    /* The countdown along the bottom: the track, and what's left from its
+       left end. The width left is set as each frame is drawn. */
+    space->grow = 0;
+    space->height = 4;
+    tree_add(column, space);
+    track->self = ALIGN_STRETCH;
+    track->height = 3;
+    track->align = ALIGN_START;
+    track->background = role_color(DESK_MUTED);
+    track->background.a = 0.35f;
+    left->height = 3;
+    left->width = 0;
+    left->background = role_color(DESK_URGENT);
+    for (int i = 0; i < 4; ++i)
+        track->radius[i] = left->radius[i] = 1.5f;
+    tree_add(track, left);
+    tree_add(column, track);
     tree.root = root;
     /* Top right, below the bars (it keeps clear of their exclusive zones). */
     tree.layer = (LayerConfig){
@@ -367,6 +422,11 @@ static void errors_update(void)
     };
     Tree old = errors->tree;
     errors->tree = tree;
+    caliv.errors_track = track;
+    caliv.errors_left = left;
+    if (caliv.errors_new || caliv.errors_until == 0)
+        caliv.errors_until = now_seconds() + ERRORS_SECONDS;
+    caliv.errors_new = false;
     component_apply(errors, &old);
     tree_free(&old);
 }
@@ -381,66 +441,6 @@ static struct component *component_find(const char *name)
             return component;
     }
     return NULL;
-}
-
-static char *saved_path(const struct component *component)
-{
-    char *path = NULL;
-    if (!caliv.saved_directory || asprintf(&path, "%s/%s", caliv.saved_directory, component->name) < 0)
-        return NULL;
-    return path;
-}
-
-/* Keep a copy of source as the component's last good version, written only
-   when it changed, so reloading after a palette change doesn't write. */
-static void component_save(struct component *component, char *source, size_t length)
-{
-    if (component->saved && component->saved_length == length && memcmp(component->saved, source, length) == 0) {
-        free(source);
-        return;
-    }
-    free(component->saved);
-    component->saved = source;
-    component->saved_length = length;
-    char *path = saved_path(component);
-    if (!path)
-        return;
-    DeskAtomic atomic;
-    int error = desk_mkdirs(caliv.saved_directory, 0700);
-    if (error == 0)
-        error = desk_atomic_open(&atomic, path, 0600);
-    if (error == 0) {
-        fwrite(source, 1, length, atomic.file);
-        error = desk_atomic_commit(&atomic, true);
-        desk_atomic_abort(&atomic);
-    }
-    if (error)
-        fprintf(stderr, "caliv: can't keep a copy of %s in %s: %s\n", component->name, caliv.saved_directory,
-                strerror(error));
-    free(path);
-}
-
-/* When a component fails before any version of it has loaded, as when
-   caliv starts with a broken file, show the copy saved the last time it
-   loaded, so a mistake never leaves the screen without its bar. */
-static bool component_load_saved(struct component *component, Tree *tree)
-{
-    char *path = saved_path(component);
-    if (!path)
-        return false;
-    char error[2048];
-    size_t length;
-    char *source = tree_read(path, &length, error, sizeof error);
-    free(path);
-    bool ok = source && tree_load(component->name, source, length, &caliv.theme, tree, error, sizeof error);
-    if (ok) {
-        free(component->saved);
-        component->saved = source;
-        component->saved_length = length;
-    } else {
-        free(source);
-    }
-    return ok;
 }
 
 static void component_load(struct component *component)
@@ -459,16 +459,12 @@ static void component_load(struct component *component)
         fprintf(stderr, "caliv: %s\n", error);
         free(component->error);
         component->error = strdup(error);
-        if (!component->tree.root && component_load_saved(component, &tree)) {
-            fprintf(stderr, "caliv: %s: showing the last version that loaded\n", component->name);
-            component->tree = tree;
-            component_apply(component, &(Tree){0});
-        }
+        caliv.errors_new = true;
         struct surface *surface;
         wl_list_for_each(surface, &component->surfaces, link) desk_window_redraw(&surface->window);
         return;
     }
-    component_save(component, source, length);
+    free(source);
     free(component->error);
     component->error = NULL;
     Tree old = component->tree;
@@ -499,16 +495,8 @@ static void component_add(const char *name)
     component_load(component);
 }
 
-/* forget drops the saved copy too: the file was removed, not just closed. */
-static void component_remove(struct component *component, bool forget)
+static void component_remove(struct component *component)
 {
-    if (forget) {
-        char *path = saved_path(component);
-        if (path)
-            unlink(path);
-        free(path);
-    }
-    free(component->saved);
     component_close_surfaces(component);
     tree_free(&component->tree);
     wl_list_remove(&component->link);
@@ -581,7 +569,7 @@ static void directory_changed(void)
                 struct component *component = component_find(event->name);
                 if (component) {
                     fprintf(stderr, "caliv: %s removed\n", event->name);
-                    component_remove(component, true);
+                    component_remove(component);
                     changed = true;
                 }
             } else {
@@ -822,7 +810,12 @@ static int run(const char *directory)
             {caliv.palette_watch.fd, POLLIN, 0},
             {signal_fd, POLLIN, 0},
         };
-        int ready = poll(fds, sizeof fds / sizeof *fds, 30000);
+        int timeout = 30000;
+        if (caliv.errors_until > 0) {
+            double left = caliv.errors_until - now_seconds();
+            timeout = left <= 0 ? 0 : (int)(left * 1000) + 1;
+        }
+        int ready = poll(fds, sizeof fds / sizeof *fds, timeout);
         if (ready < 0 && errno != EINTR) {
             wl_display_cancel_read(caliv.display);
             perror("caliv: poll");
@@ -856,12 +849,14 @@ static int run(const char *directory)
         }
         if (fds[3].revents & POLLIN)
             caliv.running = false;
-        if (ready == 0)
+        if (caliv.errors_until > 0 && now_seconds() >= caliv.errors_until)
+            errors_hide();
+        else if (ready == 0)
             render_trim();
     }
 
     struct component *component, *next;
-    wl_list_for_each_safe(component, next, &caliv.components, link) component_remove(component, false);
+    wl_list_for_each_safe(component, next, &caliv.components, link) component_remove(component);
     component_close_surfaces(&caliv.errors);
     tree_free(&caliv.errors.tree);
     struct output *output, *following;
@@ -879,7 +874,6 @@ static int run(const char *directory)
         close(signal_fd);
     free(caliv.palette_path);
     free(caliv.directory);
-    free(caliv.saved_directory);
     return status;
 }
 
@@ -1028,16 +1022,6 @@ int main(int argc, char **argv)
             return 1;
         }
         write_defaults(default_directory);
-        /* Saved copies only for the default directory, so trying components
-           elsewhere with -d doesn't replace them. */
-        const char *state = getenv("XDG_STATE_HOME"), *home = getenv("HOME");
-        if (state && state[0] == '/') {
-            if (asprintf(&caliv.saved_directory, "%s/caliv/last-good", state) < 0)
-                caliv.saved_directory = NULL;
-        } else if (home && home[0]) {
-            if (asprintf(&caliv.saved_directory, "%s/.local/state/caliv/last-good", home) < 0)
-                caliv.saved_directory = NULL;
-        }
         directory = default_directory;
     }
     int status = run(directory);
