@@ -1,7 +1,7 @@
 -- The bar: a floating island along the top, in the spirit of Material 3.
 -- Save this file and caliv redraws it; every colour follows the wallpaper.
 --
---   left    the launcher, the workspaces, the focused window
+--   left    the workspaces
 --   centre  the clock (click for the date)
 --   right   notifications, Bluetooth, network, volume, battery
 --
@@ -26,7 +26,6 @@ local clear = caliv.alpha(theme.foreground, 0)
 
 -- Material Design icons from the Nerd Font.
 local icons = {
-  arch = "\u{f303}",
   wifi = { "\u{f092f}", "\u{f091f}", "\u{f0922}", "\u{f0925}", "\u{f0928}" },
   wifi_off = "\u{f092e}",
   ethernet = "\u{f0200}",
@@ -70,15 +69,6 @@ local function hover(name) return function(inside) hovering[name].value = inside
 local show_date = caliv.keep("show_date", false)
 
 -- Left
-
-local launcher = chip {
-  id = "launcher",
-  padding = { 0, 8 },
-  background = primary,
-  hovered = { background = caliv.mix(primary, on_surface, 0.15) },
-  on_click = function() exec.run("run") end,
-  Icon { icons.arch, size = 15, color = on_primary },
-}
 
 -- Dots for the workspaces: the one in view is a wide pill in the primary
 -- colour, ones with windows are filled, empty ones are faint. Workspaces
@@ -132,25 +122,6 @@ local workspaces = Row {
   on_scroll = function(steps) step_workspace(steps) end,
   workspace_dots,
 }
-
-local function window_title()
-  local w = compositor.window()
-  if not w then return nil end
-  return Row {
-    id = "window",
-    gap = 8,
-    enter = { opacity = 0, translate_x = -6 },
-    w.app_id ~= "" and Box {
-      height = 20, padding = { 0, 8 }, radius = 10,
-      background = caliv.alpha(primary, 0.18),
-      label(w.app_id, { size = 11, color = primary, font = font .. ":bold" }),
-    } or nil,
-    Box {
-      max_width = 380, clip = true, align = "start",
-      label(w.title, { color = on_variant, font = font }),
-    },
-  }
-end
 
 -- Centre
 
@@ -240,8 +211,8 @@ local function volume_chip()
       if button == "right" then exec.run("vol mixer") else audio.toggle_muted() end
     end,
     on_scroll = function(steps) audio.change_volume(-steps * 0.05) end,
-    background = out.muted and caliv.alpha(theme.urgent, 0.16) or nil,
-    Icon { icon, size = 16, color = out.muted and theme.urgent or on_surface },
+    -- Muted: the crossed speaker, dimmed like the other off states.
+    Icon { icon, size = 16, color = out.muted and on_variant or on_surface },
     label(percent .. "%", { color = out.muted and on_variant or on_surface }),
   }
 end
@@ -295,9 +266,7 @@ return Layer {
       self = "stretch",
       padding = { 0, 4 },
       gap = 8,
-      launcher,
       workspaces,
-      window_title,
       Spacer {},
       status,
     },

@@ -156,7 +156,7 @@ Colors are `"#rgb"`, `"#rrggbb"` or `"#rrggbbaa"`.
 |---|---|
 | `on_click = function(button)` | A press and release on the widget; `button` is `"left"`, `"right"`, `"middle"`, `"back"` or `"forward"` |
 | `on_press`, `on_release` | The same, for each half |
-| `on_scroll = function(down, right)` | Wheel steps (negative up or left); a touchpad's every 24 px |
+| `on_scroll = function(down, right)` | Wheel steps (negative up or left); a touchpad's every 40 px |
 | `on_hover = function(inside)` | The pointer came onto the widget (or a child), or left |
 | `hovered = { ... }`, `pressed = { ... }` | Values that apply while the pointer is over it, or a button is held on it: anything `animate` takes, such as `{ background = "#313244", scale = 0.95 }`. With `animate`, they ease in and out |
 | `cursor` | `default`, `pointer`, `text`, `grab` or `not-allowed`; widgets with `on_click` show `pointer` |
@@ -351,7 +351,7 @@ By hand, on the real session:
 - [ ] The bar's clock turns over on the minute, and the volume chip follows
       `vol up`, `vol down` and `vol mute`
 - [ ] Everything the old bar did: workspaces (click, right-click, scroll),
-      the focused window, network (click opens net), Bluetooth (click opens
+      network (click opens net), Bluetooth (click opens
       blue), volume (scroll, click mutes, right-click opens the mixer),
       notifications (count, do not disturb, click for the history), clock
 - [ ] With an external output: each bar shows its own output's workspaces

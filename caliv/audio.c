@@ -24,6 +24,12 @@ struct device {
     char name[256];        /* The server's name for it. */
     char description[256]; /* What it's called. */
     pa_cvolume channels;
+    /* What caliv last asked for, until the server says so too (or 0.5 s
+       pass): replies to earlier changes, arriving while the wheel still
+       turns, mustn't take the level back. */
+    double target, target_until;
+    bool target_muted;
+    double muted_until;
 };
 
 static struct {
@@ -46,12 +52,21 @@ static void wake(void)
 static void read_device(struct device *device, const char *name, const char *description, const pa_cvolume *volume,
                         int mute)
 {
+    double now = now_seconds();
+    bool same = strcmp(device->name, name ? name : "") == 0;
+    double level = (double)pa_cvolume_avg(volume) / PA_VOLUME_NORM;
     device->present = true;
     snprintf(device->name, sizeof device->name, "%s", name ? name : "");
     snprintf(device->description, sizeof device->description, "%s", description ? description : "");
-    device->channels = *volume;
-    device->volume = (double)pa_cvolume_avg(volume) / PA_VOLUME_NORM;
-    device->muted = mute != 0;
+    if (!same || now >= device->target_until || fabs(level - device->target) < 0.006) {
+        device->channels = *volume;
+        device->volume = level;
+        device->target_until = 0;
+    }
+    if (!same || now >= device->muted_until || (mute != 0) == device->target_muted) {
+        device->muted = mute != 0;
+        device->muted_until = 0;
+    }
 }
 
 static void got_sink(pa_context *context, const pa_sink_info *info, int eol, void *data)
@@ -251,6 +266,8 @@ static void set_volume(bool input, double volume)
             forget(pa_context_set_sink_volume_by_name(pulse.context, device->name, &channels, NULL, NULL));
         device->channels = channels;
         device->volume = volume;
+        device->target = volume;
+        device->target_until = now_seconds() + 0.5;
     }
     pa_threaded_mainloop_unlock(pulse.loop);
 }
@@ -268,6 +285,8 @@ static void set_muted(bool input, int muted) /* -1 toggles. */
         else
             forget(pa_context_set_sink_mute_by_name(pulse.context, device->name, value, NULL, NULL));
         device->muted = value;
+        device->target_muted = value;
+        device->muted_until = now_seconds() + 0.5;
     }
     pa_threaded_mainloop_unlock(pulse.loop);
 }

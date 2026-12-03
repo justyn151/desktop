@@ -139,7 +139,7 @@ Done 2026-12-03 (checks on the real session pending, listed in `caliv/README.md`
 - A component on every output is built once per output: a `screen` names it, and the compositor service answers for it. This wasn't in the plan but workspaces need it.
 - Network, Bluetooth and notify's count come forward from 0.5 as read-only services, ported from bar's sd-bus code, so the new bar does everything bar did. Their actions still come in 0.5.
 - `hovered` and `pressed` looks and a `cursor` property beside the `on_*` handlers. The input region is the whole surface, or none with `input = false`; following the visible shape waits for surfaces that are larger than what they show (0.4's popups).
-- The bar is a new design (a floating island with workspace dots, the focused window, a centred clock and status chips), not a copy of bar's layout.
+- The bar is a new design (a floating island with workspace dots, a centred clock and status chips), not a copy of bar's layout.
 - dwl still starts bar until the checks on the real session pass.
 
 - Pointer: hover, press, click, scroll and touchpad scroll, the cursor shape, `on_*` handlers; the input region following the visible shape.

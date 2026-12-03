@@ -26,7 +26,7 @@
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
 
 /* Touchpad scrolling: this many logical pixels are one step. */
-#define SCROLL_STEP 24.0
+#define SCROLL_STEP 40.0
 /* The deepest a pointer path goes. */
 #define MAX_PATH 128
 
