@@ -113,8 +113,8 @@ pkg outdated          compare recipes against upstream (release-monitoring.org),
 ### Checks
 
 - [x] A sync that bumps a version shows exactly that package in `pkg upgrade`, and nothing else moves (pkg 0.5, with a test recipe; on the distro, the 0.4 rebuilds showed exactly linux, sqlite and python)
-- [ ] A library soname bump rebuilds and upgrades its dependents together; nothing is left with a missing library (checked with `ldd` over every binary)
-- [ ] `pkg rollback` returns the old version and the system still boots
+- [x] A library soname bump rebuilds and upgrades its dependents together; nothing is left with a missing library (checked with `ldd` over every binary): pkg 0.5 with a test library; on the distro, 2026-12-03, after the sqlite and python upgrade and with git, curl and dhcpcd installed, `ldd` over all 1,820 executables and libraries in `/usr/bin`, `/usr/sbin`, `/usr/lib`, `/usr/lib32` and `/usr/libexec` found nothing missing
+- [x] `pkg rollback` returns the old version and the system still boots (2026-12-03: `pkg rollback linux` from revision 2 to 1, without building, then a normal boot of that kernel to the login prompt; on a throwaway qcow2 overlay of the VM's disk, driven over the serial console)
 
 ## 0.5: Base system on real hardware
 
@@ -127,8 +127,8 @@ In two steps. First the network in QEMU, because pkg needs it there too: `pkg sy
 - dhcpcd, as a runit service that isn't enabled until linked into `/var/service`.
 
 All four build in clean roots. Checks:
-- [ ] The VM gets an address from QEMU with dhcpcd, and resolves names
-- [ ] `pkg sync` pulls from GitHub over HTTPS, and `pkg outdated` answers
+- [x] The VM gets an address from QEMU with dhcpcd, and resolves names (2026-12-03)
+- [x] `pkg sync` pulls from GitHub over HTTPS, and `pkg outdated` answers (2026-12-03)
 
 **On the laptop:**
 
