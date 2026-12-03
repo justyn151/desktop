@@ -24,7 +24,7 @@ LAYER_XML = $(WLR_PROTOCOLS_DIR)/unstable/wlr-layer-shell-unstable-v1.xml
 NAMES = xdg-shell viewporter fractional-scale-v1 wlr-layer-shell-unstable-v1
 HEADERS = $(NAMES:%=$(BUILD)/%-client-protocol.h)
 PROTOCOLS = $(NAMES:%=$(BUILD)/%-protocol.c)
-SOURCES = caliv.c tree.c render.c
+SOURCES = caliv.c tree.c script.c anim.c render.c
 OBJECTS = $(SOURCES:%.c=$(BUILD)/%.o) $(BUILD)/desk.o $(PROTOCOLS:.c=.o)
 
 all: caliv

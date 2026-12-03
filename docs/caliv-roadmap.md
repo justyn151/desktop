@@ -119,6 +119,14 @@ Done 2026-12-03 (`caliv/`, checks on the real session pending, listed in `caliv/
 
 ## 0.2: Bindings and animation
 
+Done 2026-12-03 (checks on the real session pending, listed in `caliv/README.md`). Where it differs from the list below:
+- A component's whole tree is built again when anything a binding read changes. Bindings don't each rerun on their own; a bar's tree builds in well under a millisecond, and animation follows widgets across builds by key (their place, or `id`).
+- Timers are `caliv.every` and `caliv.after`; `timer` isn't a separate name.
+- Scale and rotation are about the widget's center; there's no origin property yet.
+- A surface takes its size from the build, not from where an animation is, so a surface sized by its content jumps to its new size while its content animates.
+- Still deferred: damage tracking, the glyph atlas, rounded `clip` and group `opacity`. Frames are drawn only while something moves.
+- Added: `exec.run`, `state()` cells beside `caliv.keep`, `Layer.visible` with exit animations before the surface closes, and `caliv.conf` beside the components.
+
 - Bindings that track what they read and rerun on change; `caliv.keep`.
 - `clock`, `timer`, `exec`, `files`, `theme`.
 - Springs and eased tweens, `animate` per property, enter and exit, interruptible, `[animation] speed` and `enabled`.

@@ -6,8 +6,8 @@ is a Lua file that's reloaded the moment it's saved. It takes after
 Quickshell. The plan, 0.1 to 1.0, is in
 [docs/caliv-roadmap.md](../docs/caliv-roadmap.md).
 
-This is 0.1: the host. Components are drawn once each time they load; live
-values, animation and input come in 0.2 and 0.3.
+This is 0.2: live values and animation. Input (clicks, scrolling) and the
+compositor's workspaces come in 0.3.
 
 ## Build and install
 
@@ -40,10 +40,20 @@ directory doesn't exist, it's created with the shipped `bar.lua`
   property "colr"`. The panel stays 5 seconds, with a bar along its bottom
   that shrinks as the time runs out, then fades; each new failure shows it
   again. The outline stays until the file loads. Errors go to stderr too.
-- **Limits:** a component that runs longer than 50 ms while loading is
-  stopped (`while true do end` can't hang the shell), and one may use 64 MiB.
+  An error in a timer or a callback shows the same way, once per distinct
+  message, and the component keeps running.
+- **Limits:** loading, each build and each callback are stopped after 50 ms
+  (`while true do end` can't hang the shell), and a component may use 64 MiB.
 - **The palette** is wall's (`~/.cache/wall/colors.conf`). When it changes,
-  every component is loaded again with the new `theme`.
+  bindings that read `theme` build again; a file that read `theme` outside a
+  binding (as `pill` below does) runs again from the start.
+- **`caliv.conf`**, beside the components, is read at start and on save:
+
+  ```ini
+  [animation]
+  speed = 1       # 2 is twice as fast; from 0.05 to 20
+  enabled = true  # false: everything jumps straight to its value
+  ```
 
 `--snapshot` draws one component offscreen into a PNG, without a compositor
 (through Mesa's surfaceless EGL), and exits: for checking a component, or
@@ -65,7 +75,7 @@ return Layer {
     gap = 6,
     Text { "caliv", bold = true, color = theme.accent },
     Spacer {},
-    Text { os.date("%H:%M") },
+    Text { function() return clock.format("%H:%M") end },
   },
 }
 ```
@@ -82,8 +92,8 @@ return Layer {
 | `Icon { "\u{f028}" }` | A glyph from the icon font (Nerd Font symbols) |
 | `Image { "~/path.png" }` | A PNG, JPEG or GIF (first frame) |
 
-A child can be `nil` or `false`, so `muted and Icon { … }` works. A property
-can be a function; it's called and its result used.
+A child can be `nil` or `false`, so `muted and Icon { … }` works, or a
+function (a binding) that returns a widget, `nil`, or a list of widgets.
 
 ### Properties
 
@@ -105,6 +115,11 @@ Every widget:
 | `border`, `border_color` | Width inside the edge, and its color (the palette's `border_active` by default) |
 | `opacity` | 0 to 1, multiplied down the tree |
 | `clip` | `true` cuts the children to this widget's rectangle |
+| `shadow` | `{ x = 0, y = 2, blur = 8, spread = 0, color = "#00000059" }`, each optional; follows the radius |
+| `translate_x`, `translate_y` | Drawn moved by this much; layout doesn't see it |
+| `scale`, `rotation` | Drawn scaled, and turned by degrees, about the widget's center; children follow |
+| `id` | A name that keeps a widget's animation when its place changes, as in a list |
+| `animate`, `enter`, `exit` | See [Animation](#animation) |
 
 `Text`: `text` (or the first entry), `font` (a fontconfig pattern, default
 `theme.font`), `size` (pixels, default `theme.font_size`), `color` (default
@@ -123,6 +138,7 @@ Every widget:
 | `exclusive` | `true` reserves the surface's thickness so windows don't cover it; a number reserves that much; -1 ignores other surfaces' zones |
 | `output` | `all` (default: one surface per output), an output's name such as `eDP-1`, or `focused` |
 | `namespace` | The layer surface's namespace, for compositor rules (default `caliv`) |
+| `visible` | `false` plays the widgets' `exit` animations, then closes the surface; `true` opens it again with their `enter` (default `true`) |
 
 Colors are `"#rgb"`, `"#rrggbb"` or `"#rrggbbaa"`.
 
@@ -135,10 +151,79 @@ Colors are `"#rgb"`, `"#rrggbb"` or `"#rrggbbaa"`.
 | `caliv.alpha(color, a)` | The color with its alpha multiplied by `a` |
 | `caliv.mix(a, b, t)` | Between two colors: `t` = 0 is `a`, 1 is `b` |
 | `caliv.log(...)`, `print(...)` | A line on stderr with the file and line |
-| `caliv.version` | `"0.1.0"` |
+| `caliv.version` | `"0.2.0"` |
 
 Lua's standard libraries are all there (`os.date`, `string`, `io`, …). Each
-component runs in its own Lua state, so one can't reach another's globals.
+component runs in its own Lua state, which stays alive while it's loaded, so
+one can't reach another's globals.
+
+### Live values
+
+Any property, a `Text`'s text, a child, or a `Layer` setting can be a
+function: a **binding**. caliv calls it while building, notes what it read,
+and builds the component again when any of that changes. Values that change
+live in **states**:
+
+```lua
+local count = state(0)
+caliv.every(1, function() count.value = count.value + 1 end)
+
+return Layer {
+  Text { function() return "ticks: " .. count.value end },
+}
+```
+
+| Name | What it is |
+|---|---|
+| `state(value)` | A cell: read and write `.value`. Bindings that read it build again when it's set |
+| `caliv.keep("name", value)` | A state that keeps its value when the file is saved (nil, booleans, numbers, strings) |
+| `clock.format("%H:%M")` | The time, as `strftime` has it. Read in a binding, it builds again when the minute turns, or each second when the format shows seconds (`%S`, `%T`, `%s`, …) |
+| `clock.time()` | Seconds since 1970; a binding that reads it builds again each second |
+| `caliv.every(s, f)`, `caliv.after(s, f)` | Call `f` every `s` seconds, or once; each returns a handle with `:stop()` |
+| `exec.poll("cmd", s)` | A state with the command's output (trailing newlines removed), run through `sh` every `s` seconds (default 5) |
+| `exec.watch("cmd")` | A state with the last line a long-running command printed, such as `vol --follow`; started again when it quits, waiting longer each time it quits quickly (up to 30 s) |
+| `exec.run("cmd")` | Start a command and forget it |
+| `files.read("~/path")` | A state with the file's text (up to 1 MiB), `nil` when it's missing; read again when it changes |
+
+States, timers, commands and watched files are made at the top of the file
+or in callbacks, not inside bindings, which would make a new one on every
+build; doing so is an error that says so. Bindings only read: one that sets
+a state is an error too. Commands run in their own process group and are
+stopped when the component is saved, removed, or caliv quits.
+
+### Animation
+
+`animate` makes properties move to new values instead of jumping:
+
+```lua
+Box {
+  width = function() return open.value and 200 or 40 end,
+  animate = spring {},                       -- every property
+  -- or by property:
+  animate = { width = spring { stiffness = 260, damping = 24 }, opacity = ease { duration = 0.2 } },
+  enter = { opacity = 0, translate_y = -10 }, -- where it comes in from
+  exit = { opacity = 0, scale = 0.9 },        -- where it leaves to when the Layer hides
+}
+```
+
+| | |
+|---|---|
+| `spring { stiffness = 300, damping = 30 }` | A physical spring: follows a moving target smoothly and keeps its speed when interrupted. Less damping overshoots |
+| `ease { duration = 0.25, curve = "out" }` | A fixed-length tween. `curve`: `linear`, `in`, `out`, `in-out`, `out-expo`, `out-back`, or `{ x1, y1, x2, y2 }` as CSS's `cubic-bezier`. `ease(0.4)` is short for `ease { duration = 0.4 }` |
+| `true` | `spring {}` |
+
+What animates: `width`, `height`, `opacity`, `translate_x`, `translate_y`,
+`scale`, `rotation`, `radius`, `border`, `background`, `color`,
+`border_color`. A `width` or `height` from the content animates too, as the
+content changes. A widget with `enter` and no `animate` eases in over 0.25 s.
+A widget is followed across builds by its place in the tree, or by its `id`:
+give widgets in a list an `id` so they keep their own animation when the
+list changes.
+
+`enter` plays when the widget first appears, including when the surface
+opens. `exit` plays when the `Layer`'s `visible` turns false; the surface
+closes when every exit has arrived. Setting it back to true while leaving
+turns everything around from where it is.
 
 ## How it draws
 
@@ -148,19 +233,26 @@ distance, with its border, gradient and antialiased edge, or a texture for
 text and images. Text is rendered by desk's fonts (with fontconfig's
 fallback, so Nerd Font icons and other scripts work) into a texture per
 string, at the output's scale; images are decoded by desk and mipmapped.
-Surfaces follow fractional scale through the viewporter. Frames are paced by
-frame callbacks, and nothing is drawn while nothing changes.
+Shadows come from the same distance, blurred as a Gaussian would; moves,
+scales and turns are a transform on each quad. Surfaces follow fractional
+scale through the viewporter. Frames are paced by frame callbacks: one is
+drawn per vertical refresh while something animates, and nothing is drawn
+while nothing changes. Between changes caliv wakes only for the clock turns,
+timers and commands components asked for, and every 30 s to drop textures
+that are no longer drawn.
 
-Not in 0.1, and when they come:
+Not in 0.2, and when they come:
 
-- Live values, timers and animation: 0.2. A component's Lua state is closed
-  once it has loaded.
 - Pointer input: 0.3. Clicks on caliv's surfaces go nowhere yet.
-- The whole surface is redrawn on a change; damage tracking comes with
-  animation (0.2), when frames are frequent enough for it to matter.
-- `clip` cuts to the rectangle, not the rounded corners; `opacity` applies to
-  each widget, so overlapping children of a faded parent show through each
-  other. Both are layers drawn offscreen, with animation.
+- The whole surface is redrawn on a change; damage tracking and a glyph
+  atlas are for 0.8, when there's a measured need.
+- `clip` cuts to the rectangle (the box around a turned widget), not the
+  rounded corners; `opacity` applies to each widget, so overlapping children
+  of a faded parent show through each other. Both need layers drawn
+  offscreen.
+- A surface's size comes from the build, not from where an animation is: a
+  surface sized by its content takes its new size at once while the content
+  animates. A bar (full width, fixed height) isn't affected.
 - An image's EXIF orientation isn't applied yet.
 
 ## Checks on dwl
@@ -172,6 +264,18 @@ an endless loop and a 512 MiB allocation; saving resizes the bar in place,
 a broken file brings up the error panel at the top right for 5 s (redrawn
 every frame for its countdown, then closed; saving another file doesn't bring
 it back) and fixing it takes it away, removing a file closes its surface; clean under ASan and UBSan with two outputs.
+
+0.2, in a headless dwl and offscreen (2026-12-03): states, `caliv.keep`
+across a save (a plain state starts over), timers, `exec.poll`,
+`exec.watch` restarting a command that quits, and `vol --follow` through a
+stand-in driving the bar's volume pill; hiding a Layer plays its exit (about
+0.5 s for a default spring) and closes the surface, and showing it opens it
+again; errors in timers and bindings reach the panel once each and the
+component keeps its last tree; the new mistakes (a state made in a binding,
+a binding setting a state, an unknown property or curve in `animate`) are
+reported with the file and line or widget; shadows, rotation and scale draw
+as expected; commands' processes are gone after quitting; clean under ASan
+and UBSan apart from libdbus's leaks inside Mesa.
 
 By hand, on the real session:
 
@@ -185,3 +289,7 @@ By hand, on the real session:
 - [ ] Unplug or turn off an external output, then plug it back: its surface
       goes and comes back
 - [ ] Ctrl+C or `pkill caliv`: the surfaces go and windows take the space back
+- [ ] The bar's clock turns over on the minute, and the volume pill follows
+      `vol up`, `vol down` and `vol mute` with its meter springing
+- [ ] Animations stay smooth at the output's refresh rate on the iGPU, and
+      `powertop` shows caliv idle between minutes

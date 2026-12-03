@@ -1,9 +1,22 @@
 -- The bar, as a caliv component. Save this file and caliv redraws it.
 --
--- caliv 0.1 draws what this returns once, when it loads: the clock shows
--- the time the file was last saved. Live values (the clock ticking,
--- workspaces, volume) come with bindings in 0.2 and the compositor service
--- in 0.3.
+-- Values that change are bindings: a function where a value goes. caliv
+-- calls it when it builds the bar, and builds again when anything it read
+-- changes: the clock, a state, a command's output, the theme. Workspaces
+-- and the focused window come with the compositor service in 0.3.
+
+-- The volume, from vol: a line such as "Volume: 0.30 [MUTED]" on every
+-- change. nil until it prints, and while vol isn't there.
+local volume = exec.watch("vol --follow")
+
+local function level()
+  local v = volume.value and volume.value:match("Volume: ([%d.]+)")
+  return v and math.floor(tonumber(v) * 100 + 0.5)
+end
+
+local function muted()
+  return volume.value ~= nil and volume.value:find("MUTED") ~= nil
+end
 
 local pill = function(children)
   children.padding = children.padding or { 0, 10 }
@@ -27,31 +40,52 @@ return Layer {
       background = theme.accent,
       Text { "caliv", bold = true, color = theme.background },
     },
-    pill {
-      gap = 6,
-      Icon { "\u{f17c}", color = theme.highlight },
-      Text { _VERSION },
-    },
 
     Spacer {},
 
+    -- The clock: built again when the minute turns.
     pill {
+      gap = 8,
       gradient = { theme.selection_background, caliv.alpha(theme.accent, 0.5), angle = 0 },
-      Text { os.date("%a %d %b  %H:%M") },
+      Text { function() return clock.format("%a %d %b  %H:%M") end },
     },
 
     Spacer {},
 
-    pill {
-      gap = 6,
-      Icon { "\u{f028}", color = theme.accent },
-      Text { "Vol" },
-    },
+    -- The volume: the pill's width springs as the number changes, and it
+    -- turns urgent when muted.
+    function()
+      local n = level()
+      if not n then
+        return nil
+      end
+      return pill {
+        id = "volume",
+        gap = 6,
+        background = muted() and caliv.alpha(theme.urgent, 0.35) or theme.selection_background,
+        animate = { width = spring {}, background = ease { duration = 0.2 } },
+        enter = { opacity = 0, translate_y = -8 },
+        Icon { muted() and "\u{f0581}" or "\u{f057e}", color = muted() and theme.urgent or theme.foreground },
+        Text { n .. "%" },
+        -- A level meter that grows with the volume.
+        Box {
+          width = 40, height = 4, radius = 2, align = "start",
+          background = caliv.alpha(theme.foreground, 0.2),
+          Box {
+            id = "meter",
+            width = math.min(n, 100) * 0.4, height = 4, radius = 2,
+            background = muted() and theme.urgent or theme.foreground,
+            animate = { width = spring { stiffness = 260, damping = 24 } },
+          },
+        },
+      }
+    end,
+
     pill {
       background = "#00000000",
       border = 1,
       border_color = theme.muted,
-      Text { "0.1", color = theme.muted },
+      Text { caliv.version, color = theme.muted },
     },
   },
 }

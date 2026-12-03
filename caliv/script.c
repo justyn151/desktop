@@ -1,0 +1,1974 @@
+#define _GNU_SOURCE
+#include "caliv.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <math.h>
+#include <poll.h>
+#include <signal.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+
+#include <lauxlib.h>
+#include <lua.h>
+#include <lualib.h>
+
+#include "desk.h"
+#include "wlr-layer-shell-unstable-v1-client-protocol.h"
+
+/* Limits for one component: what a runaway script can cost. */
+#define RUN_MILLISECONDS 50 /* For loading, each build and each callback. */
+#define LUA_MEMORY (64u << 20)
+#define MAX_DEPTH 64
+#define MAX_NODES 20000
+#define SOURCE_BYTES (4 << 20)
+#define OUTPUT_BYTES (64 << 10) /* What a command's output may be. */
+#define FILE_BYTES (1 << 20)    /* What files.read reads. */
+#define MAX_COMMANDS 64
+#define MAX_FILES 64
+
+double now_seconds(void)
+{
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return (double)now.tv_sec + now.tv_nsec / 1e9;
+}
+
+const char *const prop_names[PROP_COUNT] = {
+    "width", "height", "opacity", "translate_x", "translate_y", "scale",
+    "rotation", "radius", "border", "background", "color", "border_color",
+};
+
+/* caliv.keep */
+
+struct kept {
+    char *name;
+    int type; /* LUA_TNIL, LUA_TBOOLEAN, LUA_TNUMBER or LUA_TSTRING. */
+    double number;
+    lua_Integer integer;
+    bool is_integer;
+    bool boolean;
+    char *string;
+};
+
+struct KeepStore {
+    struct kept *items;
+    size_t count;
+};
+
+KeepStore *keep_new(void)
+{
+    return calloc(1, sizeof(KeepStore));
+}
+
+void keep_free(KeepStore *keep)
+{
+    if (!keep)
+        return;
+    for (size_t i = 0; i < keep->count; ++i) {
+        free(keep->items[i].name);
+        free(keep->items[i].string);
+    }
+    free(keep->items);
+    free(keep);
+}
+
+static struct kept *keep_find(KeepStore *keep, const char *name)
+{
+    for (size_t i = 0; i < keep->count; ++i) {
+        if (strcmp(keep->items[i].name, name) == 0)
+            return &keep->items[i];
+    }
+    return NULL;
+}
+
+/* Scripts */
+
+struct cell {
+    Script *script;
+    bool read;  /* A binding read it in the latest build. */
+    char *keep; /* Its caliv.keep name, or NULL. */
+};
+
+struct timer {
+    double next, interval; /* interval 0: once. */
+    int function;          /* Registry reference; LUA_NOREF when stopped, and the slot free. */
+    unsigned generation;   /* Which handle owns the slot. */
+};
+
+struct timer_handle {
+    size_t index;
+    unsigned generation;
+};
+
+enum command_kind { COMMAND_POLL, COMMAND_WATCH };
+
+struct command {
+    enum command_kind kind;
+    char *line;
+    int cell;       /* Registry reference to the cell it fills. */
+    double every;   /* Poll: seconds between runs. */
+    pid_t pid;      /* 0 when not running. */
+    int fd;         /* Its standard output; -1 when not running. */
+    char *output;
+    size_t length;
+    double next;    /* When to start it again. */
+    double started;
+    double backoff; /* Watch: seconds before restarting one that quit. */
+};
+
+struct watched_file {
+    char *path;
+    DeskWatch watch;
+    int cell;
+};
+
+struct Script {
+    lua_State *L;
+    char *name;
+    const Theme *theme;
+    KeepStore *keep;
+    size_t memory;
+    struct timespec deadline;
+
+    int root; /* Registry reference to the Layer table. */
+    bool building, dirty;
+    unsigned watches;
+
+    struct cell **cells;
+    size_t cell_count, cell_capacity;
+    struct timer *timers;
+    size_t timer_count;
+    struct command *commands;
+    size_t command_count;
+    struct watched_file *files;
+    size_t file_count;
+
+    char *error; /* From a callback, not yet taken. */
+    char *taken;
+
+    /* The build in progress. */
+    Tree *tree;
+    int nodes;
+    const char *path[MAX_DEPTH + 1];
+    int depth;
+};
+
+static Script *script_of(lua_State *L)
+{
+    return *(Script **)lua_getextraspace(L);
+}
+
+static void *lua_allocate(void *data, void *pointer, size_t old_size, size_t new_size)
+{
+    Script *script = data;
+    if (!pointer)
+        old_size = 0;
+    if (new_size == 0) {
+        free(pointer);
+        script->memory -= old_size;
+        return NULL;
+    }
+    if (new_size > old_size && script->memory + (new_size - old_size) > LUA_MEMORY)
+        return NULL;
+    void *grown = realloc(pointer, new_size);
+    if (grown)
+        script->memory = script->memory - old_size + new_size;
+    return grown;
+}
+
+static void start_clock(Script *script)
+{
+    clock_gettime(CLOCK_MONOTONIC, &script->deadline);
+    script->deadline.tv_nsec += RUN_MILLISECONDS * 1000000L;
+    if (script->deadline.tv_nsec >= 1000000000L) {
+        script->deadline.tv_sec++;
+        script->deadline.tv_nsec -= 1000000000L;
+    }
+}
+
+static void time_hook(lua_State *L, lua_Debug *debug)
+{
+    (void)debug;
+    Script *script = script_of(L);
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    if (now.tv_sec > script->deadline.tv_sec ||
+        (now.tv_sec == script->deadline.tv_sec && now.tv_nsec > script->deadline.tv_nsec))
+        luaL_error(L, "took longer than %d ms, stopped", RUN_MILLISECONDS);
+}
+
+/* Things that last (timers, commands, cells) are made when the file runs or
+   in callbacks, not in bindings, which run again on every change. */
+static void not_in_binding(lua_State *L, const char *what)
+{
+    if (script_of(L)->building)
+        luaL_error(L, "%s inside a binding would make a new one on every change: make it at the top of the "
+                      "file",
+                   what);
+}
+
+static void runtime_error(Script *script, const char *message)
+{
+    fprintf(stderr, "caliv: %s\n", message);
+    free(script->error);
+    script->error = strdup(message);
+}
+
+static void name_message(const Script *script, const char *message, int status, char *error, size_t error_size);
+
+/* Call the function below its nargs arguments, time-limited; an error goes
+   to runtime_error, naming the file. */
+static void call_callback(Script *script, int nargs)
+{
+    lua_State *L = script->L;
+    start_clock(script);
+    int status = lua_pcall(L, nargs, 0, 0);
+    if (status != LUA_OK) {
+        char text[1024];
+        name_message(script, lua_tostring(L, -1), status, text, sizeof text);
+        runtime_error(script, text);
+        lua_pop(L, 1);
+    }
+}
+
+/* Widgets */
+
+static const char *const widget_names[] = {"Layer", "Box", "Stack", "Row", "Column", "Spacer", "Text", "Icon", "Image"};
+
+/* Row { ... }: mark the table with its widget name. Text "hi" and Icon "x"
+   take a bare string. */
+static int widget_new(lua_State *L)
+{
+    const char *name = lua_tostring(L, lua_upvalueindex(1));
+    if (lua_type(L, 1) == LUA_TSTRING) {
+        lua_createtable(L, 1, 1);
+        lua_pushvalue(L, 1);
+        lua_rawseti(L, -2, 1);
+    } else if (lua_type(L, 1) == LUA_TTABLE) {
+        lua_settop(L, 1);
+    } else if (lua_isnoneornil(L, 1)) {
+        lua_newtable(L);
+    } else {
+        return luaL_error(L, "%s takes a table, got %s", name, luaL_typename(L, 1));
+    }
+    lua_pushstring(L, name);
+    lua_setfield(L, -2, "__widget");
+    return 1;
+}
+
+/* Colors */
+
+static void push_color(lua_State *L, Color c)
+{
+    char text[16];
+    int r = (int)lroundf(c.r * 255), g = (int)lroundf(c.g * 255), b = (int)lroundf(c.b * 255);
+    int a = (int)lroundf(c.a * 255);
+    if (a == 255)
+        snprintf(text, sizeof text, "#%02x%02x%02x", r, g, b);
+    else
+        snprintf(text, sizeof text, "#%02x%02x%02x%02x", r, g, b, a);
+    lua_pushstring(L, text);
+}
+
+static bool check_color(lua_State *L, int index, Color *color)
+{
+    return lua_type(L, index) == LUA_TSTRING && color_parse(lua_tostring(L, index), color);
+}
+
+/* caliv.alpha("#rrggbb", 0.5) -> "#rrggbb80" */
+static int caliv_alpha(lua_State *L)
+{
+    Color color;
+    if (!check_color(L, 1, &color))
+        return luaL_argerror(L, 1, "expected a color such as \"#1e1e2e\"");
+    double alpha = luaL_checknumber(L, 2);
+    alpha = alpha < 0 ? 0 : alpha > 1 ? 1 : alpha;
+    color.a = (float)(color.a * alpha);
+    push_color(L, color);
+    return 1;
+}
+
+/* caliv.mix(a, b, t): t = 0 is a, 1 is b. */
+static int caliv_mix(lua_State *L)
+{
+    Color a, b;
+    if (!check_color(L, 1, &a))
+        return luaL_argerror(L, 1, "expected a color");
+    if (!check_color(L, 2, &b))
+        return luaL_argerror(L, 2, "expected a color");
+    float t = (float)luaL_checknumber(L, 3);
+    t = t < 0 ? 0 : t > 1 ? 1 : t;
+    push_color(L, (Color){a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t, a.a + (b.a - a.a) * t});
+    return 1;
+}
+
+static int caliv_log(lua_State *L)
+{
+    int count = lua_gettop(L);
+    luaL_Buffer buffer;
+    luaL_buffinit(L, &buffer);
+    for (int i = 1; i <= count; ++i) {
+        if (i > 1)
+            luaL_addchar(&buffer, ' ');
+        luaL_tolstring(L, i, NULL);
+        luaL_addvalue(&buffer);
+    }
+    luaL_pushresult(&buffer);
+    lua_Debug where;
+    if (lua_getstack(L, 1, &where) && lua_getinfo(L, "Sl", &where) && where.currentline > 0)
+        fprintf(stderr, "caliv: %s:%d: %s\n", where.short_src, where.currentline, lua_tostring(L, -1));
+    else
+        fprintf(stderr, "caliv: %s: %s\n", script_of(L)->name, lua_tostring(L, -1));
+    return 0;
+}
+
+/* Cells: state(), caliv.keep(), and what commands and files fill. A binding
+   that reads .value makes the component build again when it changes. */
+
+#define CELL "caliv.cell"
+
+static void cell_forget(Script *script, struct cell *cell)
+{
+    for (size_t i = 0; i < script->cell_count; ++i) {
+        if (script->cells[i] == cell) {
+            script->cells[i] = script->cells[--script->cell_count];
+            return;
+        }
+    }
+}
+
+static int cell_gc(lua_State *L)
+{
+    struct cell *cell = luaL_checkudata(L, 1, CELL);
+    if (cell->script)
+        cell_forget(cell->script, cell);
+    free(cell->keep);
+    cell->keep = NULL;
+    return 0;
+}
+
+static int cell_index(lua_State *L)
+{
+    struct cell *cell = luaL_checkudata(L, 1, CELL);
+    const char *key = lua_tostring(L, 2);
+    if (!key || strcmp(key, "value") != 0)
+        return luaL_error(L, "a state has only .value, not .%s", key ? key : luaL_typename(L, 2));
+    if (cell->script->building)
+        cell->read = true;
+    lua_getiuservalue(L, 1, 1);
+    return 1;
+}
+
+static void cell_store(lua_State *L, struct cell *cell, int value)
+{
+    if (cell->keep) {
+        int type = lua_type(L, value);
+        if (type != LUA_TNIL && type != LUA_TBOOLEAN && type != LUA_TNUMBER && type != LUA_TSTRING)
+            luaL_error(L, "caliv.keep holds nil, true or false, numbers and strings, not a %s", lua_typename(L, type));
+        struct kept *kept = keep_find(cell->script->keep, cell->keep);
+        if (kept) {
+            free(kept->string);
+            kept->string = NULL;
+            kept->type = type;
+            if (type == LUA_TNUMBER) {
+                kept->is_integer = lua_isinteger(L, value);
+                kept->integer = lua_tointeger(L, value);
+                kept->number = lua_tonumber(L, value);
+            }
+            else if (type == LUA_TBOOLEAN)
+                kept->boolean = lua_toboolean(L, value);
+            else if (type == LUA_TSTRING)
+                kept->string = strdup(lua_tostring(L, value));
+        }
+    }
+    lua_pushvalue(L, value);
+    lua_setiuservalue(L, 1, 1);
+    if (cell->read)
+        cell->script->dirty = true;
+}
+
+static int cell_newindex(lua_State *L)
+{
+    struct cell *cell = luaL_checkudata(L, 1, CELL);
+    const char *key = lua_tostring(L, 2);
+    if (!key || strcmp(key, "value") != 0)
+        return luaL_error(L, "a state has only .value");
+    if (cell->script->building)
+        return luaL_error(L, "a binding changed a state: bindings only read, callbacks and timers change");
+    cell_store(L, cell, 3);
+    return 0;
+}
+
+static int cell_tostring(lua_State *L)
+{
+    luaL_checkudata(L, 1, CELL);
+    lua_getiuservalue(L, 1, 1);
+    lua_pushfstring(L, "state(%s)", luaL_tolstring(L, -1, NULL));
+    return 1;
+}
+
+/* Push a new cell holding the value at index value. */
+static struct cell *cell_new(lua_State *L, int value)
+{
+    Script *script = script_of(L);
+    value = lua_absindex(L, value);
+    if (script->cell_count == script->cell_capacity) {
+        size_t capacity = script->cell_capacity ? script->cell_capacity * 2 : 16;
+        struct cell **grown = realloc(script->cells, capacity * sizeof *grown);
+        if (!grown)
+            luaL_error(L, "out of memory");
+        script->cells = grown;
+        script->cell_capacity = capacity;
+    }
+    struct cell *cell = lua_newuserdatauv(L, sizeof *cell, 1);
+    *cell = (struct cell){.script = script};
+    luaL_setmetatable(L, CELL);
+    lua_pushvalue(L, value);
+    lua_setiuservalue(L, -2, 1);
+    script->cells[script->cell_count++] = cell;
+    return cell;
+}
+
+static int state_new(lua_State *L)
+{
+    not_in_binding(L, "state()");
+    lua_settop(L, 1);
+    cell_new(L, 1);
+    return 1;
+}
+
+/* caliv.keep("name", initial): a state that survives the file being saved. */
+static int caliv_keep(lua_State *L)
+{
+    not_in_binding(L, "caliv.keep()");
+    Script *script = script_of(L);
+    const char *name = luaL_checkstring(L, 1);
+    lua_settop(L, 2);
+    struct kept *kept = keep_find(script->keep, name);
+    if (kept) {
+        if (kept->type == LUA_TNUMBER && kept->is_integer)
+            lua_pushinteger(L, kept->integer);
+        else if (kept->type == LUA_TNUMBER)
+            lua_pushnumber(L, kept->number);
+        else if (kept->type == LUA_TBOOLEAN)
+            lua_pushboolean(L, kept->boolean);
+        else if (kept->type == LUA_TSTRING)
+            lua_pushstring(L, kept->string);
+        else
+            lua_pushnil(L);
+    } else {
+        int type = lua_type(L, 2);
+        if (type != LUA_TNIL && type != LUA_TBOOLEAN && type != LUA_TNUMBER && type != LUA_TSTRING)
+            return luaL_error(L, "caliv.keep holds nil, true or false, numbers and strings, not a %s",
+                              lua_typename(L, type));
+        struct kept *grown = realloc(script->keep->items, (script->keep->count + 1) * sizeof *grown);
+        if (!grown)
+            return luaL_error(L, "out of memory");
+        script->keep->items = grown;
+        kept = &grown[script->keep->count++];
+        *kept = (struct kept){.name = strdup(name), .type = type};
+        if (type == LUA_TNUMBER) {
+            kept->is_integer = lua_isinteger(L, 2);
+            kept->integer = lua_tointeger(L, 2);
+            kept->number = lua_tonumber(L, 2);
+        }
+        else if (type == LUA_TBOOLEAN)
+            kept->boolean = lua_toboolean(L, 2);
+        else if (type == LUA_TSTRING)
+            kept->string = strdup(lua_tostring(L, 2));
+        lua_pushvalue(L, 2);
+    }
+    struct cell *cell = cell_new(L, -1);
+    cell->keep = strdup(name);
+    return 1;
+}
+
+/* Set the cell behind a registry reference to the value on top (popped). */
+static void cell_set(Script *script, int reference)
+{
+    lua_State *L = script->L;
+    lua_rawgeti(L, LUA_REGISTRYINDEX, reference);
+    struct cell *cell = lua_touserdata(L, -1);
+    lua_insert(L, -2);
+    lua_setiuservalue(L, -2, 1);
+    lua_pop(L, 1);
+    if (cell && cell->read)
+        script->dirty = true;
+}
+
+/* Timers: caliv.every(seconds, f) and caliv.after(seconds, f). */
+
+#define TIMER "caliv.timer"
+
+static int timer_add(lua_State *L, bool repeat)
+{
+    not_in_binding(L, repeat ? "caliv.every()" : "caliv.after()");
+    Script *script = script_of(L);
+    double seconds = luaL_checknumber(L, 1);
+    luaL_checktype(L, 2, LUA_TFUNCTION);
+    if (!(seconds >= 0.01 && seconds <= 1e7))
+        return luaL_argerror(L, 1, "expected seconds from 0.01");
+    /* A stopped timer's slot is used again; the generation keeps its old
+       handle from stopping the new one. */
+    size_t index = 0;
+    while (index < script->timer_count && script->timers[index].function != LUA_NOREF)
+        ++index;
+    if (index == script->timer_count) {
+        if (script->timer_count >= 4096)
+            return luaL_error(L, "more than 4096 timers");
+        struct timer *grown = realloc(script->timers, (script->timer_count + 1) * sizeof *grown);
+        if (!grown)
+            return luaL_error(L, "out of memory");
+        script->timers = grown;
+        grown[script->timer_count++] = (struct timer){.function = LUA_NOREF};
+    }
+    struct timer_handle *handle = lua_newuserdatauv(L, sizeof *handle, 0);
+    luaL_setmetatable(L, TIMER);
+    lua_pushvalue(L, 2);
+    struct timer *timer = &script->timers[index];
+    timer->function = luaL_ref(L, LUA_REGISTRYINDEX);
+    timer->next = now_seconds() + seconds;
+    timer->interval = repeat ? seconds : 0;
+    timer->generation++;
+    *handle = (struct timer_handle){index, timer->generation};
+    return 1;
+}
+
+static int caliv_every(lua_State *L)
+{
+    return timer_add(L, true);
+}
+
+static int caliv_after(lua_State *L)
+{
+    return timer_add(L, false);
+}
+
+static void timer_stop(Script *script, struct timer *timer)
+{
+    if (timer->function != LUA_NOREF)
+        luaL_unref(script->L, LUA_REGISTRYINDEX, timer->function);
+    timer->function = LUA_NOREF;
+}
+
+static int timer_stop_method(lua_State *L)
+{
+    struct timer_handle *handle = luaL_checkudata(L, 1, TIMER);
+    Script *script = script_of(L);
+    if (handle->index < script->timer_count && script->timers[handle->index].generation == handle->generation)
+        timer_stop(script, &script->timers[handle->index]);
+    return 0;
+}
+
+/* The clock */
+
+/* clock.format("%H:%M"): the time, as strftime has it. A binding that reads
+   it builds again when the minute changes, or the second when the format
+   shows seconds. */
+static int clock_format(lua_State *L)
+{
+    Script *script = script_of(L);
+    const char *format = luaL_optstring(L, 1, "%H:%M");
+    if (script->building) {
+        bool seconds = false;
+        for (const char *p = format; *p; ++p) {
+            if (p[0] == '%' && p[1]) {
+                ++p;
+                if (strchr("sSTrXcs", *p))
+                    seconds = true;
+            }
+        }
+        script->watches |= seconds ? WATCH_SECOND : WATCH_MINUTE;
+    }
+    time_t now = time(NULL);
+    struct tm local;
+    localtime_r(&now, &local);
+    char text[256];
+    size_t length = strftime(text, sizeof text, format, &local);
+    lua_pushlstring(L, text, length);
+    return 1;
+}
+
+static int clock_time(lua_State *L)
+{
+    Script *script = script_of(L);
+    if (script->building)
+        script->watches |= WATCH_SECOND;
+    lua_pushinteger(L, (lua_Integer)time(NULL));
+    return 1;
+}
+
+/* The theme, read live: a binding that reads it builds again when the
+   palette changes. */
+static int theme_index(lua_State *L)
+{
+    Script *script = script_of(L);
+    const char *key = luaL_checkstring(L, 2);
+    script->watches |= script->building ? WATCH_THEME : WATCH_THEME_TOP;
+    const Theme *theme = script->theme;
+    for (int i = 0; i < theme->count; ++i) {
+        if (strcmp(theme->names[i], key) == 0) {
+            uint32_t rgb = theme->rgb[i];
+            push_color(L, (Color){(rgb >> 16 & 0xff) / 255.0f, (rgb >> 8 & 0xff) / 255.0f, (rgb & 0xff) / 255.0f, 1});
+            return 1;
+        }
+    }
+    if (strcmp(key, "font") == 0)
+        lua_pushstring(L, theme->font);
+    else if (strcmp(key, "font_size") == 0)
+        lua_pushnumber(L, theme->font_size);
+    else if (strcmp(key, "icon_font") == 0)
+        lua_pushstring(L, theme->icon_font);
+    else
+        return luaL_error(L, "the theme has no \"%s\"", key);
+    return 1;
+}
+
+static int theme_newindex(lua_State *L)
+{
+    return luaL_error(L, "the theme can't be changed: it's the wallpaper's");
+}
+
+/* Commands */
+
+/* Stop its process group: SIGTERM, then SIGKILL after 100 ms, so one
+   that ignores it can't hold up the shell. */
+static void command_stop(struct command *command)
+{
+    if (command->pid > 0) {
+        kill(-command->pid, SIGTERM);
+        bool gone = false;
+        for (int i = 0; i < 20 && !gone; ++i) {
+            gone = waitpid(command->pid, NULL, WNOHANG) == command->pid;
+            if (!gone)
+                usleep(5000);
+        }
+        if (!gone) {
+            kill(-command->pid, SIGKILL);
+            waitpid(command->pid, NULL, 0);
+        }
+    }
+    if (command->fd >= 0)
+        close(command->fd);
+    command->pid = 0;
+    command->fd = -1;
+}
+
+/* Start /bin/sh -c line with its output in a pipe, in its own process
+   group so stopping it stops what it started. */
+static bool command_start(struct command *command, double now)
+{
+    int pipes[2];
+    if (pipe2(pipes, O_CLOEXEC) < 0)
+        return false;
+    pid_t pid = fork();
+    if (pid < 0) {
+        close(pipes[0]);
+        close(pipes[1]);
+        return false;
+    }
+    if (pid == 0) {
+        setpgid(0, 0);
+        sigset_t none;
+        sigemptyset(&none);
+        sigprocmask(SIG_SETMASK, &none, NULL);
+        signal(SIGPIPE, SIG_DFL);
+        int null = open("/dev/null", O_RDONLY);
+        if (null >= 0)
+            dup2(null, STDIN_FILENO);
+        dup2(pipes[1], STDOUT_FILENO);
+        execl("/bin/sh", "sh", "-c", command->line, (char *)NULL);
+        _exit(127);
+    }
+    setpgid(pid, pid);
+    close(pipes[1]);
+    fcntl(pipes[0], F_SETFL, O_NONBLOCK);
+    command->pid = pid;
+    command->fd = pipes[0];
+    command->length = 0;
+    command->started = now;
+    return true;
+}
+
+/* Push the output without its trailing newlines. */
+static void push_output(lua_State *L, const char *text, size_t length)
+{
+    while (length && (text[length - 1] == '\n' || text[length - 1] == '\r'))
+        --length;
+    lua_pushlstring(L, text, length);
+}
+
+static int exec_add(lua_State *L, enum command_kind kind)
+{
+    not_in_binding(L, kind == COMMAND_POLL ? "exec.poll()" : "exec.watch()");
+    Script *script = script_of(L);
+    const char *line = luaL_checkstring(L, 1);
+    double every = kind == COMMAND_POLL ? luaL_optnumber(L, 2, 5) : 0;
+    if (kind == COMMAND_POLL && !(every >= 0.1 && every <= 1e7))
+        return luaL_argerror(L, 2, "expected seconds from 0.1");
+    /* The same command twice is one process. */
+    for (size_t i = 0; i < script->command_count; ++i) {
+        struct command *command = &script->commands[i];
+        if (command->kind == kind && strcmp(command->line, line) == 0 && command->every == every) {
+            lua_rawgeti(L, LUA_REGISTRYINDEX, command->cell);
+            return 1;
+        }
+    }
+    if (script->command_count == MAX_COMMANDS)
+        return luaL_error(L, "more than %d commands", MAX_COMMANDS);
+    struct command *grown = realloc(script->commands, (script->command_count + 1) * sizeof *grown);
+    if (!grown)
+        return luaL_error(L, "out of memory");
+    script->commands = grown;
+    lua_pushnil(L);
+    cell_new(L, -1);
+    lua_pushvalue(L, -1);
+    int cell = luaL_ref(L, LUA_REGISTRYINDEX);
+    struct command *command = &grown[script->command_count++];
+    *command = (struct command){.kind = kind, .line = strdup(line), .cell = cell, .every = every, .fd = -1, .backoff = 1};
+    double now = now_seconds();
+    if (!command->line || !command_start(command, now))
+        command->next = now + 1;
+    return 1;
+}
+
+/* exec.poll("cmd", seconds): a state with its output, run again every
+   seconds (default 5). */
+static int exec_poll(lua_State *L)
+{
+    return exec_add(L, COMMAND_POLL);
+}
+
+/* exec.watch("cmd"): a state with the last line a long-running command
+   printed; started again when it quits. */
+static int exec_watch(lua_State *L)
+{
+    return exec_add(L, COMMAND_WATCH);
+}
+
+/* exec.run("cmd"): start it and forget it. */
+static int exec_run(lua_State *L)
+{
+    not_in_binding(L, "exec.run()");
+    const char *line = luaL_checkstring(L, 1);
+    pid_t pid = fork();
+    if (pid < 0)
+        return luaL_error(L, "can't start a process: %s", strerror(errno));
+    if (pid == 0) {
+        if (fork() != 0)
+            _exit(0);
+        setsid();
+        sigset_t none;
+        sigemptyset(&none);
+        sigprocmask(SIG_SETMASK, &none, NULL);
+        signal(SIGPIPE, SIG_DFL);
+        int null = open("/dev/null", O_RDWR);
+        if (null >= 0) {
+            dup2(null, STDIN_FILENO);
+            dup2(null, STDOUT_FILENO);
+        }
+        execl("/bin/sh", "sh", "-c", line, (char *)NULL);
+        _exit(127);
+    }
+    waitpid(pid, NULL, 0);
+    return 0;
+}
+
+static void command_read(Script *script, struct command *command, double now)
+{
+    for (;;) {
+        char buffer[4096];
+        ssize_t got = read(command->fd, buffer, sizeof buffer);
+        if (got < 0 && (errno == EAGAIN || errno == EINTR))
+            return;
+        if (got <= 0) {
+            /* It finished, or quit. */
+            if (command->kind == COMMAND_POLL) {
+                push_output(script->L, command->output ? command->output : "", command->length);
+                cell_set(script, command->cell);
+                command->next = now + command->every;
+            } else {
+                command->backoff = now - command->started > 10 ? 1 : fmin(command->backoff * 2, 30);
+                command->next = now + command->backoff;
+            }
+            command_stop(command);
+            return;
+        }
+        if (command->length + (size_t)got > OUTPUT_BYTES) {
+            command->length = 0; /* Too much: keep only what comes next. */
+            if ((size_t)got > OUTPUT_BYTES)
+                continue;
+        }
+        if (!command->output) {
+            command->output = malloc(OUTPUT_BYTES);
+            if (!command->output)
+                return;
+        }
+        memcpy(command->output + command->length, buffer, (size_t)got);
+        command->length += (size_t)got;
+        if (command->kind == COMMAND_WATCH) {
+            /* Each whole line replaces the value. */
+            char *last = NULL;
+            for (size_t i = 0; i < command->length; ++i) {
+                if (command->output[i] == '\n')
+                    last = command->output + i;
+            }
+            if (last) {
+                char *start = last;
+                while (start > command->output && start[-1] != '\n')
+                    --start;
+                push_output(script->L, start, (size_t)(last - start));
+                cell_set(script, command->cell);
+                size_t rest = command->length - (size_t)(last + 1 - command->output);
+                memmove(command->output, last + 1, rest);
+                command->length = rest;
+            }
+        }
+    }
+}
+
+/* files.read(path): a state with the file's text, nil when it's missing;
+   read again when the file changes. */
+static void file_reread(Script *script, struct watched_file *file)
+{
+    lua_State *L = script->L;
+    FILE *stream = fopen(file->path, "rb");
+    if (!stream) {
+        lua_pushnil(L);
+        return;
+    }
+    char *text = malloc(FILE_BYTES);
+    size_t length = text ? fread(text, 1, FILE_BYTES, stream) : 0;
+    fclose(stream);
+    if (text)
+        lua_pushlstring(L, text, length);
+    else
+        lua_pushnil(L);
+    free(text);
+}
+
+static int files_read(lua_State *L)
+{
+    not_in_binding(L, "files.read()");
+    Script *script = script_of(L);
+    const char *given = luaL_checkstring(L, 1);
+    char *path = desk_expand_home(given);
+    if (!path)
+        return luaL_error(L, "can't expand %s", given);
+    for (size_t i = 0; i < script->file_count; ++i) {
+        if (strcmp(script->files[i].path, path) == 0) {
+            free(path);
+            lua_rawgeti(L, LUA_REGISTRYINDEX, script->files[i].cell);
+            return 1;
+        }
+    }
+    if (script->file_count == MAX_FILES) {
+        free(path);
+        return luaL_error(L, "more than %d files", MAX_FILES);
+    }
+    struct watched_file *grown = realloc(script->files, (script->file_count + 1) * sizeof *grown);
+    if (!grown) {
+        free(path);
+        return luaL_error(L, "out of memory");
+    }
+    script->files = grown;
+    struct watched_file *file = &grown[script->file_count++];
+    *file = (struct watched_file){.path = path, .watch = {.fd = -1}};
+    desk_watch_open(&file->watch, path);
+    file_reread(script, file);
+    cell_new(L, -1);
+    lua_pushvalue(L, -1);
+    file->cell = luaL_ref(L, LUA_REGISTRYINDEX);
+    return 1;
+}
+
+/* Animations: spring { stiffness, damping } and ease { duration, curve }. */
+
+static int anim_spring(lua_State *L)
+{
+    lua_settop(L, 1);
+    if (lua_isnil(L, 1))
+        lua_newtable(L);
+    luaL_checktype(L, -1, LUA_TTABLE);
+    lua_pushliteral(L, "spring");
+    lua_setfield(L, -2, "__anim");
+    return 1;
+}
+
+static int anim_ease(lua_State *L)
+{
+    lua_settop(L, 1);
+    if (lua_type(L, 1) == LUA_TNUMBER) {
+        lua_createtable(L, 0, 2);
+        lua_pushvalue(L, 1);
+        lua_setfield(L, -2, "duration");
+    } else if (lua_isnil(L, 1)) {
+        lua_newtable(L);
+    }
+    luaL_checktype(L, -1, LUA_TTABLE);
+    lua_pushliteral(L, "ease");
+    lua_setfield(L, -2, "__anim");
+    return 1;
+}
+
+static void set_function(lua_State *L, const char *name, lua_CFunction function)
+{
+    lua_pushcfunction(L, function);
+    lua_setfield(L, -2, name);
+}
+
+static void open_environment(Script *script)
+{
+    lua_State *L = script->L;
+    luaL_openlibs(L);
+    for (size_t i = 0; i < sizeof widget_names / sizeof *widget_names; ++i) {
+        lua_pushstring(L, widget_names[i]);
+        lua_pushcclosure(L, widget_new, 1);
+        lua_setglobal(L, widget_names[i]);
+    }
+
+    luaL_newmetatable(L, CELL);
+    set_function(L, "__index", cell_index);
+    set_function(L, "__newindex", cell_newindex);
+    set_function(L, "__gc", cell_gc);
+    set_function(L, "__tostring", cell_tostring);
+    lua_pop(L, 1);
+    luaL_newmetatable(L, TIMER);
+    lua_newtable(L);
+    set_function(L, "stop", timer_stop_method);
+    lua_setfield(L, -2, "__index");
+    lua_pop(L, 1);
+
+    lua_newtable(L);
+    set_function(L, "log", caliv_log);
+    set_function(L, "alpha", caliv_alpha);
+    set_function(L, "mix", caliv_mix);
+    set_function(L, "keep", caliv_keep);
+    set_function(L, "every", caliv_every);
+    set_function(L, "after", caliv_after);
+    lua_pushliteral(L, CALIV_VERSION);
+    lua_setfield(L, -2, "version");
+    lua_setglobal(L, "caliv");
+
+    lua_pushcfunction(L, caliv_log);
+    lua_setglobal(L, "print");
+    lua_pushcfunction(L, state_new);
+    lua_setglobal(L, "state");
+    lua_pushcfunction(L, anim_spring);
+    lua_setglobal(L, "spring");
+    lua_pushcfunction(L, anim_ease);
+    lua_setglobal(L, "ease");
+
+    lua_newtable(L);
+    set_function(L, "format", clock_format);
+    set_function(L, "time", clock_time);
+    lua_setglobal(L, "clock");
+
+    lua_newtable(L);
+    set_function(L, "poll", exec_poll);
+    set_function(L, "watch", exec_watch);
+    set_function(L, "run", exec_run);
+    lua_setglobal(L, "exec");
+
+    lua_newtable(L);
+    set_function(L, "read", files_read);
+    lua_setglobal(L, "files");
+
+    lua_newtable(L);
+    lua_newtable(L);
+    set_function(L, "__index", theme_index);
+    set_function(L, "__newindex", theme_newindex);
+    lua_setmetatable(L, -2);
+    lua_setglobal(L, "theme");
+}
+
+/* Reading the returned tables */
+
+__attribute__((noreturn, format(printf, 3, 4))) static void fail(Script *script, const char *key,
+                                                               const char *format, ...)
+{
+    lua_State *L = script->L;
+    luaL_Buffer buffer;
+    luaL_buffinit(L, &buffer);
+    for (int i = 0; i <= script->depth && i <= MAX_DEPTH; ++i) {
+        if (i > 0)
+            luaL_addstring(&buffer, " > ");
+        luaL_addstring(&buffer, script->path[i]);
+    }
+    if (key) {
+        luaL_addstring(&buffer, ": ");
+        luaL_addstring(&buffer, key);
+    }
+    luaL_addstring(&buffer, ": ");
+    va_list arguments;
+    va_start(arguments, format);
+    char message[256];
+    vsnprintf(message, sizeof message, format, arguments);
+    va_end(arguments);
+    luaL_addstring(&buffer, message);
+    luaL_pushresult(&buffer);
+    lua_error(L);
+    abort(); /* lua_error doesn't return. */
+}
+
+/* Push t[key]; a function is a binding: called, and its result used. */
+static int field(Script *script, int table, const char *key)
+{
+    lua_State *L = script->L;
+    lua_getfield(L, table, key);
+    if (lua_type(L, -1) == LUA_TFUNCTION)
+        lua_call(L, 0, 1);
+    return lua_type(L, -1);
+}
+
+static float number_value(Script *script, const char *key, float low, float high)
+{
+    float value = (float)lua_tonumber(script->L, -1);
+    if (!(value >= low && value <= high))
+        fail(script, key, "%g is out of range (%g to %g)", value, low, high);
+    return value;
+}
+
+static float number_field(Script *script, int table, const char *key, float fallback, float low, float high)
+{
+    lua_State *L = script->L;
+    int type = field(script, table, key);
+    float value = fallback;
+    if (type == LUA_TNUMBER)
+        value = number_value(script, key, low, high);
+    else if (type != LUA_TNIL)
+        fail(script, key, "expected a number, got %s", lua_typename(L, type));
+    lua_pop(L, 1);
+    return value;
+}
+
+static bool bool_field(Script *script, int table, const char *key, bool fallback)
+{
+    lua_State *L = script->L;
+    int type = field(script, table, key);
+    bool value = fallback;
+    if (type == LUA_TBOOLEAN)
+        value = lua_toboolean(L, -1);
+    else if (type != LUA_TNIL)
+        fail(script, key, "expected true or false, got %s", lua_typename(L, type));
+    lua_pop(L, 1);
+    return value;
+}
+
+static const char *string_field(Script *script, int table, const char *key, const char *fallback)
+{
+    lua_State *L = script->L;
+    int type = field(script, table, key);
+    const char *value = fallback;
+    if (type == LUA_TSTRING || type == LUA_TNUMBER)
+        value = tree_strdup(script->tree, lua_tostring(L, -1));
+    else if (type != LUA_TNIL)
+        fail(script, key, "expected a string, got %s", lua_typename(L, type));
+    lua_pop(L, 1);
+    if (value == NULL)
+        fail(script, key, "out of memory");
+    return value;
+}
+
+static Color color_value(Script *script, const char *key)
+{
+    lua_State *L = script->L;
+    Color color;
+    if (!check_color(L, -1, &color)) {
+        if (lua_type(L, -1) == LUA_TSTRING)
+            fail(script, key, "\"%s\" isn't a color: use \"#rrggbb\" or \"#rrggbbaa\"", lua_tostring(L, -1));
+        fail(script, key, "expected a color such as \"#1e1e2e\", got %s", luaL_typename(L, -1));
+    }
+    return color;
+}
+
+static bool color_field(Script *script, int table, const char *key, Color *color)
+{
+    lua_State *L = script->L;
+    if (field(script, table, key) == LUA_TNIL) {
+        lua_pop(L, 1);
+        return false;
+    }
+    *color = color_value(script, key);
+    lua_pop(L, 1);
+    return true;
+}
+
+/* A number, or a table of up to four, as in CSS: {all}, {vertical,
+   horizontal}, {top, horizontal, bottom}, {top, right, bottom, left}. */
+static void sides_value(Script *script, const char *key, float out[4], float high)
+{
+    lua_State *L = script->L;
+    int type = lua_type(L, -1);
+    if (type == LUA_TNUMBER) {
+        float value = number_value(script, key, 0, high);
+        out[0] = out[1] = out[2] = out[3] = value;
+    } else if (type == LUA_TTABLE) {
+        int count = (int)lua_rawlen(L, -1);
+        if (count < 1 || count > 4)
+            fail(script, key, "expected 1 to 4 numbers, got %d", count);
+        float v[4];
+        for (int i = 0; i < count; ++i) {
+            if (lua_rawgeti(L, -1, i + 1) != LUA_TNUMBER)
+                fail(script, key, "expected numbers");
+            v[i] = number_value(script, key, 0, high);
+            lua_pop(L, 1);
+        }
+        static const int pick[4][4] = {{0, 0, 0, 0}, {0, 1, 0, 1}, {0, 1, 2, 1}, {0, 1, 2, 3}};
+        for (int i = 0; i < 4; ++i)
+            out[i] = v[pick[count - 1][i]];
+    } else if (type != LUA_TNIL) {
+        fail(script, key, "expected a number or a table of numbers, got %s", lua_typename(L, type));
+    }
+}
+
+static void sides_field(Script *script, int table, const char *key, float out[4], float high)
+{
+    field(script, table, key);
+    sides_value(script, key, out, high);
+    lua_pop(script->L, 1);
+}
+
+static int choice_field(Script *script, int table, const char *key, const char *const *names, const int *values,
+                        int count, int fallback)
+{
+    lua_State *L = script->L;
+    int type = field(script, table, key);
+    int value = fallback;
+    if (type == LUA_TSTRING) {
+        const char *text = lua_tostring(L, -1);
+        int i = 0;
+        while (i < count && strcmp(names[i], text) != 0)
+            ++i;
+        if (i == count) {
+            char list[200] = "";
+            for (int j = 0; j < count; ++j) {
+                strncat(list, j ? ", " : "", sizeof list - strlen(list) - 1);
+                strncat(list, names[j], sizeof list - strlen(list) - 1);
+            }
+            fail(script, key, "\"%s\" isn't one of %s", text, list);
+        }
+        value = values[i];
+    } else if (type != LUA_TNIL) {
+        fail(script, key, "expected a string, got %s", lua_typename(L, type));
+    }
+    lua_pop(L, 1);
+    return value;
+}
+
+static const char *const align_names[] = {"start", "center", "end", "stretch"};
+static const int align_values[] = {ALIGN_START, ALIGN_CENTER, ALIGN_END, ALIGN_STRETCH};
+static const char *const justify_names[] = {"start", "center", "end", "between"};
+static const int justify_values[] = {ALIGN_START, ALIGN_CENTER, ALIGN_END, ALIGN_BETWEEN};
+
+/* Each widget's properties, to catch misspelled ones. */
+static const char *const common_keys[] = {
+    "id", "width", "height", "min_width", "min_height", "max_width", "max_height", "grow", "padding", "gap",
+    "align", "justify", "self", "background", "gradient", "radius", "border", "border_color", "opacity", "clip",
+    "shadow", "translate_x", "translate_y", "scale", "rotation", "animate", "enter", "exit", NULL};
+static const char *const text_keys[] = {"text", "font", "size", "color", "bold", "italic", NULL};
+static const char *const icon_keys[] = {"icon", "font", "size", "color", NULL};
+static const char *const image_keys[] = {"path", "fit", NULL};
+static const char *const layer_keys[] = {"layer", "anchor", "margin", "exclusive", "output", "namespace", "visible",
+                                         NULL};
+
+static bool listed(const char *const *keys, const char *key)
+{
+    for (; keys && *keys; ++keys) {
+        if (strcmp(*keys, key) == 0)
+            return true;
+    }
+    return false;
+}
+
+static void check_keys(Script *script, int table, const char *const *extra)
+{
+    lua_State *L = script->L;
+    lua_pushnil(L);
+    while (lua_next(L, table)) {
+        lua_pop(L, 1);
+        if (lua_type(L, -1) == LUA_TSTRING) {
+            const char *key = lua_tostring(L, -1);
+            if (strcmp(key, "__widget") != 0 && !listed(common_keys, key) && !listed(extra, key))
+                fail(script, NULL, "unknown property \"%s\"", key);
+        } else if (!lua_isinteger(L, -1)) {
+            fail(script, NULL, "unexpected key of type %s", luaL_typename(L, -1));
+        }
+    }
+}
+
+static int prop_index(const char *name)
+{
+    for (int i = 0; i < PROP_COUNT; ++i) {
+        if (strcmp(prop_names[i], name) == 0)
+            return i;
+    }
+    return -1;
+}
+
+static bool prop_is_color(int prop)
+{
+    return prop == PROP_BACKGROUND || prop == PROP_COLOR || prop == PROP_BORDER_COLOR;
+}
+
+/* The cubic-bezier control points of the named curves. */
+static bool curve_named(const char *name, float out[4])
+{
+    static const struct {
+        const char *name;
+        float points[4];
+    } curves[] = {
+        {"linear", {0, 0, 1, 1}},         {"in", {0.32f, 0, 0.67f, 0}},      {"out", {0.33f, 1, 0.68f, 1}},
+        {"in-out", {0.65f, 0, 0.35f, 1}}, {"out-expo", {0.16f, 1, 0.3f, 1}}, {"out-back", {0.34f, 1.56f, 0.64f, 1}},
+    };
+    for (size_t i = 0; i < sizeof curves / sizeof *curves; ++i) {
+        if (strcmp(curves[i].name, name) == 0) {
+            memcpy(out, curves[i].points, sizeof curves[i].points);
+            return true;
+        }
+    }
+    return false;
+}
+
+/* spring { … }, ease { … } or true (a spring) on top of the stack. */
+static AnimSpec spec_value(Script *script, const char *key)
+{
+    lua_State *L = script->L;
+    AnimSpec spec = {.kind = ANIM_SPRING, .stiffness = 300, .damping = 30};
+    if (lua_type(L, -1) == LUA_TBOOLEAN) {
+        if (!lua_toboolean(L, -1))
+            spec.kind = ANIM_NONE;
+        return spec;
+    }
+    if (lua_type(L, -1) != LUA_TTABLE)
+        fail(script, key, "expected spring { ... }, ease { ... } or true, got %s", luaL_typename(L, -1));
+    int t = lua_gettop(L);
+    lua_getfield(L, t, "__anim");
+    const char *kind = lua_tostring(L, -1);
+    if (!kind)
+        fail(script, key, "expected spring { ... } or ease { ... }");
+    bool ease = strcmp(kind, "ease") == 0;
+    lua_pop(L, 1);
+    if (ease) {
+        spec.kind = ANIM_EASE;
+        spec.duration = number_field(script, t, "duration", 0.25f, 0, 60);
+        curve_named("out", spec.bezier);
+        int type = field(script, t, "curve");
+        if (type == LUA_TSTRING) {
+            if (!curve_named(lua_tostring(L, -1), spec.bezier))
+                fail(script, key, "\"%s\" isn't a curve: linear, in, out, in-out, out-expo, out-back, or { x1, y1, "
+                                  "x2, y2 }",
+                     lua_tostring(L, -1));
+        } else if (type == LUA_TTABLE) {
+            if (lua_rawlen(L, -1) != 4)
+                fail(script, key, "a curve is four numbers, as in CSS's cubic-bezier");
+            for (int i = 0; i < 4; ++i) {
+                lua_rawgeti(L, -1, i + 1);
+                spec.bezier[i] = number_value(script, key, -10, 10);
+                lua_pop(L, 1);
+            }
+            if (spec.bezier[0] < 0 || spec.bezier[0] > 1 || spec.bezier[2] < 0 || spec.bezier[2] > 1)
+                fail(script, key, "a curve's x values are from 0 to 1");
+        } else if (type != LUA_TNIL) {
+            fail(script, key, "expected a curve's name or four numbers");
+        }
+        lua_pop(L, 1);
+    } else {
+        spec.stiffness = number_field(script, t, "stiffness", 300, 1, 10000);
+        spec.damping = number_field(script, t, "damping", 30, 0, 1000);
+    }
+    return spec;
+}
+
+/* The value of prop in the table on top, into out[4]. */
+static void prop_value(Script *script, const char *key, int prop, float out[4])
+{
+    if (prop_is_color(prop)) {
+        Color color = color_value(script, key);
+        out[0] = color.r, out[1] = color.g, out[2] = color.b, out[3] = color.a;
+    } else if (prop == PROP_RADIUS) {
+        sides_value(script, key, out, 4096);
+    } else if (lua_type(script->L, -1) == LUA_TNUMBER) {
+        out[0] = number_value(script, key, -16384, 16384);
+    } else {
+        fail(script, key, "%s takes a number", prop_names[prop]);
+    }
+}
+
+/* enter = { opacity = 0, translate_y = -10 }, and the same for exit. */
+static void moves_field(Script *script, int t, const char *key, NodeAnim *anim, bool enter)
+{
+    lua_State *L = script->L;
+    int type = field(script, t, key);
+    if (type == LUA_TTABLE) {
+        int moves = lua_gettop(L);
+        lua_pushnil(L);
+        while (lua_next(L, moves)) {
+            const char *name = lua_type(L, -2) == LUA_TSTRING ? lua_tostring(L, -2) : NULL;
+            int prop = name ? prop_index(name) : -1;
+            if (prop < 0)
+                fail(script, key, "%s isn't something that animates", name ? name : "a number");
+            prop_value(script, key, prop, enter ? anim->enter[prop] : anim->exit[prop]);
+            if (enter)
+                anim->has_enter |= 1u << prop;
+            else
+                anim->has_exit |= 1u << prop;
+            lua_pop(L, 1);
+        }
+    } else if (type != LUA_TNIL) {
+        fail(script, key, "expected a table such as { opacity = 0 }, got %s", lua_typename(L, type));
+    }
+    lua_pop(L, 1);
+}
+
+static void read_anim(Script *script, int t, Node *node)
+{
+    lua_State *L = script->L;
+    lua_getfield(L, t, "animate");
+    bool animate = !lua_isnil(L, -1);
+    lua_pop(L, 1);
+    lua_getfield(L, t, "enter");
+    bool enter = !lua_isnil(L, -1);
+    lua_pop(L, 1);
+    lua_getfield(L, t, "exit");
+    bool exit = !lua_isnil(L, -1);
+    lua_pop(L, 1);
+    if (!animate && !enter && !exit)
+        return;
+    NodeAnim *anim = tree_alloc(script->tree, sizeof *anim);
+    if (!anim)
+        fail(script, NULL, "out of memory");
+    int type = field(script, t, "animate");
+    bool all = type == LUA_TBOOLEAN;
+    if (type == LUA_TTABLE) {
+        lua_getfield(L, -1, "__anim");
+        all = !lua_isnil(L, -1);
+        lua_pop(L, 1);
+    }
+    if (all) {
+        /* animate = spring {}: every property. */
+        AnimSpec spec = spec_value(script, "animate");
+        for (int i = 0; i < PROP_COUNT; ++i)
+            anim->spec[i] = spec;
+    } else if (type == LUA_TTABLE) {
+        int specs = lua_gettop(L);
+        lua_pushnil(L);
+        while (lua_next(L, specs)) {
+            const char *name = lua_type(L, -2) == LUA_TSTRING ? lua_tostring(L, -2) : NULL;
+            int prop = name ? prop_index(name) : -1;
+            if (prop < 0)
+                fail(script, "animate", "%s isn't something that animates: %s", name ? name : "a number",
+                     "width, height, opacity, translate_x, translate_y, scale, rotation, radius, border, background, "
+                     "color, border_color");
+            anim->spec[prop] = spec_value(script, "animate");
+            lua_pop(L, 1);
+        }
+    } else if (type != LUA_TNIL) {
+        fail(script, "animate", "expected spring { ... }, ease { ... }, true, or a table of them by property");
+    }
+    lua_pop(L, 1);
+    moves_field(script, t, "enter", anim, true);
+    moves_field(script, t, "exit", anim, false);
+    node->anim = anim;
+}
+
+static void read_shadow(Script *script, int t, Node *node)
+{
+    lua_State *L = script->L;
+    int type = field(script, t, "shadow");
+    if (type == LUA_TTABLE) {
+        int s = lua_gettop(L);
+        node->shadow.x = number_field(script, s, "x", 0, -4096, 4096);
+        node->shadow.y = number_field(script, s, "y", 2, -4096, 4096);
+        node->shadow.blur = number_field(script, s, "blur", 8, 0, 512);
+        node->shadow.spread = number_field(script, s, "spread", 0, -512, 512);
+        node->shadow.color = (Color){0, 0, 0, 0.35f};
+        color_field(script, s, "color", &node->shadow.color);
+    } else if (type != LUA_TNIL) {
+        fail(script, "shadow", "expected a table such as { blur = 8, y = 2 }, got %s", lua_typename(L, type));
+    }
+    lua_pop(L, 1);
+}
+
+static Color theme_color(const Theme *theme, int role)
+{
+    uint32_t rgb = role < theme->count ? theme->rgb[role] : 0xffffff;
+    return (Color){(rgb >> 16 & 0xff) / 255.0f, (rgb >> 8 & 0xff) / 255.0f, (rgb & 0xff) / 255.0f, 1};
+}
+
+static void read_common(Script *script, int t, Node *node)
+{
+    node->width = node->base_width = number_field(script, t, "width", -1, 0, 16384);
+    node->height = node->base_height = number_field(script, t, "height", -1, 0, 16384);
+    node->min_width = number_field(script, t, "min_width", 0, 0, 16384);
+    node->min_height = number_field(script, t, "min_height", 0, 0, 16384);
+    node->max_width = number_field(script, t, "max_width", -1, 0, 16384);
+    node->max_height = number_field(script, t, "max_height", -1, 0, 16384);
+    node->grow = number_field(script, t, "grow", node->grow, 0, 1000);
+    sides_field(script, t, "padding", node->padding, 4096);
+    node->gap = number_field(script, t, "gap", 0, 0, 4096);
+    node->align = choice_field(script, t, "align", align_names, align_values, 4, (int)node->align);
+    node->justify = choice_field(script, t, "justify", justify_names, justify_values, 4, (int)node->justify);
+    node->self = choice_field(script, t, "self", align_names, align_values, 4, -1);
+    color_field(script, t, "background", &node->background);
+
+    lua_State *L = script->L;
+    int type = field(script, t, "gradient");
+    if (type == LUA_TTABLE) {
+        int g = lua_gettop(L);
+        if (lua_rawlen(L, g) != 2)
+            fail(script, "gradient", "expected two colors, as { \"#from\", \"#to\", angle = 90 }");
+        lua_rawgeti(L, g, 1);
+        node->background = color_value(script, "gradient");
+        lua_pop(L, 1);
+        lua_rawgeti(L, g, 2);
+        node->gradient = color_value(script, "gradient");
+        lua_pop(L, 1);
+        node->has_gradient = true;
+        node->gradient_angle = number_field(script, g, "angle", 0, -3600, 3600);
+    } else if (type != LUA_TNIL) {
+        fail(script, "gradient", "expected a table, got %s", lua_typename(L, type));
+    }
+    lua_pop(L, 1);
+
+    sides_field(script, t, "radius", node->radius, 4096);
+    node->border = number_field(script, t, "border", 0, 0, 1024);
+    node->border_color = theme_color(script->theme, DESK_BORDER_ACTIVE);
+    color_field(script, t, "border_color", &node->border_color);
+    node->opacity = number_field(script, t, "opacity", 1, 0, 1);
+    node->clip = bool_field(script, t, "clip", false);
+    node->translate_x = number_field(script, t, "translate_x", 0, -16384, 16384);
+    node->translate_y = number_field(script, t, "translate_y", 0, -16384, 16384);
+    node->scale = number_field(script, t, "scale", 1, 0, 100);
+    node->rotation = number_field(script, t, "rotation", 0, -36000, 36000);
+    read_shadow(script, t, node);
+    read_anim(script, t, node);
+}
+
+/* The text a Text or Icon shows: t[1] or t.text (t.icon). */
+static const char *content_field(Script *script, int t, const char *key)
+{
+    lua_State *L = script->L;
+    lua_rawgeti(L, t, 1);
+    bool positional = !lua_isnil(L, -1);
+    lua_pop(L, 1);
+    if (positional) {
+        lua_rawgeti(L, t, 1);
+        if (lua_type(L, -1) == LUA_TFUNCTION)
+            lua_call(L, 0, 1);
+        if (lua_type(L, -1) != LUA_TSTRING && lua_type(L, -1) != LUA_TNUMBER)
+            fail(script, key, "expected a string, got %s", luaL_typename(L, -1));
+        const char *text = tree_strdup(script->tree, lua_tostring(L, -1));
+        lua_pop(L, 1);
+        if (lua_rawlen(L, t) > 1)
+            fail(script, NULL, "takes one string, not children");
+        return text ? text : "";
+    }
+    return string_field(script, t, key, "");
+}
+
+/* FNV-1a, for keys. */
+static uint64_t hash_bytes(uint64_t hash, const void *data, size_t length)
+{
+    const unsigned char *bytes = data;
+    for (size_t i = 0; i < length; ++i) {
+        hash ^= bytes[i];
+        hash *= 1099511628211ull;
+    }
+    return hash;
+}
+
+static Node *read_node(Script *script, int t, uint64_t parent_key, int index);
+
+/* Append the widget on top (or each widget of a plain list) to children. */
+static void add_child(Script *script, Node *node, Node ***children, int *capacity, uint64_t key, int *index)
+{
+    lua_State *L = script->L;
+    int type = lua_type(L, -1);
+    if (type == LUA_TNIL || (type == LUA_TBOOLEAN && !lua_toboolean(L, -1)))
+        return; /* Allows `cond and Widget {}`. */
+    if (type != LUA_TTABLE)
+        fail(script, NULL, "child %d is a %s, not a widget", *index + 1, lua_typename(L, type));
+    int child_table = lua_gettop(L);
+    lua_getfield(L, child_table, "__widget");
+    bool widget = !lua_isnil(L, -1);
+    lua_pop(L, 1);
+    if (!widget) {
+        /* A list of widgets, as a function returns for a list of things. */
+        int count = (int)lua_rawlen(L, child_table);
+        lua_pushnil(L);
+        if (lua_next(L, child_table) && count == 0) {
+            lua_pop(L, 2);
+            fail(script, NULL, "a plain table where a widget belongs: write Row { ... }, Text { ... } and so on");
+        }
+        lua_settop(L, child_table);
+        for (int i = 1; i <= count; ++i) {
+            lua_rawgeti(L, child_table, i);
+            add_child(script, node, children, capacity, key, index);
+            lua_pop(L, 1);
+        }
+        return;
+    }
+    if (node->child_count == *capacity) {
+        int grown = *capacity ? *capacity * 2 : 8;
+        Node **bigger = tree_alloc(script->tree, sizeof *bigger * (size_t)grown);
+        if (!bigger)
+            fail(script, NULL, "out of memory");
+        if (node->child_count)
+            memcpy(bigger, *children, sizeof *bigger * (size_t)node->child_count);
+        *children = bigger;
+        *capacity = grown;
+    }
+    Node *child = read_node(script, child_table, key, (*index)++);
+    if (child->type && strcmp(child->type, "Layer") == 0)
+        fail(script, NULL, "a Layer can't be inside another widget");
+    (*children)[node->child_count++] = child;
+}
+
+static void read_children(Script *script, int t, Node *node)
+{
+    lua_State *L = script->L;
+    int count = (int)lua_rawlen(L, t);
+    Node **children = NULL;
+    int capacity = 0, index = 0;
+    for (int i = 1; i <= count; ++i) {
+        if (lua_rawgeti(L, t, i) == LUA_TFUNCTION)
+            lua_call(L, 0, 1);
+        add_child(script, node, &children, &capacity, node->key, &index);
+        lua_pop(L, 1);
+    }
+    node->children = children;
+}
+
+static Node *read_node(Script *script, int t, uint64_t parent_key, int index)
+{
+    lua_State *L = script->L;
+    if (script->depth >= MAX_DEPTH)
+        fail(script, NULL, "nested more than %d deep", MAX_DEPTH);
+    if (++script->nodes > MAX_NODES)
+        fail(script, NULL, "more than %d widgets", MAX_NODES);
+    lua_getfield(L, t, "__widget");
+    const char *name = lua_tostring(L, -1);
+    if (!name) {
+        lua_pop(L, 1);
+        fail(script, NULL, "a plain table where a widget belongs: write Row { ... }, Text { ... } and so on");
+    }
+    name = tree_strdup(script->tree, name);
+    lua_pop(L, 1);
+    script->path[++script->depth] = name;
+
+    enum node_kind kind = NODE_BOX;
+    const char *const *keys = NULL;
+    bool container = true;
+    if (strcmp(name, "Row") == 0) {
+        kind = NODE_ROW;
+    } else if (strcmp(name, "Column") == 0) {
+        kind = NODE_COLUMN;
+    } else if (strcmp(name, "Spacer") == 0) {
+        kind = NODE_SPACER, container = false;
+    } else if (strcmp(name, "Text") == 0) {
+        kind = NODE_TEXT, keys = text_keys, container = false;
+    } else if (strcmp(name, "Icon") == 0) {
+        kind = NODE_TEXT, keys = icon_keys, container = false;
+    } else if (strcmp(name, "Image") == 0) {
+        kind = NODE_IMAGE, keys = image_keys, container = false;
+    } else if (strcmp(name, "Layer") == 0) {
+        keys = layer_keys;
+    }
+    Node *node = tree_alloc(script->tree, sizeof *node);
+    if (!node)
+        fail(script, NULL, "out of memory");
+    node_defaults(node, kind);
+    node->type = name;
+    if (strcmp(name, "Layer") == 0)
+        node->align = ALIGN_STRETCH;
+
+    /* The key: the widget's id when it has one, else its place. Animation
+       follows a widget across builds by it. */
+    uint64_t key = hash_bytes(parent_key ? parent_key : 14695981039346656037ull, name, strlen(name));
+    int type = field(script, t, "id");
+    if (type == LUA_TSTRING || type == LUA_TNUMBER) {
+        size_t length;
+        const char *id = lua_tolstring(L, -1, &length);
+        key = hash_bytes(key ^ 0x9e3779b97f4a7c15ull, id, length);
+    } else if (type == LUA_TNIL) {
+        key = hash_bytes(key, &index, sizeof index);
+    } else {
+        fail(script, "id", "expected a string or a number, got %s", lua_typename(L, type));
+    }
+    lua_pop(L, 1);
+    node->key = key;
+
+    check_keys(script, t, keys);
+    if (!container && kind != NODE_TEXT && kind != NODE_IMAGE && lua_rawlen(L, t) > 0)
+        fail(script, NULL, "takes no children");
+    read_common(script, t, node);
+
+    const Theme *theme = script->theme;
+    if (kind == NODE_TEXT) {
+        bool icon = strcmp(name, "Icon") == 0;
+        node->text = content_field(script, t, icon ? "icon" : "text");
+        const char *font = string_field(script, t, "font", icon ? theme->icon_font : theme->font);
+        bool bold = !icon && bool_field(script, t, "bold", false);
+        bool italic = !icon && bool_field(script, t, "italic", false);
+        if (bold || italic) {
+            char pattern[512];
+            snprintf(pattern, sizeof pattern, "%s%s%s", font, bold ? ":bold" : "", italic ? ":italic" : "");
+            font = tree_strdup(script->tree, pattern);
+        }
+        node->font = font;
+        node->size = number_field(script, t, "size", theme->font_size, 1, 512);
+        node->color = theme_color(theme, DESK_FOREGROUND);
+        color_field(script, t, "color", &node->color);
+    } else if (kind == NODE_IMAGE) {
+        const char *path = content_field(script, t, "path");
+        char *expanded = desk_expand_home(path);
+        node->image = expanded ? tree_strdup(script->tree, expanded) : path;
+        free(expanded);
+        static const char *const fit_names[] = {"contain", "cover", "fill"};
+        static const int fit_values[] = {FIT_CONTAIN, FIT_COVER, FIT_FILL};
+        node->fit = choice_field(script, t, "fit", fit_names, fit_values, 3, FIT_CONTAIN);
+    } else if (container) {
+        read_children(script, t, node);
+    }
+    script->depth--;
+    return node;
+}
+
+/* anchor = "top" (the whole edge), "top-left" (a corner), "center", or a
+   table of edges such as { "top", "left" }. */
+static uint32_t read_anchor(Script *script, int t)
+{
+    lua_State *L = script->L;
+    enum {
+        TOP = ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP,
+        BOTTOM = ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM,
+        LEFT = ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT,
+        RIGHT = ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT,
+    };
+    static const struct {
+        const char *name;
+        uint32_t edges;
+    } shorthands[] = {
+        {"top", TOP | LEFT | RIGHT},       {"bottom", BOTTOM | LEFT | RIGHT}, {"left", LEFT | TOP | BOTTOM},
+        {"right", RIGHT | TOP | BOTTOM},   {"top-left", TOP | LEFT},          {"top-right", TOP | RIGHT},
+        {"bottom-left", BOTTOM | LEFT},    {"bottom-right", BOTTOM | RIGHT},  {"center", 0},
+        {"fill", TOP | BOTTOM | LEFT | RIGHT},
+    };
+    static const struct {
+        const char *name;
+        uint32_t edge;
+    } edges[] = {{"top", TOP}, {"bottom", BOTTOM}, {"left", LEFT}, {"right", RIGHT}};
+    int type = field(script, t, "anchor");
+    uint32_t anchor = TOP | LEFT | RIGHT;
+    if (type == LUA_TSTRING) {
+        const char *text = lua_tostring(L, -1);
+        size_t i = 0;
+        while (i < sizeof shorthands / sizeof *shorthands && strcmp(shorthands[i].name, text) != 0)
+            ++i;
+        if (i == sizeof shorthands / sizeof *shorthands)
+            fail(script, "anchor",
+                 "\"%s\" isn't top, bottom, left, right, a corner such as top-left, center or fill", text);
+        anchor = shorthands[i].edges;
+    } else if (type == LUA_TTABLE) {
+        anchor = 0;
+        int count = (int)lua_rawlen(L, -1);
+        for (int i = 1; i <= count; ++i) {
+            lua_rawgeti(L, -1, i);
+            const char *text = lua_tostring(L, -1);
+            size_t j = 0;
+            while (text && j < 4 && strcmp(edges[j].name, text) != 0)
+                ++j;
+            if (!text || j == 4)
+                fail(script, "anchor", "expected edges: top, bottom, left, right");
+            anchor |= edges[j].edge;
+            lua_pop(L, 1);
+        }
+    } else if (type != LUA_TNIL) {
+        fail(script, "anchor", "expected a string or a table of edges, got %s", lua_typename(L, type));
+    }
+    lua_pop(L, 1);
+    return anchor;
+}
+
+static void read_layer(Script *script, int t, LayerConfig *layer)
+{
+    lua_State *L = script->L;
+    static const char *const layer_names[] = {"background", "bottom", "top", "overlay"};
+    static const int layer_values[] = {ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND, ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM,
+                                       ZWLR_LAYER_SHELL_V1_LAYER_TOP, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY};
+    layer->layer = (uint32_t)choice_field(script, t, "layer", layer_names, layer_values, 4,
+                                          ZWLR_LAYER_SHELL_V1_LAYER_TOP);
+    layer->anchor = read_anchor(script, t);
+    float margin[4] = {0};
+    sides_field(script, t, "margin", margin, 4096);
+    for (int i = 0; i < 4; ++i)
+        layer->margin[i] = (int)lroundf(margin[i]);
+    int type = field(script, t, "exclusive");
+    if (type == LUA_TBOOLEAN) {
+        layer->exclusive_auto = lua_toboolean(L, -1);
+    } else if (type == LUA_TNUMBER) {
+        layer->exclusive = (int)number_value(script, "exclusive", -1, 16384);
+    } else if (type != LUA_TNIL) {
+        fail(script, "exclusive", "expected true, false or a number, got %s", lua_typename(L, type));
+    }
+    lua_pop(L, 1);
+    layer->output = string_field(script, t, "output", "all");
+    layer->name_space = string_field(script, t, "namespace", "caliv");
+    layer->visible = bool_field(script, t, "visible", true);
+}
+
+/* Running */
+
+static int build_protected(lua_State *L)
+{
+    Script *script = script_of(L);
+    lua_rawgeti(L, LUA_REGISTRYINDEX, script->root);
+    int t = lua_gettop(L);
+    script->depth = -1;
+    script->nodes = 0;
+    script->tree->root = read_node(script, t, 0, 0);
+    script->depth = 0;
+    script->path[0] = "Layer";
+    read_layer(script, t, &script->tree->layer);
+    return 0;
+}
+
+static int load_protected(lua_State *L)
+{
+    Script *script = script_of(L);
+    open_environment(script);
+    lua_call(L, 0, 1);
+    if (lua_type(L, -1) != LUA_TTABLE)
+        return luaL_error(L, "the file must return a Layer { ... }, not %s", luaL_typename(L, -1));
+    lua_getfield(L, -1, "__widget");
+    if (!lua_isstring(L, -1) || strcmp(lua_tostring(L, -1), "Layer") != 0)
+        return luaL_error(L, "the file must return a Layer { ... }, not a %s",
+                          lua_isstring(L, -1) ? lua_tostring(L, -1) : "plain table");
+    lua_pop(L, 1);
+    script->root = luaL_ref(L, LUA_REGISTRYINDEX);
+    return 0;
+}
+
+/* Put "name: " before a message Lua didn't place in the file. */
+static void name_message(const Script *script, const char *message, int status, char *error, size_t error_size)
+{
+    if (status == LUA_ERRMEM)
+        message = "out of memory: a component may use 64 MiB";
+    if (!message)
+        message = "an error that isn't a string";
+    size_t name_length = strlen(script->name);
+    if (strncmp(message, script->name, name_length) == 0 && message[name_length] == ':')
+        snprintf(error, error_size, "%s", message);
+    else
+        snprintf(error, error_size, "%s: %s", script->name, message);
+}
+
+char *script_read(const char *path, size_t *length, char *error, size_t error_size)
+{
+    FILE *file = fopen(path, "rb");
+    if (!file) {
+        snprintf(error, error_size, "%s", strerror(errno));
+        return NULL;
+    }
+    char *source = malloc(SOURCE_BYTES + 1);
+    *length = source ? fread(source, 1, SOURCE_BYTES + 1, file) : 0;
+    bool failed = ferror(file);
+    fclose(file);
+    if (!source || failed) {
+        snprintf(error, error_size, "can't read it");
+    } else if (*length > SOURCE_BYTES) {
+        snprintf(error, error_size, "larger than %d MiB", SOURCE_BYTES >> 20);
+    } else {
+        source[*length] = 0;
+        return source;
+    }
+    free(source);
+    return NULL;
+}
+
+Script *script_open(const char *name, const char *source, size_t length, const Theme *theme, KeepStore *keep,
+                    char *error, size_t error_size)
+{
+    Script *script = calloc(1, sizeof *script);
+    if (!script || !(script->name = strdup(name))) {
+        free(script);
+        snprintf(error, error_size, "out of memory");
+        return NULL;
+    }
+    script->theme = theme;
+    script->keep = keep;
+    script->root = LUA_NOREF;
+    script->L = lua_newstate(lua_allocate, script);
+    if (!script->L) {
+        snprintf(error, error_size, "out of memory");
+        script_close(script);
+        return NULL;
+    }
+    lua_State *L = script->L;
+    *(Script **)lua_getextraspace(L) = script;
+    lua_sethook(L, time_hook, LUA_MASKCOUNT, 10000);
+    start_clock(script);
+    /* Messages name the file as "bar.lua:3:", not by its whole path. */
+    char chunk_name[256];
+    snprintf(chunk_name, sizeof chunk_name, "=%s", name);
+    lua_pushcfunction(L, load_protected);
+    int status = luaL_loadbufferx(L, source, length, chunk_name, "t");
+    if (status == LUA_OK)
+        status = lua_pcall(L, 1, 0, 0);
+    if (status != LUA_OK) {
+        name_message(script, lua_tostring(L, -1), status, error, error_size);
+        script_close(script);
+        return NULL;
+    }
+    script->dirty = true;
+    return script;
+}
+
+bool script_build(Script *script, Tree *tree, char *error, size_t error_size)
+{
+    lua_State *L = script->L;
+    if (!tree_init(tree)) {
+        snprintf(error, error_size, "out of memory");
+        return false;
+    }
+    for (size_t i = 0; i < script->cell_count; ++i)
+        script->cells[i]->read = false;
+    script->watches &= WATCH_THEME_TOP;
+    script->tree = tree;
+    script->building = true;
+    script->dirty = false;
+    start_clock(script);
+    lua_pushcfunction(L, build_protected);
+    int status = lua_pcall(L, 0, 0, 0);
+    script->building = false;
+    script->tree = NULL;
+    if (status != LUA_OK) {
+        name_message(script, lua_tostring(L, -1), status, error, error_size);
+        lua_pop(L, 1);
+        tree_free(tree);
+        return false;
+    }
+    return true;
+}
+
+bool script_dirty(const Script *script)
+{
+    return script->dirty;
+}
+
+unsigned script_watches(const Script *script)
+{
+    return script->watches;
+}
+
+void script_touch(Script *script, unsigned what)
+{
+    if (script->watches & what)
+        script->dirty = true;
+}
+
+double script_deadline(const Script *script)
+{
+    double deadline = -1;
+    for (size_t i = 0; i < script->timer_count; ++i) {
+        const struct timer *timer = &script->timers[i];
+        if (timer->function != LUA_NOREF && (deadline < 0 || timer->next < deadline))
+            deadline = timer->next;
+    }
+    for (size_t i = 0; i < script->command_count; ++i) {
+        const struct command *command = &script->commands[i];
+        if (command->pid == 0 && (deadline < 0 || command->next < deadline))
+            deadline = command->next;
+    }
+    return deadline;
+}
+
+size_t script_pollfds(Script *script, struct pollfd *fds, size_t max)
+{
+    size_t count = 0;
+    for (size_t i = 0; i < script->command_count && count < max; ++i)
+        fds[count++] = (struct pollfd){script->commands[i].fd, POLLIN, 0};
+    for (size_t i = 0; i < script->file_count && count < max; ++i)
+        fds[count++] = (struct pollfd){script->files[i].watch.fd, POLLIN, 0};
+    return count;
+}
+
+void script_events(Script *script, const struct pollfd *fds, size_t count, double now)
+{
+    lua_State *L = script->L;
+    size_t at = 0;
+    for (size_t i = 0; i < script->command_count; ++i, ++at) {
+        struct command *command = &script->commands[i];
+        if (at < count && command->fd >= 0 && fds[at].fd == command->fd && fds[at].revents)
+            command_read(script, command, now);
+        else if (command->pid == 0 && now >= command->next && !command_start(command, now))
+            command->next = now + 5;
+    }
+    for (size_t i = 0; i < script->file_count; ++i, ++at) {
+        struct watched_file *file = &script->files[i];
+        if (at < count && file->watch.fd >= 0 && fds[at].fd == file->watch.fd && fds[at].revents &&
+            desk_watch_changed(&file->watch, fds[at].revents)) {
+            file_reread(script, file);
+            cell_set(script, file->cell);
+        }
+    }
+    /* Timers last: a callback may add timers, so walk by index. */
+    for (size_t i = 0; i < script->timer_count; ++i) {
+        struct timer *timer = &script->timers[i];
+        if (timer->function == LUA_NOREF || now < timer->next)
+            continue;
+        if (timer->interval > 0) {
+            timer->next += timer->interval;
+            if (timer->next <= now)
+                timer->next = now + timer->interval; /* Fell behind, as across a suspend: don't catch up. */
+        }
+        lua_rawgeti(L, LUA_REGISTRYINDEX, timer->function);
+        if (timer->interval <= 0)
+            timer_stop(script, timer);
+        call_callback(script, 0);
+    }
+}
+
+const char *script_take_error(Script *script)
+{
+    free(script->taken);
+    script->taken = script->error;
+    script->error = NULL;
+    return script->taken;
+}
+
+void script_close(Script *script)
+{
+    if (!script)
+        return;
+    for (size_t i = 0; i < script->command_count; ++i) {
+        command_stop(&script->commands[i]);
+        free(script->commands[i].line);
+        free(script->commands[i].output);
+    }
+    for (size_t i = 0; i < script->file_count; ++i) {
+        desk_watch_close(&script->files[i].watch);
+        free(script->files[i].path);
+    }
+    /* Cells are freed with the Lua state; they mustn't find the script. */
+    for (size_t i = 0; i < script->cell_count; ++i)
+        script->cells[i]->script = NULL;
+    script->cell_count = 0;
+    if (script->L)
+        lua_close(script->L);
+    free(script->commands);
+    free(script->files);
+    free(script->timers);
+    free(script->cells);
+    free(script->error);
+    free(script->taken);
+    free(script->name);
+    free(script);
+}

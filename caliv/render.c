@@ -66,7 +66,7 @@ static struct {
     GLuint program, quad;
     GLint a_corner;
     GLint u_box, u_view, u_uv, u_rect, u_radius, u_fill, u_fill2, u_dir, u_gradient, u_border, u_border_color,
-        u_mode, u_texture, u_opacity;
+        u_mode, u_texture, u_opacity, u_mx, u_my;
     int view_width, view_height;
 
     struct font_entry *fonts;
@@ -76,13 +76,6 @@ static struct {
     struct image_entry *images;
     size_t image_count, image_capacity;
 } gl;
-
-static double now_seconds(void)
-{
-    struct timespec now;
-    clock_gettime(CLOCK_MONOTONIC, &now);
-    return (double)now.tv_sec + now.tv_nsec / 1e9;
-}
 
 /* EGL */
 
@@ -189,13 +182,16 @@ static const char vertex_source[] =
     "uniform vec4 u_box;\n"  /* The quad: x, y, width, height in buffer pixels. */
     "uniform vec2 u_view;\n"
     "uniform vec4 u_uv;\n"   /* Texture coordinates at the quad's corners. */
+    "uniform vec3 u_mx;\n"   /* The transform's rows: screen = (dot(u_mx, p1), dot(u_my, p1)). */
+    "uniform vec3 u_my;\n"
     "varying vec2 v_pos;\n"
     "varying vec2 v_uv;\n"
     "void main() {\n"
     "    vec2 p = u_box.xy + a_corner * u_box.zw;\n"
     "    v_pos = p;\n"
     "    v_uv = mix(u_uv.xy, u_uv.zw, a_corner);\n"
-    "    vec2 ndc = p / u_view * 2.0 - 1.0;\n"
+    "    vec3 p1 = vec3(p, 1.0);\n"
+    "    vec2 ndc = vec2(dot(u_mx, p1), dot(u_my, p1)) / u_view * 2.0 - 1.0;\n"
     "    gl_Position = vec4(ndc.x, -ndc.y, 0.0, 1.0);\n"
     "}\n";
 
@@ -218,7 +214,7 @@ static const char fragment_source[] =
     "uniform float u_gradient;\n"
     "uniform float u_border;\n"
     "uniform vec4 u_border_color;\n"
-    "uniform float u_mode;\n"        /* 0 shape, 1 text, 2 image. */
+    "uniform float u_mode;\n"        /* 0 shape, 1 text, 2 image, 3 shadow (u_border is its sigma). */
     "uniform sampler2D u_texture;\n"
     "uniform float u_opacity;\n"
     "void main() {\n"
@@ -241,8 +237,15 @@ static const char fragment_source[] =
     "        color = fill * inner + u_border_color * (cover - inner);\n"
     "    } else if (u_mode < 1.5) {\n"
     "        color = u_fill * texture2D(u_texture, v_uv).a;\n"
-    "    } else {\n"
+    "    } else if (u_mode < 2.5) {\n"
     "        color = texture2D(u_texture, v_uv) * cover;\n"
+    "    } else {\n"
+    /* A Gaussian blur of the shape, from the distance: 1 - Φ(d / σ). */
+    "        float x = d / (max(u_border, 0.5) * 1.41421356);\n"
+    "        float t = 1.0 / (1.0 + 0.3275911 * abs(x));\n"
+    "        float e = 1.0 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t\n"
+    "                  + 0.254829592) * t * exp(-x * x);\n"
+    "        color = u_fill * (0.5 - 0.5 * sign(x) * e);\n"
     "    }\n"
     "    gl_FragColor = color * u_opacity;\n"
     "}\n";
@@ -300,6 +303,8 @@ static bool gl_ready(void)
     UNIFORM(u_mode);
     UNIFORM(u_texture);
     UNIFORM(u_opacity);
+    UNIFORM(u_mx);
+    UNIFORM(u_my);
 #undef UNIFORM
     static const GLfloat corners[] = {0, 0, 1, 0, 0, 1, 1, 1};
     glGenBuffers(1, &gl.quad);
@@ -550,10 +555,33 @@ void render_trim(void)
 
 /* Drawing */
 
+/* An affine transform: x' = m[0] x + m[1] y + m[2], y' = m[3] x + m[4] y + m[5]. */
+typedef struct {
+    float m[6];
+} Matrix;
+
+static const Matrix identity = {{1, 0, 0, 0, 1, 0}};
+
+static Matrix multiply(Matrix a, Matrix b)
+{
+    return (Matrix){{
+        a.m[0] * b.m[0] + a.m[1] * b.m[3], a.m[0] * b.m[1] + a.m[1] * b.m[4], a.m[0] * b.m[2] + a.m[1] * b.m[5] + a.m[2],
+        a.m[3] * b.m[0] + a.m[4] * b.m[3], a.m[3] * b.m[1] + a.m[4] * b.m[4], a.m[3] * b.m[2] + a.m[4] * b.m[5] + a.m[5],
+    }};
+}
+
+static void set_matrix(const Matrix *matrix)
+{
+    glUniform3f(gl.u_mx, matrix->m[0], matrix->m[1], matrix->m[2]);
+    glUniform3f(gl.u_my, matrix->m[3], matrix->m[4], matrix->m[5]);
+}
+
 struct draw {
     double scale;
     /* The scissor in buffer pixels, top-left origin; right and bottom exclusive. */
     int clip[4];
+    Matrix matrix;
+    bool transformed; /* matrix isn't the identity. */
 };
 
 typedef struct {
@@ -613,6 +641,29 @@ static void draw_shape(const Node *node, Rect r, double scale, float opacity)
     quad(box, r, no_uv);
 }
 
+static void draw_shadow(const Node *node, Rect r, double scale, float opacity)
+{
+    const Shadow *shadow = &node->shadow;
+    if (shadow->color.a <= 0)
+        return;
+    float sigma = (float)(shadow->blur * scale / 2), spread = (float)(shadow->spread * scale);
+    Rect shape = {r.x + (float)(shadow->x * scale) - spread, r.y + (float)(shadow->y * scale) - spread,
+                  r.w + 2 * spread, r.h + 2 * spread};
+    if (shape.w <= 0 || shape.h <= 0)
+        return;
+    float reach = 3 * sigma + 1;
+    Rect box = {shape.x - reach, shape.y - reach, shape.w + 2 * reach, shape.h + 2 * reach};
+    glUniform1f(gl.u_mode, 3);
+    float radius[4];
+    for (int i = 0; i < 4; ++i)
+        radius[i] = fmaxf(0, (float)(node->radius[i] * scale) + spread);
+    glUniform4f(gl.u_radius, radius[0], radius[1], radius[2], radius[3]);
+    premultiplied(gl.u_fill, shadow->color, opacity);
+    glUniform1f(gl.u_border, sigma);
+    glUniform1f(gl.u_opacity, 1);
+    quad(box, shape, no_uv);
+}
+
 static void draw_text(const Node *node, Rect r, double scale, float opacity)
 {
     if (!node->text[0] || node->color.a <= 0)
@@ -658,25 +709,57 @@ static void draw_image(const Node *node, Rect r, double scale, float opacity)
     quad(box, box, uv);
 }
 
+/* The box around r once transformed, in buffer pixels. */
+static void transformed_bounds(const Matrix *matrix, Rect r, float out[4])
+{
+    float xs[4] = {r.x, r.x + r.w, r.x, r.x + r.w}, ys[4] = {r.y, r.y, r.y + r.h, r.y + r.h};
+    out[0] = out[1] = INFINITY, out[2] = out[3] = -INFINITY;
+    for (int i = 0; i < 4; ++i) {
+        float x = matrix->m[0] * xs[i] + matrix->m[1] * ys[i] + matrix->m[2];
+        float y = matrix->m[3] * xs[i] + matrix->m[4] * ys[i] + matrix->m[5];
+        out[0] = fminf(out[0], x), out[1] = fminf(out[1], y);
+        out[2] = fmaxf(out[2], x), out[3] = fmaxf(out[3], y);
+    }
+}
+
 static void draw_node(const Node *node, struct draw *draw, float opacity)
 {
     opacity *= node->opacity;
-    if (opacity <= 0.001f || node->w <= 0 || node->h <= 0)
+    if (opacity <= 0.001f || node->w <= 0 || node->h <= 0 || node->scale <= 0)
         return;
     Rect r = snapped(node, draw->scale);
-    if (r.x >= draw->clip[2] || r.y >= draw->clip[3] || r.x + r.w <= draw->clip[0] || r.y + r.h <= draw->clip[1])
-        return;
+    Matrix parent = draw->matrix;
+    bool parent_transformed = draw->transformed;
+    if (node->translate_x != 0 || node->translate_y != 0 || node->scale != 1 || node->rotation != 0) {
+        /* Moved, then turned and scaled about the box's center. */
+        float cx = r.x + r.w / 2, cy = r.y + r.h / 2;
+        float tx = (float)(node->translate_x * draw->scale), ty = (float)(node->translate_y * draw->scale);
+        float angle = node->rotation * (float)M_PI / 180, c = cosf(angle) * node->scale, s = sinf(angle) * node->scale;
+        Matrix local = {{c, -s, cx + tx - c * cx + s * cy, s, c, cy + ty - s * cx - c * cy}};
+        draw->matrix = multiply(parent, local);
+        draw->transformed = true;
+        set_matrix(&draw->matrix);
+    }
+    float bounds[4] = {r.x, r.y, r.x + r.w, r.y + r.h};
+    if (draw->transformed)
+        transformed_bounds(&draw->matrix, r, bounds);
+    bool shadowed = node->shadow.color.a > 0;
+    if (!shadowed && node->child_count == 0 &&
+        (bounds[0] >= draw->clip[2] || bounds[1] >= draw->clip[3] || bounds[2] <= draw->clip[0] ||
+         bounds[3] <= draw->clip[1]))
+        goto done;
+    draw_shadow(node, r, draw->scale, opacity);
     draw_shape(node, r, draw->scale, opacity);
     if (node->kind == NODE_TEXT)
         draw_text(node, r, draw->scale, opacity);
     else if (node->kind == NODE_IMAGE)
         draw_image(node, r, draw->scale, opacity);
     if (node->child_count == 0)
-        return;
+        goto done;
     int saved[4];
     memcpy(saved, draw->clip, sizeof saved);
     if (node->clip) {
-        int box[4] = {(int)r.x, (int)r.y, (int)(r.x + r.w), (int)(r.y + r.h)};
+        int box[4] = {(int)floorf(bounds[0]), (int)floorf(bounds[1]), (int)ceilf(bounds[2]), (int)ceilf(bounds[3])};
         for (int i = 0; i < 2; ++i)
             draw->clip[i] = box[i] > draw->clip[i] ? box[i] : draw->clip[i];
         for (int i = 2; i < 4; ++i)
@@ -688,6 +771,12 @@ static void draw_node(const Node *node, struct draw *draw, float opacity)
     if (node->clip) {
         memcpy(draw->clip, saved, sizeof saved);
         set_scissor(draw->clip);
+    }
+done:
+    if (draw->transformed != parent_transformed || memcmp(&draw->matrix, &parent, sizeof parent) != 0) {
+        draw->matrix = parent;
+        draw->transformed = parent_transformed;
+        set_matrix(&parent);
     }
 }
 
@@ -708,13 +797,14 @@ static void draw_tree(int width, int height, double scale, const Node *root, boo
     glBindBuffer(GL_ARRAY_BUFFER, gl.quad);
     glEnableVertexAttribArray((GLuint)gl.a_corner);
     glVertexAttribPointer((GLuint)gl.a_corner, 2, GL_FLOAT, GL_FALSE, 0, NULL);
-    struct draw draw = {.scale = scale, .clip = {0, 0, width, height}};
+    struct draw draw = {.scale = scale, .clip = {0, 0, width, height}, .matrix = identity};
+    set_matrix(&identity);
     set_scissor(draw.clip);
     if (root)
         draw_node(root, &draw, 1);
     if (outline) {
         Node edge = {.kind = NODE_BOX, .x = 0, .y = 0, .w = (float)(width / scale), .h = (float)(height / scale),
-                     .border = 2, .border_color = outline_color, .opacity = 1};
+                     .border = 2, .border_color = outline_color, .opacity = 1, .scale = 1};
         draw_shape(&edge, (Rect){0, 0, (float)width, (float)height}, scale, 1);
     }
 }

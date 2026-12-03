@@ -4,19 +4,22 @@
 /* caliv, the desktop shell: one process that draws the panels on the edge of
    the screen, which are Lua components reloaded when they're saved.
 
-   caliv.c  the Wayland side, outputs, components, surfaces, the loop
-   tree.c   Lua: running a component and turning what it returns into nodes;
-            layout
-   render.c EGL and GLES 2: shapes, text, images, the font and texture caches */
+   caliv.c   the Wayland side, outputs, components, surfaces, the loop
+   script.c  a component's Lua state: running it, building its tree from what
+             it returns, bindings, timers, commands, watched files
+   anim.c    animation: springs and eased tweens between builds
+   tree.c    nodes, colors and layout
+   render.c  EGL and GLES: shapes, shadows, text, images, transforms */
 
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
-#define CALIV_VERSION "0.1.0"
+#define CALIV_VERSION "0.2.0"
 
 struct wl_display;
 struct wl_surface;
+struct pollfd;
 
 /* Straight (not premultiplied) RGBA, each 0 to 1. */
 typedef struct {
@@ -46,16 +49,59 @@ enum fit {
     FIT_FILL,    /* Stretched. */
 };
 
+/* What can animate, and the names components use for them. */
+enum prop {
+    PROP_WIDTH,
+    PROP_HEIGHT,
+    PROP_OPACITY,
+    PROP_TRANSLATE_X,
+    PROP_TRANSLATE_Y,
+    PROP_SCALE,
+    PROP_ROTATION,
+    PROP_RADIUS, /* Four corners. */
+    PROP_BORDER,
+    PROP_BACKGROUND,
+    PROP_COLOR,
+    PROP_BORDER_COLOR,
+    PROP_COUNT,
+};
+
+extern const char *const prop_names[PROP_COUNT];
+
+enum anim_kind { ANIM_NONE, ANIM_SPRING, ANIM_EASE };
+
+typedef struct {
+    enum anim_kind kind;
+    float stiffness, damping; /* Spring. */
+    float duration;           /* Ease, seconds. */
+    float bezier[4];          /* Ease: the curve's control points x1, y1, x2, y2. */
+} AnimSpec;
+
+/* A widget's animation settings: how each property moves, and the values
+   it comes in from and leaves to. */
+typedef struct {
+    AnimSpec spec[PROP_COUNT];
+    float enter[PROP_COUNT][4], exit[PROP_COUNT][4];
+    uint32_t has_enter, has_exit; /* Bits by prop. */
+} NodeAnim;
+
+typedef struct {
+    float x, y, blur, spread;
+    Color color;
+} Shadow;
+
 typedef struct Node Node;
 
 struct Node {
     enum node_kind kind;
     const char *type; /* As the component wrote it, for messages: "Row". */
+    uint64_t key;     /* Identity across builds: from the path, or id. */
     Node **children;
     int child_count;
 
     /* Size in logical pixels; negative means from the content. */
     float width, height;
+    float base_width, base_height; /* As built, before animation. */
     float min_width, min_height, max_width, max_height; /* max < 0: none. */
     float grow;              /* Share of the free space along the parent's main axis. */
     float padding[4];        /* Top, right, bottom, left. */
@@ -73,6 +119,12 @@ struct Node {
     Color border_color;
     float opacity;           /* Multiplies down the tree. */
     bool clip;               /* Cut children to this box (its rectangle). */
+    Shadow shadow;           /* Drawn when its color has alpha. */
+
+    /* Drawn moved, scaled and turned about the center; layout ignores it. */
+    float translate_x, translate_y, scale, rotation;
+
+    const NodeAnim *anim;    /* NULL when nothing animates. */
 
     const char *text;        /* Text: UTF-8. */
     const char *font;        /* Fontconfig pattern. */
@@ -91,12 +143,12 @@ struct Node {
 typedef struct {
     uint32_t layer;     /* ZWLR_LAYER_SHELL_V1_LAYER_*. */
     uint32_t anchor;    /* ZWLR_LAYER_SURFACE_V1_ANCHOR_* bits. */
-    int width, height;  /* 0: fill when anchored on both sides, else from the content. */
     int margin[4];      /* Top, right, bottom, left. */
     int exclusive;      /* Exclusive zone; -1 ignores others'. */
     bool exclusive_auto; /* Reserve the surface's own height (or width). */
     const char *output; /* An output's name, "all" or "focused". */
     const char *name_space;
+    bool visible;
 } LayerConfig;
 
 /* What a component produced: its nodes and its layer, in one arena. */
@@ -108,8 +160,6 @@ typedef struct {
     Arena *arena;
 } Tree;
 
-/* tree.c */
-
 /* The palette and fonts components see as `theme`. */
 typedef struct {
     uint32_t rgb[16];
@@ -120,24 +170,26 @@ typedef struct {
     const char *icon_font;
 } Theme;
 
-/* Read a component's source (at most 4 MiB, NUL-terminated) to give to
-   tree_load. Return it (free it), or NULL with a message in error. */
-char *tree_read(const char *path, size_t *length, char *error, size_t error_size);
+/* tree.c */
 
-/* Run a component's source and build its tree. name ("bar.lua") is how
-   messages call it. On failure return false with a message in error, naming
-   the file and the line where Lua gives one. */
-bool tree_load(const char *name, const char *source, size_t length, const Theme *theme, Tree *tree, char *error,
-               size_t error_size);
-
+bool tree_init(Tree *tree);
 void tree_free(Tree *tree);
 
-/* A tree built in C, such as the error panel: nodes from tree_node, strings
-   from tree_strdup, all freed with the tree. */
-bool tree_init(Tree *tree);
+/* Memory from the tree's arena, zeroed, freed with the tree. */
+void *tree_alloc(Tree *tree, size_t size);
+
+/* Nodes with their defaults; strings copied into the tree. */
 Node *tree_node(Tree *tree, enum node_kind kind, int child_capacity);
+void node_defaults(Node *node, enum node_kind kind);
 const char *tree_strdup(Tree *tree, const char *text);
 void tree_add(Node *parent, Node *child);
+
+/* Put back the sizes the build gave, which animation overwrites. */
+void tree_restore_sizes(Node *root);
+
+/* Every node's size from its content and settings, in measured_w and
+   measured_h, for drawing at scale. */
+void tree_measure(Node *root, double scale);
 
 /* Measure and place every node for a surface of width × height logical
    pixels drawn at scale. A size of 0 lays out at the content's size; the
@@ -146,6 +198,95 @@ void tree_layout(Node *root, float width, float height, double scale);
 
 /* Parse "#rgb", "#rrggbb" or "#rrggbbaa". */
 bool color_parse(const char *text, Color *color);
+
+/* script.c */
+
+typedef struct Script Script;
+
+/* What caliv.keep holds for a component, across reloads. */
+typedef struct KeepStore KeepStore;
+KeepStore *keep_new(void);
+void keep_free(KeepStore *keep);
+
+/* Read a component's source (at most 4 MiB, NUL-terminated). Return it (free
+   it), or NULL with a message in error. */
+char *script_read(const char *path, size_t *length, char *error, size_t error_size);
+
+/* Run a component's source. name ("bar.lua") is how messages call it; the
+   theme is read live, so it must outlive the script. Return NULL with a
+   message in error, naming the file and the line where Lua gives one. */
+Script *script_open(const char *name, const char *source, size_t length, const Theme *theme, KeepStore *keep,
+                    char *error, size_t error_size);
+void script_close(Script *script);
+
+/* Build the tree from what the component returned, running its bindings.
+   Return false with a message when a binding fails. */
+bool script_build(Script *script, Tree *tree, char *error, size_t error_size);
+
+/* Something a binding read has changed since the last build. */
+bool script_dirty(const Script *script);
+
+enum {
+    WATCH_SECOND = 1 << 0,   /* A binding read the clock to the second. */
+    WATCH_MINUTE = 1 << 1,   /* ... to the minute. */
+    WATCH_THEME = 1 << 2,    /* A binding read the theme. */
+    WATCH_THEME_TOP = 1 << 3, /* Code outside bindings did: only a reload catches up. */
+};
+
+/* What it reads that caliv.c tells it about. */
+unsigned script_watches(const Script *script);
+
+/* The clock or the theme changed: mark the script dirty if it read them. */
+void script_touch(Script *script, unsigned what);
+
+/* When the next timer is due, on the CLOCK_MONOTONIC seconds now_seconds
+   gives, or a negative number for none. */
+double script_deadline(const Script *script);
+
+/* The descriptors its commands and watched files need polled: fill up to
+   max and return how many. Give the same slice to script_events. */
+size_t script_pollfds(Script *script, struct pollfd *fds, size_t max);
+
+/* Run what's due: timers, command output, file changes. */
+void script_events(Script *script, const struct pollfd *fds, size_t count, double now);
+
+/* An error from a timer or a callback since last asked, or NULL. The string
+   is the script's until the next call. */
+const char *script_take_error(Script *script);
+
+double now_seconds(void);
+
+/* anim.c */
+
+typedef struct AnimStore AnimStore;
+
+AnimStore *anim_new(void);
+void anim_free(AnimStore *store);
+
+/* The next build comes in fresh: every widget plays its enter. */
+void anim_reset(AnimStore *store);
+
+/* Settings from caliv.conf: a factor on every duration, and off. */
+void anim_settings(double speed, bool enabled);
+
+/* After a build: set each animated property's target from the new tree,
+   starting its animation from where it is. Drops what's gone. */
+void anim_reconcile(AnimStore *store, Node *root, double now);
+
+/* Move every widget with an exit toward it; false when none has one. */
+bool anim_exit(AnimStore *store, double now);
+bool anim_exiting(const AnimStore *store);
+
+/* Leaving, and every property with an exit has reached it, whatever else
+   is still moving. */
+bool anim_exit_done(const AnimStore *store);
+
+/* Shown again while leaving: the next reconcile brings everything back. */
+void anim_cancel_exit(AnimStore *store);
+
+/* Step to now and write the current values into the nodes, ready for
+   tree_layout. Return whether anything is still moving. */
+bool anim_apply(AnimStore *store, Node *root, double now, double scale);
 
 /* render.c */
 
@@ -173,7 +314,7 @@ bool render_swap(RenderTarget *target);
    or NULL. */
 unsigned char *render_offscreen(int width, int height, double scale, const Node *root);
 
-/* A line of text's size in logical pixels at scale, and its baseline. */
+/* A line of text's size in logical pixels at scale. */
 void render_text_size(const char *font, float size, double scale, const char *text, float *width, float *height);
 
 /* An image's size in pixels, or false when it won't load. */
