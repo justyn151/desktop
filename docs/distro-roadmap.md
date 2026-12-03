@@ -146,8 +146,10 @@ All four build in clean roots. Checks:
 
 Tested in QEMU 2026-12-03: BIOS from CD, UEFI from CD (OVMF), and the ISO as a file on a disk; each boots to the automatic login, with dhcpcd getting an address and git reaching GitHub.
 
-- [ ] Boots on the laptop from the Ventoy stick; Arch's disk isn't touched
+- [x] Boots on the laptop from the Ventoy stick; Arch's disk isn't touched (2026-12-03, after linux revision 4 gave UEFI a console)
 - [ ] On the laptop: i915 on the screen, Wi-Fi (`wpa_supplicant`, then dhcpcd), Ethernet, the touchpad, sound, Bluetooth found (firmware loaded, per `dmesg`)
+  - 2026-12-03: the screen, Wi-Fi (WPA2, a DHCP address, HTTPS to github.com), the touchpad (ELAN1203 through i2c-hid) and sound (the ALC256 codec) work. Ethernet and Bluetooth not looked at yet.
+  - Under Ventoy's normal mode the firmware isn't there while the built-in drivers probe: Ventoy unpacks the initramfs itself, in userspace, after they start. mt7921e retries and gets it; `regulatory.db` and i915's DMC are asked for once. Booted from a CD or a disk, the kernel unpacks it first and nothing fails (QEMU shows none).
 
 **Later in 0.5, on the laptop:**
 
