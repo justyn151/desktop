@@ -17,25 +17,26 @@ Ground rules that apply to every phase:
 
 **Next, in order:**
 
-1. `clip`, the clipboard manager, pulled forward next (2026-11-30): the daemon on `ext_data_control_v1` that keeps copies alive (0.1) and its history on disk (0.2). Its picker on Super+V (0.3) is no longer `run --menu`: it waits for `caliv` 0.7 and is built there. The plan is [docs/clip-roadmap.md](docs/clip-roadmap.md); 0.1 is next. See its section in Phase 5
-   - Then `caliv`, the desktop shell (decided 2026-12-03, plan only, not started): one C process on desk that draws bar, run, the popups and the panels, with the panels written in Lua and reloaded on save, and animations built in. It replaces bar, run, notify's drawing, vol's mixer window, blue's and net's TUIs and wall's browser one by one. The plan is [docs/caliv-roadmap.md](docs/caliv-roadmap.md). See its section in Phase 5
-2. Alongside `clip`, `notify` toward 1.0 (see its section in Phase 5). 0.1 to 0.4 are in and installed (activated on first use): cards, the volume and brightness popup, `notify.conf` with live reload, do not disturb, a history panel (`notify history`) and bar's `[notify]` module. Left by hand: restart bar (dwl's `-s` child) for the module, the panel's clicks, Escape and wheel, Helium's notifications. Next is 1.0: checks on real senders, fuzzing, a week of use. The plan is [docs/notify-roadmap.md](docs/notify-roadmap.md)
-3. Alongside `notify`, `page` toward 1.0: its features (0.1 to 0.6) are in. Left: restart dwl (the float rule and brightness keys), the checks on dwl in `page/README.md`, a week as the only PDF and EPUB reader, fuzzing its own input (the places file, the config, the go-to field), README, tag `page-1.0.0`. One known crash is outside page: MuPDF 1.28.6's repair of some cut-off PDFs frees memory twice; reloads avoid it, opening such a file directly doesn't. The plan is [docs/page-roadmap.md](docs/page-roadmap.md)
-4. Alongside `page`, `vol` and `blue` toward 1.0 (hands-on, see [docs/sound-roadmap.md](docs/sound-roadmap.md)):
-   - Restart dwl, then check the audio keys, scrolling and clicking bar's `Vol` (the mixer opens floating and centered) and `BT` (blue opens)
-   - The open mixer checks: a browser tab's stream moved to headphones stays there, a headset switched to HFP adds its mic under Input, removing the default output moves its streams
+1. `caliv`, the desktop shell, first (decided 2026-12-03, plan only, not started): one C process on desk that draws the bar, the launcher, the popups and the panels, with the panels written in Lua and reloaded on save, and animations built in. The existing system is rebuilt in it before anything new starts: bar (0.3), run and the OSD (0.4), vol's mixer and blue's and net's TUIs as panels (0.5), notify's server, cards and history (0.6), wall's browser (0.7), each replacing the old program once it does everything the old one did. The plan is [docs/caliv-roadmap.md](docs/caliv-roadmap.md). See its section in Phase 5
+   - notify 1.0, and the hands-on checks for vol's mixer and blue (below, items 3 and 5), are done against caliv's versions rather than the C ones they replace: notify's open checks (the panel's clicks, Escape and wheel, Helium's notifications) become caliv 0.6's, and the mixer and Bluetooth checks in [docs/sound-roadmap.md](docs/sound-roadmap.md) become caliv 0.5's
+2. Then `clip`, the clipboard manager (pulled forward 2026-11-30, now after caliv): the daemon on `ext_data_control_v1` that keeps copies alive (0.1), its history on disk (0.2), and its picker on Super+V as a caliv component (0.3, in place of `run --menu`). The plan is [docs/clip-roadmap.md](docs/clip-roadmap.md). After it, the other new components in caliv: power, then cal and todo
+3. `notify` toward 1.0, through caliv: 0.1 to 0.4 are in and installed (cards, the volume and brightness popup, `notify.conf` with live reload, do not disturb, a history panel and bar's `[notify]` module). Its server moves into caliv in caliv 0.6 and the `notify` command keeps its command mode; 1.0's checks on real senders, fuzzing and a week of use follow. The plan is [docs/notify-roadmap.md](docs/notify-roadmap.md)
+4. `page` toward 1.0: its features (0.1 to 0.6) are in. Left: restart dwl (the float rule and brightness keys), the checks on dwl in `page/README.md`, a week as the only PDF and EPUB reader, fuzzing its own input (the places file, the config, the go-to field), README, tag `page-1.0.0`. One known crash is outside page: MuPDF 1.28.6's repair of some cut-off PDFs frees memory twice; reloads avoid it, opening such a file directly doesn't. The plan is [docs/page-roadmap.md](docs/page-roadmap.md)
+5. `vol` and `blue` toward 1.0 (hands-on, see [docs/sound-roadmap.md](docs/sound-roadmap.md)), their command lines in C and their windows in caliv:
+   - The audio keys, scrolling and clicking bar's volume and Bluetooth modules (in `bar.lua`)
+   - The open mixer checks, in caliv's mixer panel: a browser tab's stream moved to headphones stays there, a headset switched to HFP adds its mic under Input, removing the default output moves its streams
    - A week of use: calls with a headset, HDMI out, suspend with headphones connected
    - READMEs, tags `vol-1.0.0` and `blue-1.0.0`
-5. The browser's last steps: check Helium is the default for `http`, `https` and `text/html` in `mimeapps.list`, and that its upload and download dialogs come up as files through the portal (the reason for files 0.6)
-6. `files` toward 1.0: live checks, a week of daily use, fuzzing the listing and the portal input, final README, tag `files-1.0.0`. After 1.0: dialogs as windows of their own that can be dragged. files is a mouse-first explorer, not a keyboard-first one.
-7. Alongside `files`, `mark` toward 1.0: the 0.1 to 0.5 live checks in deal (`mark/README.md`), a week of daily use, fuzzing the parser and the pager's input, final README, tag `mark-1.0.0`
-8. Alongside `files`, `view` toward 1.0:
-   - 0.5 live checks: `make -C view install`, `make -C dwl install`, restart dwl, then the four checks in `view/README.md` (floating, `run`, wallpaper recolor; `xdg-open` waits for xdg-utils)
+6. The browser's last steps: check Helium is the default for `http`, `https` and `text/html` in `mimeapps.list`, and that its upload and download dialogs come up as files through the portal (the reason for files 0.6)
+7. `files` toward 1.0: live checks, a week of daily use, fuzzing the listing and the portal input, final README, tag `files-1.0.0`. After 1.0: dialogs as windows of their own that can be dragged. files is a mouse-first explorer, not a keyboard-first one.
+8. Alongside `files`, `mark` toward 1.0: the 0.1 to 0.5 live checks in deal (`mark/README.md`), a week of daily use, fuzzing the parser and the pager's input, final README, tag `mark-1.0.0`
+9. Alongside `files`, `view` toward 1.0:
+   - 0.5 live checks: `make -C view install`, `make -C dwl install`, restart dwl, then the four checks in `view/README.md` (floating, the launcher, wallpaper recolor; `xdg-open` waits for xdg-utils)
    - 0.4 live checks once there are sample files: a portrait phone photo, a WebP, an animated GIF
    - A week as the default image viewer, with annoyances in `docs/view-papercuts.md`
    - Fuzz `desk_image_load` (PNG, JPEG, GIF, WebP, EXIF) under ASan/UBSan for a few hours, especially the hand-written GIF decoder
    - Final README pass and tag `view-1.0.0`
-9. Back to the open items: deal 0.10.4 and 0.11.0 (Phase 1), the week on deal and removing foot (Phase 1.4), shot 0.5 and 1.0 (Phase 4), then Phase 3
+10. Back to the open items: deal 0.10.4 and 0.11.0 (Phase 1), the week on deal and removing foot (Phase 1.4), shot 0.5 and 1.0 (Phase 4), then Phase 3 (for the apps that stay in C)
 
 **Recently finished:**
 
@@ -240,12 +241,11 @@ Notes:
 
 ## Phase 5: Remaining core apps
 
-Rough order, based on what gets touched most often day to day:
+Rough order, based on what gets touched most often day to day. `caliv` comes before all of it (decided 2026-12-03): the existing system is rebuilt in it first, then the list below continues, with each new edge-of-screen app (clip's picker, power, cal, todo) written as a caliv component.
 
 1. `lock`
 2. `notify`: pulled forward (2026-11-29), ahead of `lock`, because the volume and brightness keys have no feedback without it; 0.1 to 0.4 done, 1.0 in progress
-3. `clip`: pulled forward next (2026-11-30), after notify 0.4; its picker moves to `caliv`
-   - `caliv` follows clip 0.2 (decided 2026-12-03), the shell the edge-of-screen apps move into
+3. `clip`: pulled forward (2026-11-30), now right after `caliv` 1.0; its picker is a caliv component
 4. `vol`, with `blue` beside it: both pulled forward after the browser; features done, 1.0 in progress (see [docs/sound-roadmap.md](docs/sound-roadmap.md))
    - `page` follows them, pulled forward ahead of the rest of this list (see below)
 5. `power`
@@ -336,7 +336,7 @@ A terminal markdown viewer, started once `view`'s features were done (0.5), whil
 | 0.5 | Config, palette colors, reload on save, `e` to edit, desktop entry | Done (live checks in deal pending) |
 | 1.0 | Spec corpus, fuzzing, a week of use, README, tag | In progress alongside `files` |
 
-### caliv (decided 2026-12-03)
+### caliv (decided 2026-12-03, first)
 
 The desktop shell, after Quickshell. Today every surface on the edge of the screen is a C program of its own, and anything beyond a config setting means editing C, rebuilding and restarting it; with 20 of them that's 20 builds to keep up. caliv is one C process on desk (Wayland surfaces, a GPU renderer on EGL and GLES, input, animation, and services for dwl, D-Bus, audio, Bluetooth, Wi-Fi, notifications, the clipboard and wallpapers) with the panels themselves written in Lua 5.4 as declarative trees with bindings, as in QML. Saving a component reloads it in place; an error keeps the last working version on screen with the error over it. The detailed plan is [docs/caliv-roadmap.md](docs/caliv-roadmap.md).
 
@@ -353,7 +353,7 @@ The desktop shell, after Quickshell. Today every surface on the edge of the scre
 | 0.4 | Popups, keyboard, animated lists; the launcher replaces run; the OSD | Planned |
 | 0.5 | D-Bus services; the mixer, Bluetooth and Wi-Fi panels | Planned |
 | 0.6 | The notification server and cards; notify's daemon removed | Planned |
-| 0.7 | The clipboard picker, the wallpaper browser, power | Planned |
+| 0.7 | The wallpaper browser; every existing surface now in caliv | Planned |
 | 0.8 | Several outputs, reference docs, measuring | Planned |
 | 1.0 | A week of use, fuzzing, failure checks, README, tag | Planned |
 

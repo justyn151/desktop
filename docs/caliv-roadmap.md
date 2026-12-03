@@ -1,6 +1,6 @@
 # caliv roadmap
 
-Implementation plan for caliv, the desktop shell (project 31 in [PLAN.md](../PLAN.md#the-30-projects)), from 0.1 to 1.0. Decided on 2026-12-03. caliv takes after [Quickshell](https://quickshell.org): one process in C draws every panel, popup and bar on the edge of the screen, and the panels themselves are Lua scripts that reload the moment they're saved, with animations as fluid as Quickshell's.
+Implementation plan for caliv, the desktop shell (project 31 in [PLAN.md](../PLAN.md#the-30-projects)), from 0.1 to 1.0. Decided on 2026-12-03, and first in the order: the existing system is rebuilt in caliv before anything new starts, then clip, power, cal and todo are written as caliv components. caliv takes after [Quickshell](https://quickshell.org): one process in C draws every panel, popup and bar on the edge of the screen, and the panels themselves are Lua scripts that reload the moment they're saved, with animations as fluid as Quickshell's.
 
 ## Why
 
@@ -92,10 +92,15 @@ Each one moves when caliv has what it needs, runs beside the old program until i
 | run | `launcher.lua` | 0.4 |
 | vol's mixer window, blue, net | `mixer.lua`, `bluetooth.lua`, `wifi.lua` as panels from bar | 0.5 |
 | notify's cards, history panel and server | `notifications.lua`, the server in caliv's C side | 0.6 |
-| clip's picker (clip 0.3) | `clipboard.lua` on Super+V | 0.7 |
 | wall's browser | `wallpapers.lua` on Super+W | 0.7 |
-| power (project 14) | `power.lua` | 0.7 |
-| cal and todo (projects 28, 29) | Widgets and panels, once their stores exist | After 1.0 |
+
+New components, written in caliv once 1.0 is done:
+
+| Project | In caliv |
+|---|---|
+| clip's picker (clip 0.3), with clip's daemon | `clipboard.lua` on Super+V |
+| power (project 14) | `power.lua` |
+| cal and todo (projects 28, 29) | Widgets and panels, once their stores exist |
 
 vol and blue keep their command lines (`vol up`, `blue connect …`) for scripts and keys. net and blue's TUIs can stay for use over SSH.
 
@@ -144,11 +149,10 @@ vol and blue keep their command lines (`vol up`, `blue connect …`) for scripts
 - `notifications.lua`: cards, actions, markup, icons, urgency, do not disturb and the history panel, with cards sliding in and the stack moving up as one closes.
 - Check: notify's 1.0 checks against caliv.
 
-## 0.7: The picker, the wallpaper browser and power
+## 0.7: The wallpaper browser
 
-- `clipboard` and `clipboard.lua` on Super+V (clip 0.3's picker, in caliv instead of `run --menu`).
 - `wallpaper` with thumbnails on a worker and the disk cache wall's browser has; `wallpapers.lua` on Super+W, wall's browser removed, its renderer unchanged.
-- `power.lua`: lock, logout, suspend, reboot, shut down.
+- Check: every surface the desktop had on 2026-12-03 outside the real applications is now drawn by caliv, and bar, run and notify's daemon are uninstalled.
 
 ## 0.8: Polish
 
@@ -163,9 +167,14 @@ vol and blue keep their command lines (`vol up`, `blue connect …`) for scripts
 - A component written to fail in every way (errors, loops, huge trees) never takes down the others or the host.
 - README, tag `caliv-1.0.0`.
 
+## After 1.0: new components
+
+- clip (its own roadmap): the daemon in C, then `clipboard` and `clipboard.lua` on Super+V as its 0.3.
+- `power.lua`: lock, logout, suspend, reboot, shut down.
+- cal and todo widgets once they exist.
+
 ## Later, not scheduled
 
-- cal and todo widgets once they exist.
 - The floating-mode taskbar layout of `bar.lua`, with the new compositor (Phase 7).
 - Blur behind caliv's surfaces, which comes from the compositor (dwl's effects plan, scenefx), not from caliv.
 - A system tray (`StatusNotifierItem`), if an app that needs one shows up.
