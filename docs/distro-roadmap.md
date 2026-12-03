@@ -130,17 +130,35 @@ All four build in clean roots. Checks:
 - [x] The VM gets an address from QEMU with dhcpcd, and resolves names (2026-12-03)
 - [x] `pkg sync` pulls from GitHub over HTTPS, and `pkg outdated` answers (2026-12-03)
 
-**On the laptop:**
+**On the laptop, from a live ISO (decided 2026-12-03):** the laptop's internal SSD stays Arch's, and there's no spare USB SSD. So the system runs live from the Ventoy stick: `lfsdev/iso` makes `~/lfsdev/distro-live.iso`, which goes onto the stick as a file. Nothing on the laptop is touched. Installing to a disk waits for the installer (0.9), which the ISO is the start of.
+- **The kernel (linux revision 3):** every driver this laptop uses, built in, from what Arch loads on it:
+  - i915, mt7921e, btusb with btmtk, r8169 (RTL8125), nvme
+  - i2c-hid with hid-multitouch, through intel-lpss (the ELAN touchpad)
+  - snd-hda-intel with the Realtek and HDMI codecs, uvcvideo, asus-nb-wmi, intel-hid
+  - Plus the live ISO's needs: squashfs, iso9660, exFAT, loop, device-mapper, zstd initramfs and firmware.
+- **`linux-firmware`:** only the folders this hardware loads (i915, mediatek, rtl_nic: 48 MB packed of 600). The initramfs carries the files the built-in drivers ask for before the root is mounted, and wireless-regdb.
+- **Limine** boots the ISO, from UEFI or BIOS, CD or USB; with nasm and mtools to build it.
+- **The ISO:**
+  - Stripped (3.6 GB to 1.5 GB), as squashfs under an overlay in memory; 425 MB.
+  - The initramfs finds the ISO by its label, as a device or as a `.iso` file on any partition (Ventoy's stick).
+  - Root logs in by itself. Stage 1 skips fsck when `/` is an overlay.
+- **Wi-Fi for now:** wpa_supplicant (WPA2/WPA3, over libnl) and dhcpcd. NetworkManager follows.
+
+Tested in QEMU 2026-12-03: BIOS from CD, UEFI from CD (OVMF), and the ISO as a file on a disk; each boots to the automatic login, with dhcpcd getting an address and git reaching GitHub.
+
+- [ ] Boots on the laptop from the Ventoy stick; Arch's disk isn't touched
+- [ ] On the laptop: i915 on the screen, Wi-Fi (`wpa_supplicant`, then dhcpcd), Ethernet, the touchpad, sound, Bluetooth found (firmware loaded, per `dmesg`)
+
+**Later in 0.5, on the laptop:**
 
 - **Devices and sessions:** eudev, D-Bus, elogind, basu, polkit.
 - **Networking:** NetworkManager with `wpa_supplicant`, the MT7921 firmware, `wireless-regdb`, nftables, a time service (chrony or `ntpd`).
 - **The kernel for this laptop:** `i915`, `mt7921e`, `btusb`/`btmtk`, NVMe, USB, the touchpad, audio (SOF for Tiger Lake), `tun`, power management. The NVIDIA module comes in 0.6.
 - **Bluetooth:** BlueZ.
-- Installed on an external USB SSD and booted on the laptop.
+- Run live from the Ventoy stick (above); installed to a disk with the installer in 0.9.
 
 ### Checks
 
-- [ ] Boots on the laptop from the USB SSD; Arch's disk isn't touched
 - [ ] Connects to Wi-Fi with `nmcli`, resolves names, keeps the time right
 - [ ] Bluetooth finds and pairs the headphones (`bluetoothctl`)
 - [ ] `loginctl` shows the session; suspend from the lid and resume

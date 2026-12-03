@@ -116,6 +116,9 @@ if [[ "$TERM" = linux ]]; then
 else
   export LANG=en_US.UTF-8
 fi
+
+# runit's services: where sv looks (its default is /service)
+export SVDIR=/var/service
 EOF
 
 cat > etc/inputrc << "EOF"

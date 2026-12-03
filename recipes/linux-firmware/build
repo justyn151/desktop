@@ -1,0 +1,18 @@
+#!/bin/sh -e
+# Firmware, compressed with zstd (the kernel decompresses it), and only the
+# folders this distro's hardware loads: the whole set is 600 MB. New hardware
+# is a new line here.
+#
+#   i915      Intel graphics: Tiger Lake's DMC, GuC, HuC
+#   mediatek  MT7921 Wi-Fi and Bluetooth (MT7961 files)
+#   rtl_nic   Realtek Ethernet (rtl8125)
+dirs="i915 mediatek rtl_nic"
+
+./copy-firmware.sh -j"$(nproc)" --zstd "$PWD/all" > /dev/null
+mkdir -p "$1/usr/lib/firmware"
+for d in $dirs; do
+	cp -a "all/$d" "$1/usr/lib/firmware/"
+done
+for f in LICENSE.i915 LICENCE.mediatek LICENCE.rtlwifi_firmware.txt; do
+	if [ -f "LICENSES/$f" ]; then install -Dm644 "LICENSES/$f" "$1/usr/share/licenses/linux-firmware/$f"; fi
+done

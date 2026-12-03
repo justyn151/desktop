@@ -1,0 +1,5 @@
+#!/bin/sh -e
+# Netlink: how wpa_supplicant talks to the Wi-Fi driver (nl80211)
+./configure --prefix=/usr --sysconfdir=/etc --disable-static
+make
+make DESTDIR="$1" install

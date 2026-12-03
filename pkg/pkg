@@ -819,9 +819,10 @@ run_posts() {
 	for n in $posts; do
 		say "running $n's post-install"
 		if [ -z "$ROOT" ]; then
-			sh -e "$INST/$n/post-install" || die "$n's post-install failed"
+			PATH=/usr/bin:/usr/sbin sh -e "$INST/$n/post-install" || die "$n's post-install failed"
 		elif [ "$(id -u)" = 0 ]; then
-			chroot "$ROOT" /bin/sh -e "/var/lib/pkg/installed/$n/post-install" ||
+			# The system's own PATH: the caller's may lack /usr/sbin (Arch's does)
+			PATH=/usr/bin:/usr/sbin chroot "$ROOT" /bin/sh -e "/var/lib/pkg/installed/$n/post-install" ||
 				die "$n's post-install failed"
 		else
 			say "skipped: only root can run it inside $ROOT"

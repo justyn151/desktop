@@ -1,0 +1,87 @@
+#!/bin/sh
+# The live ISO's initramfs /init (lfsdev/iso puts it there): find the ISO,
+# mount its squashfs read-only with a writable layer in memory over it, and
+# hand over to runit.
+#
+# The ISO is found by its volume label (live=LABEL on the command line):
+#   - as a block device: a CD, QEMU's -cdrom, Ventoy's /dev/mapper/ventoy
+#   - as a .iso file on any partition (up to two folders deep): a Ventoy stick
+#     in its normal mode, where Linux sees only the stick's exFAT partition
+# USB sticks take a moment to appear, so it keeps looking for 30 seconds.
+
+PATH=/bin
+export PATH
+
+rescue() {
+	echo "live: $*"
+	echo "live: a shell; the kernel's messages are in dmesg"
+	exec sh
+}
+
+mkdir -p /proc /sys /dev /iso /part /ro /rw /new
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs dev /dev
+
+label=
+for w in $(cat /proc/cmdline); do
+	case $w in live=*) label=${w#live=} ;; esac
+done
+[ -n "$label" ] || rescue "no live=LABEL on the command line"
+
+found=
+tries=0
+while [ -z "$found" ] && [ $tries -lt 30 ]; do
+	# A device with the label
+	for d in /dev/sr* /dev/mapper/* /dev/vd* /dev/sd* /dev/nvme*; do
+		[ -b "$d" ] || continue
+		if [ "$(blkid -o value -s LABEL "$d" 2> /dev/null)" = "$label" ] &&
+			mount -o ro -t iso9660 "$d" /iso 2> /dev/null; then
+			found="$d"
+			break
+		fi
+	done
+	# An .iso file with the label on a partition
+	if [ -z "$found" ]; then
+		for d in /dev/vd* /dev/sd* /dev/nvme*; do
+			[ -b "$d" ] || continue
+			case $(blkid -o value -s TYPE "$d" 2> /dev/null) in
+			exfat | vfat | ntfs | ntfs3 | ext4 | ext3 | ext2) ;;
+			*) continue ;;
+			esac
+			mount -o ro "$d" /part 2> /dev/null || continue
+			for f in /part/*.iso /part/*/*.iso /part/*/*/*.iso; do
+				[ -f "$f" ] || continue
+				if [ "$(blkid -o value -s LABEL "$f" 2> /dev/null)" = "$label" ] &&
+					mount -o ro,loop -t iso9660 "$f" /iso 2> /dev/null; then
+					found="$f on $d"
+					break
+				fi
+			done
+			[ -n "$found" ] && break
+			umount /part
+		done
+	fi
+	[ -n "$found" ] && break
+	tries=$((tries + 1))
+	sleep 1
+done
+[ -n "$found" ] || rescue "no ISO labelled $label found on any disk"
+echo "live: found $found"
+
+mount -o ro,loop -t squashfs /iso/live/root.sfs /ro || rescue "can't mount /iso/live/root.sfs"
+mount -t tmpfs -o mode=755 rw /rw
+mkdir -p /rw/upper /rw/work
+mount -t overlay overlay -o lowerdir=/ro,upperdir=/rw/upper,workdir=/rw/work /new ||
+	rescue "can't mount the overlay"
+
+# What's under the system stays reachable in /live
+mkdir -p /new/live/iso /new/live/ro /new/live/rw
+mount --move /iso /new/live/iso
+mount --move /ro /new/live/ro
+mount --move /rw /new/live/rw
+if mountpoint -q /part; then mkdir -p /new/live/part; mount --move /part /new/live/part; fi
+
+umount /proc /sys
+mount --move /dev /new/dev
+exec switch_root /new /usr/sbin/init

@@ -17,14 +17,17 @@ cat /etc/hostname > /proc/sys/kernel/hostname
 # don't land in the middle of a login prompt; dmesg still has everything
 dmesg -n 3
 
-# The kernel mounts / read-only: check it, then make it writable
-fsck -a -T /
-if [ $? -ge 4 ]; then
-	echo "fsck found errors it couldn't fix; a root shell, exit to reboot"
-	sulogin
-	runit-init 6
+# The kernel mounts / read-only: check it, then make it writable. Not on
+# the live ISO, whose / is an overlay already writable (in memory)
+if [ "$(awk '$2 == "/" { t = $3 } END { print t }' /proc/mounts)" != overlay ]; then
+	fsck -a -T /
+	if [ $? -ge 4 ]; then
+		echo "fsck found errors it couldn't fix; a root shell, exit to reboot"
+		sulogin
+		runit-init 6
+	fi
+	mount -o remount,rw /
 fi
-mount -o remount,rw /
 mount -a
 swapon -a 2>/dev/null
 

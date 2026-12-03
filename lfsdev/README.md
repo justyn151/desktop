@@ -39,6 +39,7 @@ From 0.2 on `~/lfsdev/lfs` belongs to root, as the book has it. So `lfsdev/toolc
 | `sudo lfsdev/system shell` | A root shell inside the chroot |
 | `sudo lfsdev/system restore` | Back to the state right after chapter 7, to build chapter 8 again |
 | `sudo lfsdev/system image` | Rebuild `~/lfsdev/disk.img` from `~/lfsdev/lfs/final` (changes made inside the VM are lost) |
+| `lfsdev/iso` | The live ISO, `~/lfsdev/distro-live.iso` (distro 0.5): every package from `~/lfsdev/pkgtest`, stripped, as squashfs, with an initramfs and Limine. No sudo; about 2 minutes |
 
 ## Files
 
@@ -83,3 +84,9 @@ In 0.2 (`book2sh`'s tables):
 - Locales: C, en_US, en_GB and id_ID, all UTF-8. Time zone Asia/Jakarta. groff's paper size A4.
 - libffi is built for any x86-64 CPU, not the build machine's (`--with-gcc-arch=x86-64`), as packages must run on other machines.
 - `ln -sv` becomes `ln -sfnv`, so a step that failed halfway can run again from its start.
+
+## The live ISO
+
+`lfsdev/iso` makes `~/lfsdev/distro-live.iso`, for a Ventoy stick (copy it there as a file) or a CD. It runs as the user in a user namespace, where the system's files keep their owners. It installs every package into an empty root, building what's missing into `~/lfsdev/pkgtest` first. Then it strips the copy and packs it as squashfs. `live/init` is the initramfs's script: it finds the ISO by its label (`DISTRO_LIVE`), as a device or as a `.iso` file on any partition. Then it puts a writable layer in memory over the squashfs and starts runit. Root logs in by itself on tty1 and the serial port.
+
+To try it in QEMU: `qemu-system-x86_64 -enable-kvm -m 4G -cdrom ~/lfsdev/distro-live.iso`. Add `-drive if=pflash,format=raw,file=<a copy of /usr/share/edk2/x64/OVMF.4m.fd>` for UEFI.

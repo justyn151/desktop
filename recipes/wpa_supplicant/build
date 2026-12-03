@@ -1,0 +1,50 @@
+#!/bin/sh -e
+# Wi-Fi: WPA2 and WPA3 (SAE), personal and enterprise, over nl80211. No
+# D-Bus yet (NetworkManager brings that); wpa_cli talks to it directly.
+#
+# A runit service for wlan0, not enabled: add a network, then
+#   wpa_passphrase 'SSID' 'password' >> /etc/wpa_supplicant.conf
+#   ln -s /etc/sv/wpa_supplicant /var/service/
+# and dhcpcd gives wlan0 an address.
+cd wpa_supplicant
+cat > .config << 'CFG'
+CONFIG_BACKEND=file
+CONFIG_CTRL_IFACE=y
+CONFIG_DEBUG_FILE=y
+CONFIG_DRIVER_NL80211=y
+CONFIG_DRIVER_WIRED=y
+CONFIG_LIBNL32=y
+CONFIG_IEEE8021X_EAPOL=y
+CONFIG_EAP_MD5=y
+CONFIG_EAP_MSCHAPV2=y
+CONFIG_EAP_TLS=y
+CONFIG_EAP_PEAP=y
+CONFIG_EAP_TTLS=y
+CONFIG_EAP_GTC=y
+CONFIG_PKCS12=y
+CONFIG_WPS=y
+CONFIG_SAE=y
+CONFIG_IEEE80211W=y
+CONFIG_IEEE80211N=y
+CONFIG_IEEE80211AC=y
+CONFIG_IEEE80211AX=y
+CONFIG_IPV6=y
+CONFIG_READLINE=y
+CFLAGS += -I/usr/include/libnl3
+CFG
+make BINDIR=/usr/sbin LIBDIR=/usr/lib
+install -Dm755 wpa_supplicant wpa_cli wpa_passphrase -t "$1/usr/sbin"
+for m in doc/docbook/*.8; do install -Dm644 "$m" -t "$1/usr/share/man/man8"; done
+for m in doc/docbook/*.5; do install -Dm644 "$m" -t "$1/usr/share/man/man5"; done
+mkdir -p "$1/etc"
+cat > "$1/etc/wpa_supplicant.conf" << 'CONF'
+# wpa_supplicant's networks. Add one with
+#   wpa_passphrase 'SSID' 'password' >> /etc/wpa_supplicant.conf
+# or with wpa_cli (add_network, set_network, save_config).
+ctrl_interface=/run/wpa_supplicant
+update_config=1
+CONF
+chmod 600 "$1/etc/wpa_supplicant.conf"
+mkdir -p "$1/etc/sv/wpa_supplicant"
+printf '#!/bin/sh\nexec wpa_supplicant -i wlan0 -c /etc/wpa_supplicant.conf 2>&1\n' > "$1/etc/sv/wpa_supplicant/run"
+chmod 755 "$1/etc/sv/wpa_supplicant/run"
