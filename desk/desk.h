@@ -497,6 +497,11 @@ DeskBuffer *desk_window_buffer(DeskWindow *window, uint32_t format);
    commit. Clears dirty. */
 void desk_window_commit(DeskWindow *window, DeskBuffer *buffer);
 
+/* For a buffer something else attaches and commits, such as
+   eglSwapBuffers: set the viewport and buffer scale, ask for a frame
+   callback and clear dirty. Call it from draw, just before swapping. */
+void desk_window_present(DeskWindow *window);
+
 /* Mark the window dirty and draw now if no frame is pending. */
 void desk_window_redraw(DeskWindow *window);
 

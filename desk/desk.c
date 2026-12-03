@@ -1673,19 +1673,24 @@ DeskBuffer *desk_window_buffer(DeskWindow *window, uint32_t format)
     return desk_buffer_get(&window->buffers, window->shm, width, height, format);
 }
 
-void desk_window_commit(DeskWindow *window, DeskBuffer *buffer)
+void desk_window_present(DeskWindow *window)
 {
     if (window->viewport)
         wp_viewport_set_destination(window->viewport, window->width, window->height);
     wl_surface_set_buffer_scale(window->surface, window->viewport ? 1 : window->buffer_scale);
-    wl_surface_attach(window->surface, buffer->buffer, 0, 0);
-    wl_surface_damage_buffer(window->surface, 0, 0, buffer->width, buffer->height);
     if (window->frame_callback)
         wl_callback_destroy(window->frame_callback);
     window->frame_callback = wl_surface_frame(window->surface);
     wl_callback_add_listener(window->frame_callback, &window_frame_listener, window);
-    wl_surface_commit(window->surface);
     window->dirty = false;
+}
+
+void desk_window_commit(DeskWindow *window, DeskBuffer *buffer)
+{
+    desk_window_present(window);
+    wl_surface_attach(window->surface, buffer->buffer, 0, 0);
+    wl_surface_damage_buffer(window->surface, 0, 0, buffer->width, buffer->height);
+    wl_surface_commit(window->surface);
 }
 
 void desk_window_redraw(DeskWindow *window)
@@ -3272,6 +3277,7 @@ static unsigned char *read_whole(FILE *file, size_t limit, size_t *size, struct 
     return data;
 }
 
+#ifdef DESK_IMAGE_WEBP
 static void premultiply(DeskImage *image)
 {
     size_t bytes = (size_t)image->width * image->height * 4;
@@ -3281,6 +3287,7 @@ static void premultiply(DeskImage *image)
             image->pixels[i + channel] = (unsigned char)((image->pixels[i + channel] * alpha + 127) / 255);
     }
 }
+#endif
 #endif
 
 #ifdef DESK_IMAGE_GIF
