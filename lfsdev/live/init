@@ -19,7 +19,8 @@ rescue() {
 	exec sh
 }
 
-mkdir -p /proc /sys /dev /iso /part /ro /rw /new
+# /run too: switch_root complains when there's none to move
+mkdir -p /proc /sys /dev /run /iso /part /ro /rw /new
 mount -t proc proc /proc
 mount -t sysfs sysfs /sys
 mount -t devtmpfs dev /dev

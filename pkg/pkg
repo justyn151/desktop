@@ -340,7 +340,11 @@ clean_mode() {
 		elif ! ns true > /dev/null 2>&1; then ns_ok="the kernel has no user namespaces"
 		elif ! ns test -r "$(base_pkg glibc)" > /dev/null 2>&1; then
 			ns_ok="the build's root can't read $PKG_CACHE/packages (as root, every directory above it must be open to others)"
-		elif ! grep -qw overlay /proc/filesystems 2> /dev/null && ! modprobe -q overlay 2> /dev/null; then
+		elif ! grep -qw overlay /proc/filesystems 2> /dev/null &&
+			! ns sh -c 'd=$(mktemp -d) && mkdir "$d/l" "$d/u" "$d/w" "$d/m" &&
+				mount -t overlay o -o "lowerdir=$d/l,upperdir=$d/u,workdir=$d/w" "$d/m" &&
+				umount "$d/m"; s=$?; rm -rf "$d"; exit $s' > /dev/null 2>&1; then
+			# Not listed until it's loaded: a real mount loads the module
 			ns_ok="the kernel has no overlayfs"
 		fi
 		if [ "$ns_ok" != yes ]; then

@@ -14,8 +14,12 @@ scripts/config --enable DEVTMPFS --enable DEVTMPFS_MOUNT \
 # The laptop (ASUS, i7-11600H Tiger Lake-H, distro 0.5), every driver built
 # in. Those that need firmware (i915, mt7921e, btusb, r8169) find it in the
 # live ISO's initramfs, so there are no modules and no udev for hardware.
+# The screen: simpledrm on UEFI's framebuffer from the start, then i915;
+# both give the text console a screen only with DRM_FBDEV_EMULATION (without
+# it, a UEFI boot is black: revision 3 on the laptop).
 scripts/config --enable PCI --enable ACPI --enable EFI --enable EFI_STUB \
                --enable DRM --enable DRM_I915 --enable DRM_SIMPLEDRM \
+               --enable SYSFB_SIMPLEFB --enable DRM_EFIDRM --enable DRM_FBDEV_EMULATION \
                --enable FB --enable FRAMEBUFFER_CONSOLE --enable ACPI_VIDEO \
                --enable BACKLIGHT_CLASS_DEVICE \
                --enable CFG80211 --enable MAC80211 --enable RFKILL \
