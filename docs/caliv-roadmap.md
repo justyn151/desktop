@@ -108,6 +108,8 @@ vol and blue keep their command lines (`vol up`, `blue connect …`) for scripts
 
 ## 0.1: The host
 
+Done 2026-12-03 (`caliv/`, checks on the real session pending, listed in `caliv/README.md`). Where it differs from the list below: text is a texture per string rather than a glyph atlas (an atlas pays off once text animates or changes every frame, 0.2); the whole surface is redrawn on a change, with damage left for 0.2; `clip` is rectangular and `opacity` per widget until offscreen layers come with animation. Added: `caliv --snapshot`, which draws a component into a PNG through surfaceless EGL, for checks without a compositor. desk gained `desk_window_present`, the frame callback and scale for a buffer EGL commits.
+
 - `caliv` starts, loads every component in `~/.config/caliv/`, and draws them.
 - Layer surfaces per component and per output, scale and fractional scale, the palette.
 - The renderer: rectangles with radius, borders and gradients, text from the atlas with desk's fallback fonts, images, clipping, opacity, damage.
