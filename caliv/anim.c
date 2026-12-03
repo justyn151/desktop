@@ -66,57 +66,6 @@ static float epsilon(int prop)
     return prop == PROP_OPACITY || prop == PROP_SCALE || (channels(prop) == 4 && prop != PROP_RADIUS) ? 0.002f : 0.05f;
 }
 
-static void color_out(Color c, float v[4])
-{
-    v[0] = c.r, v[1] = c.g, v[2] = c.b, v[3] = c.a;
-}
-
-static Color color_in(const float v[4])
-{
-    float a = v[3] < 0 ? 0 : v[3] > 1 ? 1 : v[3];
-    return (Color){v[0], v[1], v[2], a};
-}
-
-/* The value the build gave, the animation's target. */
-static void prop_read(const Node *node, int prop, float v[4])
-{
-    switch (prop) {
-    case PROP_WIDTH: v[0] = node->base_width; break;
-    case PROP_HEIGHT: v[0] = node->base_height; break;
-    case PROP_OPACITY: v[0] = node->opacity; break;
-    case PROP_TRANSLATE_X: v[0] = node->translate_x; break;
-    case PROP_TRANSLATE_Y: v[0] = node->translate_y; break;
-    case PROP_SCALE: v[0] = node->scale; break;
-    case PROP_ROTATION: v[0] = node->rotation; break;
-    case PROP_RADIUS: memcpy(v, node->radius, sizeof node->radius); break;
-    case PROP_BORDER: v[0] = node->border; break;
-    case PROP_BACKGROUND: color_out(node->background, v); break;
-    case PROP_COLOR: color_out(node->color, v); break;
-    case PROP_BORDER_COLOR: color_out(node->border_color, v); break;
-    }
-}
-
-static void prop_write(Node *node, int prop, const float v[4])
-{
-    switch (prop) {
-    case PROP_WIDTH: node->width = fmaxf(0, v[0]); break;
-    case PROP_HEIGHT: node->height = fmaxf(0, v[0]); break;
-    case PROP_OPACITY: node->opacity = v[0] < 0 ? 0 : v[0] > 1 ? 1 : v[0]; break;
-    case PROP_TRANSLATE_X: node->translate_x = v[0]; break;
-    case PROP_TRANSLATE_Y: node->translate_y = v[0]; break;
-    case PROP_SCALE: node->scale = fmaxf(0, v[0]); break;
-    case PROP_ROTATION: node->rotation = v[0]; break;
-    case PROP_RADIUS:
-        for (int i = 0; i < 4; ++i)
-            node->radius[i] = fmaxf(0, v[i]);
-        break;
-    case PROP_BORDER: node->border = fmaxf(0, v[0]); break;
-    case PROP_BACKGROUND: node->background = color_in(v); break;
-    case PROP_COLOR: node->color = color_in(v); break;
-    case PROP_BORDER_COLOR: node->border_color = color_in(v); break;
-    }
-}
-
 static bool same(const float a[4], const float b[4], int n)
 {
     for (int i = 0; i < n; ++i) {
@@ -191,7 +140,7 @@ static void reconcile_node(AnimStore *store, Node *node, double now)
             spec = (AnimSpec){.kind = ANIM_EASE, .duration = 0.25f, .bezier = {0.33f, 1, 0.68f, 1}};
         bool auto_size = (prop == PROP_WIDTH && node->base_width < 0) || (prop == PROP_HEIGHT && node->base_height < 0);
         float target[4] = {0};
-        prop_read(node, prop, target);
+        node_prop_get(node, prop, target);
         struct anim *anim = find(store, node->key, prop);
         if (!anim) {
             /* New: in from its enter, or straight at its value. */
@@ -370,7 +319,7 @@ bool anim_apply(AnimStore *store, Node *root, double now, double scale)
         if (anim->active)
             step(anim, dt, now);
         active |= anim->active;
-        prop_write(anim->node, anim->prop, anim->value);
+        node_prop_write(anim->node, anim->prop, anim->value);
     }
     return active;
 }

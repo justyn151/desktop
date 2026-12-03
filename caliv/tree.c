@@ -253,6 +253,114 @@ static void arrange(Node *node, float x, float y, float w, float h)
     }
 }
 
+static void color_out(Color c, float v[4])
+{
+    v[0] = c.r, v[1] = c.g, v[2] = c.b, v[3] = c.a;
+}
+
+static Color color_in(const float v[4])
+{
+    float a = v[3] < 0 ? 0 : v[3] > 1 ? 1 : v[3];
+    return (Color){v[0], v[1], v[2], a};
+}
+
+/* The value the build gave: the base size for width and height. */
+void node_prop_get(const Node *node, int prop, float v[4])
+{
+    switch (prop) {
+    case PROP_WIDTH: v[0] = node->base_width; break;
+    case PROP_HEIGHT: v[0] = node->base_height; break;
+    case PROP_OPACITY: v[0] = node->opacity; break;
+    case PROP_TRANSLATE_X: v[0] = node->translate_x; break;
+    case PROP_TRANSLATE_Y: v[0] = node->translate_y; break;
+    case PROP_SCALE: v[0] = node->scale; break;
+    case PROP_ROTATION: v[0] = node->rotation; break;
+    case PROP_RADIUS: memcpy(v, node->radius, sizeof node->radius); break;
+    case PROP_BORDER: v[0] = node->border; break;
+    case PROP_BACKGROUND: color_out(node->background, v); break;
+    case PROP_COLOR: color_out(node->color, v); break;
+    case PROP_BORDER_COLOR: color_out(node->border_color, v); break;
+    }
+}
+
+void node_prop_write(Node *node, int prop, const float v[4])
+{
+    switch (prop) {
+    case PROP_WIDTH: node->width = fmaxf(0, v[0]); break;
+    case PROP_HEIGHT: node->height = fmaxf(0, v[0]); break;
+    case PROP_OPACITY: node->opacity = v[0] < 0 ? 0 : v[0] > 1 ? 1 : v[0]; break;
+    case PROP_TRANSLATE_X: node->translate_x = v[0]; break;
+    case PROP_TRANSLATE_Y: node->translate_y = v[0]; break;
+    case PROP_SCALE: node->scale = fmaxf(0, v[0]); break;
+    case PROP_ROTATION: node->rotation = v[0]; break;
+    case PROP_RADIUS:
+        for (int i = 0; i < 4; ++i)
+            node->radius[i] = fmaxf(0, v[i]);
+        break;
+    case PROP_BORDER: node->border = fmaxf(0, v[0]); break;
+    case PROP_BACKGROUND: node->background = color_in(v); break;
+    case PROP_COLOR: node->color = color_in(v); break;
+    case PROP_BORDER_COLOR: node->border_color = color_in(v); break;
+    }
+}
+
+/* A value set while building, such as a hovered override: the base size
+   too, so animation starts from it. */
+void node_prop_set(Node *node, int prop, const float v[4])
+{
+    node_prop_write(node, prop, v);
+    if (prop == PROP_WIDTH)
+        node->base_width = node->width;
+    else if (prop == PROP_HEIGHT)
+        node->base_height = node->height;
+}
+
+/* Hit testing */
+
+/* p in the node's own frame: its translate, scale and rotation about its
+   center undone. */
+static bool untransform(const Node *node, float *x, float *y)
+{
+    if (node->translate_x == 0 && node->translate_y == 0 && node->scale == 1 && node->rotation == 0)
+        return true;
+    if (node->scale <= 0)
+        return false;
+    float cx = node->x + node->w / 2, cy = node->y + node->h / 2;
+    float dx = *x - cx - node->translate_x, dy = *y - cy - node->translate_y;
+    float angle = -node->rotation * (float)M_PI / 180, c = cosf(angle), s = sinf(angle);
+    *x = cx + (c * dx - s * dy) / node->scale;
+    *y = cy + (s * dx + c * dy) / node->scale;
+    return true;
+}
+
+static int hit(Node *node, float x, float y, Node **path, int depth, int max)
+{
+    if (node->opacity <= 0.001f || !untransform(node, &x, &y))
+        return 0;
+    bool inside = x >= node->x && y >= node->y && x < node->x + node->w && y < node->y + node->h;
+    if (!inside && node->clip)
+        return 0;
+    /* The last child is drawn on top: it's hit first. */
+    for (int i = node->child_count - 1; i >= 0; --i) {
+        if (depth + 1 >= max)
+            break;
+        int found = hit(node->children[i], x, y, path, depth + 1, max);
+        if (found) {
+            path[depth] = node;
+            return found;
+        }
+    }
+    if (!inside)
+        return 0;
+    path[depth] = node;
+    return depth + 1;
+}
+
+int tree_hit(Node *root, float x, float y, Node **path, int max)
+{
+    return root && max > 0 ? hit(root, x, y, path, 0, max) : 0;
+}
+
 void tree_restore_sizes(Node *node)
 {
     node->width = node->base_width;

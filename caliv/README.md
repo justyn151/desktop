@@ -6,8 +6,10 @@ is a Lua file that's reloaded the moment it's saved. It takes after
 Quickshell. The plan, 0.1 to 1.0, is in
 [docs/caliv-roadmap.md](../docs/caliv-roadmap.md).
 
-This is 0.2: live values and animation. Input (clicks, scrolling) and the
-compositor's workspaces come in 0.3.
+This is 0.3: pointer input, the compositor, audio, battery, network,
+Bluetooth and notification services, and a new bar
+([shell/bar.lua](shell/bar.lua)) to replace `bar`. Popups, the keyboard,
+the launcher and the OSD come in 0.4.
 
 ## Build and install
 
@@ -17,7 +19,8 @@ make install PREFIX=~/.local
 ```
 
 Needs wayland-client, wayland-egl, EGL and GLES 2 (Mesa), Lua 5.4 (`lua54`),
-wlr-protocols, freetype2, fontconfig, libpng and libjpeg.
+wayland-protocols, wlr-protocols, freetype2, fontconfig, libpng, libjpeg,
+libpulse (PipeWire's pipewire-pulse serves it) and libsystemd (sd-bus).
 
 ## Usage
 
@@ -139,8 +142,53 @@ Every widget:
 | `output` | `all` (default: one surface per output), an output's name such as `eDP-1`, or `focused` |
 | `namespace` | The layer surface's namespace, for compositor rules (default `caliv`) |
 | `visible` | `false` plays the widgets' `exit` animations, then closes the surface; `true` opens it again with their `enter` (default `true`) |
+| `input` | `false` lets the pointer through to what's below (default `true`) |
+
+A component with `output = "all"` is built once per output: `screen.name`
+is the output it's being built for (`nil` for `focused`, and outside
+bindings), and the `compositor` functions answer for that output.
 
 Colors are `"#rgb"`, `"#rrggbb"` or `"#rrggbbaa"`.
+
+### The pointer
+
+| Property | Value |
+|---|---|
+| `on_click = function(button)` | A press and release on the widget; `button` is `"left"`, `"right"`, `"middle"`, `"back"` or `"forward"` |
+| `on_press`, `on_release` | The same, for each half |
+| `on_scroll = function(down, right)` | Wheel steps (negative up or left); a touchpad's every 24 px |
+| `on_hover = function(inside)` | The pointer came onto the widget (or a child), or left |
+| `hovered = { ... }`, `pressed = { ... }` | Values that apply while the pointer is over it, or a button is held on it: anything `animate` takes, such as `{ background = "#313244", scale = 0.95 }`. With `animate`, they ease in and out |
+| `cursor` | `default`, `pointer`, `text`, `grab` or `not-allowed`; widgets with `on_click` show `pointer` |
+
+The deepest widget with a handler gets the event; one with `on_click` under
+another gets the click, the outer one still gets its `on_scroll`. Handlers
+are callbacks: they can set states and call actions, and run under the same
+50 ms limit. Clicking the error panel dismisses it.
+
+### Services
+
+Read in a binding, these build the component again when they change.
+
+| Name | What it is |
+|---|---|
+| `compositor.workspaces()` | A list of `{ index, active, occupied, urgent, focused, windows }`, for the screen |
+| `compositor.window()` | The focused window on the screen, `{ title, app_id, fullscreen, floating }`, or `nil` |
+| `compositor.layout()`, `compositor.focused()` | The layout's symbol, such as `[]=`; whether the screen has focus |
+| `compositor.view(i)`, `toggle_view(i)`, `move_window(i)`, `set_layout(i)` | Show workspace `i` alone; add or take it from the view; move the focused window there; dwl's layout by number |
+| `audio.output.volume`, `.muted`, `.name`, `.present` | The default output (1 is 100%); `audio.input` the same for the microphone |
+| `audio.set_volume(v)`, `change_volume(d)`, `set_muted(b)`, `toggle_muted()` | Change it; `change_volume` stops at 100%. `set_input_volume` and the rest for the microphone |
+| `battery.present`, `.percent`, `.status`, `.charging`, `.plugged`, `.seconds` | The batteries together; `seconds` until empty or full, when known |
+| `network.present`, `.connected`, `.kind`, `.ssid`, `.strength` | NetworkManager's primary connection: `kind` is `wifi`, `ethernet`, `other` or `offline` |
+| `bluetooth.present`, `.powered`, `.connected`, `.device`, `.battery` | The first adapter; `connected` counts devices, `device` is the first one's name |
+| `notifications.present`, `.dnd`, `.unread` | notify's do not disturb and unread count |
+
+The compositor service speaks dwl's IPC (`dwl-ipc-unstable-v2`); on the new
+compositor it will speak ext-workspace and foreign toplevels, and components
+won't see the difference. Actions are refused in bindings: call them from
+handlers and timers. Network, Bluetooth and notifications are read-only
+until caliv 0.5; until then the bar opens `net`, `blue` and
+`notify history` for changes.
 
 ### What a component can use
 
@@ -151,7 +199,7 @@ Colors are `"#rgb"`, `"#rrggbb"` or `"#rrggbbaa"`.
 | `caliv.alpha(color, a)` | The color with its alpha multiplied by `a` |
 | `caliv.mix(a, b, t)` | Between two colors: `t` = 0 is `a`, 1 is `b` |
 | `caliv.log(...)`, `print(...)` | A line on stderr with the file and line |
-| `caliv.version` | `"0.2.0"` |
+| `caliv.version` | `"0.3.0"` |
 
 Lua's standard libraries are all there (`os.date`, `string`, `io`, …). Each
 component runs in its own Lua state, which stays alive while it's loaded, so
@@ -241,9 +289,12 @@ while nothing changes. Between changes caliv wakes only for the clock turns,
 timers and commands components asked for, and every 30 s to drop textures
 that are no longer drawn.
 
-Not in 0.2, and when they come:
+Not in 0.3, and when they come:
 
-- Pointer input: 0.3. Clicks on caliv's surfaces go nowhere yet.
+- Keyboard input and popups: 0.4.
+- Without the compositor's cursor-shape protocol (dwl has it), the cursor
+  over caliv's surfaces is whatever it was.
+- Hit testing uses rectangles, not rounded corners.
 - The whole surface is redrawn on a change; damage tracking and a glyph
   atlas are for 0.8, when there's a measured need.
 - `clip` cuts to the rectangle (the box around a turned widget), not the
@@ -277,6 +328,14 @@ reported with the file and line or widget; shadows, rotation and scale draw
 as expected; commands' processes are gone after quitting; clean under ASan
 and UBSan apart from libdbus's leaks inside Mesa.
 
+0.3, in a headless dwl with a virtual pointer (2026-12-03): hover, `hovered`
+and `pressed` looks, left and right clicks, wheel scrolling and cursor shapes;
+a bar on each of two outputs built for its own `screen`; the compositor
+service's workspaces and layout, and clicks and scrolling on the new bar
+switching dwl's workspaces; audio (through the session's PipeWire), battery,
+network, Bluetooth and notify read live; clean under ASan and UBSan apart
+from libdbus's leaks inside Mesa.
+
 By hand, on the real session:
 
 - [ ] `caliv` beside bar: the shipped bar appears on every output, sharp at
@@ -289,7 +348,14 @@ By hand, on the real session:
 - [ ] Unplug or turn off an external output, then plug it back: its surface
       goes and comes back
 - [ ] Ctrl+C or `pkill caliv`: the surfaces go and windows take the space back
-- [ ] The bar's clock turns over on the minute, and the volume pill follows
-      `vol up`, `vol down` and `vol mute` with its meter springing
+- [ ] The bar's clock turns over on the minute, and the volume chip follows
+      `vol up`, `vol down` and `vol mute`
+- [ ] Everything the old bar did: workspaces (click, right-click, scroll),
+      the focused window, network (click opens net), Bluetooth (click opens
+      blue), volume (scroll, click mutes, right-click opens the mixer),
+      notifications (count, do not disturb, click for the history), clock
+- [ ] With an external output: each bar shows its own output's workspaces
+- [ ] Then: dwl starts caliv instead of bar (`dwl -s caliv`), and bar is
+      retired
 - [ ] Animations stay smooth at the output's refresh rate on the iGPU, and
       `powertop` shows caliv idle between minutes

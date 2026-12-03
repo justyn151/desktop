@@ -17,7 +17,7 @@ Ground rules that apply to every phase:
 
 **Next, in order:**
 
-1. `caliv`, the desktop shell, first (decided 2026-12-03; 0.1 and 0.2 done the same day, 0.3 next): one C process on desk that draws the bar, the launcher, the popups and the panels, with the panels written in Lua and reloaded on save, and animations built in. The existing system is rebuilt in it before anything new starts: bar (0.3), run and the OSD (0.4), vol's mixer and blue's and net's TUIs as panels (0.5), notify's server, cards and history (0.6), wall's browser (0.7), each replacing the old program once it does everything the old one did. The plan is [docs/caliv-roadmap.md](docs/caliv-roadmap.md). See its section in Phase 5
+1. `caliv`, the desktop shell, first (decided 2026-12-03; 0.1 to 0.3 done the same day, 0.4 next): one C process on desk that draws the bar, the launcher, the popups and the panels, with the panels written in Lua and reloaded on save, and animations built in. The existing system is rebuilt in it before anything new starts: bar (0.3), run and the OSD (0.4), vol's mixer and blue's and net's TUIs as panels (0.5), notify's server, cards and history (0.6), wall's browser (0.7), each replacing the old program once it does everything the old one did. The plan is [docs/caliv-roadmap.md](docs/caliv-roadmap.md). See its section in Phase 5
    - notify 1.0, and the hands-on checks for vol's mixer and blue (below, items 3 and 5), are done against caliv's versions rather than the C ones they replace: notify's open checks (the panel's clicks, Escape and wheel, Helium's notifications) become caliv 0.6's, and the mixer and Bluetooth checks in [docs/sound-roadmap.md](docs/sound-roadmap.md) become caliv 0.5's
 2. Then `clip`, the clipboard manager (pulled forward 2026-11-30, now after caliv): the daemon on `ext_data_control_v1` that keeps copies alive (0.1), its history on disk (0.2), and its picker on Super+V as a caliv component (0.3, in place of `run --menu`). The plan is [docs/clip-roadmap.md](docs/clip-roadmap.md). After it, the other new components in caliv: power, then cal and todo
 3. `notify` toward 1.0, through caliv: 0.1 to 0.4 are in and installed (cards, the volume and brightness popup, `notify.conf` with live reload, do not disturb, a history panel and bar's `[notify]` module). Its server moves into caliv in caliv 0.6 and the `notify` command keeps its command mode; 1.0's checks on real senders, fuzzing and a week of use follow. The plan is [docs/notify-roadmap.md](docs/notify-roadmap.md)
@@ -349,7 +349,7 @@ The desktop shell, after Quickshell. Today every surface on the edge of the scre
 |---|---|---|
 | 0.1 | The host: layer surfaces, the GPU renderer, basic widgets and layout, Lua components reloaded on save, the error overlay | Done (checks on the real session pending) |
 | 0.2 | Bindings, clock, timers, commands, the palette; springs, tweens, enter and exit animations | Done (checks on the real session pending) |
-| 0.3 | Pointer input, the `compositor` service on dwl; `bar.lua` replaces bar | Planned |
+| 0.3 | Pointer input, the `compositor` service on dwl; `bar.lua` replaces bar | Done (checks on the real session pending; dwl still starts bar) |
 | 0.4 | Popups, keyboard, animated lists; the launcher replaces run; the OSD | Planned |
 | 0.5 | D-Bus services; the mixer, Bluetooth and Wi-Fi panels | Planned |
 | 0.6 | The notification server and cards; notify's daemon removed | Planned |

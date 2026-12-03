@@ -6,7 +6,7 @@ WLR_PROTOCOLS_DIR ?= /usr/share/wlr-protocols
 PREFIX ?= /usr/local
 BINDIR ?= $(PREFIX)/bin
 
-PACKAGES = wayland-client wayland-egl egl glesv2 lua54 freetype2 fontconfig libpng libjpeg
+PACKAGES = wayland-client wayland-egl egl glesv2 lua54 freetype2 fontconfig libpng libjpeg libpulse libsystemd
 PKG_CFLAGS = $(shell $(PKG_CONFIG) --cflags $(PACKAGES))
 PKG_LIBS = $(shell $(PKG_CONFIG) --libs $(PACKAGES))
 CFLAGS ?= -O2
@@ -20,11 +20,15 @@ XDG_SHELL_XML = $(P)/stable/xdg-shell/xdg-shell.xml
 VIEWPORTER_XML = $(P)/stable/viewporter/viewporter.xml
 FRACTIONAL_XML = $(P)/staging/fractional-scale/fractional-scale-v1.xml
 LAYER_XML = $(WLR_PROTOCOLS_DIR)/unstable/wlr-layer-shell-unstable-v1.xml
+CURSOR_SHAPE_XML = $(P)/staging/cursor-shape/cursor-shape-v1.xml
+TABLET_XML = $(P)/stable/tablet/tablet-v2.xml
+DWL_IPC_XML = protocols/dwl-ipc-unstable-v2.xml
 
-NAMES = xdg-shell viewporter fractional-scale-v1 wlr-layer-shell-unstable-v1
+NAMES = xdg-shell viewporter fractional-scale-v1 wlr-layer-shell-unstable-v1 cursor-shape-v1 tablet-v2 \
+	dwl-ipc-unstable-v2
 HEADERS = $(NAMES:%=$(BUILD)/%-client-protocol.h)
 PROTOCOLS = $(NAMES:%=$(BUILD)/%-protocol.c)
-SOURCES = caliv.c tree.c script.c anim.c render.c
+SOURCES = caliv.c tree.c script.c anim.c render.c compositor.c audio.c battery.c status.c
 OBJECTS = $(SOURCES:%.c=$(BUILD)/%.o) $(BUILD)/desk.o $(PROTOCOLS:.c=.o)
 
 all: caliv
@@ -53,6 +57,9 @@ $(BUILD)/xdg-shell-client-protocol.h $(BUILD)/xdg-shell-protocol.c: $(XDG_SHELL_
 $(BUILD)/viewporter-client-protocol.h $(BUILD)/viewporter-protocol.c: $(VIEWPORTER_XML)
 $(BUILD)/fractional-scale-v1-client-protocol.h $(BUILD)/fractional-scale-v1-protocol.c: $(FRACTIONAL_XML)
 $(BUILD)/wlr-layer-shell-unstable-v1-client-protocol.h $(BUILD)/wlr-layer-shell-unstable-v1-protocol.c: $(LAYER_XML)
+$(BUILD)/cursor-shape-v1-client-protocol.h $(BUILD)/cursor-shape-v1-protocol.c: $(CURSOR_SHAPE_XML)
+$(BUILD)/tablet-v2-client-protocol.h $(BUILD)/tablet-v2-protocol.c: $(TABLET_XML)
+$(BUILD)/dwl-ipc-unstable-v2-client-protocol.h $(BUILD)/dwl-ipc-unstable-v2-protocol.c: $(DWL_IPC_XML)
 
 $(HEADERS): | $(BUILD)
 	$(WAYLAND_SCANNER) client-header $< $@

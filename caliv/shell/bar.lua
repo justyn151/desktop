@@ -1,91 +1,307 @@
--- The bar, as a caliv component. Save this file and caliv redraws it.
+-- The bar: a floating island along the top, in the spirit of Material 3.
+-- Save this file and caliv redraws it; every colour follows the wallpaper.
 --
--- Values that change are bindings: a function where a value goes. caliv
--- calls it when it builds the bar, and builds again when anything it read
--- changes: the clock, a state, a command's output, the theme. Workspaces
--- and the focused window come with the compositor service in 0.3.
+--   left    the launcher, the workspaces, the focused window
+--   centre  the clock (click for the date)
+--   right   notifications, Bluetooth, network, volume, battery
+--
+-- Workspaces: click to go, right-click to add or take one from the view,
+-- scroll to step through. Volume: scroll to change, click to mute,
+-- right-click for the mixer. Hover the status icons for more.
 
--- The volume, from vol: a line such as "Volume: 0.30 [MUTED]" on every
--- change. nil until it prints, and while vol isn't there.
-local volume = exec.watch("vol --follow")
+local font = "Noto Sans"
+local height = 34   -- The island's own height.
+local margin = 6    -- Around it; the bottom one leaves room for its shadow.
 
-local function level()
-  local v = volume.value and volume.value:match("Volume: ([%d.]+)")
-  return v and math.floor(tonumber(v) * 100 + 0.5)
+-- Colours, as Material 3 builds them from a few roles.
+local function tone(level) return caliv.mix(theme.background, theme.foreground, level) end
+local surface = caliv.alpha(tone(0.04), 0.94)
+local container = tone(0.10)
+local on_surface = theme.foreground
+local on_variant = caliv.alpha(theme.foreground, 0.62)
+local primary = theme.accent
+local on_primary = theme.background
+local layer_hover = caliv.alpha(theme.foreground, 0.09)
+local clear = caliv.alpha(theme.foreground, 0)
+
+-- Material Design icons from the Nerd Font.
+local icons = {
+  arch = "\u{f303}",
+  wifi = { "\u{f092f}", "\u{f091f}", "\u{f0922}", "\u{f0925}", "\u{f0928}" },
+  wifi_off = "\u{f092e}",
+  ethernet = "\u{f0200}",
+  bluetooth = "\u{f00af}", bluetooth_on = "\u{f00b1}", bluetooth_off = "\u{f00b2}",
+  volume = { "\u{f057f}", "\u{f0580}", "\u{f057e}" }, volume_off = "\u{f0581}",
+  battery = { "\u{f007a}", "\u{f007b}", "\u{f007c}", "\u{f007d}", "\u{f007e}",
+              "\u{f007f}", "\u{f0080}", "\u{f0081}", "\u{f0082}", "\u{f0079}" },
+  charging = "\u{f0084}",
+  bell = "\u{f009a}", bell_off = "\u{f009b}",
+}
+
+local quick = spring { stiffness = 420, damping = 34 }
+local soft = ease { duration = 0.18 }
+
+local function label(text, extra)
+  local t = { text, font = font .. ":medium", size = 13, color = on_surface }
+  for k, v in pairs(extra or {}) do t[k] = v end
+  return Text(t)
 end
 
-local function muted()
-  return volume.value ~= nil and volume.value:find("MUTED") ~= nil
+-- A round button with Material's state layer: tinted on hover, pressed in
+-- a little on click. Its width springs as its content changes.
+local function chip(t)
+  t.height = t.height or 26
+  t.padding = t.padding or { 0, 9 }
+  t.radius = 13
+  t.gap = t.gap or 6
+  t.background = t.background or clear
+  t.hovered = t.hovered or { background = layer_hover }
+  t.pressed = { scale = 0.94 }
+  t.clip = true
+  t.animate = { width = quick, background = soft, scale = quick }
+  return Row(t)
 end
 
-local pill = function(children)
-  children.padding = children.padding or { 0, 10 }
-  children.height = children.height or 20
-  children.radius = 10
-  children.background = children.background or theme.selection_background
-  return Row(children)
+-- What the pointer is over, for chips that say more on hover.
+local hovering = {
+  network = state(false), bluetooth = state(false), battery = state(false),
+}
+local function hover(name) return function(inside) hovering[name].value = inside end end
+local show_date = caliv.keep("show_date", false)
+
+-- Left
+
+local launcher = chip {
+  id = "launcher",
+  padding = { 0, 8 },
+  background = primary,
+  hovered = { background = caliv.mix(primary, on_surface, 0.15) },
+  on_click = function() exec.run("run") end,
+  Icon { icons.arch, size = 15, color = on_primary },
+}
+
+-- Dots for the workspaces: the one in view is a wide pill in the primary
+-- colour, ones with windows are filled, empty ones are faint. Workspaces
+-- past the fifth show only once something is on them.
+local function workspace_dots()
+  local list = {}
+  local last = 5
+  for _, w in ipairs(compositor.workspaces()) do
+    if w.active or w.occupied or w.urgent then last = math.max(last, w.index) end
+  end
+  for _, w in ipairs(compositor.workspaces()) do
+    if w.index <= last then
+      local colour = w.active and primary
+        or w.urgent and theme.urgent
+        or w.occupied and caliv.alpha(on_surface, 0.55)
+        or caliv.alpha(on_surface, 0.18)
+      list[#list + 1] = Box {
+        id = "ws" .. w.index,
+        padding = { 9, 3 }, -- A bigger target than the dot.
+        on_click = function(button)
+          if button == "right" then compositor.toggle_view(w.index) else compositor.view(w.index) end
+        end,
+        Box {
+          id = "dot" .. w.index,
+          width = w.active and 22 or 8, height = 8, radius = 4,
+          background = colour,
+          hovered = not w.active and { background = caliv.alpha(on_surface, 0.8) } or nil,
+          animate = { width = spring { stiffness = 380, damping = 28 }, background = soft },
+        },
+      }
+    end
+  end
+  return list
 end
+
+-- Scrolling steps through the workspaces, wrapping at the ends.
+local function step_workspace(steps)
+  local list, current = compositor.workspaces(), nil
+  for _, w in ipairs(list) do
+    if w.active then current = steps > 0 and w.index or (current or w.index) end
+  end
+  if not current or #list == 0 then return end
+  local target = (current - 1 + (steps > 0 and 1 or -1)) % #list + 1
+  compositor.view(target)
+end
+
+local workspaces = Row {
+  id = "workspaces",
+  height = 26, radius = 13, padding = { 0, 6 },
+  background = container,
+  on_scroll = function(steps) step_workspace(steps) end,
+  workspace_dots,
+}
+
+local function window_title()
+  local w = compositor.window()
+  if not w then return nil end
+  return Row {
+    id = "window",
+    gap = 8,
+    enter = { opacity = 0, translate_x = -6 },
+    w.app_id ~= "" and Box {
+      height = 20, padding = { 0, 8 }, radius = 10,
+      background = caliv.alpha(primary, 0.18),
+      label(w.app_id, { size = 11, color = primary, font = font .. ":bold" }),
+    } or nil,
+    Box {
+      max_width = 380, clip = true, align = "start",
+      label(w.title, { color = on_variant, font = font }),
+    },
+  }
+end
+
+-- Centre
+
+local clock_chip = chip {
+  id = "clock",
+  padding = { 0, 14 },
+  gap = 8,
+  background = container,
+  hovered = { background = tone(0.16) },
+  on_click = function() show_date.value = not show_date.value end,
+  Text { function() return clock.format("%H:%M") end, font = font .. ":bold", size = 14, color = on_surface },
+  function()
+    if not show_date.value then return nil end
+    return label(clock.format("%A, %-d %B"), { color = on_variant, enter = { opacity = 0 } })
+  end,
+}
+
+-- Right
+
+local function notifications_chip()
+  if not notifications.present then return nil end
+  local unread = notifications.unread
+  return chip {
+    id = "notifications",
+    on_click = function(button)
+      if button == "left" then exec.run("notify history") else exec.run("notify dnd toggle") end
+    end,
+    Box {
+      Icon { notifications.dnd and icons.bell_off or icons.bell, size = 16,
+             color = notifications.dnd and on_variant or on_surface },
+      -- A dot while there's something unread.
+      unread > 0 and not notifications.dnd and Box {
+        id = "badge",
+        width = 7, height = 7, radius = 3.5, background = primary,
+        translate_x = 6, translate_y = -6,
+        enter = { scale = 0 },
+        animate = { scale = spring { stiffness = 500, damping = 22 } },
+      } or nil,
+    },
+  }
+end
+
+local function bluetooth_chip()
+  if not bluetooth.present then return nil end
+  local device = bluetooth.device
+  local icon = not bluetooth.powered and icons.bluetooth_off or device and icons.bluetooth_on or icons.bluetooth
+  local text = device and (device .. (bluetooth.battery and ("  " .. bluetooth.battery .. "%") or ""))
+    or (bluetooth.powered and "On" or "Off")
+  return chip {
+    id = "bluetooth",
+    on_hover = hover("bluetooth"),
+    on_click = function() exec.run("deal --app-id blue --columns 84 --rows 26 -e blue") end,
+    Icon { icon, size = 16, color = bluetooth.powered and on_surface or on_variant },
+    hovering.bluetooth.value and label(text, { enter = { opacity = 0 } }) or nil,
+  }
+end
+
+local function network_chip()
+  local icon, text
+  if not network.present or not network.connected then
+    icon, text = icons.wifi_off, "Offline"
+  elseif network.kind == "wifi" then
+    local s = network.strength or 0
+    icon, text = icons.wifi[math.min(5, s // 20 + 1)], network.ssid or "Wi-Fi"
+  elseif network.kind == "ethernet" then
+    icon, text = icons.ethernet, "Ethernet"
+  else
+    icon, text = icons.ethernet, "Connected"
+  end
+  return chip {
+    id = "network",
+    on_hover = hover("network"),
+    on_click = function() exec.run("deal --app-id net --columns 84 --rows 26 -e net") end,
+    Icon { icon, size = 16, color = network.connected and on_surface or on_variant },
+    hovering.network.value and label(text, { enter = { opacity = 0 } }) or nil,
+  }
+end
+
+local function volume_chip()
+  local out = audio.output
+  if not out.present then return nil end
+  local percent = math.floor(out.volume * 100 + 0.5)
+  local icon = out.muted and icons.volume_off or icons.volume[percent < 34 and 1 or percent < 67 and 2 or 3]
+  return chip {
+    id = "volume",
+    on_click = function(button)
+      if button == "right" then exec.run("vol mixer") else audio.toggle_muted() end
+    end,
+    on_scroll = function(steps) audio.change_volume(-steps * 0.05) end,
+    background = out.muted and caliv.alpha(theme.urgent, 0.16) or nil,
+    Icon { icon, size = 16, color = out.muted and theme.urgent or on_surface },
+    label(percent .. "%", { color = out.muted and on_variant or on_surface }),
+  }
+end
+
+local function battery_chip()
+  if not battery.present then return nil end
+  local p = battery.percent
+  local low = p <= 15 and not battery.charging and not battery.plugged
+  local icon = battery.charging and icons.charging or icons.battery[math.max(1, math.min(10, math.ceil(p / 10)))]
+  local details
+  if hovering.battery.value then
+    local s = battery.seconds
+    details = s and string.format("%d:%02d %s", s // 3600, s // 60 % 60, battery.charging and "to full" or "left")
+      or battery.status
+  end
+  return chip {
+    id = "battery",
+    on_hover = hover("battery"),
+    background = low and caliv.alpha(theme.urgent, 0.2) or nil,
+    Icon { icon, size = 16, color = low and theme.urgent or battery.charging and primary or on_surface },
+    label(p .. "%"),
+    details and label(details, { color = on_variant, enter = { opacity = 0 } }) or nil,
+  }
+end
+
+local status = Row {
+  id = "status",
+  height = 30, radius = 15, padding = { 0, 2 }, gap = 0,
+  background = container,
+  notifications_chip, bluetooth_chip, network_chip, volume_chip, battery_chip,
+}
 
 return Layer {
   anchor = "top",
-  height = 28,
-  exclusive = true,
-  background = caliv.alpha(theme.background, 0.9),
-  padding = { 0, 6 },
+  height = height + 2 * margin,
+  exclusive = height + margin + 2,
+  padding = { margin, margin + 2, margin, margin + 2 },
 
-  Row {
-    gap = 6,
+  -- The island, sliding down into place when caliv starts.
+  Box {
+    id = "island",
+    self = "stretch",
+    radius = height / 2,
+    background = surface,
+    border = 1, border_color = caliv.alpha(on_surface, 0.06),
+    shadow = { y = 2, blur = 10, color = "#00000050" },
+    enter = { translate_y = -(height + margin), opacity = 0 },
+    animate = { translate_y = spring { stiffness = 260, damping = 24 }, opacity = soft },
 
-    pill {
-      background = theme.accent,
-      Text { "caliv", bold = true, color = theme.background },
-    },
-
-    Spacer {},
-
-    -- The clock: built again when the minute turns.
-    pill {
+    Row {
+      self = "stretch",
+      padding = { 0, 4 },
       gap = 8,
-      gradient = { theme.selection_background, caliv.alpha(theme.accent, 0.5), angle = 0 },
-      Text { function() return clock.format("%a %d %b  %H:%M") end },
+      launcher,
+      workspaces,
+      window_title,
+      Spacer {},
+      status,
     },
-
-    Spacer {},
-
-    -- The volume: the pill's width springs as the number changes, and it
-    -- turns urgent when muted.
-    function()
-      local n = level()
-      if not n then
-        return nil
-      end
-      return pill {
-        id = "volume",
-        gap = 6,
-        background = muted() and caliv.alpha(theme.urgent, 0.35) or theme.selection_background,
-        animate = { width = spring {}, background = ease { duration = 0.2 } },
-        enter = { opacity = 0, translate_y = -8 },
-        Icon { muted() and "\u{f0581}" or "\u{f057e}", color = muted() and theme.urgent or theme.foreground },
-        Text { n .. "%" },
-        -- A level meter that grows with the volume.
-        Box {
-          width = 40, height = 4, radius = 2, align = "start",
-          background = caliv.alpha(theme.foreground, 0.2),
-          Box {
-            id = "meter",
-            width = math.min(n, 100) * 0.4, height = 4, radius = 2,
-            background = muted() and theme.urgent or theme.foreground,
-            animate = { width = spring { stiffness = 260, damping = 24 } },
-          },
-        },
-      }
-    end,
-
-    pill {
-      background = "#00000000",
-      border = 1,
-      border_color = theme.muted,
-      Text { caliv.version, color = theme.muted },
-    },
+    -- The clock, centred on the island whatever the sides hold.
+    clock_chip,
   },
 }

@@ -154,10 +154,15 @@ struct Script {
 
     /* The build in progress. */
     Tree *tree;
+    const BuildContext *context;
+    int handlers; /* Stack index of the table of widgets with handlers, by key; 0 for none. */
     int nodes;
     const char *path[MAX_DEPTH + 1];
     int depth;
 };
+
+/* The registry's table of handler tables, by slot. */
+static const char handlers_key = 0;
 
 static Script *script_of(lua_State *L)
 {
@@ -917,6 +922,38 @@ static int anim_ease(lua_State *L)
     return 1;
 }
 
+/* screen.name: the output the current build is for, nil for the focused
+   one. */
+static int screen_index(lua_State *L)
+{
+    const char *key = luaL_checkstring(L, 2);
+    if (strcmp(key, "name") != 0)
+        return luaL_error(L, "screen has only .name, not .%s", key);
+    lua_pushstring(L, script_screen(L));
+    return 1;
+}
+
+void script_reads(lua_State *L, unsigned what)
+{
+    Script *script = script_of(L);
+    if (script->building)
+        script->watches |= what;
+}
+
+const char *script_screen(lua_State *L)
+{
+    Script *script = script_of(L);
+    return script->building && script->context ? script->context->screen : NULL;
+}
+
+void script_no_binding(lua_State *L, const char *what)
+{
+    if (script_of(L)->building)
+        luaL_error(L, "%s in a binding would run on every change: call it from on_click, a timer or another "
+                      "callback",
+                   what);
+}
+
 static void set_function(lua_State *L, const char *name, lua_CFunction function)
 {
     lua_pushcfunction(L, function);
@@ -986,6 +1023,17 @@ static void open_environment(Script *script)
     set_function(L, "__newindex", theme_newindex);
     lua_setmetatable(L, -2);
     lua_setglobal(L, "theme");
+
+    lua_newtable(L);
+    lua_newtable(L);
+    set_function(L, "__index", screen_index);
+    lua_setmetatable(L, -2);
+    lua_setglobal(L, "screen");
+
+    lua_newtable(L);
+    lua_rawsetp(L, LUA_REGISTRYINDEX, &handlers_key);
+
+    services_lua(L);
 }
 
 /* Reading the returned tables */
@@ -1171,12 +1219,13 @@ static const int justify_values[] = {ALIGN_START, ALIGN_CENTER, ALIGN_END, ALIGN
 static const char *const common_keys[] = {
     "id", "width", "height", "min_width", "min_height", "max_width", "max_height", "grow", "padding", "gap",
     "align", "justify", "self", "background", "gradient", "radius", "border", "border_color", "opacity", "clip",
-    "shadow", "translate_x", "translate_y", "scale", "rotation", "animate", "enter", "exit", NULL};
+    "shadow", "translate_x", "translate_y", "scale", "rotation", "animate", "enter", "exit", "on_click",
+    "on_scroll", "on_hover", "on_press", "on_release", "cursor", "hovered", "pressed", NULL};
 static const char *const text_keys[] = {"text", "font", "size", "color", "bold", "italic", NULL};
 static const char *const icon_keys[] = {"icon", "font", "size", "color", NULL};
 static const char *const image_keys[] = {"path", "fit", NULL};
-static const char *const layer_keys[] = {"layer", "anchor", "margin", "exclusive", "output", "namespace", "visible",
-                                         NULL};
+static const char *const layer_keys[] = {"layer", "anchor", "margin", "exclusive", "output",
+                                         "namespace", "visible", "input", NULL};
 
 static bool listed(const char *const *keys, const char *key)
 {
@@ -1396,6 +1445,76 @@ static void read_shadow(Script *script, int t, Node *node)
     lua_pop(L, 1);
 }
 
+/* on_click and the rest are functions to call later, not bindings. */
+static void read_events(Script *script, int t, Node *node)
+{
+    lua_State *L = script->L;
+    static const struct {
+        const char *name;
+        unsigned bit;
+    } handlers[] = {{"on_click", EVENT_CLICK}, {"on_scroll", EVENT_SCROLL}, {"on_hover", EVENT_HOVER},
+                    {"on_press", EVENT_PRESS}, {"on_release", EVENT_PRESS}};
+    for (size_t i = 0; i < sizeof handlers / sizeof *handlers; ++i) {
+        int type = lua_getfield(L, t, handlers[i].name);
+        if (type == LUA_TFUNCTION)
+            node->events |= handlers[i].bit;
+        else if (type != LUA_TNIL)
+            fail(script, handlers[i].name, "expected a function, got %s", lua_typename(L, type));
+        lua_pop(L, 1);
+    }
+    static const char *const cursor_names[] = {"default", "pointer", "text", "grab", "not-allowed"};
+    static const int cursor_values[] = {CURSOR_DEFAULT, CURSOR_POINTER, CURSOR_TEXT, CURSOR_GRAB, CURSOR_NOT_ALLOWED};
+    /* Something clickable shows the hand unless it says otherwise. */
+    node->cursor = choice_field(script, t, "cursor", cursor_names, cursor_values, 5,
+                                node->events & (EVENT_CLICK | EVENT_PRESS) ? CURSOR_POINTER : CURSOR_INHERIT);
+}
+
+static bool is_hovered(const Script *script, uint64_t key)
+{
+    const BuildContext *context = script->context;
+    if (!context)
+        return false;
+    for (size_t i = 0; i < context->hovered_count; ++i) {
+        if (context->hovered[i] == key)
+            return true;
+    }
+    return false;
+}
+
+/* hovered = { background = "#...", scale = 1.05 }: values while the pointer
+   is over the widget; pressed = { ... } while a button is held on it. */
+static void read_style(Script *script, int t, Node *node, const char *key, bool active)
+{
+    lua_State *L = script->L;
+    int type = lua_getfield(L, t, key);
+    if (type == LUA_TNIL) {
+        lua_pop(L, 1);
+        return;
+    }
+    if (type != LUA_TTABLE)
+        fail(script, key, "expected a table such as { background = \"#313244\" }, got %s", lua_typename(L, type));
+    node->styled = true;
+    if (active) {
+        int style = lua_gettop(L);
+        lua_pushnil(L);
+        while (lua_next(L, style)) {
+            const char *name = lua_type(L, -2) == LUA_TSTRING ? lua_tostring(L, -2) : NULL;
+            int prop = name ? prop_index(name) : -1;
+            if (prop < 0)
+                fail(script, key, "%s can't change on hover: width, height, opacity, translate_x, translate_y, scale, "
+                                  "rotation, radius, border, background, color, border_color",
+                     name ? name : "a number");
+            if (lua_type(L, -1) == LUA_TFUNCTION)
+                lua_call(L, 0, 1);
+            float value[4] = {0};
+            prop_value(script, key, prop, value);
+            node_prop_set(node, prop, value);
+            lua_pop(L, 1);
+        }
+    }
+    lua_pop(L, 1);
+}
+
 static Color theme_color(const Theme *theme, int role)
 {
     uint32_t rgb = role < theme->count ? theme->rgb[role] : 0xffffff;
@@ -1449,6 +1568,7 @@ static void read_common(Script *script, int t, Node *node)
     node->rotation = number_field(script, t, "rotation", 0, -36000, 36000);
     read_shadow(script, t, node);
     read_anim(script, t, node);
+    read_events(script, t, node);
 }
 
 /* The text a Text or Icon shows: t[1] or t.text (t.icon). */
@@ -1637,6 +1757,13 @@ static Node *read_node(Script *script, int t, uint64_t parent_key, int index)
     } else if (container) {
         read_children(script, t, node);
     }
+    bool hovered = is_hovered(script, key);
+    read_style(script, t, node, "hovered", hovered);
+    read_style(script, t, node, "pressed", hovered && script->context->pressed);
+    if (node->events && script->handlers) {
+        lua_pushvalue(L, t);
+        lua_rawseti(L, script->handlers, (lua_Integer)key);
+    }
     script->depth--;
     return node;
 }
@@ -1722,6 +1849,7 @@ static void read_layer(Script *script, int t, LayerConfig *layer)
     layer->output = string_field(script, t, "output", "all");
     layer->name_space = string_field(script, t, "namespace", "caliv");
     layer->visible = bool_field(script, t, "visible", true);
+    layer->input = bool_field(script, t, "input", true);
 }
 
 /* Running */
@@ -1729,6 +1857,11 @@ static void read_layer(Script *script, int t, LayerConfig *layer)
 static int build_protected(lua_State *L)
 {
     Script *script = script_of(L);
+    script->handlers = 0;
+    if (script->context && script->context->slot) {
+        lua_newtable(L);
+        script->handlers = lua_gettop(L);
+    }
     lua_rawgeti(L, LUA_REGISTRYINDEX, script->root);
     int t = lua_gettop(L);
     script->depth = -1;
@@ -1737,6 +1870,12 @@ static int build_protected(lua_State *L)
     script->depth = 0;
     script->path[0] = "Layer";
     read_layer(script, t, &script->tree->layer);
+    if (script->handlers) {
+        /* It worked: these are the slot's handlers now. */
+        lua_rawgetp(L, LUA_REGISTRYINDEX, &handlers_key);
+        lua_pushvalue(L, script->handlers);
+        lua_rawsetp(L, -2, script->context->slot);
+    }
     return 0;
 }
 
@@ -1831,16 +1970,19 @@ Script *script_open(const char *name, const char *source, size_t length, const T
     return script;
 }
 
-bool script_build(Script *script, Tree *tree, char *error, size_t error_size)
+bool script_build(Script *script, Tree *tree, const BuildContext *context, char *error, size_t error_size)
 {
     lua_State *L = script->L;
     if (!tree_init(tree)) {
         snprintf(error, error_size, "out of memory");
         return false;
     }
-    for (size_t i = 0; i < script->cell_count; ++i)
-        script->cells[i]->read = false;
-    script->watches &= WATCH_THEME_TOP;
+    if (context->first) {
+        for (size_t i = 0; i < script->cell_count; ++i)
+            script->cells[i]->read = false;
+        script->watches &= WATCH_THEME_TOP;
+    }
+    script->context = context;
     script->tree = tree;
     script->building = true;
     script->dirty = false;
@@ -1849,6 +1991,7 @@ bool script_build(Script *script, Tree *tree, char *error, size_t error_size)
     int status = lua_pcall(L, 0, 0, 0);
     script->building = false;
     script->tree = NULL;
+    script->context = NULL;
     if (status != LUA_OK) {
         name_message(script, lua_tostring(L, -1), status, error, error_size);
         lua_pop(L, 1);
@@ -1934,6 +2077,58 @@ void script_events(Script *script, const struct pollfd *fds, size_t count, doubl
             timer_stop(script, timer);
         call_callback(script, 0);
     }
+}
+
+/* Push the handler named name of the widget keyed key in slot's tree, or
+   return false. */
+static bool push_handler(Script *script, const void *slot, uint64_t key, const char *name)
+{
+    lua_State *L = script->L;
+    lua_rawgetp(L, LUA_REGISTRYINDEX, &handlers_key);
+    if (lua_rawgetp(L, -1, slot) != LUA_TTABLE || lua_rawgeti(L, -1, (lua_Integer)key) != LUA_TTABLE ||
+        lua_getfield(L, -1, name) != LUA_TFUNCTION) {
+        lua_settop(L, 0);
+        return false;
+    }
+    lua_replace(L, 1);
+    lua_settop(L, 1);
+    return true;
+}
+
+void script_click(Script *script, const void *slot, uint64_t key, const char *handler, const char *button)
+{
+    if (!push_handler(script, slot, key, handler))
+        return;
+    lua_pushstring(script->L, button);
+    call_callback(script, 1);
+}
+
+void script_scroll(Script *script, const void *slot, uint64_t key, int steps_y, int steps_x)
+{
+    if (!push_handler(script, slot, key, "on_scroll"))
+        return;
+    lua_pushinteger(script->L, steps_y);
+    lua_pushinteger(script->L, steps_x);
+    call_callback(script, 2);
+}
+
+void script_hover(Script *script, const void *slot, uint64_t key, bool inside)
+{
+    if (!push_handler(script, slot, key, "on_hover"))
+        return;
+    lua_pushboolean(script->L, inside);
+    call_callback(script, 1);
+}
+
+void script_forget(Script *script, const void *slot)
+{
+    if (!script)
+        return;
+    lua_State *L = script->L;
+    lua_rawgetp(L, LUA_REGISTRYINDEX, &handlers_key);
+    lua_pushnil(L);
+    lua_rawsetp(L, -2, slot);
+    lua_pop(L, 1);
 }
 
 const char *script_take_error(Script *script)

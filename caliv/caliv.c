@@ -18,10 +18,17 @@
 #include <time.h>
 #include <unistd.h>
 
+#include <linux/input-event-codes.h>
 #include <wayland-client.h>
 
+#include "cursor-shape-v1-client-protocol.h"
 #include "desk.h"
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
+
+/* Touchpad scrolling: this many logical pixels are one step. */
+#define SCROLL_STEP 24.0
+/* The deepest a pointer path goes. */
+#define MAX_PATH 128
 
 /* How long the error panel stays, and how long it takes to fade at the end. */
 #define ERRORS_SECONDS 5.0
@@ -49,7 +56,18 @@ struct surface {
     DeskWindow window;
     RenderTarget *target;
     int width, height, exclusive; /* What was asked of the compositor. */
+    bool input;                   /* Takes the pointer; false: an empty input region. */
     bool closed;
+    bool closing;                 /* Its exit has played: close it from the loop. */
+    /* Its own build, for its output; root NULL for the error panel, which
+       draws the component's. */
+    Tree tree;
+    AnimStore *anims;
+    /* The pointer: the widgets under it, and whether a button is held. */
+    uint64_t *hovered;
+    size_t hovered_count;
+    bool hover_styled; /* One of hovered changes its look on hover. */
+    bool pressed;
 };
 
 struct component {
@@ -58,12 +76,13 @@ struct component {
     char *path;
     Script *script;     /* NULL until the file first runs; the error panel has none. */
     KeepStore *keep;    /* caliv.keep's values, across reloads. */
-    AnimStore *anims;
-    Tree tree;          /* The last build that worked; root NULL when none has. */
+    AnimStore *anims;   /* The error panel's; a script's surfaces have their own. */
+    Tree tree;          /* The last build that worked, for no output in particular: its Layer settings
+                           decide the surfaces. root NULL when none has. */
     char *error;        /* What's wrong now, or NULL. */
     bool runtime_error; /* error came from a callback, not from loading or building. */
     char *last_error;   /* The last error shown, so the same one doesn't pop up again. */
-    bool closing;       /* Its exit animation has finished: close the surfaces. */
+    bool surface_failed; /* A surface's build failed in the latest change. */
     size_t fd_at, fd_count; /* Its script's slice of the loop's pollfds. */
     struct wl_list surfaces;
 };
@@ -90,6 +109,26 @@ static struct {
     long minute;
     struct pollfd *fds;
     size_t fd_capacity;
+
+    struct wl_seat *seat;
+    uint32_t seat_global;
+    struct wp_cursor_shape_manager_v1 *cursor_manager;
+    struct {
+        struct wl_pointer *pointer;
+        struct wp_cursor_shape_device_v1 *cursor;
+        uint32_t serial; /* The enter's, for setting the cursor. */
+        struct surface *focus;
+        float x, y;
+        int shape;
+        bool held;              /* A button is down. */
+        bool has_target;
+        uint64_t target;        /* The widget it went down on, with on_click or on_press. */
+        struct surface *target_surface;
+        bool discrete;          /* This frame's scrolling came in wheel steps. */
+        int steps[2];           /* Vertical, horizontal. */
+        int value120[2];        /* Partial wheel steps. */
+        double distance[2];     /* Touchpad scrolling not yet a step. */
+    } pointer;
     bool running;
 } caliv;
 
@@ -198,11 +237,86 @@ static void surface_request(const Tree *tree, int *width, int *height, int *excl
     }
 }
 
+static Tree *surface_tree(struct surface *surface)
+{
+    return surface->tree.root ? &surface->tree : &surface->component->tree;
+}
+
+static AnimStore *surface_anims(struct surface *surface)
+{
+    return surface->anims ? surface->anims : surface->component->anims;
+}
+
+static void set_error(struct component *component, const char *message, bool runtime);
+
+/* Build the surface's own tree from the script, for its output and with
+   the pointer's hover. A failure keeps the tree it has. */
+static bool surface_build(struct surface *surface)
+{
+    struct component *component = surface->component;
+    if (!component->script)
+        return true;
+    BuildContext context = {
+        .screen = surface->output ? surface->output->name : NULL,
+        .slot = surface,
+        .hovered = surface->hovered,
+        .hovered_count = surface->hovered_count,
+        .pressed = surface->pressed,
+    };
+    Tree tree;
+    char error[2048];
+    if (!script_build(component->script, &tree, &context, error, sizeof error)) {
+        set_error(component, error, false);
+        component->surface_failed = true;
+        return false;
+    }
+    Tree old = surface->tree;
+    surface->tree = tree;
+    tree_free(&old);
+    if (surface->anims)
+        anim_reconcile(surface->anims, tree.root, now_seconds());
+    return true;
+}
+
+static void surface_set_input(struct surface *surface, bool input)
+{
+    if (surface->input == input && surface->window.surface)
+        return;
+    surface->input = input;
+    if (input) {
+        wl_surface_set_input_region(surface->window.surface, NULL);
+    } else {
+        struct wl_region *region = wl_compositor_create_region(caliv.globals.compositor);
+        wl_surface_set_input_region(surface->window.surface, region);
+        wl_region_destroy(region);
+    }
+}
+
+/* Ask for the size its tree wants, and redraw. */
+static void surface_update_size(struct surface *surface)
+{
+    Tree *tree = surface_tree(surface);
+    if (!tree->root)
+        return;
+    int width, height, exclusive;
+    surface_request(tree, &width, &height, &exclusive);
+    if (width != surface->width || height != surface->height) {
+        desk_layer_set_size(&surface->window, width, height);
+        surface->width = width, surface->height = height;
+    }
+    if (exclusive != surface->exclusive) {
+        zwlr_layer_surface_v1_set_exclusive_zone(surface->window.layer, exclusive);
+        surface->exclusive = exclusive;
+    }
+    surface_set_input(surface, tree->layer.input);
+    desk_window_redraw(&surface->window);
+}
+
 static void surface_draw(void *data, DeskWindow *window)
 {
     struct surface *surface = data;
     struct component *component = surface->component;
-    Node *root = component->tree.root;
+    Node *root = surface_tree(surface)->root;
     if (!root)
         return;
     double scale = desk_window_scale(window);
@@ -217,7 +331,8 @@ static void surface_draw(void *data, DeskWindow *window)
         }
     }
     double now = now_seconds();
-    bool moving = component->anims && anim_apply(component->anims, root, now, scale);
+    AnimStore *anims = surface_anims(surface);
+    bool moving = anims && anim_apply(anims, root, now, scale);
     tree_layout(root, (float)window->width, (float)window->height, scale);
     /* The error panel counts down: the bar shrinks, then the panel fades. */
     if (component == &caliv.errors && caliv.errors_left) {
@@ -231,8 +346,8 @@ static void surface_draw(void *data, DeskWindow *window)
     desk_window_present(window);
     if (!render_swap(surface->target))
         fprintf(stderr, "caliv: %s: can't show a frame\n", component->name);
-    if (component->anims && anim_exit_done(component->anims))
-        component->closing = true; /* It has left: close it from the loop. */
+    if (anims && anim_exit_done(anims))
+        surface->closing = true; /* It has left: close it from the loop. */
     else if (moving)
         window->dirty = true; /* Draw again on the next frame callback. */
 }
@@ -246,22 +361,39 @@ static void surface_closed(void *data, DeskWindow *window)
 
 static const DeskWindowListener surface_listener = {.draw = surface_draw, .close = surface_closed};
 
+static void pointer_surface_gone(struct surface *surface);
+
 static void surface_destroy(struct surface *surface)
 {
+    pointer_surface_gone(surface);
+    script_forget(surface->component->script, surface);
     render_target_close(surface->target);
     desk_window_close(&surface->window);
     wl_list_remove(&surface->link);
+    tree_free(&surface->tree);
+    anim_free(surface->anims);
+    free(surface->hovered);
     free(surface);
 }
 
 static void surface_create(struct component *component, struct output *output)
 {
-    const Tree *tree = &component->tree;
     struct surface *surface = calloc(1, sizeof *surface);
     if (!surface)
         return;
     surface->component = component;
     surface->output = output;
+    if (component->script) {
+        /* New: everything in it plays its enter. */
+        surface->anims = anim_new();
+        if (!surface->anims || !surface_build(surface)) {
+            anim_free(surface->anims);
+            tree_free(&surface->tree);
+            free(surface);
+            return;
+        }
+    }
+    const Tree *tree = surface_tree(surface);
     surface_request(tree, &surface->width, &surface->height, &surface->exclusive);
     DeskLayerConfig config = {
         .layer = tree->layer.layer,
@@ -277,9 +409,13 @@ static void surface_create(struct component *component, struct output *output)
     };
     if (!desk_layer_open(&surface->window, &caliv.globals, caliv.layer_shell, output ? output->wl_output : NULL,
                          tree->layer.name_space, &config, &surface_listener, surface)) {
+        tree_free(&surface->tree);
+        anim_free(surface->anims);
         free(surface);
         return;
     }
+    surface->input = true;
+    surface_set_input(surface, tree->layer.input);
     wl_list_insert(component->surfaces.prev, &surface->link);
 }
 
@@ -288,7 +424,6 @@ static void component_close_surfaces(struct component *component)
     struct surface *surface, *next;
     wl_list_for_each_safe(surface, next, &component->surfaces, link)
         surface_destroy(surface);
-    component->closing = false;
 }
 
 static void component_redraw(struct component *component)
@@ -297,8 +432,7 @@ static void component_redraw(struct component *component)
     wl_list_for_each(surface, &component->surfaces, link) desk_window_redraw(&surface->window);
 }
 
-/* Give the component a surface on each output its Layer asks for. When it
-   had none, it's appearing: everything plays its enter. */
+/* Give the component a surface on each output its Layer asks for. */
 static void component_open_surfaces(struct component *component)
 {
     if (!component->tree.root || !component->tree.layer.visible || !caliv.layer_shell)
@@ -320,6 +454,8 @@ static void component_open_surfaces(struct component *component)
                 surface_create(component, output);
         }
     }
+    /* The error panel's animation is the component's: it enters when the
+       panel appears. */
     if (!had && !wl_list_empty(&component->surfaces) && component->anims) {
         anim_reset(component->anims);
         anim_reconcile(component->anims, component->tree.root, now_seconds());
@@ -332,25 +468,24 @@ static bool same_string(const char *a, const char *b)
 }
 
 /* A new tree is in: show or hide the component, and keep its surfaces when
-   only the size or the content changed, else make them again. */
+   only the size or the content changed, else make them again. Surfaces
+   kept are built again for their outputs. */
 static void component_apply(struct component *component, Tree *old)
 {
     const LayerConfig *a = &component->tree.layer;
+    struct surface *surface, *next;
     if (!a->visible) {
-        if (wl_list_empty(&component->surfaces))
-            return;
-        bool leaving = component->anims && (anim_exiting(component->anims) || anim_exit(component->anims, now_seconds()));
-        if (leaving)
-            component_redraw(component); /* The exit plays; the last frame closes it. */
-        else
-            component_close_surfaces(component);
+        /* Leaving: each surface plays its exit, and its last frame closes it. */
+        wl_list_for_each_safe(surface, next, &component->surfaces, link) {
+            AnimStore *anims = surface_anims(surface);
+            if (surface->anims)
+                surface_build(surface);
+            if (anims && (anim_exiting(anims) || anim_exit(anims, now_seconds())))
+                desk_window_redraw(&surface->window);
+            else
+                surface_destroy(surface);
+        }
         return;
-    }
-    if (component->anims && anim_exiting(component->anims)) {
-        /* Shown again while leaving: back from wherever it got to. */
-        anim_cancel_exit(component->anims);
-        anim_reconcile(component->anims, component->tree.root, now_seconds());
-        component->closing = false;
     }
     const LayerConfig *b = old->root ? &old->layer : NULL;
     bool same = b && !wl_list_empty(&component->surfaces) && a->layer == b->layer && a->anchor == b->anchor &&
@@ -361,19 +496,17 @@ static void component_apply(struct component *component, Tree *old)
         component_open_surfaces(component);
         return;
     }
-    struct surface *surface;
     wl_list_for_each(surface, &component->surfaces, link) {
-        int width, height, exclusive;
-        surface_request(&component->tree, &width, &height, &exclusive);
-        if (width != surface->width || height != surface->height) {
-            desk_layer_set_size(&surface->window, width, height);
-            surface->width = width, surface->height = height;
+        AnimStore *anims = surface_anims(surface);
+        if (surface->anims)
+            surface_build(surface);
+        if (anims && anim_exiting(anims)) {
+            /* Shown again while leaving: back from wherever it got to. */
+            anim_cancel_exit(anims);
+            anim_reconcile(anims, surface_tree(surface)->root, now_seconds());
+            surface->closing = false;
         }
-        if (exclusive != surface->exclusive) {
-            zwlr_layer_surface_v1_set_exclusive_zone(surface->window.layer, exclusive);
-            surface->exclusive = exclusive;
-        }
-        desk_window_redraw(&surface->window);
+        surface_update_size(surface);
     }
 }
 
@@ -544,6 +677,7 @@ static void errors_update(void)
         .output = "focused",
         .name_space = "caliv-errors",
         .visible = true,
+        .input = true,
     };
     Tree old = errors->tree;
     errors->tree = tree;
@@ -574,19 +708,23 @@ static struct component *component_find(const char *name)
    leaves the last tree up, outlined. */
 static void component_build(struct component *component)
 {
+    /* First for no output in particular, for the Layer's settings; then
+       each surface for its own (in component_apply). */
     Tree tree;
     char error[2048];
-    if (!script_build(component->script, &tree, error, sizeof error)) {
+    BuildContext context = {.first = true};
+    if (!script_build(component->script, &tree, &context, error, sizeof error)) {
         set_error(component, error, false);
         return;
     }
-    if (!component->runtime_error)
-        clear_error(component);
+    component->surface_failed = false;
     Tree old = component->tree;
     component->tree = tree;
-    anim_reconcile(component->anims, tree.root, now_seconds());
     component_apply(component, &old);
     tree_free(&old);
+    /* No surface's build failed either: the error, if any, is gone. */
+    if (!component->runtime_error && !component->surface_failed)
+        clear_error(component);
 }
 
 /* Run the file from the start. When it fails, the script and tree that
@@ -627,11 +765,10 @@ static void component_add(const char *name)
         if (!component)
             return;
         component->keep = keep_new();
-        component->anims = anim_new();
         if (asprintf(&component->path, "%s/%s", caliv.directory, name) < 0 || !component->keep ||
-            !component->anims || !(component->name = strdup(name))) {
+            !(component->name = strdup(name))) {
             keep_free(component->keep);
-            anim_free(component->anims);
+            free(component->path);
             free(component);
             return;
         }
@@ -647,7 +784,6 @@ static void component_remove(struct component *component)
     script_close(component->script);
     tree_free(&component->tree);
     keep_free(component->keep);
-    anim_free(component->anims);
     wl_list_remove(&component->link);
     if (component->error)
         caliv.errors_changed = true;
@@ -785,6 +921,394 @@ static int clock_timeout(void)
     return (int)((59 - now.tv_sec % 60) * 1000 + (1000 - into)) + 1;
 }
 
+/* Services */
+
+void services_changed(unsigned what)
+{
+    struct component *component;
+    wl_list_for_each(component, &caliv.components, link) {
+        if (component->script)
+            script_touch(component->script, what);
+    }
+}
+
+void services_lua(struct lua_State *L)
+{
+    compositor_lua(L);
+    audio_lua(L);
+    battery_lua(L);
+    status_lua(L);
+}
+
+const char *output_name(struct wl_output *wl_output)
+{
+    struct output *output;
+    wl_list_for_each(output, &caliv.outputs, link) {
+        if (output->wl_output == wl_output)
+            return output->name;
+    }
+    return NULL;
+}
+
+/* The pointer */
+
+static void pointer_surface_gone(struct surface *surface)
+{
+    if (caliv.pointer.focus == surface)
+        caliv.pointer.focus = NULL;
+    if (caliv.pointer.target_surface == surface) {
+        caliv.pointer.target_surface = NULL;
+        caliv.pointer.has_target = false;
+    }
+}
+
+/* The widgets under the pointer on its surface, root first. */
+static int pointer_path(struct surface *surface, Node **path)
+{
+    Node *root = surface_tree(surface)->root;
+    return root ? tree_hit(root, caliv.pointer.x, caliv.pointer.y, path, MAX_PATH) : 0;
+}
+
+/* The deepest widget in path with any of events, or NULL. */
+static Node *path_target(Node **path, int count, unsigned events)
+{
+    for (int i = count - 1; i >= 0; --i) {
+        if (path[i]->events & events)
+            return path[i];
+    }
+    return NULL;
+}
+
+static void pointer_set_cursor(int shape)
+{
+    if (!caliv.pointer.cursor || shape == caliv.pointer.shape)
+        return;
+    static const uint32_t shapes[] = {
+        [CURSOR_DEFAULT] = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT,
+        [CURSOR_POINTER] = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_POINTER,
+        [CURSOR_TEXT] = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_TEXT,
+        [CURSOR_GRAB] = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_GRAB,
+        [CURSOR_NOT_ALLOWED] = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NOT_ALLOWED,
+    };
+    wp_cursor_shape_device_v1_set_shape(caliv.pointer.cursor, caliv.pointer.serial, shapes[shape]);
+    caliv.pointer.shape = shape;
+}
+
+static bool has_key(const uint64_t *keys, size_t count, uint64_t key)
+{
+    for (size_t i = 0; i < count; ++i) {
+        if (keys[i] == key)
+            return true;
+    }
+    return false;
+}
+
+/* Find what's under the pointer now: tell widgets it came or went, build
+   the surface again when a hovered look changes, and set the cursor. */
+static void pointer_update(void)
+{
+    struct surface *surface = caliv.pointer.focus;
+    if (!surface)
+        return;
+    Node *path[MAX_PATH];
+    int count = pointer_path(surface, path);
+    int shape = CURSOR_DEFAULT;
+    for (int i = count - 1; i >= 0; --i) {
+        if (path[i]->cursor != CURSOR_INHERIT) {
+            shape = path[i]->cursor;
+            break;
+        }
+    }
+    if (surface->component == &caliv.errors)
+        shape = CURSOR_POINTER; /* A click dismisses it. */
+    pointer_set_cursor(shape);
+
+    uint64_t keys[MAX_PATH];
+    bool styled = false;
+    for (int i = 0; i < count; ++i) {
+        keys[i] = path[i]->key;
+        styled |= path[i]->styled;
+    }
+    bool changed = (size_t)count != surface->hovered_count;
+    for (int i = 0; !changed && i < count; ++i)
+        changed = keys[i] != surface->hovered[i];
+    if (!changed)
+        return;
+    uint64_t *old = surface->hovered;
+    size_t old_count = surface->hovered_count;
+    bool old_styled = surface->hover_styled;
+    surface->hovered = count ? malloc(sizeof *keys * (size_t)count) : NULL;
+    surface->hovered_count = surface->hovered ? (size_t)count : 0;
+    if (surface->hovered)
+        memcpy(surface->hovered, keys, sizeof *keys * (size_t)count);
+    surface->hover_styled = styled;
+    Script *script = surface->component->script;
+    if (script) {
+        for (size_t i = 0; i < old_count; ++i) {
+            if (!has_key(keys, (size_t)count, old[i]))
+                script_hover(script, surface, old[i], false);
+        }
+        for (int i = 0; i < count; ++i) {
+            if ((path[i]->events & EVENT_HOVER) && !has_key(old, old_count, keys[i]))
+                script_hover(script, surface, keys[i], true);
+        }
+    }
+    free(old);
+    if ((styled || old_styled) && surface_build(surface))
+        desk_window_redraw(&surface->window);
+}
+
+static struct surface *surface_of(struct wl_surface *wl_surface)
+{
+    if (!wl_surface)
+        return NULL;
+    struct component *component;
+    struct surface *surface;
+    wl_list_for_each(surface, &caliv.errors.surfaces, link) {
+        if (surface->window.surface == wl_surface)
+            return surface;
+    }
+    wl_list_for_each(component, &caliv.components, link) {
+        wl_list_for_each(surface, &component->surfaces, link) {
+            if (surface->window.surface == wl_surface)
+                return surface;
+        }
+    }
+    return NULL;
+}
+
+/* Leaving a surface: nothing on it is hovered any more. */
+static void pointer_leave_surface(void)
+{
+    struct surface *surface = caliv.pointer.focus;
+    caliv.pointer.focus = NULL;
+    caliv.pointer.held = false;
+    if (!surface)
+        return;
+    Script *script = surface->component->script;
+    for (size_t i = 0; script && i < surface->hovered_count; ++i)
+        script_hover(script, surface, surface->hovered[i], false);
+    free(surface->hovered);
+    surface->hovered = NULL;
+    surface->hovered_count = 0;
+    bool rebuild = surface->hover_styled || surface->pressed;
+    surface->hover_styled = false;
+    surface->pressed = false;
+    if (rebuild && surface_build(surface))
+        desk_window_redraw(&surface->window);
+}
+
+static void pointer_enter(void *data, struct wl_pointer *pointer, uint32_t serial, struct wl_surface *wl_surface,
+                          wl_fixed_t x, wl_fixed_t y)
+{
+    (void)data, (void)pointer;
+    pointer_leave_surface();
+    caliv.pointer.serial = serial;
+    caliv.pointer.shape = -1;
+    caliv.pointer.focus = surface_of(wl_surface);
+    caliv.pointer.x = (float)wl_fixed_to_double(x);
+    caliv.pointer.y = (float)wl_fixed_to_double(y);
+    pointer_update();
+}
+
+static void pointer_leave(void *data, struct wl_pointer *pointer, uint32_t serial, struct wl_surface *wl_surface)
+{
+    (void)data, (void)pointer, (void)serial, (void)wl_surface;
+    pointer_leave_surface();
+}
+
+static void pointer_motion(void *data, struct wl_pointer *pointer, uint32_t time, wl_fixed_t x, wl_fixed_t y)
+{
+    (void)data, (void)pointer, (void)time;
+    caliv.pointer.x = (float)wl_fixed_to_double(x);
+    caliv.pointer.y = (float)wl_fixed_to_double(y);
+    pointer_update();
+}
+
+static const char *button_name(uint32_t button)
+{
+    switch (button) {
+    case BTN_LEFT: return "left";
+    case BTN_RIGHT: return "right";
+    case BTN_MIDDLE: return "middle";
+    case BTN_SIDE: return "back";
+    case BTN_EXTRA: return "forward";
+    default: return "other";
+    }
+}
+
+static void pointer_button(void *data, struct wl_pointer *pointer, uint32_t serial, uint32_t time, uint32_t button,
+                           uint32_t state)
+{
+    (void)data, (void)pointer, (void)serial, (void)time;
+    struct surface *surface = caliv.pointer.focus;
+    if (!surface)
+        return;
+    if (surface->component == &caliv.errors) {
+        if (state == WL_POINTER_BUTTON_STATE_RELEASED)
+            caliv.errors_until = now_seconds(); /* Gone on the next turn of the loop. */
+        return;
+    }
+    Script *script = surface->component->script;
+    Node *path[MAX_PATH];
+    int count = pointer_path(surface, path);
+    Node *target = path_target(path, count, EVENT_CLICK | EVENT_PRESS);
+    const char *name = button_name(button);
+    if (state == WL_POINTER_BUTTON_STATE_PRESSED) {
+        caliv.pointer.held = true;
+        caliv.pointer.has_target = target != NULL;
+        caliv.pointer.target = target ? target->key : 0;
+        caliv.pointer.target_surface = surface;
+        if (script && target && (target->events & EVENT_PRESS))
+            script_click(script, surface, target->key, "on_press", name);
+        if (!surface->pressed) {
+            surface->pressed = true;
+            if (surface->hover_styled && surface_build(surface))
+                desk_window_redraw(&surface->window);
+        }
+        return;
+    }
+    caliv.pointer.held = false;
+    bool had = caliv.pointer.has_target && caliv.pointer.target_surface == surface;
+    uint64_t down = caliv.pointer.target;
+    caliv.pointer.has_target = false;
+    if (script && had) {
+        script_click(script, surface, down, "on_release", name);
+        /* A click is a press and a release on the same widget. */
+        if (target && target->key == down && (target->events & EVENT_CLICK))
+            script_click(script, surface, down, "on_click", name);
+    }
+    if (surface->pressed) {
+        surface->pressed = false;
+        if (surface->hover_styled && surface_build(surface))
+            desk_window_redraw(&surface->window);
+    }
+}
+
+/* Scrolling comes in pieces until a frame: wheel steps (value120, or
+   discrete before version 8) or touchpad distance. */
+static void pointer_axis(void *data, struct wl_pointer *pointer, uint32_t time, uint32_t axis, wl_fixed_t value)
+{
+    (void)data, (void)pointer, (void)time;
+    if (axis > 1)
+        return;
+    caliv.pointer.distance[axis == WL_POINTER_AXIS_HORIZONTAL_SCROLL] += wl_fixed_to_double(value);
+}
+
+static void pointer_axis_discrete(void *data, struct wl_pointer *pointer, uint32_t axis, int32_t discrete)
+{
+    (void)data, (void)pointer;
+    if (axis > 1 || wl_pointer_get_version(caliv.pointer.pointer) >= WL_POINTER_AXIS_VALUE120_SINCE_VERSION)
+        return;
+    caliv.pointer.steps[axis == WL_POINTER_AXIS_HORIZONTAL_SCROLL] += discrete;
+    caliv.pointer.discrete = true;
+}
+
+static void pointer_axis_value120(void *data, struct wl_pointer *pointer, uint32_t axis, int32_t value120)
+{
+    (void)data, (void)pointer;
+    if (axis > 1)
+        return;
+    int i = axis == WL_POINTER_AXIS_HORIZONTAL_SCROLL;
+    caliv.pointer.value120[i] += value120;
+    caliv.pointer.steps[i] += caliv.pointer.value120[i] / 120;
+    caliv.pointer.value120[i] %= 120;
+    caliv.pointer.discrete = true;
+}
+
+static void pointer_axis_stop(void *data, struct wl_pointer *pointer, uint32_t time, uint32_t axis)
+{
+    (void)data, (void)pointer, (void)time;
+    if (axis <= 1)
+        caliv.pointer.distance[axis == WL_POINTER_AXIS_HORIZONTAL_SCROLL] = 0;
+}
+
+static void pointer_frame(void *data, struct wl_pointer *pointer)
+{
+    (void)data, (void)pointer;
+    int steps[2] = {0, 0};
+    for (int i = 0; i < 2; ++i) {
+        if (caliv.pointer.discrete) {
+            steps[i] = caliv.pointer.steps[i];
+            caliv.pointer.distance[i] = 0; /* The wheel's distance came with its steps. */
+        } else {
+            steps[i] = (int)(caliv.pointer.distance[i] / SCROLL_STEP);
+            caliv.pointer.distance[i] -= steps[i] * SCROLL_STEP;
+        }
+        caliv.pointer.steps[i] = 0;
+    }
+    caliv.pointer.discrete = false;
+    struct surface *surface = caliv.pointer.focus;
+    if ((!steps[0] && !steps[1]) || !surface || !surface->component->script)
+        return;
+    Node *path[MAX_PATH];
+    int count = pointer_path(surface, path);
+    Node *target = path_target(path, count, EVENT_SCROLL);
+    if (target)
+        script_scroll(surface->component->script, surface, target->key, steps[0], steps[1]);
+}
+
+static void pointer_axis_source(void *data, struct wl_pointer *pointer, uint32_t source)
+{
+    (void)data, (void)pointer, (void)source;
+}
+
+static void pointer_axis_relative_direction(void *data, struct wl_pointer *pointer, uint32_t axis,
+                                            uint32_t direction)
+{
+    (void)data, (void)pointer, (void)axis, (void)direction;
+}
+
+static const struct wl_pointer_listener pointer_listener = {
+    .enter = pointer_enter,
+    .leave = pointer_leave,
+    .motion = pointer_motion,
+    .button = pointer_button,
+    .axis = pointer_axis,
+    .frame = pointer_frame,
+    .axis_source = pointer_axis_source,
+    .axis_stop = pointer_axis_stop,
+    .axis_discrete = pointer_axis_discrete,
+    .axis_value120 = pointer_axis_value120,
+    .axis_relative_direction = pointer_axis_relative_direction,
+};
+
+static void pointer_release(void)
+{
+    pointer_leave_surface();
+    if (caliv.pointer.cursor)
+        wp_cursor_shape_device_v1_destroy(caliv.pointer.cursor);
+    if (caliv.pointer.pointer) {
+        if (wl_pointer_get_version(caliv.pointer.pointer) >= WL_POINTER_RELEASE_SINCE_VERSION)
+            wl_pointer_release(caliv.pointer.pointer);
+        else
+            wl_pointer_destroy(caliv.pointer.pointer);
+    }
+    caliv.pointer.cursor = NULL;
+    caliv.pointer.pointer = NULL;
+}
+
+static void seat_capabilities(void *data, struct wl_seat *seat, uint32_t capabilities)
+{
+    (void)data;
+    bool has = capabilities & WL_SEAT_CAPABILITY_POINTER;
+    if (has && !caliv.pointer.pointer) {
+        caliv.pointer.pointer = wl_seat_get_pointer(seat);
+        wl_pointer_add_listener(caliv.pointer.pointer, &pointer_listener, NULL);
+        if (caliv.cursor_manager)
+            caliv.pointer.cursor = wp_cursor_shape_manager_v1_get_pointer(caliv.cursor_manager, caliv.pointer.pointer);
+    } else if (!has && caliv.pointer.pointer) {
+        pointer_release();
+    }
+}
+
+static void seat_name(void *data, struct wl_seat *seat, const char *name)
+{
+    (void)data, (void)seat, (void)name;
+}
+
+static const struct wl_seat_listener seat_listener = {.capabilities = seat_capabilities, .name = seat_name};
+
 /* Wayland */
 
 static void output_geometry(void *data, struct wl_output *wl_output, int32_t x, int32_t y, int32_t width,
@@ -816,7 +1340,7 @@ static void output_scale(void *data, struct wl_output *wl_output, int32_t factor
     (void)data, (void)wl_output, (void)factor;
 }
 
-static void output_name(void *data, struct wl_output *wl_output, const char *name)
+static void output_handle_name(void *data, struct wl_output *wl_output, const char *name)
 {
     (void)wl_output;
     struct output *output = data;
@@ -834,7 +1358,7 @@ static const struct wl_output_listener output_listener = {
     .mode = output_mode,
     .done = output_done,
     .scale = output_scale,
-    .name = output_name,
+    .name = output_handle_name,
     .description = output_description,
 };
 
@@ -848,6 +1372,7 @@ static void output_destroy(struct output *output)
                 surface_destroy(surface);
         }
     }
+    compositor_output_remove(output->wl_output);
     if (wl_output_get_version(output->wl_output) >= WL_OUTPUT_RELEASE_SINCE_VERSION)
         wl_output_release(output->wl_output);
     else
@@ -863,7 +1388,15 @@ static void registry_global(void *data, struct wl_registry *registry, uint32_t n
     (void)data;
     if (desk_globals_bind(&caliv.globals, registry, name, interface, version))
         return;
-    if (strcmp(interface, zwlr_layer_shell_v1_interface.name) == 0 && !caliv.layer_shell) {
+    if (compositor_bind(registry, name, interface, version))
+        return;
+    if (strcmp(interface, wl_seat_interface.name) == 0 && !caliv.seat) {
+        caliv.seat = wl_registry_bind(registry, name, &wl_seat_interface, version < 8 ? version : 8);
+        caliv.seat_global = name;
+        wl_seat_add_listener(caliv.seat, &seat_listener, NULL);
+    } else if (strcmp(interface, wp_cursor_shape_manager_v1_interface.name) == 0 && !caliv.cursor_manager) {
+        caliv.cursor_manager = wl_registry_bind(registry, name, &wp_cursor_shape_manager_v1_interface, 1);
+    } else if (strcmp(interface, zwlr_layer_shell_v1_interface.name) == 0 && !caliv.layer_shell) {
         caliv.layer_shell = wl_registry_bind(registry, name, &zwlr_layer_shell_v1_interface, version < 4 ? version : 4);
     } else if (strcmp(interface, wl_output_interface.name) == 0) {
         struct output *output = calloc(1, sizeof *output);
@@ -872,6 +1405,7 @@ static void registry_global(void *data, struct wl_registry *registry, uint32_t n
         output->global = name;
         output->wl_output = wl_registry_bind(registry, name, &wl_output_interface, version < 4 ? version : 4);
         wl_output_add_listener(output->wl_output, &output_listener, output);
+        compositor_output_add(output->wl_output);
         wl_list_insert(caliv.outputs.prev, &output->link);
     }
 }
@@ -879,6 +1413,12 @@ static void registry_global(void *data, struct wl_registry *registry, uint32_t n
 static void registry_global_remove(void *data, struct wl_registry *registry, uint32_t name)
 {
     (void)data, (void)registry;
+    if (caliv.seat && name == caliv.seat_global) {
+        pointer_release();
+        wl_seat_destroy(caliv.seat);
+        caliv.seat = NULL;
+        return;
+    }
     struct output *output;
     wl_list_for_each(output, &caliv.outputs, link) {
         if (output->global == name) {
@@ -928,14 +1468,12 @@ static void component_surfaces_update(struct component *component)
 {
     struct surface *surface, *following;
     wl_list_for_each_safe(surface, following, &component->surfaces, link) {
-        if (surface->closed)
-            surface_destroy(surface);
-        else
+        if (!surface->closed && !surface->closing)
             desk_window_update(&surface->window);
+        /* Closed by the compositor, or its exit's last frame was just drawn. */
+        if (surface->closed || surface->closing)
+            surface_destroy(surface);
     }
-    /* The exit's last frame was just drawn. */
-    if (component->closing)
-        component_close_surfaces(component);
 }
 
 static void surfaces_update(void)
@@ -968,9 +1506,16 @@ static int loop_timeout(void)
         soonest = caliv.errors_until;
     struct component *component;
     wl_list_for_each(component, &caliv.components, link) {
+        if (component->script && script_dirty(component->script))
+            return 0; /* A handler changed something: build it now. */
         double deadline = component->script ? script_deadline(component->script) : -1;
         if (deadline >= 0 && (soonest < 0 || deadline < soonest))
             soonest = deadline;
+    }
+    double services[] = {battery_deadline(), status_deadline(now)};
+    for (size_t i = 0; i < sizeof services / sizeof *services; ++i) {
+        if (services[i] >= 0 && (soonest < 0 || services[i] < soonest))
+            soonest = services[i];
     }
     int timeout = 30000;
     if (soonest >= 0) {
@@ -1033,15 +1578,21 @@ static int run(const char *directory)
     int signal_fd = signalfd(-1, &signals, SFD_NONBLOCK | SFD_CLOEXEC);
     signal(SIGPIPE, SIG_IGN);
 
+    if (!audio_start())
+        fprintf(stderr, "caliv: can't start libpulse: audio won't show\n");
+    battery_start();
+    status_dispatch(now_seconds());
+    wl_display_roundtrip(caliv.display); /* Outputs' names, done events and the compositor's state. */
     components_scan();
     errors_update();
-    wl_display_roundtrip(caliv.display); /* Outputs' names and done events. */
 
-    enum { FD_DISPLAY, FD_INOTIFY, FD_PALETTE, FD_SIGNAL, FD_FIXED };
+    enum { FD_DISPLAY, FD_INOTIFY, FD_PALETTE, FD_SIGNAL, FD_AUDIO, FD_BATTERY, FD_STATUS,
+           FD_FIXED = FD_STATUS + STATUS_FDS };
     caliv.running = true;
     int status = 0;
     while (caliv.running) {
         surfaces_update();
+        pointer_update(); /* What's under the pointer may have moved. */
         while (wl_display_prepare_read(caliv.display) != 0)
             wl_display_dispatch_pending(caliv.display);
         if (wl_display_flush(caliv.display) < 0 && errno != EAGAIN) {
@@ -1060,6 +1611,9 @@ static int run(const char *directory)
         fds[FD_INOTIFY] = (struct pollfd){caliv.inotify, POLLIN, 0};
         fds[FD_PALETTE] = (struct pollfd){caliv.palette_watch.fd, POLLIN, 0};
         fds[FD_SIGNAL] = (struct pollfd){signal_fd, POLLIN, 0};
+        fds[FD_AUDIO] = (struct pollfd){audio_fd(), POLLIN, 0};
+        fds[FD_BATTERY] = (struct pollfd){battery_fd(), POLLIN, 0};
+        status_pollfds(fds + FD_STATUS);
         /* Each script's commands and files, in component order. */
         size_t used = FD_FIXED;
         struct component *component, *next;
@@ -1115,6 +1669,10 @@ static int run(const char *directory)
             if (message)
                 set_error(component, message, true);
         }
+        if (fds[FD_AUDIO].revents & POLLIN)
+            audio_dispatch();
+        battery_dispatch(fds[FD_BATTERY].revents & POLLIN, now);
+        status_dispatch(now);
         if (fds[FD_INOTIFY].revents & POLLIN)
             directory_changed();
         if (fds[FD_PALETTE].revents && desk_watch_changed(&caliv.palette_watch, fds[FD_PALETTE].revents))
@@ -1139,6 +1697,15 @@ static int run(const char *directory)
     anim_free(caliv.errors.anims);
     struct output *output, *following;
     wl_list_for_each_safe(output, following, &caliv.outputs, link) output_destroy(output);
+    audio_stop();
+    battery_stop();
+    status_stop();
+    compositor_finish();
+    pointer_release();
+    if (caliv.cursor_manager)
+        wp_cursor_shape_manager_v1_destroy(caliv.cursor_manager);
+    if (caliv.seat)
+        wl_seat_release(caliv.seat);
     render_finish();
     if (caliv.layer_shell)
         zwlr_layer_shell_v1_destroy(caliv.layer_shell);
@@ -1162,6 +1729,7 @@ static int snapshot(const char *path, const char *png, int width, int height, do
 {
     caliv.palette_path = desk_palette_path();
     theme_load();
+    battery_start();
     char error[2048];
     if (!render_init(NULL, error, sizeof error)) {
         fprintf(stderr, "caliv: %s\n", error);
@@ -1180,7 +1748,8 @@ static int snapshot(const char *path, const char *png, int width, int height, do
         script = script_open(name, source, length, &caliv.theme, keep, error, sizeof error);
     free(source);
     Tree tree = {0};
-    if (!script || !script_build(script, &tree, error, sizeof error)) {
+    BuildContext context = {.first = true};
+    if (!script || !script_build(script, &tree, &context, error, sizeof error)) {
         fprintf(stderr, "caliv: %s\n", error);
         script_close(script);
         keep_free(keep);
@@ -1214,6 +1783,7 @@ static int snapshot(const char *path, const char *png, int width, int height, do
     tree_free(&tree);
     script_close(script);
     keep_free(keep);
+    battery_stop();
     render_finish();
     free(caliv.palette_path);
     return status;

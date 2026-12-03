@@ -15,11 +15,12 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define CALIV_VERSION "0.2.0"
+#define CALIV_VERSION "0.3.0"
 
 struct wl_display;
 struct wl_surface;
 struct pollfd;
+struct lua_State;
 
 /* Straight (not premultiplied) RGBA, each 0 to 1. */
 typedef struct {
@@ -90,6 +91,16 @@ typedef struct {
     Color color;
 } Shadow;
 
+/* Pointer handlers a widget has. */
+enum {
+    EVENT_CLICK = 1 << 0, /* on_click(button) */
+    EVENT_SCROLL = 1 << 1, /* on_scroll(steps_y, steps_x) */
+    EVENT_HOVER = 1 << 2, /* on_hover(inside) */
+    EVENT_PRESS = 1 << 3, /* on_press(button), on_release(button) */
+};
+
+enum cursor_shape { CURSOR_INHERIT, CURSOR_DEFAULT, CURSOR_POINTER, CURSOR_TEXT, CURSOR_GRAB, CURSOR_NOT_ALLOWED };
+
 typedef struct Node Node;
 
 struct Node {
@@ -126,6 +137,10 @@ struct Node {
 
     const NodeAnim *anim;    /* NULL when nothing animates. */
 
+    unsigned events;         /* EVENT_* bits: the handlers it has. */
+    int cursor;              /* enum cursor_shape; CURSOR_INHERIT follows the parent. */
+    bool styled;             /* Has hovered or pressed: built again as the pointer comes and goes. */
+
     const char *text;        /* Text: UTF-8. */
     const char *font;        /* Fontconfig pattern. */
     float size;              /* Pixels. */
@@ -149,6 +164,7 @@ typedef struct {
     const char *output; /* An output's name, "all" or "focused". */
     const char *name_space;
     bool visible;
+    bool input; /* Takes the pointer; false lets clicks through to what's below. */
 } LayerConfig;
 
 /* What a component produced: its nodes and its layer, in one arena. */
@@ -183,6 +199,17 @@ Node *tree_node(Tree *tree, enum node_kind kind, int child_capacity);
 void node_defaults(Node *node, enum node_kind kind);
 const char *tree_strdup(Tree *tree, const char *text);
 void tree_add(Node *parent, Node *child);
+
+/* A property by enum prop, as four floats (one for most). get reads what
+   the build gave; write sets the drawn value (animation); set sets both. */
+void node_prop_get(const Node *node, int prop, float v[4]);
+void node_prop_write(Node *node, int prop, const float v[4]);
+void node_prop_set(Node *node, int prop, const float v[4]);
+
+/* The nodes under (x, y), in logical pixels, from the root down to the
+   deepest, after layout; return how many (at most max). Transforms are
+   undone; clipped children are only hit inside their parent. */
+int tree_hit(Node *root, float x, float y, Node **path, int max);
 
 /* Put back the sizes the build gave, which animation overwrites. */
 void tree_restore_sizes(Node *root);
@@ -219,9 +246,30 @@ Script *script_open(const char *name, const char *source, size_t length, const T
                     char *error, size_t error_size);
 void script_close(Script *script);
 
+/* What a build is for. */
+typedef struct {
+    const char *screen;      /* The output's name; NULL for the focused output. */
+    const void *slot;        /* Whose events the tree's handlers answer; NULL: none (a probe). */
+    const uint64_t *hovered; /* Keys of the widgets under the pointer. */
+    size_t hovered_count;
+    bool pressed;            /* A button is held on hovered. */
+    bool first;              /* The first build of a change: what bindings read starts over. */
+} BuildContext;
+
 /* Build the tree from what the component returned, running its bindings.
    Return false with a message when a binding fails. */
-bool script_build(Script *script, Tree *tree, char *error, size_t error_size);
+bool script_build(Script *script, Tree *tree, const BuildContext *context, char *error, size_t error_size);
+
+/* Run a widget's handler from the tree built for slot: on_click and
+   on_press/on_release with a button name, on_scroll with steps down and
+   right, on_hover with whether the pointer is inside. Errors go to
+   script_take_error. */
+void script_click(Script *script, const void *slot, uint64_t key, const char *handler, const char *button);
+void script_scroll(Script *script, const void *slot, uint64_t key, int steps_y, int steps_x);
+void script_hover(Script *script, const void *slot, uint64_t key, bool inside);
+
+/* The trees built for slot are gone: drop their handlers. */
+void script_forget(Script *script, const void *slot);
 
 /* Something a binding read has changed since the last build. */
 bool script_dirty(const Script *script);
@@ -231,7 +279,25 @@ enum {
     WATCH_MINUTE = 1 << 1,   /* ... to the minute. */
     WATCH_THEME = 1 << 2,    /* A binding read the theme. */
     WATCH_THEME_TOP = 1 << 3, /* Code outside bindings did: only a reload catches up. */
+    WATCH_COMPOSITOR = 1 << 4,
+    WATCH_AUDIO = 1 << 5,
+    WATCH_BATTERY = 1 << 6,
+    WATCH_NETWORK = 1 << 7,
+    WATCH_BLUETOOTH = 1 << 8,
+    WATCH_NOTIFICATIONS = 1 << 9,
 };
+
+/* For services' Lua functions: what = WATCH_* was read; it counts when a
+   binding reads it. */
+void script_reads(struct lua_State *L, unsigned what);
+
+/* The screen the current build is for, or NULL (the focused output, or
+   outside a build). */
+const char *script_screen(struct lua_State *L);
+
+/* Like luaL_error for a service, refusing in a binding: actions are for
+   handlers and timers. */
+void script_no_binding(struct lua_State *L, const char *what);
 
 /* What it reads that caliv.c tells it about. */
 unsigned script_watches(const Script *script);
@@ -255,6 +321,48 @@ void script_events(Script *script, const struct pollfd *fds, size_t count, doubl
 const char *script_take_error(Script *script);
 
 double now_seconds(void);
+
+/* Services: C state components read through Lua tables, each marking
+   what a binding read with script_reads and calling services_changed when
+   it changes (caliv.c builds what read it again). */
+
+struct wl_registry;
+struct wl_output;
+
+/* caliv.c */
+void services_changed(unsigned what);
+void services_lua(struct lua_State *L);
+const char *output_name(struct wl_output *output); /* NULL until it has one. */
+
+/* compositor.c: workspaces, the focused window and the layout. */
+bool compositor_bind(struct wl_registry *registry, uint32_t name, const char *interface, uint32_t version);
+void compositor_output_add(struct wl_output *output);
+void compositor_output_remove(struct wl_output *output);
+void compositor_finish(void);
+void compositor_lua(struct lua_State *L);
+
+/* audio.c: the default output's and input's volume and mute. */
+bool audio_start(void);
+void audio_stop(void);
+int audio_fd(void);
+void audio_dispatch(void);
+void audio_lua(struct lua_State *L);
+
+/* battery.c */
+void battery_start(void);
+void battery_stop(void);
+int battery_fd(void);
+double battery_deadline(void);
+void battery_dispatch(bool readable, double now);
+void battery_lua(struct lua_State *L);
+
+/* status.c: network, Bluetooth and notifications, read-only. */
+void status_dispatch(double now);
+size_t status_pollfds(struct pollfd *fds); /* Fills STATUS_FDS. */
+double status_deadline(double now);
+void status_stop(void);
+void status_lua(struct lua_State *L);
+#define STATUS_FDS 3
 
 /* anim.c */
 
