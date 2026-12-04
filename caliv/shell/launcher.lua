@@ -187,7 +187,7 @@ return Layer {
     self = "stretch",
     background = "#00000059",
     enter = { opacity = 0 }, exit = { opacity = 0 },
-    animate = { opacity = ease { duration = 0.18 } },
+    animate = { opacity = ease { duration = 0.22 } },
   },
 
   -- Over the scrim, so a click anywhere but the card closes.
@@ -204,10 +204,12 @@ return Layer {
       border = 1, border_color = caliv.alpha(on_surface, 0.07),
       shadow = { y = 14, blur = 44, color = "#00000070" },
       clip = true,
-      enter = { opacity = 0, scale = 0.96, translate_y = -14 },
-      exit = { opacity = 0, scale = 0.97, translate_y = -8 },
+      -- Grows from its top edge on opening, and shrinks back on closing.
+      origin_y = 0,
+      enter = { opacity = 0, scale = 0.94, translate_y = -14 },
+      exit = { opacity = 0, scale = 0.95, translate_y = -10 },
       animate = {
-        opacity = ease { duration = 0.16 },
+        opacity = ease { duration = 0.2, curve = "out" },
         scale = spring { stiffness = 380, damping = 30 },
         translate_y = spring { stiffness = 380, damping = 30 },
         height = spring { stiffness = 420, damping = 38 },

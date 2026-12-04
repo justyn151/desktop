@@ -12,6 +12,7 @@
 local font = theme.sans -- caliv.conf's [font] sans
 local height = 34   -- The island's own height.
 local margin = 6    -- Around it; the bottom one leaves room for its shadow.
+local workspace_numbers = false -- Each workspace's number in its dot, or plain dots.
 
 -- Colours, as Material 3 builds them from a few roles.
 local function tone(level) return caliv.mix(theme.background, theme.foreground, level) end
@@ -94,11 +95,21 @@ local function workspace_dots()
         or caliv.alpha(on_surface, 0.18)
       list[#list + 1] = Box {
         id = "ws" .. w.index,
-        padding = { 9, 3 }, -- A bigger target than the dot.
+        padding = workspace_numbers and { 4, 1 } or { 9, 3 }, -- A bigger target than the dot.
         on_click = function(button)
           if button == "right" then compositor.toggle_view(w.index) else compositor.view(w.index) end
         end,
-        Box {
+        workspace_numbers and Box {
+          id = "dot" .. w.index,
+          width = w.active and 30 or 18, height = 18, radius = 9,
+          background = w.active and primary or w.urgent and theme.urgent
+            or w.occupied and caliv.alpha(on_surface, 0.16) or clear,
+          hovered = not w.active and { background = caliv.alpha(on_surface, 0.24) } or nil,
+          animate = { width = spring { stiffness = 380, damping = 28 }, background = soft },
+          Text { tostring(w.index), font = font .. ":bold", size = 11,
+                 color = (w.active or w.urgent) and on_primary
+                   or w.occupied and on_surface or caliv.alpha(on_surface, 0.4) },
+        } or Box {
           id = "dot" .. w.index,
           width = w.active and 22 or 8, height = 8, radius = 4,
           background = colour,

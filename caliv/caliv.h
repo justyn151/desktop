@@ -156,6 +156,8 @@ struct Node {
        the box, whose radius goes from 0 at reveal = 0 to covering the box
        at 1: the widget and its children. */
     float reveal, reveal_x, reveal_y;
+    /* What scale, rotation, skew and tilt turn about: fractions of the box (0.5, 0.5: the center). */
+    float origin_x, origin_y;
 
     /* Arc: from and to in turns from the top, clockwise; the ring's
        thickness; the track is the whole ring under it, when it has alpha. */

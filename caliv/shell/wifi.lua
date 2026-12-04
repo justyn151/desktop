@@ -1,10 +1,10 @@
 -- The Wi-Fi panel: drops from the bar's network chip (click it, or
 -- `caliv msg wifi toggle`). The switch turns Wi-Fi on and off.
 --
--- Click a network to join it: a saved or open one joins at once, a new
--- secured one asks for its password first (Enter joins). The connected
--- network's arrow, and a saved one's, show Disconnect and Forget. A wrong
--- password asks again. A click outside closes the panel; once it has been
+-- Click a network to open it: a saved one offers Connect and Forget, the
+-- connected one Disconnect and Forget, a new secured one its password
+-- (Enter joins); an open new one joins at once. A wrong password asks
+-- again. A click outside closes the panel; once it has been
 -- clicked it takes keys, and Escape closes it.
 
 local font = theme.sans -- caliv.conf's [font] sans
@@ -158,12 +158,7 @@ end
 
 local function join(n)
   message.value = nil
-  if n.connected then return end
-  if n.saved or not n.secure then
-    if act(network.connect(n.ssid)) then expanded.value = nil end
-  else
-    expanded.value, password.value, reveal_password.value = n.ssid, "", false
-  end
+  if act(network.connect(n.ssid)) then expanded.value = nil end
 end
 
 local function submit(n)
@@ -172,12 +167,30 @@ local function submit(n)
   end
 end
 
-local function password_row(n)
+-- A row's actions, inside its card once it's opened: equal-width buttons
+-- with an icon. kind "danger" is tinted with the urgent colour, "main"
+-- with the primary one.
+local function action(id, icon, text, click, kind)
+  local tint = kind == "danger" and theme.urgent or kind == "main" and on_primary or on_surface
+  local fill = kind == "danger" and caliv.alpha(theme.urgent, 0.12) or kind == "main" and primary or container_high
+  return Row {
+    id = id, grow = 1, height = 38, radius = 19, gap = 8, justify = "center",
+    background = fill,
+    hovered = { background = caliv.mix(fill, on_surface, 0.08) },
+    pressed = { scale = 0.97 },
+    animate = { background = soft, scale = quick },
+    on_click = click,
+    Icon { icon, size = 16, color = tint },
+    label(text, 13, tint, "semibold"),
+  }
+end
+
+local function password_part(n)
   return Column {
-    id = "password" .. n.ssid, gap = 8, padding = { 2, row_pad, 8, row_pad + badge + 12 },
-    enter = { opacity = 0, translate_y = -6 },
+    id = "password" .. n.ssid, gap = 8, padding = { 2, row_pad, 10, row_pad },
+    enter = { opacity = 0 }, exit = { opacity = 0 },
     Row {
-      height = 40, radius = 20, padding = { 0, 6, 0, 14 }, gap = 6, background = container,
+      height = 40, radius = 20, padding = { 0, 6, 0, 14 }, gap = 6, background = container_high,
       Input {
         id = "field" .. n.ssid, grow = 1, size = 14, font = font,
         value = function() return password.value end,
@@ -194,56 +207,48 @@ local function password_row(n)
         Icon { reveal_password.value and icons.eye_off or icons.eye, size = 16, color = on_variant },
       },
     },
-    Row {
-      gap = 8, justify = "end",
-      button("Cancel", function() toggle(n.ssid) end),
-      button("Join", function() submit(n) end, true),
-    },
+    Row { action("join" .. n.ssid, icons.enter, "Join", function() submit(n) end, "main") },
   }
 end
 
-local function actions_row(n)
+local function actions_part(n)
   return Row {
-    id = "actions" .. n.ssid, gap = 8, padding = { 2, row_pad, 6, row_pad + badge + 12 },
-    enter = { opacity = 0, translate_y = -6 },
-    n.connected and button("Disconnect", function() expanded.value = nil act(network.disconnect()) end)
-      or button("Join", function() join(n) end),
-    n.saved and Box {
-      id = "forget" .. n.ssid, height = 32, padding = { 0, 14 }, radius = 16,
-      background = caliv.alpha(theme.urgent, 0.14),
-      hovered = { background = caliv.alpha(theme.urgent, 0.22) }, animate = { background = soft },
-      on_click = function() expanded.value = nil act(network.forget(n.ssid)) end,
-      Row { gap = 6, Icon { icons.forget, size = 15, color = theme.urgent }, label("Forget", 13, theme.urgent, "semibold") },
-    } or false,
+    id = "actions" .. n.ssid, gap = 8, padding = { 2, row_pad, 10, row_pad },
+    enter = { opacity = 0 }, exit = { opacity = 0 },
+    n.connected and action("leave" .. n.ssid, icons.off, "Disconnect",
+                           function() expanded.value = nil act(network.disconnect()) end)
+      or action("join" .. n.ssid, icons.wifi[5], "Connect", function() join(n) end),
+    n.saved and action("forget" .. n.ssid, icons.forget, "Forget",
+                       function() expanded.value = nil act(network.forget(n.ssid)) end, "danger") or false,
   }
 end
 
+-- A network: a row that opens, on a click, into a card with its actions,
+-- or the password field for a new secured one. An open new one joins.
 local function network_row(n)
-  local more = expanded.value == n.ssid
-  local asks = more and not n.saved and n.secure and not n.connected
+  local opened = expanded.value == n.ssid
+  local asks = not n.saved and n.secure and not n.connected
   local trailing
   if n.connecting then
-    trailing = Box { width = 32, height = 32, spinner(20) }
-  elseif n.saved or n.connected then
-    trailing = Box {
-      id = "more" .. n.ssid, width = 32, height = 32, radius = 16,
-      hovered = { background = layer_hover }, animate = { background = soft },
-      on_click = function() toggle(n.ssid) end,
-      Icon { icons.down, size = 18, color = on_variant, rotation = more and 180 or 0, animate = { rotation = quick } },
-    }
+    trailing = spinner(20)
+  elseif n.saved or n.connected or asks then
+    trailing = Icon { asks and not opened and icons.lock or icons.down, size = asks and not opened and 15 or 18,
+                      color = on_variant, rotation = opened and 180 or 0, animate = { rotation = quick } }
   else
-    trailing = Box { width = 32, height = 32, n.secure and Icon { icons.lock, size = 15, color = on_variant } or false }
+    trailing = label("Join", 13, primary, "semibold")
   end
   local failed = network.attempt and network.attempt.state == "failed" and network.attempt.ssid == n.ssid
   return Column {
     id = "network" .. n.ssid,
+    radius = 22, clip = true,
+    background = opened and container or n.connected and caliv.alpha(primary, 0.10) or clear,
+    animate = { background = soft, height = spring { stiffness = 380, damping = 34 } },
     Row {
-      padding = { 10, row_pad }, gap = 12, radius = 20,
-      background = n.connected and caliv.alpha(primary, 0.10) or clear,
-      hovered = { background = n.connected and caliv.alpha(primary, 0.16) or layer_hover },
-      animate = { background = soft },
+      padding = { 10, row_pad }, gap = 12,
+      hovered = { background = layer_hover }, animate = { background = soft },
       on_click = function()
-        if n.connected then toggle(n.ssid) else join(n) end
+        if n.connecting then return end
+        if n.saved or n.connected or asks then toggle(n.ssid) else join(n) end
       end,
       Box {
         width = badge, height = badge, radius = badge / 2,
@@ -256,9 +261,9 @@ local function network_row(n)
         clipped(n.ssid, text_width, 14, on_surface, "semibold"),
         clipped(subtitle(n), text_width, 12, failed and theme.urgent or n.connected and primary or on_variant),
       },
-      trailing,
+      Box { width = 32, height = 32, trailing },
     },
-    asks and password_row(n) or (more and actions_row(n)) or false,
+    opened and (asks and password_part(n) or actions_part(n)) or false,
   }
 end
 
@@ -345,13 +350,14 @@ return Layer {
       shadow = { y = 10, blur = 36, color = "#00000066" },
       clip = true,
       on_click = function() end,
-      reveal_x = 0.75, reveal_y = 0,
-      enter = { reveal = 0, opacity = 0.6, translate_y = -8 },
-      exit = { reveal = 0, opacity = 0 },
+      -- Grows out of the bar's corner, and shrinks back into it on closing.
+      origin_x = 1, origin_y = 0,
+      enter = { opacity = 0, scale = 0.9, translate_y = -12 },
+      exit = { opacity = 0, scale = 0.92, translate_y = -10 },
       animate = {
-        reveal = spring { stiffness = 170, damping = 26 },
-        opacity = ease { duration = 0.2 },
-        translate_y = spring { stiffness = 300, damping = 28 },
+        opacity = ease { duration = 0.22, curve = "out" },
+        scale = spring { stiffness = 340, damping = 28 },
+        translate_y = spring { stiffness = 340, damping = 28 },
         height = spring { stiffness = 380, damping = 36 },
       },
       header,

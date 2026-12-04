@@ -403,14 +403,14 @@ return Layer {
       shadow = { y = 10, blur = 36, color = "#00000066" },
       clip = true,
       on_click = function() end, -- Clicks on the card stay on it.
-      -- Opens as a circle growing from the volume chip's corner.
-      reveal_x = 0.82, reveal_y = 0,
-      enter = { reveal = 0, opacity = 0.6, translate_y = -8 },
-      exit = { reveal = 0, opacity = 0 },
+      -- Grows out of the bar's corner, and shrinks back into it on closing.
+      origin_x = 1, origin_y = 0,
+      enter = { opacity = 0, scale = 0.9, translate_y = -12 },
+      exit = { opacity = 0, scale = 0.92, translate_y = -10 },
       animate = {
-        reveal = spring { stiffness = 170, damping = 26 },
-        opacity = ease { duration = 0.2 },
-        translate_y = spring { stiffness = 300, damping = 28 },
+        opacity = ease { duration = 0.22, curve = "out" },
+        scale = spring { stiffness = 340, damping = 28 },
+        translate_y = spring { stiffness = 340, damping = 28 },
         height = spring { stiffness = 380, damping = 36 },
       },
       header,

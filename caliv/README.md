@@ -159,6 +159,7 @@ Every widget:
 | `shadow` | `{ x = 0, y = 2, blur = 8, spread = 0, color = "#00000059" }`, each optional; follows the radius |
 | `translate_x`, `translate_y` | Drawn moved by this much; layout doesn't see it |
 | `scale`, `rotation` | Drawn scaled, and turned by degrees, about the widget's center; children follow |
+| `origin_x`, `origin_y` | What `scale`, `rotation`, the skews and `tilt` turn about, as fractions of the widget: 0.5 and 0.5 (the center) by default; `origin_x = 1, origin_y = 0` grows a dropdown out of its top-right corner |
 | `skew_x`, `skew_y` | Slanted by degrees (±80): `skew_x = -12` makes a parallelogram |
 | `tilt`, `perspective` | Turned by degrees (±85) about the vertical axis, in perspective: the near edge grows. `perspective` is the eye's distance, 1000 by default |
 | `reveal`, `reveal_x`, `reveal_y` | 0 to 1: shows only a circle that grows from (`reveal_x`, `reveal_y`), fractions of the widget (the center by default), until at 1 it covers it; with `enter = { reveal = 0 }` it opens as a growing circle |

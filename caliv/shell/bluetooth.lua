@@ -1,15 +1,15 @@
 -- The Bluetooth panel: drops from the bar's Bluetooth chip (click it, or
 -- `caliv msg bluetooth toggle`). The switch turns the adapter on and off.
 --
---   My devices   click one to connect or disconnect it; its arrow shows
---                Forget
+--   My devices   click one to open it: Connect or Disconnect, and Forget
 --   Nearby       found while the panel is open (a search lasts a minute;
 --                Search starts another); click one to pair, trust and
 --                connect it
 --
 -- When a device asks to confirm a code, for a PIN, or to use a service,
--- the question shows at the top, and the panel opens for it if it's closed. A click outside closes the panel; once it
--- has been clicked it takes keys, and Escape closes it.
+-- the question shows at the top, and the panel opens for it if it's
+-- closed. A click outside closes the panel; once it has been clicked it
+-- takes keys, and Escape closes it.
 
 local font = theme.sans -- caliv.conf's [font] sans
 local width = 380       -- The card.
@@ -17,7 +17,7 @@ local pad = 16
 local inner = width - 2 * pad
 local badge = 40
 local row_pad = 10
-local text_width = inner - 2 * row_pad - badge - 12 - 12 - 84 -- Beside the badge and the action.
+local text_width = inner - 2 * row_pad - badge - 12 - 12 - 32 -- Beside the badge and the arrow.
 
 local function tone(level) return caliv.mix(theme.background, theme.foreground, level) end
 local surface = caliv.alpha(tone(0.05), 0.98)
@@ -51,7 +51,7 @@ local kinds = {
 local function kind_icon(name) return kinds[name] or icons.bluetooth end
 
 local open = state(false)
-local expanded = state(nil) -- The device whose Forget shows.
+local expanded = state(nil) -- The device opened to its actions.
 local message = state(nil)  -- Why the last action was refused.
 local answer = state("")    -- What's typed for a PIN or passkey.
 local turns = state(0)      -- The search spinner's turns.
@@ -225,36 +225,52 @@ local function subtitle(d)
   return d.address ~= "" and d.address or "Nearby"
 end
 
+-- A row's actions, inside its card once it's opened: equal-width buttons
+-- with an icon. kind "danger" is tinted with the urgent colour.
+local function action(id, icon, text, click, kind)
+  local danger = kind == "danger"
+  local tint = danger and theme.urgent or on_surface
+  return Row {
+    id = id, grow = 1, height = 38, radius = 19, gap = 8, justify = "center",
+    background = danger and caliv.alpha(theme.urgent, 0.12) or container_high,
+    hovered = { background = danger and caliv.alpha(theme.urgent, 0.2) or caliv.mix(container_high, on_surface, 0.07) },
+    pressed = { scale = 0.97 },
+    animate = { background = soft, scale = quick },
+    on_click = click,
+    Icon { icon, size = 16, color = tint },
+    label(text, 13, tint, "semibold"),
+  }
+end
+
+-- A device: a row that opens, on a click, into a card with its actions.
 local function device_row(d)
-  local more = expanded.value == d.id
-  local action
-  if d.busy then
-    action = Box { width = 32, height = 32,
-      Arc { width = 20, height = 20, from = 0, to = 0.7, thickness = 2.5, color = primary,
-            rotation = turns.value * 360, animate = { rotation = ease { duration = 1, curve = "linear" } } } }
-  elseif d.paired then
-    action = Box {
-      id = "more" .. d.id, width = 32, height = 32, radius = 16,
-      hovered = { background = layer_hover }, animate = { background = soft },
-      on_click = function() toggle(d.id) end,
-      Icon { icons.down, size = 18, color = on_variant, rotation = more and 180 or 0, animate = { rotation = quick } },
-    }
-  else
-    action = button("Pair", function() act(bluetooth.pair(d.id)) end, false, "pair" .. d.id)
+  local opened = expanded.value == d.id
+  local function connect()
+    expanded.value = nil
+    if d.connected then act(bluetooth.disconnect(d.id)) else act(bluetooth.connect(d.id)) end
   end
   local function click()
     if d.busy then return end
-    if not d.paired then act(bluetooth.pair(d.id))
-    elseif d.connected then act(bluetooth.disconnect(d.id))
-    else act(bluetooth.connect(d.id)) end
+    if d.paired then toggle(d.id) else act(bluetooth.pair(d.id)) end
+  end
+  local trailing
+  if d.busy then
+    trailing = Arc { width = 20, height = 20, from = 0, to = 0.7, thickness = 2.5, color = primary,
+                     rotation = turns.value * 360, animate = { rotation = ease { duration = 1, curve = "linear" } } }
+  elseif d.paired then
+    trailing = Icon { icons.down, size = 18, color = on_variant, rotation = opened and 180 or 0,
+                      animate = { rotation = quick } }
+  else
+    trailing = label("Pair", 13, primary, "semibold")
   end
   return Column {
     id = "device" .. d.id,
+    radius = 22, clip = true,
+    background = opened and container or d.connected and caliv.alpha(primary, 0.10) or clear,
+    animate = { background = soft, height = spring { stiffness = 380, damping = 34 } },
     Row {
-      padding = { 10, row_pad }, gap = 12, radius = 20,
-      background = d.connected and caliv.alpha(primary, 0.10) or clear,
-      hovered = { background = d.connected and caliv.alpha(primary, 0.16) or layer_hover },
-      animate = { background = soft },
+      padding = { 10, row_pad }, gap = 12,
+      hovered = { background = layer_hover }, animate = { background = soft },
       on_click = click,
       Box {
         width = badge, height = badge, radius = badge / 2,
@@ -267,19 +283,15 @@ local function device_row(d)
         clipped(d.name, text_width, 14, on_surface, "semibold"),
         clipped(subtitle(d), text_width, 12, d.connected and primary or on_variant),
       },
-      action,
+      Box { width = 32, height = 32, trailing },
     },
-    more and Row {
-      id = "actions" .. d.id, gap = 8, padding = { 2, row_pad, 6, row_pad + badge + 12 },
-      enter = { opacity = 0, translate_y = -6 },
-      button(d.connected and "Disconnect" or "Connect", click, false, "connect" .. d.id),
-      Box {
-        id = "forget" .. d.id, height = 32, padding = { 0, 14 }, radius = 16, gap = 6,
-        background = caliv.alpha(theme.urgent, 0.14),
-        hovered = { background = caliv.alpha(theme.urgent, 0.22) }, animate = { background = soft },
-        on_click = function() expanded.value = nil act(bluetooth.forget(d.id)) end,
-        Row { gap = 6, Icon { icons.forget, size = 15, color = theme.urgent }, label("Forget", 13, theme.urgent, "semibold") },
-      },
+    opened and Row {
+      id = "actions" .. d.id, gap = 8, padding = { 2, row_pad, 10, row_pad },
+      enter = { opacity = 0 }, exit = { opacity = 0 },
+      action("connect" .. d.id, d.connected and icons.off or icons.connected,
+             d.connected and "Disconnect" or "Connect", connect),
+      action("forget" .. d.id, icons.forget, "Forget", function() expanded.value = nil act(bluetooth.forget(d.id)) end,
+             "danger"),
     } or false,
   }
 end
@@ -381,13 +393,14 @@ return Layer {
       shadow = { y = 10, blur = 36, color = "#00000066" },
       clip = true,
       on_click = function() end, -- Clicks on the card stay on it.
-      reveal_x = 0.7, reveal_y = 0,
-      enter = { reveal = 0, opacity = 0.6, translate_y = -8 },
-      exit = { reveal = 0, opacity = 0 },
+      -- Grows out of the bar's corner, and shrinks back into it on closing.
+      origin_x = 1, origin_y = 0,
+      enter = { opacity = 0, scale = 0.9, translate_y = -12 },
+      exit = { opacity = 0, scale = 0.92, translate_y = -10 },
       animate = {
-        reveal = spring { stiffness = 170, damping = 26 },
-        opacity = ease { duration = 0.2 },
-        translate_y = spring { stiffness = 300, damping = 28 },
+        opacity = ease { duration = 0.22, curve = "out" },
+        scale = spring { stiffness = 340, damping = 28 },
+        translate_y = spring { stiffness = 340, damping = 28 },
         height = spring { stiffness = 380, damping = 36 },
       },
       header,

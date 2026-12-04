@@ -1338,7 +1338,7 @@ static const char *const common_keys[] = {
     "id", "width", "height", "min_width", "min_height", "max_width", "max_height", "grow", "padding", "gap",
     "align", "justify", "self", "background", "gradient", "radius", "border", "border_color", "opacity", "clip",
     "shadow", "translate_x", "translate_y", "scale", "rotation", "skew_x", "skew_y", "tilt", "perspective",
-    "reveal", "reveal_x", "reveal_y", "animate", "enter", "exit", "on_click",
+    "reveal", "reveal_x", "reveal_y", "origin_x", "origin_y", "animate", "enter", "exit", "on_click",
     "on_scroll", "on_hover", "on_press", "on_release", "on_key", "on_drag", "cursor", "hovered", "pressed", NULL};
 static const char *const text_keys[] = {"text", "font", "size", "color", "bold", "italic", NULL};
 static const char *const icon_keys[] = {"icon", "font", "size", "color", NULL};
@@ -1705,6 +1705,8 @@ static void read_common(Script *script, int t, Node *node)
     node->reveal = number_field(script, t, "reveal", 1, 0, 1);
     node->reveal_x = number_field(script, t, "reveal_x", 0.5, -10, 10);
     node->reveal_y = number_field(script, t, "reveal_y", 0.5, -10, 10);
+    node->origin_x = number_field(script, t, "origin_x", 0.5, -10, 10);
+    node->origin_y = number_field(script, t, "origin_y", 0.5, -10, 10);
     read_shadow(script, t, node);
     read_anim(script, t, node);
     read_events(script, t, node);

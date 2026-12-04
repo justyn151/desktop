@@ -75,6 +75,10 @@ void node_defaults(Node *node, enum node_kind kind)
     node->max_width = node->max_height = -1;
     node->opacity = 1;
     node->scale = 1;
+    node->reveal = 1;
+    node->reveal_x = node->reveal_y = 0.5f;
+    node->origin_x = node->origin_y = 0.5f;
+    node->perspective = 1000;
     node->self = -1;
     node->align = kind == NODE_COLUMN || kind == NODE_SCROLL ? ALIGN_STRETCH : ALIGN_CENTER;
     node->justify = ALIGN_START;
@@ -465,7 +469,7 @@ bool node_matrix(const Node *node, double scale, float m[9])
         return false;
     }
     float s = (float)scale;
-    float cx = (node->x + node->w / 2) * s, cy = (node->y + node->h / 2) * s;
+    float cx = (node->x + node->w * node->origin_x) * s, cy = (node->y + node->h * node->origin_y) * s;
     float angle = node->rotation * (float)M_PI / 180, c = cosf(angle), n = sinf(angle);
     float kx = tanf(node->skew_x * (float)M_PI / 180), ky = tanf(node->skew_y * (float)M_PI / 180);
     float tilt = node->tilt * (float)M_PI / 180;
