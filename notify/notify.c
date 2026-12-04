@@ -17,8 +17,10 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/signalfd.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/timerfd.h>
+#include <sys/un.h>
 #include <systemd/sd-bus.h>
 #include <time.h>
 #include <unistd.h>
@@ -1787,6 +1789,34 @@ static void osd_window_close(struct notify *n)
     n->osd_open = false;
 }
 
+/* Whether caliv runs on this display with its OSD loaded (`caliv msg osd`
+   answers): then it shows the levels itself, and ours would be a second. */
+static bool caliv_shows_osd(void)
+{
+    const char *runtime = getenv("XDG_RUNTIME_DIR"), *display = getenv("WAYLAND_DISPLAY");
+    if (!runtime || runtime[0] != '/')
+        return false;
+    if (!display || !*display)
+        display = "wayland-0";
+    const char *base = strrchr(display, '/');
+    struct sockaddr_un address = {.sun_family = AF_UNIX};
+    int length = snprintf(address.sun_path, sizeof address.sun_path, "%s/caliv-%s.sock", runtime,
+                          base ? base + 1 : display);
+    if (length < 0 || (size_t)length >= sizeof address.sun_path)
+        return false;
+    int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (fd < 0)
+        return false;
+    bool shows = false;
+    char reply = 0;
+    struct pollfd poller = {fd, POLLIN, 0};
+    if (connect(fd, (struct sockaddr *)&address, sizeof address) == 0 && write(fd, "osd", 4) == 4 &&
+        shutdown(fd, SHUT_WR) == 0 && poll(&poller, 1, 150) == 1 && read(fd, &reply, 1) == 1)
+        shows = reply == '0';
+    close(fd);
+    return shows;
+}
+
 /* Open, redraw or close the OSD's surface to match the slot. */
 static void osd_update(struct notify *n)
 {
@@ -1798,6 +1828,8 @@ static void osd_update(struct notify *n)
         desk_window_redraw(&n->osd_window);
         return;
     }
+    if (caliv_shows_osd())
+        return; /* The slot stays, for the D-Bus side; only the popup is caliv's. */
     int position = n->config.osd_position;
     DeskLayerConfig config = {
         .layer = ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY,

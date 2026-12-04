@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <time.h>
 
 #include <EGL/egl.h>
@@ -12,6 +13,9 @@
 #include <GLES2/gl2.h>
 #include <wayland-client.h>
 #include <wayland-egl.h>
+
+#include <cairo.h>
+#include <librsvg/rsvg.h>
 
 #include "desk.h"
 
@@ -347,6 +351,29 @@ void render_text_size(const char *font_pattern, float size, double scale, const 
     *height = (float)(desk_font_metrics(font).height / scale);
 }
 
+float render_text_width(const char *font_pattern, float size, double scale, const char *text, size_t length)
+{
+    DeskFont *font = font_get(font_pattern, size * scale);
+    return font ? (float)(desk_text_width(font, text, length) / scale) : 0;
+}
+
+size_t render_text_offset(const char *font_pattern, float size, double scale, const char *text, float x)
+{
+    DeskFont *font = font_get(font_pattern, size * scale);
+    size_t length = strlen(text);
+    if (!font || x <= 0)
+        return 0;
+    /* The character boundary nearest x. */
+    size_t fit = desk_text_fit(font, text, length, (int)(x * scale));
+    if (fit >= length)
+        return length;
+    const char *next = text + fit;
+    desk_utf8_next(&next, text + length);
+    size_t after = (size_t)(next - text);
+    double left = desk_text_width(font, text, fit) / scale, right = desk_text_width(font, text, after) / scale;
+    return x - left < right - x ? fit : after;
+}
+
 static void text_entry_free(struct text_entry *entry)
 {
     if (entry->texture)
@@ -443,6 +470,83 @@ static void images_clear(void)
     gl.image_count = gl.image_capacity = 0;
 }
 
+/* An SVG drawn at SVG_SIZE pixels on its longer side (icons, mostly),
+   into premultiplied RGBA as desk_image_load gives. */
+#define SVG_SIZE 256
+
+static bool is_svg(const char *path)
+{
+    size_t n = strlen(path);
+    return n > 4 && strcasecmp(path + n - 4, ".svg") == 0;
+}
+
+static bool svg_load(const char *path, DeskImage *image, char *error, size_t error_size)
+{
+    GError *problem = NULL;
+    RsvgHandle *handle = rsvg_handle_new_from_file(path, &problem);
+    if (!handle) {
+        snprintf(error, error_size, "SVG: %s", problem ? problem->message : "can't read it");
+        if (problem)
+            g_error_free(problem);
+        return false;
+    }
+    double w = 0, h = 0;
+    if (!rsvg_handle_get_intrinsic_size_in_pixels(handle, &w, &h) || w <= 0 || h <= 0)
+        w = h = SVG_SIZE;
+    double fit = SVG_SIZE / fmax(w, h);
+    int width = (int)fmax(1, round(w * fit)), height = (int)fmax(1, round(h * fit));
+    cairo_surface_t *surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width, height);
+    cairo_t *cairo = cairo_create(surface);
+    RsvgRectangle viewport = {0, 0, width, height};
+    bool drawn = rsvg_handle_render_document(handle, cairo, &viewport, &problem);
+    cairo_destroy(cairo);
+    g_object_unref(handle);
+    if (!drawn || cairo_surface_status(surface) != CAIRO_STATUS_SUCCESS) {
+        snprintf(error, error_size, "SVG: %s", problem ? problem->message : "can't draw it");
+        if (problem)
+            g_error_free(problem);
+        cairo_surface_destroy(surface);
+        return false;
+    }
+    cairo_surface_flush(surface);
+    unsigned char *pixels = malloc((size_t)width * (size_t)height * 4);
+    if (!pixels) {
+        snprintf(error, error_size, "out of memory");
+        cairo_surface_destroy(surface);
+        return false;
+    }
+    /* Cairo's ARGB32 is premultiplied, a native-endian 32-bit word per pixel. */
+    const unsigned char *data = cairo_image_surface_get_data(surface);
+    int stride = cairo_image_surface_get_stride(surface);
+    for (int y = 0; y < height; ++y) {
+        const uint32_t *row = (const uint32_t *)(data + (size_t)y * (size_t)stride);
+        for (int x = 0; x < width; ++x) {
+            uint32_t p = row[x];
+            unsigned char *out = pixels + ((size_t)y * (size_t)width + (size_t)x) * 4;
+            out[0] = (unsigned char)(p >> 16), out[1] = (unsigned char)(p >> 8), out[2] = (unsigned char)p;
+            out[3] = (unsigned char)(p >> 24);
+        }
+    }
+    cairo_surface_destroy(surface);
+    *image = (DeskImage){.width = (uint32_t)width, .height = (uint32_t)height, .pixels = pixels, .orientation = 1};
+    return true;
+}
+
+/* Any image caliv draws: SVG through librsvg, the rest through desk. */
+static bool image_decode(const char *path, DeskImage *image, char *error, size_t error_size)
+{
+    if (is_svg(path))
+        return svg_load(path, image, error, error_size);
+    FILE *file = fopen(path, "rb");
+    if (!file) {
+        snprintf(error, error_size, "can't open it");
+        return false;
+    }
+    bool ok = desk_image_load(file, image, IMAGE_BYTES, DESK_IMAGE_SHRINK, error, error_size);
+    fclose(file);
+    return ok;
+}
+
 /* The image's entry, decoded on first use. Failures are remembered so a
    missing file isn't read on every layout. */
 static struct image_entry *image_get(const char *path)
@@ -464,14 +568,9 @@ static struct image_entry *image_get(const char *path)
     if (!entry->path)
         return NULL;
     gl.image_count++;
-    FILE *file = fopen(path, "rb");
-    if (!file) {
-        fprintf(stderr, "caliv: %s: can't open it\n", path);
-        return entry;
-    }
     DeskImage image;
     char error[256];
-    if (desk_image_load(file, &image, IMAGE_BYTES, DESK_IMAGE_SHRINK, error, sizeof error)) {
+    if (image_decode(path, &image, error, sizeof error)) {
         entry->failed = false;
         entry->width = (int)image.width;
         entry->height = (int)image.height;
@@ -479,7 +578,6 @@ static struct image_entry *image_get(const char *path)
     } else {
         fprintf(stderr, "caliv: %s: %s\n", path, error);
     }
-    fclose(file);
     return entry;
 }
 
@@ -500,16 +598,12 @@ static GLuint image_texture(struct image_entry *entry)
         return entry->texture;
     if (!entry->pixels) {
         /* Trimmed: decode again. */
-        FILE *file = fopen(entry->path, "rb");
         DeskImage image;
         char error[256];
-        if (!file || !desk_image_load(file, &image, IMAGE_BYTES, DESK_IMAGE_SHRINK, error, sizeof error)) {
-            if (file)
-                fclose(file);
+        if (!image_decode(entry->path, &image, error, sizeof error)) {
             entry->failed = true;
             return 0;
         }
-        fclose(file);
         entry->pixels = image.pixels;
         entry->width = (int)image.width;
         entry->height = (int)image.height;
@@ -681,6 +775,61 @@ static void draw_text(const Node *node, Rect r, double scale, float opacity)
     quad(box, box, no_uv);
 }
 
+/* A plain rectangle in buffer pixels, through the shape shader. */
+static void fill_rect(Rect r, Color color, float radius, double scale, float opacity)
+{
+    Node box = {.kind = NODE_BOX, .background = color, .opacity = 1, .scale = 1,
+                .radius = {radius, radius, radius, radius}};
+    draw_shape(&box, r, scale, opacity);
+}
+
+/* An Input: the selection, the text (or its placeholder) moved left by
+   scroll_x, and the cursor while focused, cut to its box. */
+static void draw_input(const Node *node, Rect r, double scale, float opacity)
+{
+    const char *text = node->text ? node->text : "";
+    float shift = (float)(node->scroll_x * scale);
+    float line = (float)(node->size * scale * 1.25);
+    float top = (float)round(r.y + (r.h - line) / 2);
+    size_t start = node->text_cursor < node->text_anchor ? node->text_cursor : node->text_anchor;
+    size_t end = node->text_cursor < node->text_anchor ? node->text_anchor : node->text_cursor;
+    if (node->focused && end > start && end <= strlen(text)) {
+        float x0 = (float)(render_text_width(node->font, node->size, scale, text, start) * scale);
+        float x1 = (float)(render_text_width(node->font, node->size, scale, text, end) * scale);
+        fill_rect((Rect){r.x - shift + x0, top, x1 - x0, line}, node->selection_color, 0, scale, opacity);
+    }
+    Node shown = *node;
+    shown.kind = NODE_TEXT;
+    if (!text[0]) {
+        shown.text = node->placeholder ? node->placeholder : "";
+        shown.color = node->placeholder_color;
+    }
+    Rect at = r;
+    at.x -= shown.text == text ? shift : 0;
+    draw_text(&shown, at, scale, opacity);
+    if (node->focused) {
+        size_t cursor = node->text_cursor <= strlen(text) ? node->text_cursor : strlen(text);
+        float x = (float)(render_text_width(node->font, node->size, scale, text, cursor) * scale);
+        float width = (float)fmax(1, round(2 * scale));
+        fill_rect((Rect){(float)round(r.x - shift + x - width / 2), top, width, line}, node->cursor_color,
+                  (float)(1 / scale), scale, opacity);
+    }
+}
+
+/* A Scroll's thumb, while its content is taller than it. */
+static void draw_scrollbar(const Node *node, Rect r, double scale, float opacity)
+{
+    float content = node->content_h, h = node->h;
+    if (node->scrollbar.a <= 0 || content <= h + 0.5f || h <= 0)
+        return;
+    float thumb = fmaxf(24, h * h / content), travel = h - thumb;
+    float at = travel * node->scroll_y / (content - h);
+    float width = (float)(4 * scale), inset = (float)(3 * scale);
+    Rect bar = {r.x + r.w - width - inset, r.y + (float)((at + 3) * scale), width,
+                (float)((thumb - 6) * scale)};
+    fill_rect(bar, node->scrollbar, 2, scale, opacity);
+}
+
 static void draw_image(const Node *node, Rect r, double scale, float opacity)
 {
     struct image_entry *entry = image_get(node->image);
@@ -725,15 +874,16 @@ static void transformed_bounds(const Matrix *matrix, Rect r, float out[4])
 static void draw_node(const Node *node, struct draw *draw, float opacity)
 {
     opacity *= node->opacity;
-    if (opacity <= 0.001f || node->w <= 0 || node->h <= 0 || node->scale <= 0)
+    if (node->ghost_done || opacity <= 0.001f || node->w <= 0 || node->h <= 0 || node->scale <= 0)
         return;
     Rect r = snapped(node, draw->scale);
     Matrix parent = draw->matrix;
     bool parent_transformed = draw->transformed;
-    if (node->translate_x != 0 || node->translate_y != 0 || node->scale != 1 || node->rotation != 0) {
+    float move_x = node->translate_x + node->shift_x, move_y = node->translate_y + node->shift_y;
+    if (move_x != 0 || move_y != 0 || node->scale != 1 || node->rotation != 0) {
         /* Moved, then turned and scaled about the box's center. */
         float cx = r.x + r.w / 2, cy = r.y + r.h / 2;
-        float tx = (float)(node->translate_x * draw->scale), ty = (float)(node->translate_y * draw->scale);
+        float tx = (float)(move_x * draw->scale), ty = (float)(move_y * draw->scale);
         float angle = node->rotation * (float)M_PI / 180, c = cosf(angle) * node->scale, s = sinf(angle) * node->scale;
         Matrix local = {{c, -s, cx + tx - c * cx + s * cy, s, c, cy + ty - s * cx - c * cy}};
         draw->matrix = multiply(parent, local);
@@ -750,10 +900,23 @@ static void draw_node(const Node *node, struct draw *draw, float opacity)
         goto done;
     draw_shadow(node, r, draw->scale, opacity);
     draw_shape(node, r, draw->scale, opacity);
-    if (node->kind == NODE_TEXT)
+    if (node->kind == NODE_TEXT) {
         draw_text(node, r, draw->scale, opacity);
-    else if (node->kind == NODE_IMAGE)
+    } else if (node->kind == NODE_IMAGE) {
         draw_image(node, r, draw->scale, opacity);
+    } else if (node->kind == NODE_INPUT) {
+        int saved[4];
+        memcpy(saved, draw->clip, sizeof saved);
+        int box[4] = {(int)floorf(bounds[0]), (int)floorf(bounds[1]), (int)ceilf(bounds[2]), (int)ceilf(bounds[3])};
+        for (int i = 0; i < 2; ++i)
+            draw->clip[i] = box[i] > draw->clip[i] ? box[i] : draw->clip[i];
+        for (int i = 2; i < 4; ++i)
+            draw->clip[i] = box[i] < draw->clip[i] ? box[i] : draw->clip[i];
+        set_scissor(draw->clip);
+        draw_input(node, r, draw->scale, opacity);
+        memcpy(draw->clip, saved, sizeof saved);
+        set_scissor(draw->clip);
+    }
     if (node->child_count == 0)
         goto done;
     int saved[4];
@@ -768,6 +931,8 @@ static void draw_node(const Node *node, struct draw *draw, float opacity)
     }
     for (int i = 0; i < node->child_count; ++i)
         draw_node(node->children[i], draw, opacity);
+    if (node->kind == NODE_SCROLL)
+        draw_scrollbar(node, r, draw->scale, opacity);
     if (node->clip) {
         memcpy(draw->clip, saved, sizeof saved);
         set_scissor(draw->clip);

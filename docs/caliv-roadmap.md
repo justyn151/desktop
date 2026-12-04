@@ -149,6 +149,16 @@ Done 2026-12-03 (checks on the real session pending, listed in `caliv/README.md`
 
 ## 0.4: Popups, keyboard, the launcher and the OSD
 
+Done 2026-12-04 (checks on the real session pending, listed in `caliv/README.md`). Where it differs from the list below:
+- Popups move to 0.5, where the panels dropping from bar first need them. The launcher and the OSD are full-screen and edge layer surfaces and don't.
+- The OSD doesn't take messages from vol or dwl's keys. It watches the `audio` and `brightness` services through a new `caliv.on_change(source, callback)`, so every change shows, whatever made it. notify leaves its own popup out while `caliv msg osd` answers. `brightness` came forward from 0.5, read on the backlight's uevent.
+- `caliv msg NAME WORD...` reaches a component's `caliv.on_message` through a socket per Wayland display, which also keeps a second caliv from starting. dwl's Super+D runs `caliv msg launcher toggle`, falling back to run.
+- `Scroll` is a widget of its own (a clipped column with a spring offset, a fling and `follow = "id"`), and `List` is a column whose children get `animate.position` (a slide to their new place), `enter` and `exit` by default. A widget with `exit` that a build leaves out plays it before it goes, in any parent.
+- Shipped components are written once each, tracked in the directory's `.shipped`, so a new caliv adds `launcher.lua` and `osd.lua` to an existing setup.
+- `apps` finds icons in the GTK icon theme, then hicolor, Adwaita and breeze, and SVGs are drawn through librsvg.
+- Both components are new designs, not copies of run's or notify's.
+- Not yet: pasting into an `Input`, input methods, drag-selecting, a blinking cursor.
+
 - xdg popups from a component, keyboard focus modes, xkb with key repeat (desk's), the text field (desk's `DeskText`).
 - `List` with keyed items that animate in, out and between places; scrolling with momentum.
 - `apps` with run's matching and ranking; `launcher.lua` replaces run, Super+D unchanged.
@@ -156,7 +166,8 @@ Done 2026-12-03 (checks on the real session pending, listed in `caliv/README.md`
 
 ## 0.5: Services over D-Bus, and the panels
 
-- `dbus`, then `audio` in full, `bluetooth` (with the pairing agent), `network`, `brightness`.
+- xdg popups from a component (moved from 0.4), with the input region following the visible shape.
+- `dbus`, then `audio` in full, `bluetooth` (with the pairing agent), `network`, `brightness`'s actions.
 - `mixer.lua`, `bluetooth.lua` and `wifi.lua` as panels dropping from bar, replacing the mixer window and the TUIs as the default; bar's clicks open them.
 - Check: vol's and blue's open checks in `docs/sound-roadmap.md`, passed in the panels.
 

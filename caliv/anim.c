@@ -160,6 +160,11 @@ static void reconcile_node(AnimStore *store, Node *node, double now)
                 memcpy(anim->value, target, sizeof anim->value);
                 memcpy(anim->target, target, sizeof anim->target);
             }
+        } else if (node->ghost) {
+            /* Removed: on its way out. */
+            anim->spec = spec;
+            if (has_exit && !same(anim->target, settings->exit[prop], channels(prop)))
+                retarget(anim, settings->exit[prop], now);
         } else {
             anim->spec = spec;
             if (!auto_size && !same(anim->target, target, channels(prop)))
@@ -203,6 +208,16 @@ bool anim_exit(AnimStore *store, double now)
         }
     }
     return any;
+}
+
+bool anim_left(const AnimStore *store, uint64_t key)
+{
+    for (size_t i = 0; i < store->count; ++i) {
+        const struct anim *anim = &store->items[i];
+        if (anim->key == key && anim->has_exit && anim->active)
+            return false;
+    }
+    return true;
 }
 
 bool anim_exiting(const AnimStore *store)

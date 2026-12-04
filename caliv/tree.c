@@ -76,7 +76,7 @@ void node_defaults(Node *node, enum node_kind kind)
     node->opacity = 1;
     node->scale = 1;
     node->self = -1;
-    node->align = kind == NODE_COLUMN ? ALIGN_STRETCH : ALIGN_CENTER;
+    node->align = kind == NODE_COLUMN || kind == NODE_SCROLL ? ALIGN_STRETCH : ALIGN_CENTER;
     node->justify = ALIGN_START;
     node->grow = kind == NODE_SPACER ? 1 : 0;
     node->color = (Color){1, 1, 1, 1};
@@ -145,12 +145,27 @@ static float clampf(float value, float low, float high)
     return value < low ? low : value;
 }
 
+/* An Input's line: its text's height, and its width for the text or the
+   placeholder, whichever is longer, with room for the cursor. */
+static void measure_input(Node *node, double scale, float *w, float *h)
+{
+    float tw = 0, th = 0, pw = 0, ph = 0;
+    render_text_size(node->font, node->size, scale, node->text && node->text[0] ? node->text : "Ag", &tw, &th);
+    if (node->placeholder && node->placeholder[0])
+        render_text_size(node->font, node->size, scale, node->placeholder, &pw, &ph);
+    *w = fmaxf(node->text && node->text[0] ? tw : 0, pw) + 2;
+    *h = fmaxf(th, ph);
+}
+
 static void measure(Node *node, double scale)
 {
     float content_w = 0, content_h = 0;
     switch (node->kind) {
     case NODE_TEXT:
         render_text_size(node->font, node->size, scale, node->text, &content_w, &content_h);
+        break;
+    case NODE_INPUT:
+        measure_input(node, scale, &content_w, &content_h);
         break;
     case NODE_IMAGE: {
         int w = 0, h = 0;
@@ -165,26 +180,44 @@ static void measure(Node *node, double scale)
     }
     case NODE_SPACER:
         break;
-    default:
+    default: {
+        int shown = 0;
+        bool row = node->kind == NODE_ROW, column = node->kind == NODE_COLUMN || node->kind == NODE_SCROLL;
         for (int i = 0; i < node->child_count; ++i) {
             Node *child = node->children[i];
+            if (child->ghost)
+                continue; /* Out of the flow: it keeps the size it had. */
             measure(child, scale);
-            if (node->kind == NODE_ROW) {
-                content_w += child->measured_w + (i ? node->gap : 0);
+            if (row) {
+                content_w += child->measured_w + (shown ? node->gap : 0);
                 content_h = fmaxf(content_h, child->measured_h);
-            } else if (node->kind == NODE_COLUMN) {
-                content_h += child->measured_h + (i ? node->gap : 0);
+            } else if (column) {
+                content_h += child->measured_h + (shown ? node->gap : 0);
                 content_w = fmaxf(content_w, child->measured_w);
             } else {
                 content_w = fmaxf(content_w, child->measured_w);
                 content_h = fmaxf(content_h, child->measured_h);
             }
+            ++shown;
         }
+    }
     }
     float w = node->width >= 0 ? node->width : content_w + node->padding[1] + node->padding[3];
     float h = node->height >= 0 ? node->height : content_h + node->padding[0] + node->padding[2];
     node->measured_w = clampf(w, node->min_width, node->max_width);
     node->measured_h = clampf(h, node->min_height, node->max_height);
+}
+
+/* Removed widgets playing their exit go back where they were. */
+static void arrange(Node *node, float x, float y, float w, float h);
+
+static void arrange_ghosts(Node *node)
+{
+    for (int i = 0; i < node->child_count; ++i) {
+        Node *child = node->children[i];
+        if (child->ghost)
+            arrange(child, node->x + child->ghost_x, node->y + child->ghost_y, child->w, child->h);
+    }
 }
 
 static void arrange(Node *node, float x, float y, float w, float h)
@@ -196,9 +229,35 @@ static void arrange(Node *node, float x, float y, float w, float h)
     float inner_w = fmaxf(0, w - node->padding[1] - node->padding[3]);
     float inner_h = fmaxf(0, h - node->padding[0] - node->padding[2]);
 
+    if (node->kind == NODE_SCROLL) {
+        /* A column at its children's own heights, moved up by the scroll. */
+        float position = top - node->scroll_y, content = 0;
+        int shown = 0;
+        for (int i = 0; i < node->child_count; ++i) {
+            Node *child = node->children[i];
+            if (child->ghost)
+                continue;
+            if (shown++)
+                position += node->gap, content += node->gap;
+            enum align align = child->self >= 0 ? (enum align)child->self : node->align;
+            float cw = child->measured_w;
+            if (align == ALIGN_STRETCH && child->width < 0)
+                cw = clampf(inner_w, child->min_width, child->max_width);
+            float offset = align == ALIGN_CENTER ? (inner_w - cw) / 2 : align == ALIGN_END ? inner_w - cw : 0;
+            arrange(child, left + offset, position, cw, child->measured_h);
+            position += child->measured_h;
+            content += child->measured_h;
+        }
+        node->content_h = content + node->padding[0] + node->padding[2];
+        arrange_ghosts(node);
+        return;
+    }
+
     if (node->kind != NODE_ROW && node->kind != NODE_COLUMN) {
         for (int i = 0; i < node->child_count; ++i) {
             Node *child = node->children[i];
+            if (child->ghost)
+                continue;
             enum align align = child->self >= 0 ? (enum align)child->self : node->align;
             float cw = child->measured_w, ch = child->measured_h;
             if (align == ALIGN_STRETCH) {
@@ -210,17 +269,23 @@ static void arrange(Node *node, float x, float y, float w, float h)
             float fx = align == ALIGN_CENTER ? 0.5f : align == ALIGN_END ? 1 : 0;
             arrange(child, left + (inner_w - cw) * fx, top + (inner_h - ch) * fx, cw, ch);
         }
+        arrange_ghosts(node);
         return;
     }
 
     bool row = node->kind == NODE_ROW;
     float main_size = row ? inner_w : inner_h, cross_size = row ? inner_h : inner_w;
-    float used = node->gap * (float)(node->child_count - 1), total_grow = 0;
+    int shown = 0;
+    float used = 0, total_grow = 0;
     for (int i = 0; i < node->child_count; ++i) {
         Node *child = node->children[i];
+        if (child->ghost)
+            continue;
         used += row ? child->measured_w : child->measured_h;
         total_grow += child->grow;
+        ++shown;
     }
+    used += node->gap * (float)(shown > 0 ? shown - 1 : 0);
     float free_space = main_size - used;
     float position = row ? left : top, spacing = node->gap;
     if (free_space > 0 && total_grow <= 0) {
@@ -228,11 +293,13 @@ static void arrange(Node *node, float x, float y, float w, float h)
             position += free_space / 2;
         else if (node->justify == ALIGN_END)
             position += free_space;
-        else if (node->justify == ALIGN_BETWEEN && node->child_count > 1)
-            spacing += free_space / (float)(node->child_count - 1);
+        else if (node->justify == ALIGN_BETWEEN && shown > 1)
+            spacing += free_space / (float)(shown - 1);
     }
     for (int i = 0; i < node->child_count; ++i) {
         Node *child = node->children[i];
+        if (child->ghost)
+            continue;
         float main = row ? child->measured_w : child->measured_h;
         if (free_space > 0 && total_grow > 0)
             main += free_space * child->grow / total_grow;
@@ -251,6 +318,7 @@ static void arrange(Node *node, float x, float y, float w, float h)
             arrange(child, left + offset, position, cross, main);
         position += main + spacing;
     }
+    arrange_ghosts(node);
 }
 
 static void color_out(Color c, float v[4])
@@ -315,18 +383,60 @@ void node_prop_set(Node *node, int prop, const float v[4])
         node->base_height = node->height;
 }
 
+/* Copying */
+
+static const char *copy_string(Tree *tree, const char *text)
+{
+    return text ? tree_strdup(tree, text) : NULL;
+}
+
+Node *tree_copy(Tree *tree, const Node *source)
+{
+    Node *node = tree_alloc(tree, sizeof *node);
+    if (!node)
+        return NULL;
+    *node = *source;
+    node->type = copy_string(tree, source->type);
+    node->id = copy_string(tree, source->id);
+    node->text = copy_string(tree, source->text);
+    node->font = copy_string(tree, source->font);
+    node->image = copy_string(tree, source->image);
+    node->placeholder = copy_string(tree, source->placeholder);
+    node->follow = copy_string(tree, source->follow);
+    if (source->anim) {
+        NodeAnim *anim = tree_alloc(tree, sizeof *anim);
+        if (!anim)
+            return NULL;
+        *anim = *source->anim;
+        node->anim = anim;
+    }
+    node->children = NULL;
+    if (source->child_count) {
+        node->children = tree_alloc(tree, sizeof *node->children * (size_t)source->child_count);
+        if (!node->children)
+            return NULL;
+        for (int i = 0; i < source->child_count; ++i) {
+            node->children[i] = tree_copy(tree, source->children[i]);
+            if (!node->children[i])
+                return NULL;
+        }
+    }
+    return node;
+}
+
 /* Hit testing */
 
 /* p in the node's own frame: its translate, scale and rotation about its
    center undone. */
 static bool untransform(const Node *node, float *x, float *y)
 {
-    if (node->translate_x == 0 && node->translate_y == 0 && node->scale == 1 && node->rotation == 0)
+    float tx = node->translate_x + node->shift_x, ty = node->translate_y + node->shift_y;
+    if (tx == 0 && ty == 0 && node->scale == 1 && node->rotation == 0)
         return true;
     if (node->scale <= 0)
         return false;
     float cx = node->x + node->w / 2, cy = node->y + node->h / 2;
-    float dx = *x - cx - node->translate_x, dy = *y - cy - node->translate_y;
+    float dx = *x - cx - tx, dy = *y - cy - ty;
     float angle = -node->rotation * (float)M_PI / 180, c = cosf(angle), s = sinf(angle);
     *x = cx + (c * dx - s * dy) / node->scale;
     *y = cy + (s * dx + c * dy) / node->scale;
@@ -342,7 +452,7 @@ static float snap(float v)
 
 static int hit(Node *node, float x, float y, Node **path, int depth, int max)
 {
-    if (node->opacity <= 0.001f || !untransform(node, &x, &y))
+    if (node->ghost || node->opacity <= 0.001f || !untransform(node, &x, &y))
         return 0;
     x = snap(x), y = snap(y);
     bool inside = x >= snap(node->x) && y >= snap(node->y) && x < snap(node->x + node->w) &&

@@ -6,10 +6,11 @@ is a Lua file that's reloaded the moment it's saved. It takes after
 Quickshell. The plan, 0.1 to 1.0, is in
 [docs/caliv-roadmap.md](../docs/caliv-roadmap.md).
 
-This is 0.3: pointer input, the compositor, audio, battery, network,
-Bluetooth and notification services, and a new bar
-([shell/bar.lua](shell/bar.lua)) to replace `bar`. Popups, the keyboard,
-the launcher and the OSD come in 0.4.
+This is 0.4: the keyboard, text fields and scrolling lists, `caliv msg`,
+and two new components: the launcher ([shell/launcher.lua](shell/launcher.lua)),
+which replaces `run` on Super+D, and the volume and brightness OSD
+([shell/osd.lua](shell/osd.lua)), which replaces notify's. The bar
+([shell/bar.lua](shell/bar.lua)) came in 0.3. Popups move to 0.5.
 
 ## Build and install
 
@@ -20,19 +21,33 @@ make install PREFIX=~/.local
 
 Needs wayland-client, wayland-egl, EGL and GLES 2 (Mesa), Lua 5.4 (`lua54`),
 wayland-protocols, wlr-protocols, freetype2, fontconfig, libpng, libjpeg,
-libpulse (PipeWire's pipewire-pulse serves it) and libsystemd (sd-bus).
+librsvg and cairo (for SVG icons), xkbcommon, libpulse (PipeWire's
+pipewire-pulse serves it) and libsystemd (sd-bus).
 
 ## Usage
 
 ```text
 caliv [-d DIRECTORY]
+caliv msg COMPONENT [WORD...]
 caliv --snapshot COMPONENT.lua OUT.png [-w WIDTH] [-H HEIGHT] [-s SCALE]
 ```
 
 `caliv` loads every `*.lua` in `~/.config/caliv/` (or `DIRECTORY`) in name
-order and draws each on its layer surfaces. On the first start, when that
-directory doesn't exist, it's created with the shipped `bar.lua`
-([shell/bar.lua](shell/bar.lua)).
+order and draws each on its layer surfaces. The shipped components
+([shell/](shell/): `bar.lua`, `launcher.lua`, `osd.lua`) are written there
+the first time a caliv that has them starts, and never again: the directory's
+`.shipped` lists those already written, so one you deleted stays deleted and
+one you edited is left alone, while a new version of caliv still adds the
+components it brings.
+
+One caliv runs per Wayland display: a second one says so and exits.
+`caliv msg NAME WORD...` hands the words to the running caliv's `NAME.lua`
+(its `caliv.on_message`), and exits 0 when it took them, 1 with why on
+stderr when it didn't (caliv isn't running, there's no such component, it
+has no `on_message` or failed in it). With no words it only checks that the
+component is loaded. dwl's Super+D runs `caliv msg launcher toggle`, and
+`run` when that fails; notify leaves its own OSD out while `caliv msg osd`
+succeeds.
 
 - **Saving a file reloads that component** and nothing else. Adding a file
   loads it; removing or renaming it away closes it.
@@ -93,7 +108,10 @@ return Layer {
 | `Spacer` | Empty space that grows (`grow = 1`) |
 | `Text { "text" }` | One line of text |
 | `Icon { "\u{f028}" }` | A glyph from the icon font (Nerd Font symbols) |
-| `Image { "~/path.png" }` | A PNG, JPEG or GIF (first frame) |
+| `Image { "~/path.png" }` | A PNG, JPEG, GIF (first frame) or SVG |
+| `Input { value = ..., on_change = ... }` | A one-line text field |
+| `Scroll { ... }` | A column taller than the room it has, scrolled by the wheel or touchpad; clips its children |
+| `List { ... }` | A column whose children come in, go out and move to new places animated (give each an `id`) |
 
 A child can be `nil` or `false`, so `muted and Icon { … }` works, or a
 function (a binding) that returns a widget, `nil`, or a list of widgets.
@@ -130,6 +148,23 @@ Every widget:
 `theme.icon_font`), `size`, `color`. `Image`: `path` (or the first entry),
 `fit`: `contain` (default), `cover` or `fill`.
 
+`Input`: `value` (what it holds: setting it, as a binding, replaces what's
+typed), `placeholder` (shown while empty), `font`, `size`, `color`,
+`placeholder_color`, `selection_color`, `cursor_color`, `focus` (`true`: it
+has the keyboard when the surface does), `on_change = function(text)` (after
+each edit by the user), `on_submit = function(text)` (Enter; when there's
+none, Enter goes to `on_key`). It edits with Left, Right, Home, End,
+BackSpace and Delete, Ctrl with them by words, Shift to select, Ctrl+A to
+select all; a click puts the cursor there.
+
+`Scroll`: `follow = "id"` (keep the widget with this `id` in view: the
+selected row), `scrollbar` (a color, default the foreground at 28%, or
+`false`). Its height comes from `height` or `max_height`; when the content
+is taller it scrolls with a spring, and a touchpad's fling coasts. `List`
+is a `Column` whose children animate by default: `animate.position`
+(below), `enter = { opacity = 0, translate_y = -6 }` and
+`exit = { opacity = 0 }`, each overridden by the child's own.
+
 `Layer`:
 
 | Property | Value |
@@ -143,6 +178,7 @@ Every widget:
 | `namespace` | The layer surface's namespace, for compositor rules (default `caliv`) |
 | `visible` | `false` plays the widgets' `exit` animations, then closes the surface; `true` opens it again with their `enter` (default `true`) |
 | `input` | `false` lets the pointer through to what's below (default `true`) |
+| `keyboard` | `none` (default), `exclusive` (takes the keyboard while shown, as a launcher) or `on_demand` (when clicked) |
 
 A component with `output = "all"` is built once per output: `screen.name`
 is the output it's being built for (`nil` for `focused`, and outside
@@ -166,6 +202,26 @@ another gets the click, the outer one still gets its `on_scroll`. Handlers
 are callbacks: they can set states and call actions, and run under the same
 50 ms limit. Clicking the error panel dismisses it.
 
+### The keyboard
+
+A `Layer` with `keyboard` gets keys while it's shown and the compositor
+gives it focus. A key goes first to the focused `Input`, which edits;
+whatever it doesn't use goes to `on_key` handlers from the `Input` up to
+the `Layer` (from the `Layer` alone when nothing has focus) until one
+returns `true`:
+
+```lua
+on_key = function(key, mods, text)
+  if key == "Escape" then open.value = false return true end
+  if key == "Down" or (mods.ctrl and key == "n") then move(1) return true end
+end,
+```
+
+`key` is xkb's name for the key (`Return`, `Escape`, `Up`, `Tab`, `a`,
+`F5`, …; `Page_Up`, `Page_Down` and `Tab` for their variants, `Return` for
+the keypad's Enter); `mods` is `{ shift, ctrl, alt, super }`; `text` what
+it types, if anything. Held keys repeat at the compositor's rate.
+
 ### Services
 
 Read in a binding, these build the component again when they change.
@@ -182,6 +238,10 @@ Read in a binding, these build the component again when they change.
 | `network.present`, `.connected`, `.kind`, `.ssid`, `.strength` | NetworkManager's primary connection: `kind` is `wifi`, `ethernet`, `other` or `offline` |
 | `bluetooth.present`, `.powered`, `.connected`, `.device`, `.battery` | The first adapter; `connected` counts devices, `device` is the first one's name |
 | `notifications.present`, `.dnd`, `.unread` | notify's do not disturb and unread count |
+| `brightness.present`, `.percent` | The first backlight, 0 to 100 |
+| `apps.search(query, { limit = 50, commands })` | The desktop's applications, and the commands on `PATH` (by default only when `query` isn't empty), matched as `run` matches; a list of `{ id, name, generic, icon, terminal, command }` and the count before `limit`. `icon` is a path from the icon theme (GTK's, then hicolor, Adwaita, breeze), or `nil` |
+| `apps.launch(id)`, `apps.run("line")` | Start a result, in the terminal when it asks for one, or a command line through `sh`; `true`, or `false` and why |
+| `apps.refresh()` | Read the applications again if any changed (the launcher calls it on opening) |
 
 The compositor service speaks dwl's IPC (`dwl-ipc-unstable-v2`); on the new
 compositor it will speak ext-workspace and foreign toplevels, and components
@@ -199,7 +259,7 @@ until caliv 0.5; until then the bar opens `net`, `blue` and
 | `caliv.alpha(color, a)` | The color with its alpha multiplied by `a` |
 | `caliv.mix(a, b, t)` | Between two colors: `t` = 0 is `a`, 1 is `b` |
 | `caliv.log(...)`, `print(...)` | A line on stderr with the file and line |
-| `caliv.version` | `"0.3.0"` |
+| `caliv.version` | `"0.4.0"` |
 
 Lua's standard libraries are all there (`os.date`, `string`, `io`, …). Each
 component runs in its own Lua state, which stays alive while it's loaded, so
@@ -232,6 +292,14 @@ return Layer {
 | `exec.watch("cmd")` | A state with the last line a long-running command printed, such as `vol --follow`; started again when it quits, waiting longer each time it quits quickly (up to 30 s) |
 | `exec.run("cmd")` | Start a command and forget it |
 | `files.read("~/path")` | A state with the file's text (up to 1 MiB), `nil` when it's missing; read again when it changes |
+
+Some changes are for doing something rather than showing it, as the OSD
+pops up when the volume changes:
+
+| Name | What it is |
+|---|---|
+| `caliv.on_change(source, f)` | `source()` runs again whenever what it read changes; when its value is different, `f(now, before)` runs. Not for the first value |
+| `caliv.on_message(f)` | `f(word, ...)` gets what `caliv msg NAME word ...` sends; an error in it is the sender's error too |
 
 States, timers, commands and watched files are made at the top of the file
 or in callbacks, not inside bindings, which would make a new one on every
@@ -271,7 +339,12 @@ list changes.
 `enter` plays when the widget first appears, including when the surface
 opens. `exit` plays when the `Layer`'s `visible` turns false; the surface
 closes when every exit has arrived. Setting it back to true while leaving
-turns everything around from where it is.
+turns everything around from where it is. A widget with `exit` that a build
+leaves out plays it too, in the place it was, before it goes.
+
+`animate = { position = spring {} }` slides a widget from where it was to
+where a build puts it, as rows in a filtered list close up; children of a
+`List` do this by default.
 
 ## How it draws
 
@@ -289,9 +362,11 @@ while nothing changes. Between changes caliv wakes only for the clock turns,
 timers and commands components asked for, and every 30 s to drop textures
 that are no longer drawn.
 
-Not in 0.3, and when they come:
+Not in 0.4, and when they come:
 
-- Keyboard input and popups: 0.4.
+- Popups (xdg_popup, for menus off the bar): 0.5.
+- Pasting into an `Input` (desk copies but can't paste yet), input methods
+  and compose, selecting by dragging, and a blinking cursor.
 - Without the compositor's cursor-shape protocol (dwl has it), the cursor
   over caliv's surfaces is whatever it was.
 - Hit testing uses rectangles, not rounded corners.
@@ -336,6 +411,18 @@ switching dwl's workspaces; audio (through the session's PipeWire), battery,
 network, Bluetooth and notify read live; clean under ASan and UBSan apart
 from libdbus's leaks inside Mesa.
 
+0.4, in a headless dwl with a virtual pointer and keyboard (2026-12-04):
+`caliv msg launcher toggle` opens the launcher with the keyboard; typing
+filters it, Left, Right, Home, End and BackSpace edit, Down, Up, Page Down
+and Up, Ctrl+N and Tab move and complete, Ctrl+U clears, Enter launches the
+selected result and Shift+Enter runs the typed line; Escape, a click outside
+the card and a second toggle close it, a click inside doesn't; the wheel
+scrolls the results; a second caliv refuses to start, a message to a missing
+component or one without `on_message` fails with why, the socket is removed
+on exit; the OSD shows on real volume and mute changes (through the
+session's PipeWire) and not at startup; hot reload of the launcher; clean
+under ASan and UBSan apart from libdbus's leaks inside Mesa.
+
 By hand, on the real session:
 
 - [ ] `caliv` beside bar: the shipped bar appears on every output, sharp at
@@ -357,5 +444,9 @@ By hand, on the real session:
 - [ ] With an external output: each bar shows its own output's workspaces
 - [ ] Then: dwl starts caliv instead of bar (`dwl -s caliv`), and bar is
       retired
+- [ ] Super+D opens the launcher on the focused output; search, open an
+      app, run a command with Shift+Enter; Escape and a click outside close it
+- [ ] The volume keys and the bar's volume chip show the OSD at the bottom,
+      and notify's OSD no longer shows; brightness keys show it too
 - [ ] Animations stay smooth at the output's refresh rate on the iGPU, and
       `powertop` shows caliv idle between minutes

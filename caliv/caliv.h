@@ -15,7 +15,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define CALIV_VERSION "0.3.0"
+#define CALIV_VERSION "0.4.0"
 
 struct wl_display;
 struct wl_surface;
@@ -34,6 +34,8 @@ enum node_kind {
     NODE_SPACER, /* Empty; grows by default. */
     NODE_TEXT,   /* One line of text. Icon too, with the icon font. */
     NODE_IMAGE,
+    NODE_INPUT,  /* One line of editable text. */
+    NODE_SCROLL, /* Children top to bottom, scrolled within its height. */
 };
 
 enum align {
@@ -84,6 +86,7 @@ typedef struct {
     AnimSpec spec[PROP_COUNT];
     float enter[PROP_COUNT][4], exit[PROP_COUNT][4];
     uint32_t has_enter, has_exit; /* Bits by prop. */
+    AnimSpec position; /* How it slides when its place changes; ANIM_NONE: it jumps. */
 } NodeAnim;
 
 typedef struct {
@@ -97,6 +100,8 @@ enum {
     EVENT_SCROLL = 1 << 1, /* on_scroll(steps_y, steps_x) */
     EVENT_HOVER = 1 << 2, /* on_hover(inside) */
     EVENT_PRESS = 1 << 3, /* on_press(button), on_release(button) */
+    EVENT_KEY = 1 << 4,   /* on_key(key, mods, text) */
+    EVENT_TEXT = 1 << 5,  /* An Input: on_change(text), on_submit(text) */
 };
 
 enum cursor_shape { CURSOR_INHERIT, CURSOR_DEFAULT, CURSOR_POINTER, CURSOR_TEXT, CURSOR_GRAB, CURSOR_NOT_ALLOWED };
@@ -107,6 +112,7 @@ struct Node {
     enum node_kind kind;
     const char *type; /* As the component wrote it, for messages: "Row". */
     uint64_t key;     /* Identity across builds: from the path, or id. */
+    const char *id;   /* As the component wrote it, or NULL. */
     Node **children;
     int child_count;
 
@@ -149,6 +155,26 @@ struct Node {
     const char *image;       /* Image: a path, with ~ expanded. */
     enum fit fit;
 
+    /* Input: text is what's typed, from the surface's field state. */
+    const char *placeholder;
+    Color placeholder_color, selection_color, cursor_color;
+    size_t text_cursor, text_anchor; /* Byte offsets into text. */
+    bool focused;
+    bool autofocus;          /* focus = true: takes the keyboard when built. */
+    float scroll_x;          /* How far the text is moved left to show the cursor. */
+
+    /* Scroll */
+    float scroll_y;          /* How far the content is scrolled. */
+    float content_h;         /* The content's height, after layout. */
+    const char *follow;      /* A descendant's id to keep in view. */
+    Color scrollbar;         /* Its thumb, drawn while the content overflows. */
+
+    /* Lists */
+    bool ghost;              /* Removed, playing its exit: drawn, but not laid out or hit. */
+    bool ghost_done;         /* Its exit has played: not drawn either. */
+    float ghost_x, ghost_y;  /* Where it was, from its parent's corner. */
+    float shift_x, shift_y;  /* Drawn this far from its place as it slides to a new one. */
+
     /* Layout output, logical pixels relative to the surface. */
     float x, y, w, h;
     float measured_w, measured_h;
@@ -165,6 +191,7 @@ typedef struct {
     const char *name_space;
     bool visible;
     bool input; /* Takes the pointer; false lets clicks through to what's below. */
+    int keyboard; /* ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_*. */
 } LayerConfig;
 
 /* What a component produced: its nodes and its layer, in one arena. */
@@ -200,6 +227,10 @@ void node_defaults(Node *node, enum node_kind kind);
 const char *tree_strdup(Tree *tree, const char *text);
 void tree_add(Node *parent, Node *child);
 
+/* A copy of source and everything under it, in tree's arena. NULL when
+   memory runs out. */
+Node *tree_copy(Tree *tree, const Node *source);
+
 /* A property by enum prop, as four floats (one for most). get reads what
    the build gave; write sets the drawn value (animation); set sets both. */
 void node_prop_get(const Node *node, int prop, float v[4]);
@@ -225,6 +256,31 @@ void tree_layout(Node *root, float width, float height, double scale);
 
 /* Parse "#rgb", "#rrggbb" or "#rrggbbaa". */
 bool color_parse(const char *text, Color *color);
+
+/* widgets.c: a surface's state for its widgets across builds. */
+typedef struct Widgets Widgets;
+typedef struct AnimStore AnimStore;
+enum { WIDGETS_MOVING = 1, WIDGETS_RELAYOUT = 2 };
+Widgets *widgets_new(void);
+void widgets_free(Widgets *widgets);
+/* A new build: its Inputs get their text and the focus, and widgets of old
+   it dropped that have an exit to play go into it as ghosts. */
+void widgets_built(Widgets *widgets, Tree *tree, const Tree *old);
+/* Every frame before layout: scrolls step, ghosts whose exit played are
+   hidden. Whether something still moves. */
+bool widgets_before_layout(Widgets *widgets, Node *root, const AnimStore *anims, double now);
+/* After layout: scrolls kept in range and following, Inputs scrolled to
+   their cursor, widgets that changed places slide. WIDGETS_* bits. */
+int widgets_after_layout(Widgets *widgets, Node *root, double now, double scale);
+/* The focused Input's key, or 0. */
+uint64_t widgets_focus(const Widgets *widgets);
+/* A key for the focused Input: DESK_TEXT_*, and its text after. */
+int widgets_key(Widgets *widgets, Tree *tree, uint32_t sym, unsigned mods, const char *utf8, const char **text);
+/* A click on an Input at x: it takes the keyboard, the cursor goes there. */
+void widgets_click(Widgets *widgets, Tree *tree, Node *input, float x, double scale);
+/* Scroll a Scroll by pixels (down positive); the fingers lifting flings it. */
+void widgets_scroll(Widgets *widgets, const Node *node, float pixels, double now);
+void widgets_scroll_stop(Widgets *widgets, const Node *node, double now);
 
 /* script.c */
 
@@ -267,6 +323,12 @@ bool script_build(Script *script, Tree *tree, const BuildContext *context, char 
 void script_click(Script *script, const void *slot, uint64_t key, const char *handler, const char *button);
 void script_scroll(Script *script, const void *slot, uint64_t key, int steps_y, int steps_x);
 void script_hover(Script *script, const void *slot, uint64_t key, bool inside);
+/* on_key(name, mods, text) of the widget keyed key: whether it took the key. */
+bool script_key(Script *script, const void *slot, uint64_t key, const char *name, unsigned mods, const char *text);
+/* An Input's on_change or on_submit (handler) with its text; false if it has none. */
+bool script_text(Script *script, const void *slot, uint64_t key, const char *handler, const char *text);
+/* caliv.on_message's function with the words of `caliv msg`; 0 when it has none. */
+int script_message(Script *script, int count, char **words);
 
 /* The trees built for slot are gone: drop their handlers. */
 void script_forget(Script *script, const void *slot);
@@ -285,6 +347,8 @@ enum {
     WATCH_NETWORK = 1 << 7,
     WATCH_BLUETOOTH = 1 << 8,
     WATCH_NOTIFICATIONS = 1 << 9,
+    WATCH_BRIGHTNESS = 1 << 10,
+    WATCH_APPS = 1 << 11,
 };
 
 /* For services' Lua functions: what = WATCH_* was read; it counts when a
@@ -304,6 +368,10 @@ unsigned script_watches(const Script *script);
 
 /* The clock or the theme changed: mark the script dirty if it read them. */
 void script_touch(Script *script, unsigned what);
+/* caliv.on_change sources whose services changed: run them, and the
+   callbacks of those whose value did. */
+bool script_effects_pending(const Script *script);
+void script_run_effects(Script *script);
 
 /* When the next timer is due, on the CLOCK_MONOTONIC seconds now_seconds
    gives, or a negative number for none. */
@@ -356,6 +424,21 @@ double battery_deadline(void);
 void battery_dispatch(bool readable, double now);
 void battery_lua(struct lua_State *L);
 
+/* ipc.c: `caliv msg`. ipc_start returns 1 listening, 0 not (error says
+   why, caliv goes on), -1 when another caliv runs on the display. */
+int ipc_start(char *error, size_t error_size);
+int ipc_fd(void);
+void ipc_dispatch(void);
+void ipc_stop(void);
+/* The client: send the words, print what went wrong; an exit status. */
+int ipc_send(int count, char **words);
+/* caliv.c: deliver a message; false with why in reply. */
+bool components_message(int count, char **words, char *reply, size_t size);
+
+/* apps.c: desktop applications and PATH commands, matched as run does. */
+void apps_stop(void);
+void apps_lua(struct lua_State *L);
+
 /* status.c: network, Bluetooth and notifications, read-only. */
 void status_dispatch(double now);
 size_t status_pollfds(struct pollfd *fds); /* Fills STATUS_FDS. */
@@ -388,6 +471,8 @@ bool anim_exiting(const AnimStore *store);
 /* Leaving, and every property with an exit has reached it, whatever else
    is still moving. */
 bool anim_exit_done(const AnimStore *store);
+/* A removed widget (a ghost) keyed key has played its exit. */
+bool anim_left(const AnimStore *store, uint64_t key);
 
 /* Shown again while leaving: the next reconcile brings everything back. */
 void anim_cancel_exit(AnimStore *store);
@@ -424,6 +509,10 @@ unsigned char *render_offscreen(int width, int height, double scale, const Node 
 
 /* A line of text's size in logical pixels at scale. */
 void render_text_size(const char *font, float size, double scale, const char *text, float *width, float *height);
+/* The width of text's first length bytes, in logical pixels. */
+float render_text_width(const char *font, float size, double scale, const char *text, size_t length);
+/* The byte offset of the character boundary nearest x logical pixels in. */
+size_t render_text_offset(const char *font, float size, double scale, const char *text, float x);
 
 /* An image's size in pixels, or false when it won't load. */
 bool render_image_size(const char *path, int *width, int *height);

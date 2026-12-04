@@ -34,9 +34,13 @@
 #define ERRORS_SECONDS 5.0
 #define ERRORS_FADE 0.25
 
-/* The component written on the first start, from shell/bar.lua. */
-static const unsigned char default_bar[] = {
-#include "default-bar.h"
+/* The shipped components, from shell/. */
+static const struct {
+    const char *name;
+    const unsigned char *bytes;
+    size_t size;
+} shipped[] = {
+#include "default-shell.h"
 };
 
 struct output {
@@ -63,6 +67,8 @@ struct surface {
        draws the component's. */
     Tree tree;
     AnimStore *anims;
+    Widgets *widgets;  /* Its Inputs' text, scroll offsets, slides and ghosts. */
+    uint32_t keyboard; /* The keyboard interactivity asked for. */
     /* The pointer: the widgets under it, and whether a button is held. */
     uint64_t *hovered;
     size_t hovered_count;
@@ -128,7 +134,15 @@ static struct {
         int steps[2];           /* Vertical, horizontal. */
         int value120[2];        /* Partial wheel steps. */
         double distance[2];     /* Touchpad scrolling not yet a step. */
+        double pixels[2];       /* This frame's scrolling in pixels, for Scroll. */
+        bool stopped;           /* The fingers lifted this frame. */
     } pointer;
+    struct {
+        struct wl_keyboard *keyboard;
+        DeskKeyboard xkb;
+        DeskRepeat repeat;
+        struct surface *focus;
+    } keyboard;
     bool running;
 } caliv;
 
@@ -252,16 +266,25 @@ static void set_error(struct component *component, const char *message, bool run
 /* Lay the tree out where the next frame will draw it, now rather than at
    that frame: pointer events that come first (a wheel sends steps faster
    than frames) are tested against it. */
-static void surface_layout(struct surface *surface)
+static bool surface_layout(struct surface *surface)
 {
     Node *root = surface_tree(surface)->root;
     if (!root)
-        return;
-    double scale = desk_window_scale(&surface->window);
+        return false;
+    double scale = desk_window_scale(&surface->window), now = now_seconds();
     AnimStore *anims = surface_anims(surface);
-    if (anims)
-        anim_apply(anims, root, now_seconds(), scale);
-    tree_layout(root, (float)surface->window.width, (float)surface->window.height, scale);
+    bool moving = anims && anim_apply(anims, root, now, scale);
+    if (surface->widgets)
+        moving |= widgets_before_layout(surface->widgets, root, anims, now);
+    float width = (float)surface->window.width, height = (float)surface->window.height;
+    tree_layout(root, width, height, scale);
+    if (surface->widgets) {
+        int result = widgets_after_layout(surface->widgets, root, now, scale);
+        if (result & WIDGETS_RELAYOUT)
+            tree_layout(root, width, height, scale);
+        moving |= result & WIDGETS_MOVING;
+    }
+    return moving;
 }
 
 /* Build the surface's own tree from the script, for its output and with
@@ -286,10 +309,12 @@ static bool surface_build(struct surface *surface)
         return false;
     }
     Tree old = surface->tree;
+    if (surface->widgets)
+        widgets_built(surface->widgets, &tree, &old);
     surface->tree = tree;
     tree_free(&old);
     if (surface->anims)
-        anim_reconcile(surface->anims, tree.root, now_seconds());
+        anim_reconcile(surface->anims, surface->tree.root, now_seconds());
     surface_layout(surface);
     return true;
 }
@@ -325,6 +350,10 @@ static void surface_update_size(struct surface *surface)
         surface->exclusive = exclusive;
     }
     surface_set_input(surface, tree->layer.input);
+    if ((uint32_t)tree->layer.keyboard != surface->keyboard) {
+        surface->keyboard = (uint32_t)tree->layer.keyboard;
+        zwlr_layer_surface_v1_set_keyboard_interactivity(surface->window.layer, surface->keyboard);
+    }
     surface_layout(surface); /* surface_request laid it out at its content's size. */
     desk_window_redraw(&surface->window);
 }
@@ -349,8 +378,7 @@ static void surface_draw(void *data, DeskWindow *window)
     }
     double now = now_seconds();
     AnimStore *anims = surface_anims(surface);
-    bool moving = anims && anim_apply(anims, root, now, scale);
-    tree_layout(root, (float)window->width, (float)window->height, scale);
+    bool moving = surface_layout(surface);
     /* The error panel counts down: the bar shrinks, then the panel fades. */
     if (component == &caliv.errors && caliv.errors_left) {
         double left = caliv.errors_until - now;
@@ -389,7 +417,10 @@ static void surface_destroy(struct surface *surface)
     wl_list_remove(&surface->link);
     tree_free(&surface->tree);
     anim_free(surface->anims);
+    widgets_free(surface->widgets);
     free(surface->hovered);
+    if (caliv.keyboard.focus == surface)
+        caliv.keyboard.focus = NULL;
     free(surface);
 }
 
@@ -400,11 +431,13 @@ static void surface_create(struct component *component, struct output *output)
         return;
     surface->component = component;
     surface->output = output;
+    surface->widgets = widgets_new();
     if (component->script) {
         /* New: everything in it plays its enter. */
         surface->anims = anim_new();
-        if (!surface->anims || !surface_build(surface)) {
+        if (!surface->anims || !surface->widgets || !surface_build(surface)) {
             anim_free(surface->anims);
+            widgets_free(surface->widgets);
             tree_free(&surface->tree);
             free(surface);
             return;
@@ -422,12 +455,14 @@ static void surface_create(struct component *component, struct output *output)
         .margin_bottom = tree->layer.margin[2],
         .margin_left = tree->layer.margin[3],
         .exclusive_zone = surface->exclusive,
-        .keyboard = ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE,
+        .keyboard = (uint32_t)tree->layer.keyboard,
     };
+    surface->keyboard = config.keyboard;
     if (!desk_layer_open(&surface->window, &caliv.globals, caliv.layer_shell, output ? output->wl_output : NULL,
                          tree->layer.name_space, &config, &surface_listener, surface)) {
         tree_free(&surface->tree);
         anim_free(surface->anims);
+        widgets_free(surface->widgets);
         free(surface);
         return;
     }
@@ -495,6 +530,11 @@ static void component_apply(struct component *component, Tree *old)
         /* Leaving: each surface plays its exit, and its last frame closes it. */
         wl_list_for_each_safe(surface, next, &component->surfaces, link) {
             AnimStore *anims = surface_anims(surface);
+            if (surface->keyboard != ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE) {
+                /* Leaving: the keyboard goes back to the windows now, not after the exit. */
+                surface->keyboard = ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE;
+                zwlr_layer_surface_v1_set_keyboard_interactivity(surface->window.layer, surface->keyboard);
+            }
             if (surface->anims)
                 surface_build(surface);
             if (anims && (anim_exiting(anims) || anim_exit(anims, now_seconds())))
@@ -954,6 +994,7 @@ void services_lua(struct lua_State *L)
     compositor_lua(L);
     audio_lua(L);
     battery_lua(L);
+    apps_lua(L);
     status_lua(L);
 }
 
@@ -1172,6 +1213,12 @@ static void pointer_button(void *data, struct wl_pointer *pointer, uint32_t seri
     Node *target = path_target(path, count, EVENT_CLICK | EVENT_PRESS);
     const char *name = button_name(button);
     if (state == WL_POINTER_BUTTON_STATE_PRESSED) {
+        /* A press on an Input gives it the keyboard and puts the cursor there. */
+        if (count > 0 && path[count - 1]->kind == NODE_INPUT && surface->widgets) {
+            widgets_click(surface->widgets, &surface->tree, path[count - 1], caliv.pointer.x,
+                          desk_window_scale(&surface->window));
+            desk_window_redraw(&surface->window);
+        }
         caliv.pointer.held = true;
         caliv.pointer.has_target = target != NULL;
         caliv.pointer.target = target ? target->key : 0;
@@ -1210,6 +1257,7 @@ static void pointer_axis(void *data, struct wl_pointer *pointer, uint32_t time, 
     if (axis > 1)
         return;
     caliv.pointer.distance[axis == WL_POINTER_AXIS_HORIZONTAL_SCROLL] += wl_fixed_to_double(value);
+    caliv.pointer.pixels[axis == WL_POINTER_AXIS_HORIZONTAL_SCROLL] += wl_fixed_to_double(value);
 }
 
 static void pointer_axis_discrete(void *data, struct wl_pointer *pointer, uint32_t axis, int32_t discrete)
@@ -1238,6 +1286,8 @@ static void pointer_axis_stop(void *data, struct wl_pointer *pointer, uint32_t t
     (void)data, (void)pointer, (void)time;
     if (axis <= 1)
         caliv.pointer.distance[axis == WL_POINTER_AXIS_HORIZONTAL_SCROLL] = 0;
+    if (axis == WL_POINTER_AXIS_VERTICAL_SCROLL)
+        caliv.pointer.stopped = true;
 }
 
 static void pointer_frame(void *data, struct wl_pointer *pointer)
@@ -1254,15 +1304,34 @@ static void pointer_frame(void *data, struct wl_pointer *pointer)
         }
         caliv.pointer.steps[i] = 0;
     }
-    caliv.pointer.discrete = false;
+    bool discrete = caliv.pointer.discrete, stopped = caliv.pointer.stopped;
+    double pixels = caliv.pointer.pixels[0];
+    caliv.pointer.discrete = caliv.pointer.stopped = false;
+    caliv.pointer.pixels[0] = caliv.pointer.pixels[1] = 0;
     struct surface *surface = caliv.pointer.focus;
-    if ((!steps[0] && !steps[1]) || !surface || !surface->component->script)
+    if (!surface || !surface->component->script)
         return;
     Node *path[MAX_PATH];
     int count = pointer_path(surface, path);
-    Node *target = path_target(path, count, EVENT_SCROLL);
-    if (target)
-        script_scroll(surface->component->script, surface, target->key, steps[0], steps[1]);
+    /* The deepest widget that scrolls: a Scroll moves itself by pixels,
+       anything else with on_scroll gets steps. */
+    for (int i = count - 1; i >= 0; --i) {
+        Node *node = path[i];
+        if (node->kind == NODE_SCROLL && surface->widgets && node->content_h > node->h + 0.5f) {
+            double now = now_seconds();
+            if (steps[0] || pixels != 0)
+                widgets_scroll(surface->widgets, node, (float)(discrete ? steps[0] * 60.0 : pixels), now);
+            if (stopped && !discrete)
+                widgets_scroll_stop(surface->widgets, node, now);
+            desk_window_redraw(&surface->window);
+            return;
+        }
+        if (node->events & EVENT_SCROLL) {
+            if (steps[0] || steps[1])
+                script_scroll(surface->component->script, surface, node->key, steps[0], steps[1]);
+            return;
+        }
+    }
 }
 
 static void pointer_axis_source(void *data, struct wl_pointer *pointer, uint32_t source)
@@ -1305,9 +1374,183 @@ static void pointer_release(void)
     caliv.pointer.pointer = NULL;
 }
 
+/* The keyboard */
+
+/* The nodes from root down to the one keyed key; how many, 0 if absent. */
+static int path_to(Node *node, uint64_t key, Node **path, int depth, int max)
+{
+    if (depth >= max || node->ghost)
+        return 0;
+    path[depth] = node;
+    if (node->key == key)
+        return depth + 1;
+    for (int i = 0; i < node->child_count; ++i) {
+        int found = path_to(node->children[i], key, path, depth + 1, max);
+        if (found)
+            return found;
+    }
+    return 0;
+}
+
+/* A keysym's name as components see it: xkb's, with a few made plainer. */
+static void key_name(xkb_keysym_t sym, char *name, size_t size)
+{
+    static const struct {
+        xkb_keysym_t sym;
+        const char *name;
+    } plain[] = {
+        {XKB_KEY_Next, "Page_Down"}, {XKB_KEY_Prior, "Page_Up"}, {XKB_KEY_ISO_Left_Tab, "Tab"},
+        {XKB_KEY_KP_Enter, "Return"},
+    };
+    for (size_t i = 0; i < sizeof plain / sizeof *plain; ++i) {
+        if (plain[i].sym == sym) {
+            snprintf(name, size, "%s", plain[i].name);
+            return;
+        }
+    }
+    if (xkb_keysym_get_name(sym, name, size) < 0)
+        snprintf(name, size, "unknown");
+}
+
+/* A key went down (or repeated): to the focused Input to edit, then to
+   on_key from the Input (or the Layer, with none) up, until one takes it. */
+static void keyboard_key_down(uint32_t key)
+{
+    struct surface *surface = caliv.keyboard.focus;
+    if (!surface || !surface->component->script || !surface->tree.root)
+        return;
+    Script *script = surface->component->script;
+    DeskKeyboard *xkb = &caliv.keyboard.xkb;
+    xkb_keysym_t sym = desk_keyboard_sym(xkb, key);
+    if (sym == XKB_KEY_NoSymbol)
+        return;
+    unsigned mods = desk_keyboard_mods(xkb);
+    char utf8[16] = "";
+    if (xkb->state && !(mods & (DESK_MOD_CTRL | DESK_MOD_ALT | DESK_MOD_LOGO))) {
+        xkb_state_key_get_utf8(xkb->state, key + 8, utf8, sizeof utf8);
+        if ((unsigned char)utf8[0] < 0x20 || utf8[0] == 0x7f)
+            utf8[0] = 0;
+    }
+    char name[64];
+    key_name(sym, name, sizeof name);
+    uint64_t focus = surface->widgets ? widgets_focus(surface->widgets) : 0;
+    if (focus) {
+        const char *text = NULL;
+        int result = widgets_key(surface->widgets, &surface->tree, sym, mods, utf8[0] ? utf8 : NULL, &text);
+        if (result != DESK_TEXT_IGNORED) {
+            if (result == DESK_TEXT_CHANGED && text) {
+                char *copy = strdup(text); /* The callback may build again, and the tree with it. */
+                if (copy)
+                    script_text(script, surface, focus, "on_change", copy);
+                free(copy);
+            }
+            surface_layout(surface);
+            desk_window_redraw(&surface->window);
+            return;
+        }
+        if (strcmp(name, "Return") == 0 && text) {
+            char *copy = strdup(text);
+            bool taken = copy && script_text(script, surface, focus, "on_submit", copy);
+            free(copy);
+            if (taken)
+                return;
+        }
+    }
+    Node *path[MAX_PATH];
+    int count = focus ? path_to(surface->tree.root, focus, path, 0, MAX_PATH) : 0;
+    if (count == 0) {
+        path[0] = surface->tree.root;
+        count = 1;
+    }
+    /* Keys of the handlers first: a callback may build again and free the nodes. */
+    uint64_t keys[MAX_PATH];
+    int handlers = 0;
+    for (int i = count - 1; i >= 0; --i) {
+        if (path[i]->events & EVENT_KEY)
+            keys[handlers++] = path[i]->key;
+    }
+    for (int i = 0; i < handlers; ++i) {
+        if (script_key(script, surface, keys[i], name, mods, utf8))
+            break;
+    }
+}
+
+static void keyboard_keymap(void *data, struct wl_keyboard *keyboard, uint32_t format, int32_t fd, uint32_t size)
+{
+    (void)data, (void)keyboard;
+    int error = desk_keyboard_keymap(&caliv.keyboard.xkb, format, fd, size);
+    if (error)
+        fprintf(stderr, "caliv: can't use the keymap: %s\n", strerror(error));
+}
+
+static void keyboard_enter(void *data, struct wl_keyboard *keyboard, uint32_t serial, struct wl_surface *wl_surface,
+                           struct wl_array *keys)
+{
+    (void)data, (void)keyboard, (void)serial, (void)keys;
+    caliv.keyboard.focus = surface_of(wl_surface);
+}
+
+static void keyboard_leave(void *data, struct wl_keyboard *keyboard, uint32_t serial, struct wl_surface *wl_surface)
+{
+    (void)data, (void)keyboard, (void)serial, (void)wl_surface;
+    caliv.keyboard.focus = NULL;
+    desk_repeat_cancel(&caliv.keyboard.repeat);
+}
+
+static void keyboard_key(void *data, struct wl_keyboard *keyboard, uint32_t serial, uint32_t time, uint32_t key,
+                         uint32_t state)
+{
+    (void)data, (void)keyboard, (void)serial, (void)time;
+    if (state == WL_KEYBOARD_KEY_STATE_PRESSED) {
+        keyboard_key_down(key);
+        if (desk_keyboard_repeats(&caliv.keyboard.xkb, key))
+            desk_repeat_start(&caliv.keyboard.repeat, key);
+    } else {
+        desk_repeat_release(&caliv.keyboard.repeat, key);
+    }
+}
+
+static void keyboard_modifiers(void *data, struct wl_keyboard *keyboard, uint32_t serial, uint32_t depressed,
+                               uint32_t latched, uint32_t locked, uint32_t group)
+{
+    (void)data, (void)keyboard, (void)serial;
+    desk_keyboard_modifiers(&caliv.keyboard.xkb, depressed, latched, locked, group);
+}
+
+static void keyboard_repeat_info(void *data, struct wl_keyboard *keyboard, int32_t rate, int32_t delay)
+{
+    (void)data, (void)keyboard;
+    desk_repeat_info(&caliv.keyboard.repeat, rate, delay);
+}
+
+static const struct wl_keyboard_listener keyboard_listener = {
+    .keymap = keyboard_keymap,
+    .enter = keyboard_enter,
+    .leave = keyboard_leave,
+    .key = keyboard_key,
+    .modifiers = keyboard_modifiers,
+    .repeat_info = keyboard_repeat_info,
+};
+
+static void keyboard_release(void)
+{
+    if (caliv.keyboard.keyboard)
+        wl_keyboard_release(caliv.keyboard.keyboard);
+    caliv.keyboard.keyboard = NULL;
+    caliv.keyboard.focus = NULL;
+    desk_repeat_cancel(&caliv.keyboard.repeat);
+}
+
 static void seat_capabilities(void *data, struct wl_seat *seat, uint32_t capabilities)
 {
     (void)data;
+    bool keyboard = capabilities & WL_SEAT_CAPABILITY_KEYBOARD;
+    if (keyboard && !caliv.keyboard.keyboard) {
+        caliv.keyboard.keyboard = wl_seat_get_keyboard(seat);
+        wl_keyboard_add_listener(caliv.keyboard.keyboard, &keyboard_listener, NULL);
+    } else if (!keyboard && caliv.keyboard.keyboard) {
+        keyboard_release();
+    }
     bool has = capabilities & WL_SEAT_CAPABILITY_POINTER;
     if (has && !caliv.pointer.pointer) {
         caliv.pointer.pointer = wl_seat_get_pointer(seat);
@@ -1464,21 +1707,87 @@ static char *components_directory(void)
     return NULL;
 }
 
-/* On the first start, the directory gets the shipped bar. */
+/* Whether name is one of the lines of list. */
+static bool has_line(const char *list, const char *name)
+{
+    size_t n = strlen(name);
+    for (const char *line = list; line && *line;) {
+        const char *end = strchr(line, '\n');
+        size_t length = end ? (size_t)(end - line) : strlen(line);
+        if (length == n && strncmp(line, name, n) == 0)
+            return true;
+        line = end ? end + 1 : NULL;
+    }
+    return false;
+}
+
+/* Each shipped component is written to the directory once: .shipped lists
+   the ones that were, so a new one arrives with an upgrade, and one that
+   was deleted stays deleted. A directory from before .shipped counts as
+   having had bar.lua. */
 static void write_defaults(const char *directory)
 {
     struct stat st;
-    if (stat(directory, &st) == 0)
+    bool fresh = stat(directory, &st) != 0;
+    char *list_path = NULL;
+    if (asprintf(&list_path, "%s/.shipped", directory) < 0)
         return;
-    char *path = NULL;
-    if (asprintf(&path, "%s/bar.lua", directory) < 0)
-        return;
-    int error = desk_write_default(path, default_bar, sizeof default_bar);
-    if (error == 0)
-        fprintf(stderr, "caliv: wrote %s\n", path);
-    else if (error != EEXIST)
-        fprintf(stderr, "caliv: can't write %s: %s\n", path, strerror(error));
-    free(path);
+    char *list = NULL;
+    size_t length = 0;
+    FILE *stream = fopen(list_path, "r");
+    if (stream) {
+        char line[256];
+        while (fgets(line, sizeof line, stream)) {
+            if (line[0] == '#')
+                continue;
+            size_t n = strlen(line);
+            char *grown = realloc(list, length + n + 1);
+            if (!grown)
+                break;
+            list = grown;
+            memcpy(list + length, line, n + 1);
+            length += n;
+        }
+        fclose(stream);
+    } else if (!fresh) {
+        list = strdup("bar.lua\n");
+        length = list ? strlen(list) : 0;
+    }
+    bool changed = !stream;
+    for (size_t i = 0; i < sizeof shipped / sizeof *shipped; ++i) {
+        char needle[300];
+        snprintf(needle, sizeof needle, "%s\n", shipped[i].name);
+        if (has_line(list, shipped[i].name))
+            continue;
+        char *path = NULL;
+        if (asprintf(&path, "%s/%s", directory, shipped[i].name) < 0)
+            continue;
+        int error = desk_write_default(path, shipped[i].bytes, shipped[i].size);
+        if (error == 0)
+            fprintf(stderr, "caliv: wrote %s\n", path);
+        else if (error != EEXIST)
+            fprintf(stderr, "caliv: can't write %s: %s\n", path, strerror(error));
+        free(path);
+        if (error == 0 || error == EEXIST) {
+            char *grown = realloc(list, length + strlen(needle) + 1);
+            if (grown) {
+                list = grown;
+                memcpy(list + length, needle, strlen(needle) + 1);
+                length += strlen(needle);
+                changed = true;
+            }
+        }
+    }
+    DeskAtomic atomic;
+    if (changed && list && desk_atomic_open(&atomic, list_path, 0644) == 0) {
+        fputs("# Shipped components caliv has written here; delete one and it stays deleted.\n", atomic.file);
+        fwrite(list, 1, length, atomic.file);
+        if (desk_atomic_commit(&atomic, true) != 0)
+            fprintf(stderr, "caliv: can't write %s\n", list_path);
+        desk_atomic_abort(&atomic);
+    }
+    free(list);
+    free(list_path);
 }
 
 static void component_surfaces_update(struct component *component)
@@ -1523,7 +1832,7 @@ static int loop_timeout(void)
         soonest = caliv.errors_until;
     struct component *component;
     wl_list_for_each(component, &caliv.components, link) {
-        if (component->script && script_dirty(component->script))
+        if (component->script && (script_dirty(component->script) || script_effects_pending(component->script)))
             return 0; /* A handler changed something: build it now. */
         double deadline = component->script ? script_deadline(component->script) : -1;
         if (deadline >= 0 && (soonest < 0 || deadline < soonest))
@@ -1545,8 +1854,50 @@ static int loop_timeout(void)
     return timeout;
 }
 
+/* `caliv msg NAME WORD...`: NAME.lua's caliv.on_message gets the words. */
+bool components_message(int count, char **words, char *reply, size_t size)
+{
+    char name[PATH_MAX];
+    snprintf(name, sizeof name, "%s.lua", words[0]);
+    struct component *component;
+    wl_list_for_each(component, &caliv.components, link) {
+        if (strcmp(component->name, name) != 0)
+            continue;
+        if (!component->script) {
+            snprintf(reply, size, "%s didn't load: %s", name, component->error ? component->error : "see the log");
+            return false;
+        }
+        if (count == 1) { /* Just the name: is it there? */
+            snprintf(reply, size, "ok");
+            return true;
+        }
+        if (!script_message(component->script, count - 1, words + 1)) {
+            snprintf(reply, size, "%s takes no messages: it has no caliv.on_message", name);
+            return false;
+        }
+        const char *message = script_take_error(component->script);
+        if (message) {
+            set_error(component, message, true);
+            snprintf(reply, size, "%s", message);
+            return false;
+        }
+        snprintf(reply, size, "ok");
+        return true;
+    }
+    snprintf(reply, size, "there's no %s in %s", name, caliv.directory);
+    return false;
+}
+
 static int run(const char *directory)
 {
+    char problem[512];
+    int listening = ipc_start(problem, sizeof problem);
+    if (listening < 0) {
+        fprintf(stderr, "caliv: %s\n", problem);
+        return 1;
+    }
+    if (listening == 0)
+        fprintf(stderr, "caliv: %s\n", problem);
     caliv.directory = strdup(directory);
     wl_list_init(&caliv.outputs);
     wl_list_init(&caliv.components);
@@ -1597,13 +1948,15 @@ static int run(const char *directory)
 
     if (!audio_start())
         fprintf(stderr, "caliv: can't start libpulse: audio won't show\n");
+    if (desk_keyboard_open(&caliv.keyboard.xkb) != 0 || desk_repeat_open(&caliv.keyboard.repeat) != 0)
+        fprintf(stderr, "caliv: can't set up the keyboard\n");
     battery_start();
     status_dispatch(now_seconds());
     wl_display_roundtrip(caliv.display); /* Outputs' names, done events and the compositor's state. */
     components_scan();
     errors_update();
 
-    enum { FD_DISPLAY, FD_INOTIFY, FD_PALETTE, FD_SIGNAL, FD_AUDIO, FD_BATTERY, FD_STATUS,
+    enum { FD_DISPLAY, FD_INOTIFY, FD_PALETTE, FD_SIGNAL, FD_AUDIO, FD_BATTERY, FD_REPEAT, FD_IPC, FD_STATUS,
            FD_FIXED = FD_STATUS + STATUS_FDS };
     caliv.running = true;
     int status = 0;
@@ -1630,6 +1983,8 @@ static int run(const char *directory)
         fds[FD_SIGNAL] = (struct pollfd){signal_fd, POLLIN, 0};
         fds[FD_AUDIO] = (struct pollfd){audio_fd(), POLLIN, 0};
         fds[FD_BATTERY] = (struct pollfd){battery_fd(), POLLIN, 0};
+        fds[FD_REPEAT] = (struct pollfd){caliv.keyboard.repeat.fd, POLLIN, 0};
+        fds[FD_IPC] = (struct pollfd){ipc_fd(), POLLIN, 0};
         status_pollfds(fds + FD_STATUS);
         /* Each script's commands and files, in component order. */
         size_t used = FD_FIXED;
@@ -1686,6 +2041,13 @@ static int run(const char *directory)
             if (message)
                 set_error(component, message, true);
         }
+        if (fds[FD_REPEAT].revents & POLLIN) {
+            unsigned repeats = desk_repeat_fired(&caliv.keyboard.repeat);
+            for (unsigned i = 0; i < repeats && caliv.keyboard.repeat.active; ++i)
+                keyboard_key_down(caliv.keyboard.repeat.key);
+        }
+        if (fds[FD_IPC].revents & POLLIN)
+            ipc_dispatch();
         if (fds[FD_AUDIO].revents & POLLIN)
             audio_dispatch();
         battery_dispatch(fds[FD_BATTERY].revents & POLLIN, now);
@@ -1696,7 +2058,13 @@ static int run(const char *directory)
             palette_changed();
         clock_tick();
         wl_list_for_each_safe(component, next, &caliv.components, link) {
-            if (component->script && script_dirty(component->script))
+            if (!component->script)
+                continue;
+            script_run_effects(component->script);
+            const char *message = script_take_error(component->script);
+            if (message)
+                set_error(component, message, true);
+            if (script_dirty(component->script))
                 component_build(component);
         }
         if (caliv.errors_changed)
@@ -1716,9 +2084,14 @@ static int run(const char *directory)
     wl_list_for_each_safe(output, following, &caliv.outputs, link) output_destroy(output);
     audio_stop();
     battery_stop();
+    apps_stop();
     status_stop();
     compositor_finish();
     pointer_release();
+    keyboard_release();
+    desk_keyboard_close(&caliv.keyboard.xkb);
+    desk_repeat_close(&caliv.keyboard.repeat);
+    ipc_stop();
     if (caliv.cursor_manager)
         wp_cursor_shape_manager_v1_destroy(caliv.cursor_manager);
     if (caliv.seat)
@@ -1810,11 +2183,15 @@ static void usage(FILE *stream)
 {
     fprintf(stream,
             "Usage: caliv [-d DIRECTORY]\n"
+            "       caliv msg COMPONENT [WORD...]\n"
             "       caliv --snapshot COMPONENT.lua OUT.png [-w WIDTH] [-H HEIGHT] [-s SCALE]\n"
             "\n"
             "Draw the desktop's panels from the Lua components in DIRECTORY\n"
             "(default ~/.config/caliv), reloading each one when it's saved.\n"
             "\n"
+            "  msg COMPONENT WORD... hand the words to the running caliv's COMPONENT\n"
+            "                        (its caliv.on_message), as `caliv msg launcher toggle`;\n"
+            "                        with no words, succeed if COMPONENT is loaded\n"
             "  -d, --directory DIR   load components from DIR\n"
             "      --snapshot        draw one component offscreen into a PNG and exit\n"
             "  -w, --width N         the snapshot's width (default the component's, or 1280)\n"
@@ -1826,6 +2203,13 @@ static void usage(FILE *stream)
 
 int main(int argc, char **argv)
 {
+    if (argc >= 2 && strcmp(argv[1], "msg") == 0) {
+        if (argc < 3) {
+            fprintf(stderr, "Usage: caliv msg COMPONENT [WORD...]\n");
+            return 2;
+        }
+        return ipc_send(argc - 2, argv + 2);
+    }
     static const struct option options[] = {
         {"directory", required_argument, NULL, 'd'},
         {"snapshot", no_argument, NULL, 'S'},

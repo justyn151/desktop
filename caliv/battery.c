@@ -12,10 +12,13 @@
 #include <lauxlib.h>
 #include <lua.h>
 
-/* The battery service: charge and state from /sys/class/power_supply, read
-   again when the kernel says a power supply changed (a uevent: plugging in
-   is seen at once) and every 30 s, as a battery's charge doesn't send
-   one on every percent. */
+/* The battery and brightness services: charge and state from
+   /sys/class/power_supply, read again when the kernel says a power supply
+   changed (a uevent: plugging in is seen at once) and every 30 s, as a
+   battery's charge doesn't send one on every percent; and the backlight
+   from /sys/class/backlight, read again on its uevent, which the kernel
+   sends whenever brightness is written (logind's SetBrightness, as dwl's
+   keys use, writes it). */
 
 #define BATTERY_SECONDS 30.0
 
@@ -27,10 +30,17 @@ struct power {
     double seconds;  /* Until empty while discharging, until full while charging; < 0 unknown. */
 };
 
+struct backlight {
+    bool present;
+    int percent; /* 0 to 100. */
+    char name[256];
+};
+
 static struct {
     int uevent; /* NETLINK_KOBJECT_UEVENT, or -1. */
     double next;
     struct power now;
+    struct backlight light;
 } battery = {.uevent = -1};
 
 static bool read_line(const char *directory, const char *file, char *out, size_t size)
@@ -113,6 +123,50 @@ static struct power read_power(void)
     return power;
 }
 
+/* The first backlight, as dwl's keys pick it. */
+static struct backlight read_backlight(void)
+{
+    struct backlight light = {0};
+    DIR *dir = opendir("/sys/class/backlight");
+    if (!dir)
+        return light;
+    struct dirent *entry;
+    while ((entry = readdir(dir))) {
+        if (entry->d_name[0] != '.') {
+            snprintf(light.name, sizeof light.name, "%s", entry->d_name);
+            break;
+        }
+    }
+    closedir(dir);
+    if (!light.name[0])
+        return light;
+    char path[320], text[32];
+    long value[2] = {-1, -1};
+    const char *files[] = {"brightness", "max_brightness"};
+    for (int i = 0; i < 2; ++i) {
+        snprintf(path, sizeof path, "/sys/class/backlight/%s/%s", light.name, files[i]);
+        FILE *stream = fopen(path, "r");
+        if (stream && fgets(text, sizeof text, stream))
+            value[i] = strtol(text, NULL, 10);
+        if (stream)
+            fclose(stream);
+    }
+    if (value[0] < 0 || value[1] <= 0)
+        return light;
+    light.present = true;
+    light.percent = (int)((value[0] * 100 + value[1] / 2) / value[1]);
+    return light;
+}
+
+static void refresh_backlight(void)
+{
+    struct backlight light = read_backlight();
+    bool changed = light.present != battery.light.present || light.percent != battery.light.percent;
+    battery.light = light;
+    if (changed)
+        services_changed(WATCH_BRIGHTNESS);
+}
+
 static void refresh(double now)
 {
     struct power power = read_power();
@@ -138,6 +192,7 @@ void battery_start(void)
         }
     }
     battery.now = read_power();
+    battery.light = read_backlight();
     battery.next = now_seconds() + BATTERY_SECONDS;
 }
 
@@ -161,7 +216,7 @@ double battery_deadline(void)
 /* A uevent arrived, or the time came. */
 void battery_dispatch(bool readable, double now)
 {
-    bool power_supply = false;
+    bool power_supply = false, backlight = false;
     while (readable) {
         char buffer[4096];
         ssize_t length = recv(battery.uevent, buffer, sizeof buffer - 1, 0);
@@ -172,10 +227,14 @@ void battery_dispatch(bool readable, double now)
         for (char *p = buffer; p < buffer + length; p += strlen(p) + 1) {
             if (strcmp(p, "SUBSYSTEM=power_supply") == 0)
                 power_supply = true;
+            else if (strcmp(p, "SUBSYSTEM=backlight") == 0)
+                backlight = true;
         }
     }
     if (power_supply || now >= battery.next)
         refresh(now);
+    if (backlight)
+        refresh_backlight();
 }
 
 /* Lua: battery.present, .percent, .status, .charging, .plugged, .seconds */
@@ -205,12 +264,34 @@ static int battery_index(lua_State *L)
     return 1;
 }
 
-void battery_lua(lua_State *L)
+/* Lua: brightness.present, .percent (read-only until 0.5). */
+static int brightness_index(lua_State *L)
+{
+    const char *key = luaL_checkstring(L, 2);
+    script_reads(L, WATCH_BRIGHTNESS);
+    if (strcmp(key, "present") == 0)
+        lua_pushboolean(L, battery.light.present);
+    else if (strcmp(key, "percent") == 0 && battery.light.present)
+        lua_pushinteger(L, battery.light.percent);
+    else if (strcmp(key, "percent") == 0)
+        lua_pushnil(L);
+    else
+        return luaL_error(L, "brightness has present and percent, not %s", key);
+    return 1;
+}
+
+static void service_table(lua_State *L, lua_CFunction index, const char *name)
 {
     lua_newtable(L);
     lua_newtable(L);
-    lua_pushcfunction(L, battery_index);
+    lua_pushcfunction(L, index);
     lua_setfield(L, -2, "__index");
     lua_setmetatable(L, -2);
-    lua_setglobal(L, "battery");
+    lua_setglobal(L, name);
+}
+
+void battery_lua(lua_State *L)
+{
+    service_table(L, battery_index, "battery");
+    service_table(L, brightness_index, "brightness");
 }

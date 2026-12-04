@@ -1,0 +1,596 @@
+#define _GNU_SOURCE
+#include "caliv.h"
+#include "desk.h"
+
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+/* What a surface keeps for its widgets between builds, by key: the text of
+   its Inputs and which one has the keyboard, how far each Scroll is
+   scrolled, where each sliding widget was, and the widgets that were
+   removed but are still playing their exit (ghosts, carried into each new
+   tree until they're done). */
+
+struct field {
+    uint64_t key;
+    DeskText text;
+    char *value;    /* The value the component gave last; a new one replaces what's typed. */
+    float scroll_x; /* How far the text is moved left to show the cursor. */
+    bool seen;
+};
+
+struct scroll {
+    uint64_t key;
+    float offset, target, velocity;
+    float fling;       /* Pixels per second from the touchpad, for momentum. */
+    double fling_at;
+    uint64_t follow;   /* Hash of the followed id and its place, to follow only when that changes. */
+    bool seen;
+};
+
+struct slide {
+    uint64_t key;
+    float x, y;        /* Its place from its parent's corner, last time. */
+    float shift[2], velocity[2];
+    AnimSpec spec;
+    unsigned generation;
+};
+
+struct Widgets {
+    struct field *fields;
+    size_t field_count;
+    uint64_t focus; /* The Input with the keyboard; 0 for none. */
+    struct scroll *scrolls;
+    size_t scroll_count;
+    struct slide *slides;
+    size_t slide_count, slide_capacity;
+    unsigned generation;
+    double last;       /* When scrolls last stepped. */
+    double slide_last; /* When slides did. */
+};
+
+Widgets *widgets_new(void)
+{
+    return calloc(1, sizeof(Widgets));
+}
+
+void widgets_free(Widgets *widgets)
+{
+    if (!widgets)
+        return;
+    for (size_t i = 0; i < widgets->field_count; ++i) {
+        desk_text_free(&widgets->fields[i].text);
+        free(widgets->fields[i].value);
+    }
+    free(widgets->fields);
+    free(widgets->scrolls);
+    free(widgets->slides);
+    free(widgets);
+}
+
+static struct field *field_find(Widgets *widgets, uint64_t key)
+{
+    for (size_t i = 0; i < widgets->field_count; ++i) {
+        if (widgets->fields[i].key == key)
+            return &widgets->fields[i];
+    }
+    return NULL;
+}
+
+static struct scroll *scroll_find(Widgets *widgets, uint64_t key)
+{
+    for (size_t i = 0; i < widgets->scroll_count; ++i) {
+        if (widgets->scrolls[i].key == key)
+            return &widgets->scrolls[i];
+    }
+    return NULL;
+}
+
+/* A set of the keys in a tree, to see what a new build dropped. */
+struct keys {
+    uint64_t *slots;
+    Node **nodes;
+    size_t mask;
+};
+
+static size_t count_nodes(const Node *node)
+{
+    size_t count = 1;
+    for (int i = 0; i < node->child_count; ++i)
+        count += count_nodes(node->children[i]);
+    return count;
+}
+
+static void keys_add(struct keys *keys, Node *node)
+{
+    if (!node->ghost) {
+        size_t i = (size_t)(node->key * 0x9e3779b97f4a7c15ull >> 17) & keys->mask;
+        while (keys->slots[i] && keys->slots[i] != node->key)
+            i = (i + 1) & keys->mask;
+        keys->slots[i] = node->key;
+        keys->nodes[i] = node;
+    }
+    for (int i = 0; i < node->child_count; ++i)
+        keys_add(keys, node->children[i]);
+}
+
+static Node *keys_get(const struct keys *keys, uint64_t key)
+{
+    size_t i = (size_t)(key * 0x9e3779b97f4a7c15ull >> 17) & keys->mask;
+    while (keys->slots[i]) {
+        if (keys->slots[i] == key)
+            return keys->nodes[i];
+        i = (i + 1) & keys->mask;
+    }
+    return NULL;
+}
+
+static bool keys_init(struct keys *keys, Node *root)
+{
+    size_t size = 16;
+    while (size < count_nodes(root) * 2)
+        size *= 2;
+    keys->slots = calloc(size, sizeof *keys->slots);
+    keys->nodes = calloc(size, sizeof *keys->nodes);
+    keys->mask = size - 1;
+    if (!keys->slots || !keys->nodes) {
+        free(keys->slots);
+        free(keys->nodes);
+        return false;
+    }
+    keys_add(keys, root);
+    return true;
+}
+
+static void keys_free(struct keys *keys)
+{
+    free(keys->slots);
+    free(keys->nodes);
+}
+
+/* Put child into parent's children at index, or at the end. */
+static bool insert_child(Tree *tree, Node *parent, Node *child, int index)
+{
+    Node **children = tree_alloc(tree, sizeof *children * (size_t)(parent->child_count + 1));
+    if (!children)
+        return false;
+    if (index > parent->child_count)
+        index = parent->child_count;
+    if (index > 0)
+        memcpy(children, parent->children, sizeof *children * (size_t)index);
+    children[index] = child;
+    if (parent->child_count > index)
+        memcpy(children + index + 1, parent->children + index, sizeof *children * (size_t)(parent->child_count - index));
+    parent->children = children;
+    parent->child_count++;
+    return true;
+}
+
+/* Widgets of old missing from the new tree that have an exit to play (and
+   ghosts still playing theirs) go into the new tree where they were, under
+   the same parent, as ghosts. */
+static void carry_ghosts(Tree *tree, const struct keys *keys, const Node *old_parent)
+{
+    for (int i = 0; i < old_parent->child_count; ++i) {
+        const Node *old = old_parent->children[i];
+        Node *kept = old->ghost ? NULL : keys_get(keys, old->key);
+        if (kept) {
+            carry_ghosts(tree, keys, old);
+            continue;
+        }
+        bool exits = old->anim && old->anim->has_exit;
+        Node *parent = keys_get(keys, old_parent->key);
+        if (!exits || (old->ghost && old->ghost_done) || !parent || (old->ghost && keys_get(keys, old->key)))
+            continue;
+        Node *ghost = tree_copy(tree, old);
+        if (!ghost)
+            continue;
+        ghost->ghost = true;
+        ghost->ghost_done = false;
+        /* Frozen where it was drawn, slide included. */
+        ghost->ghost_x = old->x + old->shift_x - old_parent->x;
+        ghost->ghost_y = old->y + old->shift_y - old_parent->y;
+        ghost->shift_x = ghost->shift_y = 0;
+        insert_child(tree, parent, ghost, i);
+    }
+}
+
+static void sync_inputs(Widgets *widgets, Tree *tree, Node *node, uint64_t *autofocus, bool *focus_found)
+{
+    if (node->kind == NODE_INPUT && !node->ghost) {
+        struct field *field = field_find(widgets, node->key);
+        if (!field) {
+            struct field *grown = realloc(widgets->fields, (widgets->field_count + 1) * sizeof *grown);
+            if (grown) {
+                widgets->fields = grown;
+                field = &grown[widgets->field_count++];
+                *field = (struct field){.key = node->key};
+                desk_text_set(&field->text, node->text ? node->text : "");
+                field->value = strdup(node->text ? node->text : "");
+            }
+        } else if (strcmp(field->value ? field->value : "", node->text ? node->text : "") != 0) {
+            /* The component gave a new value: it replaces what's typed. */
+            desk_text_set(&field->text, node->text ? node->text : "");
+            free(field->value);
+            field->value = strdup(node->text ? node->text : "");
+        }
+        if (field) {
+            field->seen = true;
+            node->text = tree_strdup(tree, field->text.text);
+            node->text_cursor = field->text.cursor;
+            node->text_anchor = field->text.anchor;
+            node->scroll_x = field->scroll_x;
+        }
+        if (node->autofocus && !*autofocus)
+            *autofocus = node->key;
+        if (node->key == widgets->focus)
+            *focus_found = true;
+    }
+    for (int i = 0; i < node->child_count; ++i)
+        sync_inputs(widgets, tree, node->children[i], autofocus, focus_found);
+}
+
+static void mark_focus(Widgets *widgets, Node *node)
+{
+    if (node->kind == NODE_INPUT)
+        node->focused = node->key == widgets->focus && !node->ghost;
+    for (int i = 0; i < node->child_count; ++i)
+        mark_focus(widgets, node->children[i]);
+}
+
+void widgets_built(Widgets *widgets, Tree *tree, const Tree *old)
+{
+    Node *root = tree->root;
+    if (!root)
+        return;
+    if (old && old->root) {
+        struct keys keys;
+        if (keys_init(&keys, root)) {
+            carry_ghosts(tree, &keys, old->root);
+            keys_free(&keys);
+        }
+    }
+    for (size_t i = 0; i < widgets->field_count; ++i)
+        widgets->fields[i].seen = false;
+    uint64_t autofocus = 0;
+    bool focus_found = false;
+    sync_inputs(widgets, tree, root, &autofocus, &focus_found);
+    /* Fields whose Input went are forgotten. */
+    size_t kept = 0;
+    for (size_t i = 0; i < widgets->field_count; ++i) {
+        if (widgets->fields[i].seen) {
+            widgets->fields[kept++] = widgets->fields[i];
+        } else {
+            desk_text_free(&widgets->fields[i].text);
+            free(widgets->fields[i].value);
+        }
+    }
+    widgets->field_count = kept;
+    if (!focus_found)
+        widgets->focus = autofocus;
+    mark_focus(widgets, root);
+}
+
+/* Springs */
+
+/* Step x toward target over dt as spec says (an ease runs as a stiff
+   spring: a slide has no fixed start to ease from). */
+static bool spring_step(float *x, float *velocity, float target, AnimSpec spec, double dt)
+{
+    float stiffness = spec.kind == ANIM_SPRING ? spec.stiffness : 400, damping = spec.kind == ANIM_SPRING ? spec.damping : 40;
+    double left = dt;
+    while (left > 0) {
+        double h = left > 1.0 / 240 ? 1.0 / 240 : left;
+        float force = stiffness * (target - *x) - damping * *velocity;
+        *velocity += (float)(force * h);
+        *x += (float)(*velocity * h);
+        left -= h;
+    }
+    if (fabsf(target - *x) < 0.05f && fabsf(*velocity) < 0.5f) {
+        *x = target;
+        *velocity = 0;
+        return false;
+    }
+    return true;
+}
+
+static const AnimSpec scroll_spring = {.kind = ANIM_SPRING, .stiffness = 260, .damping = 32};
+
+/* Before layout */
+
+static bool apply_scrolls(Widgets *widgets, Node *node, double dt)
+{
+    bool moving = false;
+    if (node->kind == NODE_SCROLL && !node->ghost) {
+        struct scroll *scroll = scroll_find(widgets, node->key);
+        if (!scroll) {
+            struct scroll *grown = realloc(widgets->scrolls, (widgets->scroll_count + 1) * sizeof *grown);
+            if (grown) {
+                widgets->scrolls = grown;
+                scroll = &grown[widgets->scroll_count++];
+                *scroll = (struct scroll){.key = node->key};
+            }
+        }
+        if (scroll) {
+            scroll->seen = true;
+            moving |= spring_step(&scroll->offset, &scroll->velocity, scroll->target, scroll_spring, dt);
+            node->scroll_y = scroll->offset;
+        }
+    }
+    for (int i = 0; i < node->child_count; ++i)
+        moving |= apply_scrolls(widgets, node->children[i], dt);
+    return moving;
+}
+
+static void ghosts_done(Node *node, const AnimStore *anims)
+{
+    if (node->ghost && !node->ghost_done && anim_left(anims, node->key))
+        node->ghost_done = true;
+    for (int i = 0; i < node->child_count; ++i)
+        ghosts_done(node->children[i], anims);
+}
+
+static bool has_ghosts(const Node *node)
+{
+    if (node->ghost && !node->ghost_done)
+        return true;
+    for (int i = 0; i < node->child_count; ++i) {
+        if (has_ghosts(node->children[i]))
+            return true;
+    }
+    return false;
+}
+
+bool widgets_before_layout(Widgets *widgets, Node *root, const AnimStore *anims, double now)
+{
+    double dt = widgets->last > 0 ? now - widgets->last : 0;
+    dt = dt < 0 ? 0 : dt > 0.1 ? 0.1 : dt;
+    widgets->last = now;
+    for (size_t i = 0; i < widgets->scroll_count; ++i)
+        widgets->scrolls[i].seen = false;
+    bool moving = apply_scrolls(widgets, root, dt);
+    size_t kept = 0;
+    for (size_t i = 0; i < widgets->scroll_count; ++i) {
+        if (widgets->scrolls[i].seen)
+            widgets->scrolls[kept++] = widgets->scrolls[i];
+    }
+    widgets->scroll_count = kept;
+    if (anims)
+        ghosts_done(root, anims);
+    return moving || has_ghosts(root);
+}
+
+/* After layout */
+
+static Node *find_id(Node *node, const char *id)
+{
+    if (node->id && !node->ghost && strcmp(node->id, id) == 0)
+        return node;
+    for (int i = 0; i < node->child_count; ++i) {
+        Node *found = find_id(node->children[i], id);
+        if (found)
+            return found;
+    }
+    return NULL;
+}
+
+static uint64_t follow_hash(const char *id, float place)
+{
+    uint64_t hash = 14695981039346656037ull;
+    for (const unsigned char *p = (const unsigned char *)id; *p; ++p)
+        hash = (hash ^ *p) * 1099511628211ull;
+    return (hash ^ (uint64_t)(int64_t)lroundf(place)) * 1099511628211ull;
+}
+
+/* Keep target within the content, and the followed widget in view when
+   it changed; true when the offset had to jump (lay out again). */
+static bool settle_scroll(Widgets *widgets, Node *node)
+{
+    struct scroll *scroll = scroll_find(widgets, node->key);
+    if (!scroll)
+        return false;
+    float view = node->h - node->padding[0] - node->padding[2];
+    float most = fmaxf(0, node->content_h - node->h);
+    if (node->follow) {
+        Node *item = find_id(node, node->follow);
+        if (item && item != node) {
+            float top = item->y - (node->y + node->padding[0]) + node->scroll_y;
+            uint64_t hash = follow_hash(node->follow, top);
+            if (hash != scroll->follow) {
+                scroll->follow = hash;
+                if (top < scroll->target)
+                    scroll->target = top;
+                else if (top + item->h > scroll->target + view)
+                    scroll->target = top + item->h - view;
+            }
+        }
+    }
+    scroll->target = fminf(fmaxf(scroll->target, 0), most);
+    if (scroll->offset > most || scroll->offset < 0) {
+        scroll->offset = fminf(fmaxf(scroll->offset, 0), most);
+        scroll->velocity = 0;
+        node->scroll_y = scroll->offset;
+        return true;
+    }
+    return false;
+}
+
+static void settle_input(Widgets *widgets, Node *node, double scale)
+{
+    struct field *field = field_find(widgets, node->key);
+    if (!field)
+        return;
+    const char *text = field->text.text;
+    float width = node->w - node->padding[1] - node->padding[3] - 2;
+    float cursor = render_text_width(node->font, node->size, scale, text, field->text.cursor);
+    float total = render_text_width(node->font, node->size, scale, text, field->text.length);
+    float shift = field->scroll_x;
+    if (cursor - shift > width)
+        shift = cursor - width;
+    if (cursor - shift < 0)
+        shift = cursor;
+    if (total - shift < width)
+        shift = fmaxf(0, total - width);
+    field->scroll_x = shift;
+    node->scroll_x = shift;
+}
+
+static struct slide *slide_get(Widgets *widgets, uint64_t key, bool *created)
+{
+    *created = false;
+    for (size_t i = 0; i < widgets->slide_count; ++i) {
+        if (widgets->slides[i].key == key)
+            return &widgets->slides[i];
+    }
+    if (widgets->slide_count == widgets->slide_capacity) {
+        size_t capacity = widgets->slide_capacity ? widgets->slide_capacity * 2 : 32;
+        struct slide *grown = realloc(widgets->slides, capacity * sizeof *grown);
+        if (!grown)
+            return NULL;
+        widgets->slides = grown;
+        widgets->slide_capacity = capacity;
+    }
+    struct slide *slide = &widgets->slides[widgets->slide_count++];
+    *slide = (struct slide){.key = key};
+    *created = true;
+    return slide;
+}
+
+/* A widget that slides: when its place in its parent changed since the
+   last layout, it's drawn from where it was and springs to the new place. */
+static bool slide(Widgets *widgets, Node *node, const Node *parent, double dt)
+{
+    float x = node->x - parent->x, y = node->y - parent->y;
+    if (parent->kind == NODE_SCROLL)
+        y += parent->scroll_y; /* Scrolling isn't moving. */
+    bool created;
+    struct slide *state = slide_get(widgets, node->key, &created);
+    if (!state)
+        return false;
+    state->generation = widgets->generation;
+    state->spec = node->anim->position;
+    if (!created && (fabsf(x - state->x) > 0.01f || fabsf(y - state->y) > 0.01f)) {
+        state->shift[0] += state->x - x;
+        state->shift[1] += state->y - y;
+    }
+    state->x = x, state->y = y;
+    bool moving = false;
+    for (int i = 0; i < 2; ++i) {
+        if (state->shift[i] != 0 || state->velocity[i] != 0)
+            moving |= spring_step(&state->shift[i], &state->velocity[i], 0, state->spec, dt);
+    }
+    node->shift_x = state->shift[0];
+    node->shift_y = state->shift[1];
+    return moving;
+}
+
+static int after(Widgets *widgets, Node *node, const Node *parent, double dt, double scale)
+{
+    int result = 0;
+    if (node->ghost)
+        return 0;
+    if (node->kind == NODE_SCROLL && settle_scroll(widgets, node))
+        result |= WIDGETS_RELAYOUT;
+    if (node->kind == NODE_INPUT)
+        settle_input(widgets, node, scale);
+    if (parent && node->anim && node->anim->position.kind != ANIM_NONE && slide(widgets, node, parent, dt))
+        result |= WIDGETS_MOVING;
+    for (int i = 0; i < node->child_count; ++i)
+        result |= after(widgets, node->children[i], node, dt, scale);
+    return result;
+}
+
+int widgets_after_layout(Widgets *widgets, Node *root, double now, double scale)
+{
+    double dt = widgets->slide_last > 0 ? now - widgets->slide_last : 0;
+    dt = dt < 0 ? 0 : dt > 0.1 ? 0.1 : dt;
+    widgets->slide_last = now;
+    widgets->generation++;
+    int result = after(widgets, root, NULL, dt, scale);
+    /* Slides of widgets that went are forgotten. */
+    size_t kept = 0;
+    for (size_t i = 0; i < widgets->slide_count; ++i) {
+        if (widgets->slides[i].generation == widgets->generation)
+            widgets->slides[kept++] = widgets->slides[i];
+    }
+    widgets->slide_count = kept;
+    return result;
+}
+
+/* Input */
+
+static Node *find_key(Node *node, uint64_t key)
+{
+    if (node->key == key && !node->ghost)
+        return node;
+    for (int i = 0; i < node->child_count; ++i) {
+        Node *found = find_key(node->children[i], key);
+        if (found)
+            return found;
+    }
+    return NULL;
+}
+
+uint64_t widgets_focus(const Widgets *widgets)
+{
+    return widgets->focus;
+}
+
+static void show_field(Tree *tree, Node *node, const struct field *field)
+{
+    node->text = tree_strdup(tree, field->text.text);
+    node->text_cursor = field->text.cursor;
+    node->text_anchor = field->text.anchor;
+}
+
+int widgets_key(Widgets *widgets, Tree *tree, uint32_t sym, unsigned mods, const char *utf8, const char **text)
+{
+    Node *node = widgets->focus && tree->root ? find_key(tree->root, widgets->focus) : NULL;
+    struct field *field = node ? field_find(widgets, node->key) : NULL;
+    if (!field)
+        return DESK_TEXT_IGNORED;
+    int result = desk_text_key(&field->text, sym, mods, utf8);
+    if (result != DESK_TEXT_IGNORED)
+        show_field(tree, node, field);
+    *text = field->text.text;
+    return result;
+}
+
+void widgets_click(Widgets *widgets, Tree *tree, Node *input, float x, double scale)
+{
+    struct field *field = field_find(widgets, input->key);
+    if (!field)
+        return;
+    widgets->focus = input->key;
+    mark_focus(widgets, tree->root);
+    float at = x - input->x - input->padding[3] + field->scroll_x;
+    desk_text_move_to(&field->text, render_text_offset(input->font, input->size, scale, field->text.text, at), false);
+    show_field(tree, input, field);
+}
+
+/* Scrolling */
+
+void widgets_scroll(Widgets *widgets, const Node *node, float pixels, double now)
+{
+    struct scroll *scroll = scroll_find(widgets, node->key);
+    if (!scroll)
+        return;
+    float most = fmaxf(0, node->content_h - node->h);
+    scroll->target = fminf(fmaxf(scroll->target + pixels, 0), most);
+    /* The touchpad's speed, for a fling when the fingers lift. */
+    double dt = now - scroll->fling_at;
+    float speed = dt > 0 && dt < 0.1 ? (float)(pixels / dt) : 0;
+    scroll->fling = dt < 0.1 ? scroll->fling * 0.6f + speed * 0.4f : speed;
+    scroll->fling_at = now;
+}
+
+void widgets_scroll_stop(Widgets *widgets, const Node *node, double now)
+{
+    struct scroll *scroll = scroll_find(widgets, node->key);
+    if (!scroll || now - scroll->fling_at > 0.08)
+        return;
+    float most = fmaxf(0, node->content_h - node->h);
+    scroll->target = fminf(fmaxf(scroll->target + scroll->fling * 0.3f, 0), most);
+    scroll->fling = 0;
+}

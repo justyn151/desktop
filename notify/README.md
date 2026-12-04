@@ -98,6 +98,9 @@ and the default is kept. Colors come from the palette.
   (`x-canonical-private-synchronous`) replaces it in place, so a held key
   shows one popup moving. The `muted` hint greys it out. vol sends one after
   every change, and dwl's brightness keys run `notify osd brightness N`.
+  While caliv runs with its OSD (`caliv msg osd` succeeds), notify takes
+  these notifications as before but leaves the popup to caliv, which shows
+  the same changes itself.
 
 Capabilities: `body`, `body-markup`, `body-hyperlinks`, `actions`,
 `icon-static`, `persistence`. Hints read: `urgency`, `image-data`, `image-path`,

@@ -135,7 +135,8 @@ static const enum libinput_config_tap_button_map button_map = LIBINPUT_CONFIG_TA
 
 /* commands */
 static const char *termcmd[] = { "deal", NULL };
-static const char *menucmd[] = { "run", NULL };
+/* caliv's launcher when caliv runs, run otherwise. */
+static const char *menucmd[] = { "sh", "-c", "caliv msg launcher toggle 2>/dev/null || exec run", NULL };
 static const char *shotcmd[] = { "shot", "-r", NULL };
 static const char *filescmd[] = { "files", NULL };
 /* Audio keys: vol changes the default output or input (docs/sound-roadmap.md) */

@@ -6,11 +6,11 @@ WLR_PROTOCOLS_DIR ?= /usr/share/wlr-protocols
 PREFIX ?= /usr/local
 BINDIR ?= $(PREFIX)/bin
 
-PACKAGES = wayland-client wayland-egl egl glesv2 lua54 freetype2 fontconfig libpng libjpeg libpulse libsystemd
+PACKAGES = wayland-client wayland-egl egl glesv2 lua54 freetype2 fontconfig libpng libjpeg libpulse libsystemd librsvg-2.0 cairo xkbcommon
 PKG_CFLAGS = $(shell $(PKG_CONFIG) --cflags $(PACKAGES))
 PKG_LIBS = $(shell $(PKG_CONFIG) --libs $(PACKAGES))
 CFLAGS ?= -O2
-DESK_FLAGS = -DDESK_WAYLAND -DDESK_WINDOW -DDESK_LAYER -DDESK_FONT -DDESK_IMAGE -DDESK_IMAGE_GIF
+DESK_FLAGS = -DDESK_WAYLAND -DDESK_WINDOW -DDESK_LAYER -DDESK_FONT -DDESK_IMAGE -DDESK_IMAGE_GIF -DDESK_KEYBOARD
 CALIV_CFLAGS = -std=c11 -Wall -Wextra -Wpedantic $(DESK_FLAGS) -I$(BUILD) -I$(DESK)
 
 DESK = ../desk
@@ -28,7 +28,7 @@ NAMES = xdg-shell viewporter fractional-scale-v1 wlr-layer-shell-unstable-v1 cur
 	dwl-ipc-unstable-v2
 HEADERS = $(NAMES:%=$(BUILD)/%-client-protocol.h)
 PROTOCOLS = $(NAMES:%=$(BUILD)/%-protocol.c)
-SOURCES = caliv.c tree.c script.c anim.c render.c compositor.c audio.c battery.c status.c
+SOURCES = caliv.c tree.c script.c anim.c render.c compositor.c audio.c battery.c status.c apps.c widgets.c ipc.c
 OBJECTS = $(SOURCES:%.c=$(BUILD)/%.o) $(BUILD)/desk.o $(PROTOCOLS:.c=.o)
 
 all: caliv
@@ -36,7 +36,9 @@ all: caliv
 caliv: $(OBJECTS)
 	$(CC) $(LDFLAGS) -o $@ $(OBJECTS) $(PKG_LIBS) -lm $(LDLIBS)
 
-$(BUILD)/%.o: %.c caliv.h $(HEADERS) $(DESK)/desk.h $(BUILD)/default-bar.h
+SHELL_FILES = $(sort $(wildcard shell/*.lua))
+
+$(BUILD)/%.o: %.c caliv.h $(HEADERS) $(DESK)/desk.h $(BUILD)/default-shell.h
 	$(CC) $(CPPFLAGS) $(PKG_CFLAGS) $(CFLAGS) $(CALIV_CFLAGS) -c -o $@ $<
 
 $(BUILD)/desk.o: $(DESK)/desk.c $(DESK)/desk.h $(HEADERS) | $(BUILD)
@@ -48,9 +50,14 @@ $(BUILD)/%-protocol.o: $(BUILD)/%-protocol.c
 $(BUILD):
 	mkdir -p $@
 
-# The shipped bar, embedded as bytes and written on the first start.
-$(BUILD)/default-bar.h: shell/bar.lua | $(BUILD)
-	LC_ALL=C od -An -v -tu1 shell/bar.lua | awk '{ for (i = 1; i <= NF; ++i) printf "%s,", $$i; print "" }' > "$@.tmp"
+# The shipped components, embedded as bytes: { "name.lua", (const unsigned
+# char[]){ ... }, size }, written to the components directory once each.
+$(BUILD)/default-shell.h: $(SHELL_FILES) | $(BUILD)
+	for f in $(SHELL_FILES); do \
+		printf '{"%s", (const unsigned char[]){' "$${f#shell/}"; \
+		LC_ALL=C od -An -v -tu1 "$$f" | awk '{ for (i = 1; i <= NF; ++i) printf "%s,", $$i }'; \
+		printf '}, %s},\n' "$$(wc -c < "$$f")"; \
+	done > "$@.tmp"
 	mv -f "$@.tmp" "$@"
 
 $(BUILD)/xdg-shell-client-protocol.h $(BUILD)/xdg-shell-protocol.c: $(XDG_SHELL_XML)
