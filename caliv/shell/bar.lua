@@ -65,7 +65,14 @@ end
 local hovering = {
   network = state(false), bluetooth = state(false), battery = state(false),
 }
-local function hover(name) return function(inside) hovering[name].value = inside end end
+-- A chip's label opens on hover and stays open while the pointer is
+-- anywhere on the status capsule; they all close when it leaves. Labels
+-- closing as the pointer crossed chips would slide the chips under it.
+local function hover(name) return function(inside) if inside then hovering[name].value = true end end end
+local function leave_status(inside)
+  if inside then return end
+  for _, s in pairs(hovering) do s.value = false end
+end
 local show_date = caliv.keep("show_date", false)
 
 -- Left
@@ -240,6 +247,7 @@ end
 
 local status = Row {
   id = "status",
+  on_hover = leave_status,
   height = 30, radius = 15, padding = { 0, 2 }, gap = 0,
   background = container,
   notifications_chip, bluetooth_chip, network_chip, volume_chip, battery_chip,
