@@ -182,6 +182,7 @@ struct Node {
     size_t text_cursor, text_anchor; /* Byte offsets into text. */
     bool focused;
     bool autofocus;          /* focus = true: takes the keyboard when built. */
+    bool secret;         /* An Input showing a dot for each character: passwords. */
     float scroll_x;          /* How far the text is moved left to show the cursor. */
 
     /* Scroll */
@@ -380,6 +381,7 @@ enum {
     WATCH_BRIGHTNESS = 1 << 10,
     WATCH_APPS = 1 << 11,
     WATCH_METER = 1 << 12,   /* audio.meter: a peak moved. */
+    WATCH_WIFI = 1 << 13,    /* network.networks() and the Wi-Fi state. */
 };
 
 /* For services' Lua functions: what = WATCH_* was read; it counts when a
@@ -548,6 +550,11 @@ void render_text_size(const char *font, float size, double scale, const char *te
 /* The width of text's first length bytes, in logical pixels. */
 float render_text_width(const char *font, float size, double scale, const char *text, size_t length);
 /* The byte offset of the character boundary nearest x logical pixels in. */
+/* A secret Input's text as dots, one per character (malloc'd, or NULL
+   when out of memory), and byte offsets between the two. */
+char *render_mask(const char *text);
+size_t render_mask_offset(const char *text, size_t offset);
+size_t render_unmask_offset(const char *text, size_t masked);
 size_t render_text_offset(const char *font, float size, double scale, const char *text, float x);
 
 /* An image's size in pixels, or false when it won't load. */

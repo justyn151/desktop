@@ -150,7 +150,10 @@ static float clampf(float value, float low, float high)
 static void measure_input(Node *node, double scale, float *w, float *h)
 {
     float tw = 0, th = 0, pw = 0, ph = 0;
-    render_text_size(node->font, node->size, scale, node->text && node->text[0] ? node->text : "Ag", &tw, &th);
+    char *masked = node->secret && node->text && node->text[0] ? render_mask(node->text) : NULL;
+    render_text_size(node->font, node->size, scale, masked ? masked : node->text && node->text[0] ? node->text : "Ag",
+                     &tw, &th);
+    free(masked);
     if (node->placeholder && node->placeholder[0])
         render_text_size(node->font, node->size, scale, node->placeholder, &pw, &ph);
     *w = fmaxf(node->text && node->text[0] ? tw : 0, pw) + 2;

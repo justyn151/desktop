@@ -34,7 +34,8 @@ caliv --snapshot COMPONENT.lua OUT.png [-w WIDTH] [-H HEIGHT] [-s SCALE]
 
 `caliv` loads every `*.lua` in `~/.config/caliv/` (or `DIRECTORY`) in name
 order and draws each on its layer surfaces. The shipped components
-([shell/](shell/): `bar.lua`, `bluetooth.lua`, `launcher.lua`, `mixer.lua`, `osd.lua`) are written there
+([shell/](shell/): `bar.lua`, `bluetooth.lua`, `launcher.lua`, `mixer.lua`, `osd.lua`,
+`wifi.lua`) are written there
 the first time a caliv that has them starts. The directory's `.shipped`
 lists them with a hash of what was written: a new caliv adds the components
 it brings and replaces the ones still exactly as an earlier caliv wrote
@@ -50,8 +51,8 @@ component is loaded. dwl's Super+D runs `caliv msg launcher toggle`, and
 `run` when that fails; notify leaves its own OSD out while `caliv msg osd`
 succeeds. The bar's volume chip opens the sound panel on a right-click
 (`caliv msg mixer toggle`, or `toggle input`, `apps`, `devices` for a tab),
-and its Bluetooth chip the Bluetooth panel on a click (`caliv msg bluetooth
-toggle`). The panels take the keyboard once clicked, so typing goes on to
+its Bluetooth chip the Bluetooth panel on a click (`caliv msg bluetooth
+toggle`), and its network chip the Wi-Fi panel (`caliv msg wifi toggle`). The panels take the keyboard once clicked, so typing goes on to
 the window until then; a click outside, or Escape, closes them.
 
 - **Saving a file reloads that component** and nothing else. Adding a file
@@ -176,7 +177,8 @@ nil); its size is its `width` and `height`.
 `Input`: `value` (what it holds: setting it, as a binding, replaces what's
 typed), `placeholder` (shown while empty), `font`, `size`, `color`,
 `placeholder_color`, `selection_color`, `cursor_color`, `focus` (`true`: it
-has the keyboard when the surface does), `on_change = function(text)` (after
+has the keyboard when the surface does), `secret` (`true` shows a dot for
+each character, for passwords), `on_change = function(text)` (after
 each edit by the user), `on_submit = function(text)` (Enter; when there's
 none, Enter goes to `on_key`). It edits with Left, Right, Home, End,
 BackSpace and Delete, Ctrl with them by words, Shift to select, Ctrl+A to
@@ -262,6 +264,10 @@ Read in a binding, these build the component again when they change.
 | `audio.set_volume(v)`, `change_volume(d)`, `set_muted(b)`, `toggle_muted()` | Change it; `change_volume` stops at 100%. `set_input_volume` and the rest for the microphone |
 | `battery.present`, `.percent`, `.status`, `.charging`, `.plugged`, `.seconds` | The batteries together; `seconds` until empty or full, when known |
 | `network.present`, `.connected`, `.kind`, `.ssid`, `.strength` | NetworkManager's primary connection: `kind` is `wifi`, `ethernet`, `other` or `offline` |
+| `network.networks()` | The Wi-Fi networks in range, one entry per name: connected first, then saved, then by signal, each `{ ssid, strength, security, secure, saved, connected, connecting, band }`; `security` is `open`, `wep`, `wpa`, `wpa3` or `enterprise`, `band` `2.4`, `5` or `6`. Read only while something reads it, as the panel does |
+| `network.wifi` | `{ ready, present, enabled, hardware }`: read once, a Wi-Fi device, on, and not off by a switch |
+| `network.set_wifi(b)`, `scan()`, `connect(ssid, password)`, `disconnect()`, `forget(ssid)` | `connect` joins a saved or open network at once; a new secured one needs `password` (saved with it, to this user, or replaced if one was saved). A profile made with a wrong password is deleted. Enterprise networks are left to net. Each returns `true`, or `false` and why |
+| `network.attempt`, `network.notice`, `network.dismiss()` | The join under way or failed, `{ ssid, state, needs_password }`, `state` being `connecting` or `failed`; what the last action came to, for 6 s; `dismiss` clears a failed attempt |
 | `bluetooth.present`, `.powered`, `.connected`, `.device`, `.battery`, `.scanning` | The first adapter; `connected` counts devices, `device` is the first one's name |
 | `bluetooth.devices()` | Paired devices first (connected first, then by name), then named ones heard nearby: `{ id, name, icon, address, paired, connected, trusted, battery, busy }`. `icon` is BlueZ's (`audio-headset`, `input-mouse`, …); `busy` is `connecting`, `disconnecting` or `pairing` |
 | `bluetooth.set_powered(b)`, `scan(b)` | Turn the adapter on or off; search nearby (for a minute; `scan(false)` stops it). Each returns `true`, or `false` and why |
@@ -284,9 +290,8 @@ Read in a binding, these build the component again when they change.
 The compositor service speaks dwl's IPC (`dwl-ipc-unstable-v2`); on the new
 compositor it will speak ext-workspace and foreign toplevels, and components
 won't see the difference. Actions are refused in bindings: call them from
-handlers and timers. The network and notifications are read-only until
-the Wi-Fi panel and caliv 0.6; until then the bar opens `net` and
-`notify history` for changes.
+handlers and timers. Notifications are read-only until caliv 0.6; until
+then the bar opens `notify history`.
 
 ### What a component can use
 

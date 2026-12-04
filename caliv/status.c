@@ -2,6 +2,8 @@
 #include "caliv.h"
 
 #include <poll.h>
+#include <pwd.h>
+#include <unistd.h>
 #include <stdarg.h>
 #include <stdlib.h>
 #include <strings.h>
@@ -13,8 +15,8 @@
 #include <lua.h>
 #include <systemd/sd-bus.h>
 
-/* Status over D-Bus: the network from NetworkManager (read-only until
-   the Wi-Fi panel), Bluetooth from BlueZ in full, with its actions and a
+/* Status over D-Bus: the network from NetworkManager, with Wi-Fi in full
+   for its panel, Bluetooth from BlueZ in full, with its actions and a
    pairing agent (both on the system bus), and notify's unread count and do
    not disturb (org.desk.Notify, on the session bus). Each
    bus is opened again 3 s after it fails, so caliv starting before
@@ -184,6 +186,9 @@ static void link_close(struct link *link)
 }
 
 /* The network */
+
+static int wifi_signal(sd_bus_message *message, void *data, sd_bus_error *error);
+static void wifi_lost(void);
 
 static void network_result(enum network_kind kind, int strength, const char *ssid)
 {
@@ -399,6 +404,7 @@ static bool network_open(struct link *link)
                                "type='signal',sender='" NM_SERVICE "',interface='" DBUS_PROPERTIES
                                "',member='PropertiesChanged'",
                                network_properties_changed, NULL, NULL) < 0 ||
+        sd_bus_add_match_async(link->bus, NULL, "type='signal',sender='" NM_SERVICE "'", wifi_signal, NULL, NULL) < 0 ||
         sd_bus_add_match_async(link->bus, NULL,
                                "type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',"
                                "member='NameOwnerChanged',arg0='" NM_SERVICE "'",
@@ -424,11 +430,895 @@ static int network_request(struct link *link)
 
 static void network_lost(void)
 {
+    wifi_lost();
     network.count = 0;
     if (network.present)
         services_changed(WATCH_NETWORK);
     network.present = false;
     network.kind = NETWORK_OFFLINE;
+}
+
+/* Wi-Fi: the first wireless device's networks, the saved profiles, and
+   joining, leaving and forgetting, for the panel. Read only while the
+   panel reads it (network.networks()), so access points' chatter costs
+   nothing otherwise. Ported from net. */
+
+#define NM_SETTINGS NM_SERVICE ".Settings"
+#define NM_SETTINGS_PATH "/org/freedesktop/NetworkManager/Settings"
+#define NM_DEVICE NM_SERVICE ".Device"
+#define MAX_APS 96
+#define MAX_PROFILES 64
+#define SSID_SIZE 32
+
+enum wifi_security { SECURITY_OPEN, SECURITY_WEP, SECURITY_WPA, SECURITY_SAE, SECURITY_ENTERPRISE };
+
+struct wifi_ap {
+    char path[PATH_SIZE];
+    unsigned char ssid[SSID_SIZE];
+    size_t ssid_length;
+    int strength;
+    uint32_t frequency;
+    enum wifi_security security;
+};
+
+struct wifi_profile {
+    char path[PATH_SIZE];
+    unsigned char ssid[SSID_SIZE];
+    size_t ssid_length;
+};
+
+struct wifi_model {
+    bool loaded; /* Read at least once. */
+    bool enabled, hardware, device_found;
+    char device[PATH_SIZE], active_ap[PATH_SIZE];
+    uint32_t state, reason; /* The device's. */
+    struct wifi_ap aps[MAX_APS];
+    size_t ap_count;
+    struct wifi_profile profiles[MAX_PROFILES];
+    size_t profile_count;
+};
+
+/* One reply in a refresh: which refresh, and for what object. */
+struct wifi_call {
+    unsigned generation;
+    char path[PATH_SIZE];
+};
+
+static struct {
+    struct wifi_model model, next; /* Shown, and being read. */
+    unsigned generation;
+    int pending;
+    bool building, failed, dirty;
+    double wanted, next_build;
+    struct {
+        bool on, failed, needs_password, created; /* created: the profile is new, made by this attempt. */
+        unsigned char ssid[SSID_SIZE];
+        size_t ssid_length;
+        char name[NAME_SIZE], active[PATH_SIZE], profile[PATH_SIZE];
+        double deadline;
+    } attempt;
+    char notice[200];
+    double notice_until;
+} wifi;
+
+static void ssid_text(char *out, size_t size, const unsigned char *ssid, size_t length)
+{
+    char raw[SSID_SIZE + 1];
+    for (size_t i = 0; i < length; ++i)
+        raw[i] = ssid[i] < 0x20 || ssid[i] == 0x7f ? ' ' : (char)ssid[i];
+    raw[length] = '\0';
+    copy_utf8(out, size, raw);
+}
+
+static bool same_ssid(const unsigned char *a, size_t a_length, const unsigned char *b, size_t b_length)
+{
+    return a_length == b_length && !memcmp(a, b, a_length);
+}
+
+static void wifi_notice(const char *format, ...) __attribute__((format(printf, 1, 2)));
+static void wifi_notice(const char *format, ...)
+{
+    va_list list;
+    va_start(list, format);
+    vsnprintf(wifi.notice, sizeof wifi.notice, format, list);
+    va_end(list);
+    wifi.notice_until = now_seconds() + 6;
+    services_changed(WATCH_WIFI);
+}
+
+static const char *nm_error(const sd_bus_error *error)
+{
+    if (error->name && strstr(error->name, "PermissionDenied"))
+        return "not allowed";
+    return error->message && *error->message ? error->message : "it failed";
+}
+
+/* Reading it all */
+
+static void wifi_reply_done(void)
+{
+    if (--wifi.pending > 0)
+        return;
+    wifi.building = false;
+    if (wifi.failed) {
+        wifi.dirty = true;
+        return;
+    }
+    wifi.model = wifi.next;
+    wifi.model.loaded = true;
+    services_changed(WATCH_WIFI);
+}
+
+static void free_call(void *data)
+{
+    free(data);
+}
+
+/* A call in the refresh: false when it couldn't be sent. */
+static bool wifi_send(const char *path, const char *interface, const char *method, sd_bus_message_handler_t reply,
+                      const char *argument)
+{
+    struct wifi_call *call = malloc(sizeof *call);
+    if (!call)
+        return false;
+    call->generation = wifi.generation;
+    snprintf(call->path, sizeof call->path, "%s", path);
+    sd_bus_slot *slot = NULL;
+    int result = argument ? sd_bus_call_method_async(network.link.bus, &slot, NM_SERVICE, path, interface, method,
+                                                     reply, call, "s", argument)
+                          : sd_bus_call_method_async(network.link.bus, &slot, NM_SERVICE, path, interface, method,
+                                                     reply, call, "");
+    if (result < 0) {
+        free(call);
+        wifi.failed = true;
+        return false;
+    }
+    sd_bus_slot_set_destroy_callback(slot, free_call);
+    sd_bus_slot_set_floating(slot, 1);
+    sd_bus_slot_unref(slot);
+    ++wifi.pending;
+    return true;
+}
+
+/* A reply for this refresh, or one left over from an earlier one. */
+static bool current(sd_bus_message *message, const struct wifi_call *call)
+{
+    if (call->generation != wifi.generation)
+        return false;
+    if (sd_bus_message_is_method_error(message, NULL))
+        wifi.failed = true;
+    return true;
+}
+
+static int read_ssid(sd_bus_message *message, unsigned char *ssid, size_t *length)
+{
+    const void *bytes;
+    size_t size;
+    int result = sd_bus_message_read_array(message, 'y', &bytes, &size);
+    if (result > 0) {
+        *length = size < SSID_SIZE ? size : SSID_SIZE;
+        memcpy(ssid, bytes, *length);
+    }
+    return result;
+}
+
+static int ap_reply(sd_bus_message *message, void *data, sd_bus_error *error)
+{
+    (void)error;
+    struct wifi_call *call = data;
+    if (!current(message, call))
+        return 0;
+    struct wifi_ap ap = {.strength = -1};
+    uint32_t flags = 0, wpa = 0, rsn = 0;
+    if (!wifi.failed && sd_bus_message_enter_container(message, 'a', "{sv}") > 0) {
+        const char *name, *type;
+        while (next_property(message, &name, &type) > 0) {
+            int result = 0;
+            uint8_t strength;
+            if (!strcmp(name, "Ssid") && !strcmp(type, "ay")) {
+                result = read_ssid(message, ap.ssid, &ap.ssid_length);
+            } else if (!strcmp(name, "Strength") && !strcmp(type, "y")) {
+                result = sd_bus_message_read(message, "y", &strength);
+                if (result > 0)
+                    ap.strength = strength > 100 ? 100 : strength;
+            } else if (!strcmp(name, "Frequency") && !strcmp(type, "u")) {
+                result = sd_bus_message_read(message, "u", &ap.frequency);
+            } else if (!strcmp(type, "u") && (!strcmp(name, "Flags") || !strcmp(name, "WpaFlags") ||
+                                              !strcmp(name, "RsnFlags"))) {
+                result = sd_bus_message_read(message, "u", name[0] == 'F' ? &flags : name[0] == 'W' ? &wpa : &rsn);
+            }
+            if (!finish_property(message, result, type))
+                break;
+        }
+        /* Key management: 0x100 a passphrase, 0x200 802.1X, 0x400 SAE (WPA3), 0x800 OWE. */
+        uint32_t keys = wpa | rsn;
+        ap.security = keys & 0x200                     ? SECURITY_ENTERPRISE
+                      : (rsn & 0x400) && !(keys & 0x100) ? SECURITY_SAE
+                      : keys & 0x100                     ? SECURITY_WPA
+                      : keys & 0x800                     ? SECURITY_OPEN
+                      : flags & 1                        ? SECURITY_WEP
+                                                         : SECURITY_OPEN;
+        /* Hidden networks (no name) aren't listed. */
+        if (ap.ssid_length && wifi.next.ap_count < MAX_APS) {
+            snprintf(ap.path, sizeof ap.path, "%s", call->path);
+            wifi.next.aps[wifi.next.ap_count++] = ap;
+        }
+    }
+    wifi_reply_done();
+    return 0;
+}
+
+static int wireless_props_reply(sd_bus_message *message, void *data, sd_bus_error *error)
+{
+    (void)error;
+    struct wifi_call *call = data;
+    if (!current(message, call))
+        return 0;
+    if (!wifi.failed && sd_bus_message_enter_container(message, 'a', "{sv}") > 0) {
+        const char *name, *type, *path;
+        while (next_property(message, &name, &type) > 0) {
+            int result = 0;
+            if (!strcmp(name, "ActiveAccessPoint") && !strcmp(type, "o")) {
+                result = sd_bus_message_read(message, "o", &path);
+                if (result > 0 && !copy_path(wifi.next.active_ap, path))
+                    wifi.next.active_ap[0] = '\0';
+            } else if (!strcmp(name, "AccessPoints") && !strcmp(type, "ao")) {
+                result = sd_bus_message_enter_container(message, 'a', "o");
+                if (result > 0) {
+                    while (sd_bus_message_read(message, "o", &path) > 0)
+                        wifi_send(path, DBUS_PROPERTIES, "GetAll", ap_reply, NM_AP);
+                    result = sd_bus_message_exit_container(message) < 0 ? -1 : 1;
+                }
+            }
+            if (!finish_property(message, result, type))
+                break;
+        }
+    }
+    wifi_reply_done();
+    return 0;
+}
+
+static int device_props_reply(sd_bus_message *message, void *data, sd_bus_error *error)
+{
+    (void)error;
+    struct wifi_call *call = data;
+    if (!current(message, call))
+        return 0;
+    uint32_t kind = 0, state = 0, reason = 0;
+    if (!wifi.failed && sd_bus_message_enter_container(message, 'a', "{sv}") > 0) {
+        const char *name, *type;
+        while (next_property(message, &name, &type) > 0) {
+            int result = 0;
+            if (!strcmp(name, "DeviceType") && !strcmp(type, "u"))
+                result = sd_bus_message_read(message, "u", &kind);
+            else if (!strcmp(name, "State") && !strcmp(type, "u"))
+                result = sd_bus_message_read(message, "u", &state);
+            else if (!strcmp(name, "StateReason") && !strcmp(type, "(uu)"))
+                result = sd_bus_message_read(message, "(uu)", &state, &reason);
+            if (!finish_property(message, result, type))
+                break;
+        }
+    }
+    enum { NM_DEVICE_TYPE_WIFI = 2 };
+    if (!wifi.failed && kind == NM_DEVICE_TYPE_WIFI && !wifi.next.device_found) {
+        wifi.next.device_found = true;
+        snprintf(wifi.next.device, sizeof wifi.next.device, "%s", call->path);
+        wifi.next.state = state;
+        wifi.next.reason = reason;
+        wifi_send(call->path, DBUS_PROPERTIES, "GetAll", wireless_props_reply, NM_WIRELESS);
+    }
+    wifi_reply_done();
+    return 0;
+}
+
+static int devices_reply(sd_bus_message *message, void *data, sd_bus_error *error)
+{
+    (void)error;
+    if (!current(message, data))
+        return 0;
+    const char *path;
+    if (!wifi.failed && sd_bus_message_enter_container(message, 'a', "o") > 0) {
+        while (sd_bus_message_read(message, "o", &path) > 0)
+            wifi_send(path, DBUS_PROPERTIES, "GetAll", device_props_reply, NM_DEVICE);
+    }
+    wifi_reply_done();
+    return 0;
+}
+
+static int root_props_reply(sd_bus_message *message, void *data, sd_bus_error *error)
+{
+    (void)error;
+    if (!current(message, data))
+        return 0;
+    if (!wifi.failed && sd_bus_message_enter_container(message, 'a', "{sv}") > 0) {
+        const char *name, *type;
+        while (next_property(message, &name, &type) > 0) {
+            int result = 0, flag = 0;
+            if (!strcmp(type, "b") && (!strcmp(name, "WirelessEnabled") || !strcmp(name, "WirelessHardwareEnabled"))) {
+                result = sd_bus_message_read(message, "b", &flag);
+                if (result > 0)
+                    *(name[8] == 'E' ? &wifi.next.enabled : &wifi.next.hardware) = flag;
+            }
+            if (!finish_property(message, result, type))
+                break;
+        }
+    }
+    wifi_reply_done();
+    return 0;
+}
+
+/* A saved profile: kept when it's for Wi-Fi. */
+static int profile_reply(sd_bus_message *message, void *data, sd_bus_error *error)
+{
+    (void)error;
+    struct wifi_call *call = data;
+    if (!current(message, call))
+        return 0;
+    if (sd_bus_message_is_method_error(message, NULL)) {
+        /* A profile we may not read (another user's) is no failure. */
+        wifi.failed = false;
+        wifi_reply_done();
+        return 0;
+    }
+    struct wifi_profile profile = {0};
+    bool is_wifi = false;
+    if (sd_bus_message_enter_container(message, 'a', "{sa{sv}}") > 0) {
+        while (sd_bus_message_enter_container(message, 'e', "sa{sv}") > 0) {
+            const char *setting, *name, *type, *text;
+            if (sd_bus_message_read(message, "s", &setting) <= 0 ||
+                sd_bus_message_enter_container(message, 'a', "{sv}") <= 0)
+                break;
+            while (next_property(message, &name, &type) > 0) {
+                int result = 0;
+                if (!strcmp(setting, "connection") && !strcmp(name, "type") && !strcmp(type, "s")) {
+                    result = sd_bus_message_read(message, "s", &text);
+                    is_wifi = result > 0 && !strcmp(text, "802-11-wireless");
+                } else if (!strcmp(setting, "802-11-wireless") && !strcmp(name, "ssid") && !strcmp(type, "ay")) {
+                    result = read_ssid(message, profile.ssid, &profile.ssid_length);
+                }
+                if (!finish_property(message, result, type))
+                    break;
+            }
+            if (sd_bus_message_exit_container(message) < 0 || sd_bus_message_exit_container(message) < 0)
+                break;
+        }
+    }
+    if (is_wifi && profile.ssid_length && wifi.next.profile_count < MAX_PROFILES) {
+        snprintf(profile.path, sizeof profile.path, "%s", call->path);
+        wifi.next.profiles[wifi.next.profile_count++] = profile;
+    }
+    wifi_reply_done();
+    return 0;
+}
+
+static int profiles_reply(sd_bus_message *message, void *data, sd_bus_error *error)
+{
+    (void)error;
+    if (!current(message, data))
+        return 0;
+    const char *path;
+    if (!wifi.failed && sd_bus_message_enter_container(message, 'a', "o") > 0) {
+        while (sd_bus_message_read(message, "o", &path) > 0)
+            wifi_send(path, NM_SETTINGS ".Connection", "GetSettings", profile_reply, NULL);
+    }
+    wifi_reply_done();
+    return 0;
+}
+
+static void wifi_build(double now)
+{
+    ++wifi.generation;
+    memset(&wifi.next, 0, sizeof wifi.next);
+    wifi.pending = 0;
+    wifi.failed = false;
+    wifi.building = true;
+    wifi.dirty = false;
+    wifi.next_build = now + 0.5;
+    /* Each send counts itself; the extra one is dropped once all are sent,
+       so replies that come first can't finish it early. */
+    ++wifi.pending;
+    wifi_send(NM_ROOT, DBUS_PROPERTIES, "GetAll", root_props_reply, NM_SERVICE);
+    wifi_send(NM_ROOT, NM_SERVICE, "GetDevices", devices_reply, NULL);
+    wifi_send(NM_SETTINGS_PATH, NM_SETTINGS, "ListConnections", profiles_reply, NULL);
+    wifi_reply_done();
+}
+
+/* The attempt to join */
+
+static void attempt_failed(const char *why, bool password)
+{
+    wifi.attempt.on = false;
+    wifi.attempt.failed = true;
+    wifi.attempt.needs_password = password;
+    /* A profile made with a wrong password isn't kept. */
+    if (password && wifi.attempt.created && wifi.attempt.profile[0] && network.link.bus)
+        sd_bus_call_method_async(network.link.bus, NULL, NM_SERVICE, wifi.attempt.profile, NM_SETTINGS ".Connection",
+                                 "Delete", NULL, NULL, "");
+    wifi_notice("%s", why);
+    wifi.dirty = true;
+}
+
+/* An active connection's state: 2 activated, 4 deactivated; reasons 9 and
+   10 are missing or refused secrets. The device's reasons say more: 7 no
+   secrets, 8 to 11 the supplicant gave up (usually a wrong password). */
+static void attempt_state(uint32_t state, uint32_t reason)
+{
+    if (!wifi.attempt.on)
+        return;
+    if (state == 2) {
+        wifi.attempt.on = false;
+        wifi_notice("Connected to %s", wifi.attempt.name);
+        wifi.dirty = true;
+    } else if (state == 4) {
+        uint32_t device = wifi.model.reason;
+        bool password = reason == 9 || reason == 10 || device == 7 || (device >= 8 && device <= 11);
+        char why[200];
+        snprintf(why, sizeof why, password ? "Couldn't join %s: check the password" : "Couldn't join %s",
+                 wifi.attempt.name);
+        attempt_failed(why, password);
+    }
+}
+
+static int active_state_reply(sd_bus_message *message, void *data, sd_bus_error *error)
+{
+    (void)data, (void)error;
+    uint32_t state;
+    if (sd_bus_message_read(message, "v", "u", &state) > 0)
+        attempt_state(state, 0);
+    return 0;
+}
+
+static int activation_reply(sd_bus_message *message, void *data, sd_bus_error *error)
+{
+    (void)error;
+    bool created = data != NULL;
+    if (!wifi.attempt.on)
+        return 0;
+    const sd_bus_error *failed = sd_bus_message_get_error(message);
+    if (failed) {
+        char why[200];
+        snprintf(why, sizeof why, "Couldn't join %s: %s", wifi.attempt.name, nm_error(failed));
+        attempt_failed(why, false);
+        return 0;
+    }
+    const char *profile = NULL, *active = NULL;
+    int result = created ? sd_bus_message_read(message, "oo", &profile, &active)
+                         : sd_bus_message_read(message, "o", &active);
+    if (result <= 0 || !active || !strcmp(active, "/")) {
+        attempt_failed("NetworkManager didn't start the connection", false);
+        return 0;
+    }
+    if (profile)
+        snprintf(wifi.attempt.profile, sizeof wifi.attempt.profile, "%s", profile);
+    wifi.attempt.created = created;
+    snprintf(wifi.attempt.active, sizeof wifi.attempt.active, "%s", active);
+    /* Its state may have changed before this reply came. */
+    sd_bus_call_method_async(network.link.bus, NULL, NM_SERVICE, active, DBUS_PROPERTIES, "Get", active_state_reply,
+                             NULL, "ss", NM_ACTIVE, "State");
+    return 0;
+}
+
+/* Every signal from NetworkManager: something may have changed. */
+static int wifi_signal(sd_bus_message *message, void *data, sd_bus_error *error)
+{
+    (void)data, (void)error;
+    wifi.dirty = true;
+    const char *path = sd_bus_message_get_path(message);
+    uint32_t state, reason;
+    if (wifi.attempt.on && path && !strcmp(path, wifi.attempt.active) &&
+        sd_bus_message_is_signal(message, NM_ACTIVE, "StateChanged") &&
+        sd_bus_message_read(message, "uu", &state, &reason) > 0)
+        attempt_state(state, reason);
+    return 0;
+}
+
+static void wifi_lost(void)
+{
+    ++wifi.generation;
+    memset(&wifi.model, 0, sizeof wifi.model);
+    wifi.building = false;
+    wifi.pending = 0;
+    if (wifi.attempt.on)
+        attempt_failed("NetworkManager stopped", false);
+    services_changed(WATCH_WIFI);
+}
+
+static bool wifi_wanted(double now)
+{
+    return now - wifi.wanted < 2;
+}
+
+static void wifi_tick(double now)
+{
+    if (network.link.bus && wifi.dirty && !wifi.building && wifi_wanted(now) && now >= wifi.next_build)
+        wifi_build(now);
+    if (wifi.attempt.on && now >= wifi.attempt.deadline) {
+        char why[200];
+        snprintf(why, sizeof why, "%s didn't answer in time", wifi.attempt.name);
+        attempt_failed(why, false);
+    }
+    if (wifi.notice[0] && now >= wifi.notice_until) {
+        wifi.notice[0] = '\0';
+        services_changed(WATCH_WIFI);
+    }
+}
+
+static double wifi_deadline(double now)
+{
+    double soonest = -1;
+    if (network.link.bus && wifi.dirty && !wifi.building && wifi_wanted(now))
+        soonest = wifi.next_build > now ? wifi.next_build : now;
+    if (wifi.attempt.on && (soonest < 0 || wifi.attempt.deadline < soonest))
+        soonest = wifi.attempt.deadline;
+    if (wifi.notice[0] && (soonest < 0 || wifi.notice_until < soonest))
+        soonest = wifi.notice_until;
+    return soonest;
+}
+
+/* Lua */
+
+/* The networks, one entry per name: its strongest access point. */
+struct wifi_network {
+    const struct wifi_ap *ap;
+    bool connected, connecting, saved;
+};
+
+static bool ap_active(const struct wifi_ap *ap)
+{
+    return wifi.model.active_ap[0] && !strcmp(ap->path, wifi.model.active_ap);
+}
+
+static size_t wifi_networks(struct wifi_network *out)
+{
+    size_t count = 0;
+    for (size_t i = 0; i < wifi.model.ap_count; ++i) {
+        const struct wifi_ap *ap = &wifi.model.aps[i];
+        struct wifi_network *network_entry = NULL;
+        for (size_t j = 0; j < count && !network_entry; ++j) {
+            if (same_ssid(out[j].ap->ssid, out[j].ap->ssid_length, ap->ssid, ap->ssid_length))
+                network_entry = &out[j];
+        }
+        if (!network_entry) {
+            network_entry = &out[count++];
+            *network_entry = (struct wifi_network){.ap = ap};
+            for (size_t k = 0; k < wifi.model.profile_count; ++k) {
+                const struct wifi_profile *profile = &wifi.model.profiles[k];
+                network_entry->saved |= same_ssid(profile->ssid, profile->ssid_length, ap->ssid, ap->ssid_length);
+            }
+        } else if (ap->strength > network_entry->ap->strength) {
+            network_entry->ap = ap;
+        }
+        /* Device states: 40 to 90 on the way, 100 activated. */
+        if (ap_active(ap)) {
+            network_entry->connected |= wifi.model.state == 100;
+            network_entry->connecting |= wifi.model.state >= 40 && wifi.model.state < 100;
+        }
+    }
+    for (size_t i = 0; i < count; ++i) {
+        if (wifi.attempt.on && same_ssid(out[i].ap->ssid, out[i].ap->ssid_length, wifi.attempt.ssid,
+                                         wifi.attempt.ssid_length))
+            out[i].connecting = !out[i].connected;
+    }
+    return count;
+}
+
+static int network_order(const void *a, const void *b)
+{
+    const struct wifi_network *x = a, *y = b;
+    if (x->connected != y->connected)
+        return x->connected ? -1 : 1;
+    if (x->saved != y->saved)
+        return x->saved ? -1 : 1;
+    if (x->ap->strength != y->ap->strength)
+        return y->ap->strength - x->ap->strength;
+    return memcmp(x->ap->ssid, y->ap->ssid, x->ap->ssid_length < y->ap->ssid_length ? x->ap->ssid_length
+                                                                                       : y->ap->ssid_length);
+}
+
+static const char *security_name(enum wifi_security security)
+{
+    static const char *const names[] = {"open", "wep", "wpa", "wpa3", "enterprise"};
+    return names[security];
+}
+
+/* network.networks(): connected first, then saved, then by signal, each
+   { ssid, strength, security, secure, saved, connected, connecting, band }. */
+static int network_networks(lua_State *L)
+{
+    script_reads(L, WATCH_WIFI);
+    double now = now_seconds();
+    if (!wifi_wanted(now))
+        wifi.dirty = true; /* Not read for a while: read it all again. */
+    wifi.wanted = now;
+    static struct wifi_network list[MAX_APS];
+    size_t count = wifi_networks(list);
+    qsort(list, count, sizeof *list, network_order);
+    lua_createtable(L, (int)count, 0);
+    for (size_t i = 0; i < count; ++i) {
+        const struct wifi_network *entry = &list[i];
+        char name[NAME_SIZE];
+        ssid_text(name, sizeof name, entry->ap->ssid, entry->ap->ssid_length);
+        lua_createtable(L, 0, 8);
+        lua_pushstring(L, name);
+        lua_setfield(L, -2, "ssid");
+        push_number_or_nil(L, entry->ap->strength);
+        lua_setfield(L, -2, "strength");
+        lua_pushstring(L, security_name(entry->ap->security));
+        lua_setfield(L, -2, "security");
+        lua_pushboolean(L, entry->ap->security != SECURITY_OPEN);
+        lua_setfield(L, -2, "secure");
+        lua_pushboolean(L, entry->saved);
+        lua_setfield(L, -2, "saved");
+        lua_pushboolean(L, entry->connected);
+        lua_setfield(L, -2, "connected");
+        lua_pushboolean(L, entry->connecting);
+        lua_setfield(L, -2, "connecting");
+        uint32_t f = entry->ap->frequency;
+        lua_pushstring(L, f >= 5925 ? "6" : f >= 4900 ? "5" : f ? "2.4" : NULL);
+        lua_setfield(L, -2, "band");
+        lua_rawseti(L, -2, (lua_Integer)i + 1);
+    }
+    return 1;
+}
+
+static int wifi_failed_result(lua_State *L, const char *why)
+{
+    lua_pushboolean(L, false);
+    lua_pushstring(L, why);
+    return 2;
+}
+
+static const char *wifi_ready(lua_State *L, const char *what)
+{
+    script_no_binding(L, what);
+    if (!network.link.bus || !network.present)
+        return "NetworkManager isn't running";
+    if (!wifi.model.device_found)
+        return "there's no Wi-Fi device";
+    return NULL;
+}
+
+/* network.set_wifi(on) */
+static int network_set_wifi(lua_State *L)
+{
+    script_no_binding(L, "network.set_wifi()");
+    bool on = lua_toboolean(L, 1);
+    if (!network.link.bus)
+        return wifi_failed_result(L, "NetworkManager isn't running");
+    if (sd_bus_call_method_async(network.link.bus, NULL, NM_SERVICE, NM_ROOT, DBUS_PROPERTIES, "Set", NULL, NULL,
+                                 "ssv", NM_SERVICE, "WirelessEnabled", "b", (int)on) < 0)
+        return wifi_failed_result(L, "couldn't ask NetworkManager");
+    wifi.model.enabled = on; /* Shown at once; the next read confirms it. */
+    wifi.dirty = true;
+    services_changed(WATCH_WIFI);
+    lua_pushboolean(L, true);
+    return 1;
+}
+
+/* network.scan(): look for networks again (NetworkManager also does, now and then). */
+static int network_scan(lua_State *L)
+{
+    const char *why = wifi_ready(L, "network.scan()");
+    if (why)
+        return wifi_failed_result(L, why);
+    sd_bus_message *call = NULL;
+    int result = sd_bus_message_new_method_call(network.link.bus, &call, NM_SERVICE, wifi.model.device, NM_WIRELESS,
+                                                "RequestScan");
+    if (result >= 0)
+        result = sd_bus_message_append(call, "a{sv}", 0);
+    if (result >= 0)
+        result = sd_bus_call_async(network.link.bus, NULL, call, NULL, NULL, 0);
+    sd_bus_message_unref(call);
+    if (result < 0)
+        return wifi_failed_result(L, "couldn't ask NetworkManager");
+    lua_pushboolean(L, true);
+    return 1;
+}
+
+static const struct wifi_network *find_network(const char *ssid, struct wifi_network *list, size_t count)
+{
+    char name[NAME_SIZE];
+    for (size_t i = 0; i < count; ++i) {
+        ssid_text(name, sizeof name, list[i].ap->ssid, list[i].ap->ssid_length);
+        if (!strcmp(name, ssid))
+            return &list[i];
+    }
+    return NULL;
+}
+
+static const struct wifi_profile *find_profile(const unsigned char *ssid, size_t length)
+{
+    for (size_t i = 0; i < wifi.model.profile_count; ++i) {
+        if (same_ssid(wifi.model.profiles[i].ssid, wifi.model.profiles[i].ssid_length, ssid, length))
+            return &wifi.model.profiles[i];
+    }
+    return NULL;
+}
+
+/* A new profile, owned by this user (so no administrator is asked), saved
+   to disk, then activated. */
+static int add_and_activate(const struct wifi_ap *ap, const char *password)
+{
+    struct passwd *user = getpwuid(getuid());
+    char permission[96];
+    snprintf(permission, sizeof permission, "user:%s", user ? user->pw_name : "");
+    sd_bus_message *call = NULL;
+    int result = sd_bus_message_new_method_call(network.link.bus, &call, NM_SERVICE, NM_ROOT, NM_SERVICE,
+                                                "AddAndActivateConnection2");
+    if (result >= 0)
+        result = sd_bus_message_sensitive(call);
+    if (result >= 0)
+        result = sd_bus_message_open_container(call, 'a', "{sa{sv}}");
+    if (result >= 0)
+        result = user ? sd_bus_message_append(call, "{sa{sv}}", "connection", 2, "type", "s", "802-11-wireless",
+                                              "permissions", "as", 1, permission)
+                      : sd_bus_message_append(call, "{sa{sv}}", "connection", 1, "type", "s", "802-11-wireless");
+    if (result >= 0)
+        result = sd_bus_message_open_container(call, 'e', "sa{sv}");
+    if (result >= 0)
+        result = sd_bus_message_append(call, "s", "802-11-wireless");
+    if (result >= 0)
+        result = sd_bus_message_open_container(call, 'a', "{sv}");
+    if (result >= 0)
+        result = sd_bus_message_append(call, "{sv}", "mode", "s", "infrastructure");
+    if (result >= 0)
+        result = sd_bus_message_open_container(call, 'e', "sv");
+    if (result >= 0)
+        result = sd_bus_message_append(call, "s", "ssid");
+    if (result >= 0)
+        result = sd_bus_message_open_container(call, 'v', "ay");
+    if (result >= 0)
+        result = sd_bus_message_append_array(call, 'y', ap->ssid, ap->ssid_length);
+    for (int i = 0; i < 4 && result >= 0; ++i)
+        result = sd_bus_message_close_container(call);
+    if (result >= 0 && ap->security != SECURITY_OPEN)
+        result = sd_bus_message_append(call, "{sa{sv}}", "802-11-wireless-security", 2, "key-mgmt", "s",
+                                       ap->security == SECURITY_SAE ? "sae" : "wpa-psk", "psk", "s", password);
+    if (result >= 0)
+        result = sd_bus_message_close_container(call);
+    if (result >= 0)
+        result = sd_bus_message_append(call, "ooa{sv}", wifi.model.device, ap->path, 1, "persist", "s", "disk");
+    if (result >= 0)
+        result = sd_bus_call_async(network.link.bus, NULL, call, activation_reply, (void *)1, 60000000);
+    sd_bus_message_unref(call);
+    return result;
+}
+
+/* network.connect(ssid, password): join a network. A saved one needs no
+   password (given one, it's saved again with it); a new secured one does.
+   Returns true, or false and why; how it ends comes as network.attempt
+   and network.notice. */
+static int network_connect(lua_State *L)
+{
+    const char *why = wifi_ready(L, "network.connect()");
+    const char *ssid = luaL_checkstring(L, 1);
+    const char *password = luaL_optstring(L, 2, NULL);
+    if (why)
+        return wifi_failed_result(L, why);
+    if (!wifi.model.enabled)
+        return wifi_failed_result(L, "Wi-Fi is off");
+    static struct wifi_network list[MAX_APS];
+    size_t count = wifi_networks(list);
+    const struct wifi_network *target = find_network(ssid, list, count);
+    if (!target)
+        return wifi_failed_result(L, "that network is out of range");
+    const struct wifi_ap *ap = target->ap;
+    if (ap->security == SECURITY_ENTERPRISE)
+        return wifi_failed_result(L, "an enterprise network: set it up in net");
+    if (ap->security == SECURITY_WEP)
+        return wifi_failed_result(L, "WEP isn't safe, and isn't supported here");
+    if (wifi.attempt.on)
+        return wifi_failed_result(L, "already joining a network");
+    if (password && *password && ap->security != SECURITY_OPEN &&
+        (strlen(password) < 8 || strlen(password) > 63))
+        return wifi_failed_result(L, "a Wi-Fi password is 8 to 63 characters");
+    const struct wifi_profile *profile = find_profile(ap->ssid, ap->ssid_length);
+    bool given = password && *password;
+    if (!profile && ap->security != SECURITY_OPEN && !given)
+        return wifi_failed_result(L, "it needs a password");
+
+    memset(&wifi.attempt, 0, sizeof wifi.attempt);
+    memcpy(wifi.attempt.ssid, ap->ssid, ap->ssid_length);
+    wifi.attempt.ssid_length = ap->ssid_length;
+    ssid_text(wifi.attempt.name, sizeof wifi.attempt.name, ap->ssid, ap->ssid_length);
+    int result;
+    if (profile && !given) {
+        snprintf(wifi.attempt.profile, sizeof wifi.attempt.profile, "%s", profile->path);
+        result = sd_bus_call_method_async(network.link.bus, NULL, NM_SERVICE, NM_ROOT, NM_SERVICE,
+                                          "ActivateConnection", activation_reply, NULL, "ooo", profile->path,
+                                          wifi.model.device, ap->path);
+    } else {
+        /* A new password replaces the saved profiles for this network. */
+        for (size_t i = 0; i < wifi.model.profile_count; ++i) {
+            const struct wifi_profile *old = &wifi.model.profiles[i];
+            if (same_ssid(old->ssid, old->ssid_length, ap->ssid, ap->ssid_length))
+                sd_bus_call_method_async(network.link.bus, NULL, NM_SERVICE, old->path, NM_SETTINGS ".Connection",
+                                         "Delete", NULL, NULL, "");
+        }
+        result = add_and_activate(ap, given ? password : "");
+    }
+    if (result < 0)
+        return wifi_failed_result(L, "couldn't ask NetworkManager");
+    wifi.attempt.on = true;
+    wifi.attempt.deadline = now_seconds() + 60;
+    wifi.dirty = true;
+    services_changed(WATCH_WIFI);
+    lua_pushboolean(L, true);
+    return 1;
+}
+
+/* network.disconnect(): leave the Wi-Fi network. */
+static int network_disconnect(lua_State *L)
+{
+    const char *why = wifi_ready(L, "network.disconnect()");
+    if (why)
+        return wifi_failed_result(L, why);
+    if (sd_bus_call_method_async(network.link.bus, NULL, NM_SERVICE, wifi.model.device, NM_DEVICE, "Disconnect",
+                                 NULL, NULL, "") < 0)
+        return wifi_failed_result(L, "couldn't ask NetworkManager");
+    wifi.dirty = true;
+    lua_pushboolean(L, true);
+    return 1;
+}
+
+static int forget_reply(sd_bus_message *message, void *data, sd_bus_error *error)
+{
+    (void)data, (void)error;
+    const sd_bus_error *failed = sd_bus_message_get_error(message);
+    if (failed)
+        wifi_notice("Couldn't forget it: %s", nm_error(failed));
+    return 0;
+}
+
+/* network.forget(ssid): delete its saved profiles. */
+static int network_forget(lua_State *L)
+{
+    const char *why = wifi_ready(L, "network.forget()");
+    const char *ssid = luaL_checkstring(L, 1);
+    if (why)
+        return wifi_failed_result(L, why);
+    unsigned deleted = 0;
+    char name[NAME_SIZE];
+    for (size_t i = 0; i < wifi.model.profile_count; ++i) {
+        const struct wifi_profile *profile = &wifi.model.profiles[i];
+        ssid_text(name, sizeof name, profile->ssid, profile->ssid_length);
+        if (!strcmp(name, ssid) && sd_bus_call_method_async(network.link.bus, NULL, NM_SERVICE, profile->path,
+                                                            NM_SETTINGS ".Connection", "Delete", forget_reply, NULL,
+                                                            "") >= 0)
+            ++deleted;
+    }
+    if (!deleted)
+        return wifi_failed_result(L, "it isn't saved");
+    wifi_notice("Forgot %s", ssid);
+    wifi.dirty = true;
+    lua_pushboolean(L, true);
+    return 1;
+}
+
+static void push_attempt(lua_State *L)
+{
+    if (!wifi.attempt.on && !wifi.attempt.failed) {
+        lua_pushnil(L);
+        return;
+    }
+    lua_createtable(L, 0, 3);
+    lua_pushstring(L, wifi.attempt.name);
+    lua_setfield(L, -2, "ssid");
+    lua_pushstring(L, wifi.attempt.on ? "connecting" : "failed");
+    lua_setfield(L, -2, "state");
+    lua_pushboolean(L, wifi.attempt.needs_password);
+    lua_setfield(L, -2, "needs_password");
+}
+
+/* network.dismiss(): forget the last failed attempt. */
+static int network_dismiss(lua_State *L)
+{
+    script_no_binding(L, "network.dismiss()");
+    if (!wifi.attempt.on && wifi.attempt.failed) {
+        wifi.attempt.failed = wifi.attempt.needs_password = false;
+        services_changed(WATCH_WIFI);
+    }
+    return 0;
 }
 
 /* Bluetooth: BlueZ's first adapter, every device it knows or hears, the
@@ -1440,6 +2330,7 @@ static void bus_failed(const struct bus_service *service, double now)
 void status_dispatch(double now)
 {
     bluetooth_tick(now);
+    wifi_tick(now);
     for (size_t i = 0; i < BUS_COUNT; ++i) {
         const struct bus_service *service = &buses[i];
         struct link *link = service->link;
@@ -1476,6 +2367,9 @@ size_t status_pollfds(struct pollfd *fds)
 double status_deadline(double now)
 {
     double soonest = bluetooth_deadline();
+    double wifi_at = wifi_deadline(now);
+    if (wifi_at >= 0 && (soonest < 0 || wifi_at < soonest))
+        soonest = wifi_at;
     for (size_t i = 0; i < BUS_COUNT; ++i) {
         const struct link *link = buses[i].link;
         double when = -1;
@@ -1520,8 +2414,27 @@ static int network_index(lua_State *L)
         lua_pushstring(L, network.kind == NETWORK_WIFI && network.ssid[0] ? network.ssid : NULL);
     else if (strcmp(key, "strength") == 0)
         push_number_or_nil(L, network.kind == NETWORK_WIFI ? network.strength : -1);
-    else
-        return luaL_error(L, "network has present, kind, connected, ssid and strength, not %s", key);
+    else if (strcmp(key, "wifi") == 0) {
+        /* The Wi-Fi device's state, read with the networks. */
+        script_reads(L, WATCH_WIFI);
+        lua_createtable(L, 0, 4);
+        lua_pushboolean(L, wifi.model.loaded);
+        lua_setfield(L, -2, "ready");
+        lua_pushboolean(L, wifi.model.device_found);
+        lua_setfield(L, -2, "present");
+        lua_pushboolean(L, wifi.model.enabled);
+        lua_setfield(L, -2, "enabled");
+        lua_pushboolean(L, wifi.model.hardware);
+        lua_setfield(L, -2, "hardware");
+    } else if (strcmp(key, "attempt") == 0) {
+        script_reads(L, WATCH_WIFI);
+        push_attempt(L);
+    } else if (strcmp(key, "notice") == 0) {
+        script_reads(L, WATCH_WIFI);
+        lua_pushstring(L, wifi.notice[0] ? wifi.notice : NULL);
+    } else
+        return luaL_error(L, "network has present, kind, connected, ssid, strength, wifi, attempt, notice and its "
+                             "functions, not %s", key);
     return 1;
 }
 
@@ -1586,7 +2499,12 @@ void status_lua(lua_State *L)
         {"connect", bluetooth_connect},   {"disconnect", bluetooth_disconnect},   {"pair", bluetooth_pair},
         {"forget", bluetooth_forget},     {"answer", bluetooth_answer},           {NULL, NULL},
     };
-    proxy(L, "network", network_index, NULL);
+    static const luaL_Reg network_functions[] = {
+        {"networks", network_networks}, {"set_wifi", network_set_wifi},     {"scan", network_scan},
+        {"connect", network_connect},   {"disconnect", network_disconnect}, {"forget", network_forget},
+        {"dismiss", network_dismiss},   {NULL, NULL},
+    };
+    proxy(L, "network", network_index, network_functions);
     proxy(L, "bluetooth", bluetooth_index, bluetooth_functions);
     proxy(L, "notifications", notifications_index, NULL);
 }

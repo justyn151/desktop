@@ -178,7 +178,8 @@ Progress and deviations (2026-12-04):
 - Done: `audio` in full (outputs, inputs, streams, cards and profiles, peak meters on demand, levels, mute, default, moving streams), `apps.icon`, `on_drag` for sliders, and `caliv.send` for one component to message another. `mixer.lua` is the sound panel (Output, Input, Apps, Devices); the bar's right-click on the volume chip opens it.
 - Popups are deferred: the panels are `overlay` layers anchored under the bar that close on a click outside, which needs no xdg popup. Popups come when a menu off the bar needs one.
 - Done: `bluetooth` in full, ported from blue (every device, power, search, connect, disconnect, pair, forget, and the pairing agent, whose questions the panel answers and which opens the panel when a device starts pairing), and `bluetooth.lua`, the panel; the bar's Bluetooth chip opens it. It lives in `status.c` beside the network rather than a separate `dbus` layer: sd-bus already is one. With caliv as the default agent BlueZ keeps the adapter pairable while caliv runs, as blue did while open.
-- Next: the `network` service with its actions and `wifi.lua`, brightness set through logind.
+- Done: Wi-Fi in the `network` service, ported from net's core (the networks in range, read only while the panel reads them; on and off, scanning, joining saved, open and new WPA2/WPA3 networks with a password saved to the user, leaving, forgetting; a profile made with a wrong password is deleted and the password asked again), `Input { secret = true }` for the password, and `wifi.lua`, the panel; the bar's network chip opens it. Left to net: enterprise (802.1X) and hidden networks, IP details, autoconnect.
+- Next: brightness set through logind, then the 0.5 checks and the release.
 
 ## 0.6: Notifications
 

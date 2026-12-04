@@ -1,0 +1,362 @@
+-- The Wi-Fi panel: drops from the bar's network chip (click it, or
+-- `caliv msg wifi toggle`). The switch turns Wi-Fi on and off.
+--
+-- Click a network to join it: a saved or open one joins at once, a new
+-- secured one asks for its password first (Enter joins). The connected
+-- network's arrow, and a saved one's, show Disconnect and Forget. A wrong
+-- password asks again. A click outside closes the panel; once it has been
+-- clicked it takes keys, and Escape closes it.
+
+local font = theme.sans -- caliv.conf's [font] sans
+local width = 380       -- The card.
+local pad = 16
+local inner = width - 2 * pad
+local badge = 40
+local row_pad = 10
+local text_width = inner - 2 * row_pad - badge - 12 - 12 - 32 -- Beside the badge and the arrow.
+
+local function tone(level) return caliv.mix(theme.background, theme.foreground, level) end
+local surface = caliv.alpha(tone(0.05), 0.98)
+local container = tone(0.10)
+local container_high = tone(0.14)
+local on_surface = theme.foreground
+local on_variant = caliv.alpha(theme.foreground, 0.62)
+local primary = theme.accent
+local on_primary = theme.background
+local layer_hover = caliv.alpha(theme.foreground, 0.07)
+local clear = caliv.alpha(theme.foreground, 0)
+
+local quick = spring { stiffness = 420, damping = 34 }
+local soft = ease { duration = 0.16 }
+
+local icons = {
+  wifi = { "\u{f092f}", "\u{f091f}", "\u{f0922}", "\u{f0925}", "\u{f0928}" },
+  wifi_lock = { "\u{f092a}", "\u{f0921}", "\u{f0924}", "\u{f0927}", "\u{f092a}" },
+  off = "\u{f092e}", down = "\u{f0140}", lock = "\u{f033e}", forget = "\u{f0a7a}",
+  refresh = "\u{f0450}", eye = "\u{f0208}", eye_off = "\u{f0209}", enter = "\u{f0311}",
+}
+
+local open = state(false)
+local expanded = state(nil) -- The network whose actions or password field show.
+local message = state(nil)  -- Why the last action was refused.
+local password = state("")
+local reveal_password = state(false)
+local turns = state(0)
+
+local function close() open.value = false end
+
+local function show()
+  open.value, expanded.value, message.value, password.value = true, nil, nil, ""
+  network.dismiss()
+  network.scan()
+end
+
+caliv.on_message(function(what)
+  if what == "toggle" then
+    if open.value then close() else show() end
+  elseif what == "show" then
+    show()
+  elseif what == "hide" then
+    close()
+  end
+end)
+
+-- A wrong password opens the field again for that network.
+caliv.on_change(function()
+  local a = network.attempt
+  return a and a.needs_password and a.ssid or nil
+end, function(ssid)
+  if ssid then expanded.value, password.value = ssid, "" end
+end)
+
+caliv.every(1, function()
+  if open.value then turns.value = turns.value + 1 end
+end)
+
+local function act(ok, why) message.value = (not ok) and why or nil return ok end
+
+local function toggle(ssid)
+  message.value = nil
+  password.value, reveal_password.value = "", false
+  if expanded.value == ssid then expanded.value = nil else expanded.value = ssid end
+end
+
+-- Pieces
+
+local function label(text, size, color, weight)
+  return Text { text, font = font .. (weight and (":" .. weight) or ""), size = size or 14, color = color or on_surface }
+end
+
+local function clipped(text, w, size, color, weight)
+  return Box { width = w, clip = true, align = "start", label(text, size, color, weight) }
+end
+
+local function button(text, click, filled, id)
+  return Box {
+    id = id, height = 32, padding = { 0, 14 }, radius = 16,
+    background = filled and primary or container_high,
+    hovered = { background = filled and caliv.mix(primary, on_surface, 0.12) or caliv.mix(container_high, on_surface, 0.06) },
+    pressed = { scale = 0.95 },
+    animate = { background = soft, scale = quick },
+    on_click = click,
+    label(text, 13, filled and on_primary or on_surface, "semibold"),
+  }
+end
+
+local function switch(on, click)
+  return Box {
+    id = "switch", width = 52, height = 30, radius = 15, cursor = "pointer",
+    background = on and primary or container_high,
+    border = on and 0 or 2, border_color = caliv.alpha(on_surface, 0.3),
+    animate = { background = soft },
+    on_click = click,
+    Box {
+      width = on and 22 or 16, height = on and 22 or 16, radius = 11,
+      background = on and on_primary or on_variant,
+      translate_x = on and 11 or -11,
+      animate = { translate_x = quick, width = quick, height = quick, background = soft },
+    },
+  }
+end
+
+local function spinner(size)
+  return Arc { width = size, height = size, from = 0, to = 0.7, thickness = size > 16 and 2.5 or 2, color = primary,
+               rotation = turns.value * 360, animate = { rotation = ease { duration = 1, curve = "linear" } } }
+end
+
+local function empty(text, icon, extra)
+  return Column {
+    id = "empty", padding = { 24, 0 }, gap = 10, align = "center",
+    enter = { opacity = 0 },
+    icon and Icon { icon, size = 30, color = on_variant } or spinner(28),
+    label(text, 14, on_variant),
+    extra or false,
+  }
+end
+
+local function signal_icon(n)
+  local level = math.min(5, (n.strength or 0) // 20 + 1)
+  return (n.secure and icons.wifi_lock or icons.wifi)[level]
+end
+
+local function subtitle(n)
+  local a = network.attempt
+  if n.connecting then return "Connecting\u{2026}" end
+  if a and a.state == "failed" and a.ssid == n.ssid then
+    return a.needs_password and "Wrong password?" or "Couldn't connect"
+  end
+  local parts = {}
+  if n.connected then parts[#parts + 1] = "Connected"
+  elseif n.saved then parts[#parts + 1] = "Saved" end
+  local kinds = { open = "Open", wep = "WEP", wpa = "WPA2", wpa3 = "WPA3", enterprise = "Enterprise" }
+  if not n.connected then parts[#parts + 1] = kinds[n.security] end
+  if n.band then parts[#parts + 1] = n.band .. " GHz" end
+  return table.concat(parts, " \u{00b7} ")
+end
+
+-- Joining
+
+local function join(n)
+  message.value = nil
+  if n.connected then return end
+  if n.saved or not n.secure then
+    if act(network.connect(n.ssid)) then expanded.value = nil end
+  else
+    expanded.value, password.value, reveal_password.value = n.ssid, "", false
+  end
+end
+
+local function submit(n)
+  if act(network.connect(n.ssid, password.value)) then
+    expanded.value, password.value = nil, ""
+  end
+end
+
+local function password_row(n)
+  return Column {
+    id = "password" .. n.ssid, gap = 8, padding = { 2, row_pad, 8, row_pad + badge + 12 },
+    enter = { opacity = 0, translate_y = -6 },
+    Row {
+      height = 40, radius = 20, padding = { 0, 6, 0, 14 }, gap = 6, background = container,
+      Input {
+        id = "field" .. n.ssid, grow = 1, size = 14, font = font,
+        value = function() return password.value end,
+        placeholder = "Password",
+        secret = not reveal_password.value,
+        focus = true,
+        on_change = function(text) password.value = text end,
+        on_submit = function() submit(n) end,
+      },
+      Box {
+        id = "eye", width = 30, height = 30, radius = 15,
+        hovered = { background = layer_hover }, animate = { background = soft },
+        on_click = function() reveal_password.value = not reveal_password.value end,
+        Icon { reveal_password.value and icons.eye_off or icons.eye, size = 16, color = on_variant },
+      },
+    },
+    Row {
+      gap = 8, justify = "end",
+      button("Cancel", function() toggle(n.ssid) end),
+      button("Join", function() submit(n) end, true),
+    },
+  }
+end
+
+local function actions_row(n)
+  return Row {
+    id = "actions" .. n.ssid, gap = 8, padding = { 2, row_pad, 6, row_pad + badge + 12 },
+    enter = { opacity = 0, translate_y = -6 },
+    n.connected and button("Disconnect", function() expanded.value = nil act(network.disconnect()) end)
+      or button("Join", function() join(n) end),
+    n.saved and Box {
+      id = "forget" .. n.ssid, height = 32, padding = { 0, 14 }, radius = 16,
+      background = caliv.alpha(theme.urgent, 0.14),
+      hovered = { background = caliv.alpha(theme.urgent, 0.22) }, animate = { background = soft },
+      on_click = function() expanded.value = nil act(network.forget(n.ssid)) end,
+      Row { gap = 6, Icon { icons.forget, size = 15, color = theme.urgent }, label("Forget", 13, theme.urgent, "semibold") },
+    } or false,
+  }
+end
+
+local function network_row(n)
+  local more = expanded.value == n.ssid
+  local asks = more and not n.saved and n.secure and not n.connected
+  local trailing
+  if n.connecting then
+    trailing = Box { width = 32, height = 32, spinner(20) }
+  elseif n.saved or n.connected then
+    trailing = Box {
+      id = "more" .. n.ssid, width = 32, height = 32, radius = 16,
+      hovered = { background = layer_hover }, animate = { background = soft },
+      on_click = function() toggle(n.ssid) end,
+      Icon { icons.down, size = 18, color = on_variant, rotation = more and 180 or 0, animate = { rotation = quick } },
+    }
+  else
+    trailing = Box { width = 32, height = 32, n.secure and Icon { icons.lock, size = 15, color = on_variant } or false }
+  end
+  local failed = network.attempt and network.attempt.state == "failed" and network.attempt.ssid == n.ssid
+  return Column {
+    id = "network" .. n.ssid,
+    Row {
+      padding = { 10, row_pad }, gap = 12, radius = 20,
+      background = n.connected and caliv.alpha(primary, 0.10) or clear,
+      hovered = { background = n.connected and caliv.alpha(primary, 0.16) or layer_hover },
+      animate = { background = soft },
+      on_click = function()
+        if n.connected then toggle(n.ssid) else join(n) end
+      end,
+      Box {
+        width = badge, height = badge, radius = badge / 2,
+        background = n.connected and primary or container_high,
+        animate = { background = soft },
+        Icon { signal_icon(n), size = 20, color = n.connected and on_primary or on_surface },
+      },
+      Column {
+        gap = 2, grow = 1,
+        clipped(n.ssid, text_width, 14, on_surface, "semibold"),
+        clipped(subtitle(n), text_width, 12, failed and theme.urgent or n.connected and primary or on_variant),
+      },
+      trailing,
+    },
+    asks and password_row(n) or (more and actions_row(n)) or false,
+  }
+end
+
+local function lists()
+  local list = network.networks()
+  if #list == 0 then return empty("No networks found", icons.wifi[1]) end
+  local rows = {}
+  for i, n in ipairs(list) do rows[i] = network_row(n) end
+  return Scroll { id = "lists", max_height = 440, List { gap = 2, rows } }
+end
+
+-- The panel
+
+local function body()
+  local w = network.wifi
+  if not network.present then return empty("NetworkManager isn't running", icons.off) end
+  if not w.ready then
+    network.networks() -- Asking starts the reading.
+    return empty("Looking for networks")
+  end
+  if not w.present then return empty("No Wi-Fi device", icons.off) end
+  if not w.hardware then return empty("Wi-Fi is off by its switch", icons.off) end
+  if not w.enabled then
+    return empty("Wi-Fi is off", icons.off, button("Turn on", function() act(network.set_wifi(true)) end, true))
+  end
+  return lists()
+end
+
+local function header()
+  local w = network.wifi
+  local here = network.kind == "wifi" and network.ssid
+  return Row {
+    gap = 10, padding = { 2, 4, 0, 4 },
+    Icon { w.enabled and icons.wifi[5] or icons.off, size = 20, color = primary },
+    Column {
+      gap = 0, grow = 1,
+      label("Wi-Fi", 17, on_surface, "bold"),
+      here and label(here, 12, on_variant) or false,
+    },
+    w.enabled and Box {
+      id = "rescan", width = 32, height = 32, radius = 16,
+      hovered = { background = layer_hover }, animate = { background = soft },
+      on_click = function() act(network.scan()) end,
+      Icon { icons.refresh, size = 18, color = on_variant },
+    } or false,
+    w.present and switch(w.enabled, function() act(network.set_wifi(not w.enabled)) end) or false,
+  }
+end
+
+local function footer()
+  local text = message.value or network.notice
+  if not text then return nil end
+  return Row {
+    id = "notice", padding = { 0, 6 }, enter = { opacity = 0 },
+    clipped(text, inner - 12, 12, message.value and theme.urgent or on_variant),
+  }
+end
+
+return Layer {
+  layer = "overlay",
+  anchor = "fill",
+  exclusive = -1,
+  output = "focused",
+  keyboard = "on_demand", -- Keys go to it once it's clicked; typing elsewhere goes on.
+  namespace = "caliv-wifi",
+  visible = function() return open.value end,
+  on_key = function(key)
+    if key == "Escape" then
+      if expanded.value then expanded.value = nil else close() end
+      return true
+    end
+    return false
+  end,
+
+  Column {
+    self = "stretch", align = "end", padding = { 48, 6, 0, 0 },
+    on_click = close,
+    cursor = "default",
+    Column {
+      id = "card",
+      width = width, padding = pad, gap = 12, radius = 28,
+      background = surface,
+      border = 1, border_color = caliv.alpha(on_surface, 0.07),
+      shadow = { y = 10, blur = 36, color = "#00000066" },
+      clip = true,
+      on_click = function() end,
+      reveal_x = 0.75, reveal_y = 0,
+      enter = { reveal = 0, opacity = 0.6, translate_y = -8 },
+      exit = { reveal = 0, opacity = 0 },
+      animate = {
+        reveal = spring { stiffness = 170, damping = 26 },
+        opacity = ease { duration = 0.2 },
+        translate_y = spring { stiffness = 300, damping = 28 },
+        height = spring { stiffness = 380, damping = 36 },
+      },
+      header,
+      body,
+      footer,
+    },
+  },
+}

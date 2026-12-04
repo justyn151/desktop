@@ -194,7 +194,7 @@ local function network_chip()
   return chip {
     id = "network",
     on_hover = hover("network"),
-    on_click = function() exec.run("deal --app-id net --columns 84 --rows 26 -e net") end,
+    on_click = function() caliv.send("wifi", "toggle") end,
     Icon { icon, size = 16, color = network.connected and on_surface or on_variant },
     hovering.network.value and label(text, { enter = { opacity = 0 } }) or nil,
   }

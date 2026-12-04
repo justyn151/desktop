@@ -899,14 +899,56 @@ static void fill_rect(Rect r, Color color, float radius, double scale, float opa
 
 /* An Input: the selection, the text (or its placeholder) moved left by
    scroll_x, and the cursor while focused, cut to its box. */
+#define DOT "\u2022"
+#define DOT_BYTES (sizeof DOT - 1)
+
+char *render_mask(const char *text)
+{
+    size_t count = 0;
+    for (const char *at = text; *at; ++at)
+        count += ((unsigned char)*at & 0xc0) != 0x80;
+    char *masked = malloc(count * DOT_BYTES + 1);
+    if (!masked)
+        return NULL;
+    for (size_t i = 0; i < count; ++i)
+        memcpy(masked + i * DOT_BYTES, DOT, DOT_BYTES);
+    masked[count * DOT_BYTES] = '\0';
+    return masked;
+}
+
+size_t render_mask_offset(const char *text, size_t offset)
+{
+    size_t count = 0;
+    for (size_t i = 0; i < offset && text[i]; ++i)
+        count += ((unsigned char)text[i] & 0xc0) != 0x80;
+    return count * DOT_BYTES;
+}
+
+size_t render_unmask_offset(const char *text, size_t masked)
+{
+    size_t want = masked / DOT_BYTES, count = 0, i = 0;
+    for (; text[i]; ++i) {
+        if (((unsigned char)text[i] & 0xc0) != 0x80) {
+            if (count == want)
+                return i;
+            ++count;
+        }
+    }
+    return i;
+}
+
 static void draw_input(const Node *node, Rect r, double scale, float opacity)
 {
-    const char *text = node->text ? node->text : "";
+    const char *real = node->text ? node->text : "";
+    char *masked = node->secret ? render_mask(real) : NULL;
+    const char *text = masked ? masked : real;
+    size_t text_cursor = masked ? render_mask_offset(real, node->text_cursor) : node->text_cursor;
+    size_t text_anchor = masked ? render_mask_offset(real, node->text_anchor) : node->text_anchor;
     float shift = (float)(node->scroll_x * scale);
     float line = (float)(node->size * scale * 1.25);
     float top = (float)round(r.y + (r.h - line) / 2);
-    size_t start = node->text_cursor < node->text_anchor ? node->text_cursor : node->text_anchor;
-    size_t end = node->text_cursor < node->text_anchor ? node->text_anchor : node->text_cursor;
+    size_t start = text_cursor < text_anchor ? text_cursor : text_anchor;
+    size_t end = text_cursor < text_anchor ? text_anchor : text_cursor;
     if (node->focused && end > start && end <= strlen(text)) {
         float x0 = (float)(render_text_width(node->font, node->size, scale, text, start) * scale);
         float x1 = (float)(render_text_width(node->font, node->size, scale, text, end) * scale);
@@ -914,6 +956,7 @@ static void draw_input(const Node *node, Rect r, double scale, float opacity)
     }
     Node shown = *node;
     shown.kind = NODE_TEXT;
+    shown.text = text;
     if (!text[0]) {
         shown.text = node->placeholder ? node->placeholder : "";
         shown.color = node->placeholder_color;
@@ -922,12 +965,13 @@ static void draw_input(const Node *node, Rect r, double scale, float opacity)
     at.x -= shown.text == text ? shift : 0;
     draw_text(&shown, at, scale, opacity);
     if (node->focused) {
-        size_t cursor = node->text_cursor <= strlen(text) ? node->text_cursor : strlen(text);
+        size_t cursor = text_cursor <= strlen(text) ? text_cursor : strlen(text);
         float x = (float)(render_text_width(node->font, node->size, scale, text, cursor) * scale);
         float width = (float)fmax(1, round(2 * scale));
         fill_rect((Rect){(float)round(r.x - shift + x - width / 2), top, width, line}, node->cursor_color,
                   (float)(1 / scale), scale, opacity);
     }
+    free(masked);
 }
 
 /* A Scroll's thumb, while its content is taller than it. */

@@ -1345,7 +1345,7 @@ static const char *const icon_keys[] = {"icon", "font", "size", "color", NULL};
 static const char *const image_keys[] = {"path", "fit", NULL};
 static const char *const input_keys[] = {"value", "placeholder", "font", "size", "color", "placeholder_color",
                                          "selection_color", "cursor_color", "on_change", "on_submit", "focus",
-                                         NULL};
+                                         "secret", NULL};
 static const char *const scroll_keys[] = {"follow", "scrollbar", NULL};
 static const char *const arc_keys[] = {"from", "to", "thickness", "color", "track", NULL};
 static const char *const layer_keys[] = {"layer", "anchor", "margin", "exclusive", "output",
@@ -1829,6 +1829,7 @@ static void read_input(Script *script, int t, Node *node)
     node->cursor_color = theme_color(theme, DESK_ACCENT);
     color_field(script, t, "cursor_color", &node->cursor_color);
     node->autofocus = bool_field(script, t, "focus", false);
+    node->secret = bool_field(script, t, "secret", false);
     node->events |= EVENT_TEXT; /* Clicking it gives it the keyboard. */
     if (node->cursor == CURSOR_INHERIT)
         node->cursor = CURSOR_TEXT;

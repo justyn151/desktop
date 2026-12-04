@@ -421,10 +421,14 @@ static void settle_input(Widgets *widgets, Node *node, double scale)
     struct field *field = field_find(widgets, node->key);
     if (!field)
         return;
-    const char *text = field->text.text;
+    const char *real = field->text.text;
+    char *masked = node->secret ? render_mask(real) : NULL;
+    const char *text = masked ? masked : real;
+    size_t at = masked ? render_mask_offset(real, field->text.cursor) : field->text.cursor;
     float width = node->w - node->padding[1] - node->padding[3] - 2;
-    float cursor = render_text_width(node->font, node->size, scale, text, field->text.cursor);
-    float total = render_text_width(node->font, node->size, scale, text, field->text.length);
+    float cursor = render_text_width(node->font, node->size, scale, text, at);
+    float total = render_text_width(node->font, node->size, scale, text, strlen(text));
+    free(masked);
     float shift = field->scroll_x;
     if (cursor - shift > width)
         shift = cursor - width;
@@ -565,7 +569,12 @@ void widgets_click(Widgets *widgets, Tree *tree, Node *input, float x, double sc
     widgets->focus = input->key;
     mark_focus(widgets, tree->root);
     float at = x - input->x - input->padding[3] + field->scroll_x;
-    desk_text_move_to(&field->text, render_text_offset(input->font, input->size, scale, field->text.text, at), false);
+    char *masked = input->secret ? render_mask(field->text.text) : NULL;
+    size_t offset = render_text_offset(input->font, input->size, scale, masked ? masked : field->text.text, at);
+    if (masked)
+        offset = render_unmask_offset(field->text.text, offset);
+    free(masked);
+    desk_text_move_to(&field->text, offset, false);
     show_field(tree, input, field);
 }
 
