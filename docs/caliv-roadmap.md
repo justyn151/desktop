@@ -167,6 +167,7 @@ Done 2026-12-04 (checks on the real session pending, listed in `caliv/README.md`
 ## 0.5: Services over D-Bus, and the panels
 
 - xdg popups from a component (moved from 0.4), with the input region following the visible shape.
+- Renderer shapes the panels and 0.7 need (decided 2026-12-04): `skew_x`/`skew_y` beside `scale` and `rotation`; a perspective tilt about the vertical axis (`tilt`, degrees), so a card can lean away like a page; arcs and rings as a widget (`Arc { from, to, width }`, for gauges such as the battery ring); `clip` to the rounded rectangle and to a circle (`clip = "circle"`, with an animatable radius, for panels that open as a growing circle).
 - `dbus`, then `audio` in full, `bluetooth` (with the pairing agent), `network`, `brightness`'s actions.
 - `mixer.lua`, `bluetooth.lua` and `wifi.lua` as panels dropping from bar, replacing the mixer window and the TUIs as the default; bar's clicks open them.
 - Check: vol's and blue's open checks in `docs/sound-roadmap.md`, passed in the panels.
@@ -177,10 +178,21 @@ Done 2026-12-04 (checks on the real session pending, listed in `caliv/README.md`
 - `notifications.lua`: cards, actions, markup, icons, urgency, do not disturb and the history panel, with cards sliding in and the stack moving up as one closes.
 - Check: notify's 1.0 checks against caliv.
 
-## 0.7: The wallpaper browser
+## 0.7: The wallpaper, its picker and its transitions
 
-- `wallpaper` with thumbnails on a worker and the disk cache wall's browser has; `wallpapers.lua` on Super+W, wall's browser removed, its renderer unchanged.
-- Check: every surface the desktop had on 2026-12-03 outside the real applications is now drawn by caliv, and bar, run and notify's daemon are uninstalled.
+Decided 2026-12-04, from two r/unixporn videos the user picked: caliv draws the wallpaper itself, so changing it can animate and the bar can show it frosted. The picker follows one video, the transition the other.
+
+- `wallpaper` with thumbnails on a worker and the disk cache wall's browser has. wall's palette generation (`colors.conf`) stays wall's; its renderer and browser are retired.
+- `wallpaper.lua`: a `background` layer on every output drawing the current wallpaper (wall's `fill`, `fit`, `center` and the background color), so the image is caliv's texture.
+- The picker, `wallpapers.lua` on Super+W, as an accordion of strips: every wallpaper a thin upright strip leaning away in perspective (0.5's `tilt`), the selected one opening into a full card at the centre while its neighbours stay compressed beside it, sliding with a spring as the selection moves. The screen behind dims and blurs. A row of colour dots above filters the wallpapers by hue (from each one's palette), and a search field by name. Keys, wheel and clicks move and pick.
+- The transition when it changes, drawn by a shader in three overlapping phases:
+  1. The new wallpaper's lines are drawn over the old one as thin strokes, as if sketched (its edges, found once by edge detection).
+  2. Its subject (a person, a figure, the main object) fills in first, cut out of the image.
+  3. The rest spreads outward from the subject in irregular, ink-blot shapes (a reveal mask shaped by noise and the distance from the subject) until it covers the screen.
+
+  What each image needs is computed once when it's added and cached beside its thumbnail: the edge map, and the subject's mask from a background-removal model run as an outside command (rembg or similar; optional: without it the reveal spreads from the centre). Duration and style in `caliv.conf`; `[animation] enabled = false` cuts straight to the new one.
+- The bar's frosted glass: the island's background can be the wallpaper behind it, blurred and darkened (`background = "wallpaper"` with `blur` and a tint). Windows never go under the bar, so this is true glass without the compositor's help; it follows the transition as the wallpaper changes.
+- Check: every surface the desktop had on 2026-12-03 outside the real applications is now drawn by caliv, and bar, run, notify's daemon and wall's renderer and browser are uninstalled.
 
 ## 0.8: Polish
 
@@ -199,6 +211,7 @@ Done 2026-12-04 (checks on the real session pending, listed in `caliv/README.md`
 
 - clip (its own roadmap): the daemon in C, then `clipboard` and `clipboard.lua` on Super+V as its 0.3.
 - `power.lua`: lock, logout, suspend, reboot, shut down.
+- A window switcher on Alt+Tab in the picker's accordion style: each window a strip with its preview (from screencopy) or icon, the selected one open. Needs foreign toplevels (the new compositor, or dwl with that protocol).
 - cal and todo widgets once they exist.
 
 ## 2.0 (decided 2026-12-04, after 1.0): caliv as the toolkit for the apps
