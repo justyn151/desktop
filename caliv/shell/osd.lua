@@ -105,7 +105,7 @@ return Layer {
       if kind.value == "microphone" then
         return Text {
           muted.value and "Microphone off" or "Microphone on",
-          font = font .. ":medium", size = 14, color = on_surface, grow = 1,
+          font = font .. ":semibold", size = 14, color = on_surface, grow = 1,
         }
       end
       return Row {
@@ -128,7 +128,7 @@ return Layer {
           width = text_width, justify = "end",
           Text {
             muted.value and "Muted" or (level.value .. "%"),
-            font = font .. ":medium", size = 14,
+            font = font .. ":semibold", size = 14,
             color = muted.value and on_variant or on_surface,
           },
         },

@@ -152,8 +152,8 @@ static struct {
     bool running;
 } caliv;
 
-#define DEFAULT_SANS "Inter,Noto Sans,Noto Sans CJK JP,Source Han Sans"
-#define DEFAULT_MONO "monospace"
+#define DEFAULT_SANS "Nunito,Rounded Mplus 1c,NanumGothic,Noto Sans CJK JP,Noto Sans"
+#define DEFAULT_MONO "JetBrains Mono,monospace"
 
 static const DeskPalette fallback_palette = {{
     0x1e1e2e, 0xcdd6f4, 0x89b4fa, 0xf9e2af, 0x6c7086, 0x45475a, 0xcdd6f4, 0x89b4fa, 0x313244, 0xf38ba8,

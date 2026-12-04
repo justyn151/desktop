@@ -41,7 +41,7 @@ local quick = spring { stiffness = 420, damping = 34 }
 local soft = ease { duration = 0.18 }
 
 local function label(text, extra)
-  local t = { text, font = font .. ":medium", size = 13, color = on_surface }
+  local t = { text, font = font .. ":semibold", size = 13, color = on_surface }
   for k, v in pairs(extra or {}) do t[k] = v end
   return Text(t)
 end

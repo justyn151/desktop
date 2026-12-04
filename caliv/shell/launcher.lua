@@ -117,7 +117,7 @@ local function row(result, index)
     icon(result),
     Column {
       grow = 1, gap = 1,
-      Text { result.name, font = font .. ":medium", size = 15, color = chosen and primary or on_surface },
+      Text { result.name, font = font .. ":semibold", size = 15, color = chosen and primary or on_surface },
       sub and Text { sub, font = font, size = 12, color = on_variant } or nil,
     },
     chosen and Icon { icons.enter, size = 16, color = caliv.alpha(primary, 0.8),
@@ -131,7 +131,7 @@ local function results()
     return Column {
       id = "empty", padding = { 28, 0 }, gap = 6, align = "center",
       enter = { opacity = 0 },
-      Text { query.value == "" and "No applications" or "No matches", font = font .. ":medium", size = 15,
+      Text { query.value == "" and "No applications" or "No matches", font = font .. ":semibold", size = 15,
              color = on_surface },
       query.value ~= "" and Text { "Shift+Enter runs \u{201c}" .. query.value .. "\u{201d}", font = font,
                                    size = 12, color = on_variant } or nil,
@@ -151,7 +151,7 @@ end
 local function key_cap(label)
   return Box {
     height = 20, padding = { 0, 6 }, radius = 6, background = container,
-    Text { label, font = font .. ":medium", size = 11, color = on_variant },
+    Text { label, font = font .. ":semibold", size = 11, color = on_variant },
   }
 end
 

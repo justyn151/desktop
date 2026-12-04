@@ -74,14 +74,17 @@ succeeds.
   enabled = true  # false: everything jumps straight to its value
 
   [font]
-  sans = Inter, Noto Sans, Noto Sans CJK JP, Source Han Sans   # theme.sans
-  mono = monospace                                              # theme.font
+  sans = Nunito, Rounded Mplus 1c, NanumGothic, Noto Sans CJK JP, Noto Sans   # theme.sans
+  mono = JetBrains Mono, monospace                                             # theme.font
   ```
 
   Each is a list of font families, the first one installed winning.
   Characters it lacks (Japanese, Korean, Chinese, emoji, …) come from
   whatever installed font has them, through fontconfig, so CJK text needs
-  only a CJK font installed (`noto-fonts-cjk`). The shipped components use
+  only a CJK font installed (`noto-fonts-cjk`). The default puts Nunito
+  (`ttf-nunito`) first, M PLUS Rounded 1c for Japanese and Nanum Gothic for
+  Korean (both from Google Fonts, into `~/.local/share/fonts`), then Noto.
+  Nunito has no Medium weight, so the components emphasise with `:semibold`. The shipped components use
   `theme.sans`; saving the file rebuilds everything with the new fonts.
 
 `--snapshot` draws one component offscreen into a PNG, without a compositor
