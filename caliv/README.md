@@ -473,6 +473,19 @@ on exit; the OSD shows on real volume and mute changes (through the
 session's PipeWire) and not at startup; hot reload of the launcher; clean
 under ASan and UBSan apart from libdbus's leaks inside Mesa.
 
+0.5, in a headless dwl with a virtual pointer and keyboard (2026-12-04),
+with two temporary null outputs on the session's PipeWire and noise played
+into the default one: the sound panel opens from `caliv msg mixer show` and
+takes no keys until it's clicked; then 1 to 4 pick the tab, Tab and
+Shift+Tab move through them, Right stops at 100%, Left lowers the default
+output 5%, M mutes it, and Escape closes it and gives the keyboard back;
+removing the default output while the stream plays moves it to the next
+one, and the panel follows. A click on the bar with a panel open closes it
+and does what it does, and the network chip swaps Bluetooth's panel for
+Wi-Fi's in one click. `brightness.set` and `.change` move the real
+backlight through logind, stepping a percent at a time below 10% and
+stopping at 1%, and watchers see each step.
+
 By hand, on the real session:
 
 - [ ] `caliv` beside bar: the shipped bar appears on every output, sharp at
@@ -500,3 +513,23 @@ By hand, on the real session:
       and notify's OSD no longer shows; brightness keys show it too
 - [ ] Animations stay smooth at the output's refresh rate on the iGPU, and
       `powertop` shows caliv idle between minutes
+
+0.5, by hand with real devices (vol's and blue's open checks, in the panels):
+
+- [ ] With a panel open, one click on another chip, a workspace or the
+      clock does what it does, and the panel closes (or swaps)
+- [ ] A browser tab's stream shows under Apps, moves to headphones while it
+      plays, and stays there
+- [ ] Switching a headset to HFP under Devices adds its mic under Input
+- [ ] Headphones connect and disconnect from the Bluetooth panel; the
+      battery matches the phone's; the bar's chip shows the name and battery
+- [ ] Connecting headphones that are off fails with a clear line
+- [ ] Pair headphones (no code), a phone (compare digits) and a keyboard
+      (type the code) if there is one; each ends trusted and connected,
+      and a device starting to pair opens the panel
+- [ ] Cancel a pairing from the device's side; forget a device and pair it
+      again
+- [ ] `sudo systemctl restart bluetooth` with the panel open: it says so,
+      then the list comes back; `rfkill block bluetooth`: it says blocked
+- [ ] Wi-Fi: join a saved network, an open one and a new WPA2 one with its
+      password; a wrong password asks again; leave and forget one
