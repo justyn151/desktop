@@ -7,9 +7,9 @@
 --   Devices   each sound card's profile (HDMI, Bluetooth A2DP or HFP, Off)
 --
 -- Drag or scroll a slider to set a level, click a device's badge to mute
--- it and its name to make it the default. Escape, or a click outside,
--- closes it. Keys: 1 to 4 or Tab for the tabs, Left and Right change the
--- default output's level, M mutes it.
+-- it and its name to make it the default. A click outside closes it, and
+-- once it has been clicked it takes keys: Escape closes, 1 to 4 or Tab pick
+-- the tab, Left and Right change the default output's level, M mutes it.
 
 local font = theme.sans -- caliv.conf's [font] sans
 local width = 400       -- The card.
@@ -19,6 +19,7 @@ local badge = 40
 local percent_width = 42
 local row_pad = 10
 local slider_width = inner - 2 * row_pad - badge - 12 - 12 - percent_width
+local column_width = slider_width + 12 + percent_width -- Beside the badge.
 
 local function tone(level) return caliv.mix(theme.background, theme.foreground, level) end
 local surface = caliv.alpha(tone(0.05), 0.98)
@@ -55,6 +56,11 @@ local expanded = state(nil) -- The stream or card whose choices are open.
 
 local function close() open.value = false end
 
+-- Open a stream's or card's choices, or close them when they're open.
+local function toggle(which)
+  if expanded.value == which then expanded.value = nil else expanded.value = which end
+end
+
 caliv.on_message(function(what, which)
   if what == "toggle" then
     open.value = not open.value
@@ -83,12 +89,16 @@ end
 local function slider(id, value, muted, set, meter)
   local frac = math.max(0, math.min(1, value))
   local fill = muted and on_variant or primary
-  return Column {
-    gap = 3,
-    Box {
+  return Box {
       id = id, width = slider_width, height = 20, cursor = "pointer",
       on_drag = function(x) set(math.floor(x * 100 + 0.5) / 100) end,
       on_scroll = function(down) set(math.max(0, math.min(1, value - down * 0.05))) end,
+      -- What's playing (or being heard) now: a thin line under the track.
+      meter and Box {
+        width = slider_width, height = 2, radius = 1, align = "start", translate_y = 7,
+        background = caliv.alpha(theme.highlight, 0.18),
+        Box { width = math.max(2, slider_width * meter), height = 2, radius = 1, background = theme.highlight },
+      } or nil,
       Box {
         width = slider_width, height = 6, radius = 3, background = track, align = "start",
         Box { width = math.max(6, slider_width * frac), height = 6, radius = 3, background = fill,
@@ -101,14 +111,6 @@ local function slider(id, value, muted, set, meter)
         hovered = { scale = 1.15 },
         animate = { translate_x = quick, scale = quick, background = soft },
       },
-    },
-    -- What's playing (or being heard) now, as a thin line.
-    Box {
-      width = slider_width, height = 2, radius = 1, align = "start",
-      background = meter and caliv.alpha(theme.highlight, 0.18) or clear,
-      meter and Box { width = math.max(2, slider_width * meter), height = 2, radius = 1,
-                      background = theme.highlight } or nil,
-    },
   }
 end
 
@@ -229,20 +231,20 @@ local function stream_row(s)
       badge_button(icons.music, not s.muted, function() audio.set_mute("stream", s.id) end, icon_path),
       Column {
         gap = 4,
-        clipped(s.app, slider_width + 12 + percent_width, 14, on_surface, "semibold"),
         Row {
-          gap = 6, cursor = "pointer",
-          on_click = function() expanded.value = open_choice and nil or ("s" .. s.id) end,
-          clipped(s.title ~= s.app and s.title or "", 140, 12, on_variant),
+          width = column_width, gap = 8,
+          clipped(s.app, column_width - 150, 14, on_surface, "semibold"),
           Spacer {},
           Row {
             height = 22, padding = { 0, 8 }, gap = 4, radius = 11, background = container,
             hovered = { background = container_high }, animate = { background = soft },
-            clipped(s.output and output_name(s.output) or "Nowhere", 110, 11, on_variant, "semibold"),
+            on_click = function() toggle("s" .. s.id) end,
+            clipped(s.output and output_name(s.output) or "Nowhere", 100, 11, on_variant, "semibold"),
             Icon { icons.down, size = 13, color = on_variant, rotation = open_choice and 180 or 0,
                    animate = { rotation = quick } },
           },
         },
+        s.title ~= "" and s.title ~= s.app and clipped(s.title, column_width, 12, on_variant) or false, -- false, not nil: a nil ends the list
         s.adjustable and Row {
           gap = 12,
           slider("streamlevel" .. s.id, s.volume, s.muted, function(v) audio.set_level("stream", s.id, v) end),
@@ -296,7 +298,7 @@ local function card_row(card)
     row {
       cursor = "pointer",
       hovered = { background = layer_hover },
-      on_click = function() expanded.value = open_choice and nil or ("c" .. card.id) end,
+      on_click = function() toggle("c" .. card.id) end,
       badge_button(icons.card, card.profile ~= "off"),
       Column {
         gap = 3, grow = 1,
@@ -383,7 +385,7 @@ return Layer {
   anchor = "fill",
   exclusive = -1,
   output = "focused",
-  keyboard = "exclusive",
+  keyboard = "on_demand", -- Keys go to it once it's clicked; typing elsewhere goes on.
   namespace = "caliv-mixer",
   visible = function() return open.value end,
   on_key = on_key,
