@@ -172,6 +172,13 @@ Done 2026-12-04 (checks on the real session pending, listed in `caliv/README.md`
 - `mixer.lua`, `bluetooth.lua` and `wifi.lua` as panels dropping from bar, replacing the mixer window and the TUIs as the default; bar's clicks open them.
 - Check: vol's and blue's open checks in `docs/sound-roadmap.md`, passed in the panels.
 
+Progress and deviations (2026-12-04):
+
+- Done: the renderer shapes. `skew_x`/`skew_y`, `tilt` with `perspective`, and `Arc { from, to, thickness, color, track }` are in, all one projective transform per quad that hit testing inverts. `clip` cuts to the rounded shape through any transform; the circle came as `reveal` (0 to 1, from `reveal_x`/`reveal_y`), a circle clip that animates like any property, rather than `clip = "circle"`.
+- Done: `audio` in full (outputs, inputs, streams, cards and profiles, peak meters on demand, levels, mute, default, moving streams), `apps.icon`, `on_drag` for sliders, and `caliv.send` for one component to message another. `mixer.lua` is the sound panel (Output, Input, Apps, Devices); the bar's right-click on the volume chip opens it.
+- Popups are deferred: the panels are `overlay` layers anchored under the bar that close on a click outside, which needs no xdg popup. Popups come when a menu off the bar needs one.
+- Next: `dbus`, the `bluetooth` and `network` services with their actions, `bluetooth.lua` and `wifi.lua`, brightness set through logind.
+
 ## 0.6: Notifications
 
 - notify's server moves into caliv's C side as `notifications`; the `notify` binary keeps its command mode (`notify send`) and the daemon is removed.

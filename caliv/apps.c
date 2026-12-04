@@ -1835,8 +1835,45 @@ static const char *app_icon(const struct application *app)
     return app->icon;
 }
 
+/* Icons looked up by name, remembered: bindings ask on every build. */
+static struct {
+    char *name, *path; /* path NULL: none found. */
+} *icon_cache;
+static size_t icon_cache_count;
+
+static const char *cached_icon(const char *name)
+{
+    for (size_t i = 0; i < icon_cache_count; ++i) {
+        if (strcmp(icon_cache[i].name, name) == 0)
+            return icon_cache[i].path;
+    }
+    char *path = find_icon(name);
+    char *copy = strdup(name);
+    void *grown = copy && icon_cache_count < 512 ? realloc(icon_cache, (icon_cache_count + 1) * sizeof *icon_cache)
+                                                  : NULL;
+    if (!grown) {
+        /* Not remembered: answered once, then forgotten. */
+        free(copy);
+        static char *last;
+        free(last);
+        last = path;
+        return last;
+    }
+    icon_cache = grown;
+    icon_cache[icon_cache_count].name = copy;
+    icon_cache[icon_cache_count].path = path;
+    return icon_cache[icon_cache_count++].path;
+}
+
 void apps_stop(void)
 {
+    for (size_t i = 0; i < icon_cache_count; ++i) {
+        free(icon_cache[i].name);
+        free(icon_cache[i].path);
+    }
+    free(icon_cache);
+    icon_cache = NULL;
+    icon_cache_count = 0;
     free_catalog();
     free(apps.theme);
     apps.theme = NULL;
@@ -1987,6 +2024,19 @@ static int apps_refresh(lua_State *L)
     return 0;
 }
 
+/* apps.icon(name): an icon theme name's file, or nil. */
+static int apps_icon(lua_State *L)
+{
+    const char *name = luaL_checkstring(L, 1);
+    ensure_loaded(); /* For the icon theme. */
+    const char *path = cached_icon(name);
+    if (path)
+        lua_pushstring(L, path);
+    else
+        lua_pushnil(L);
+    return 1;
+}
+
 void apps_lua(lua_State *L)
 {
     lua_newtable(L);
@@ -1998,5 +2048,7 @@ void apps_lua(lua_State *L)
     lua_setfield(L, -2, "run");
     lua_pushcfunction(L, apps_refresh);
     lua_setfield(L, -2, "refresh");
+    lua_pushcfunction(L, apps_icon);
+    lua_setfield(L, -2, "icon");
     lua_setglobal(L, "apps");
 }

@@ -348,6 +348,12 @@ void node_prop_get(const Node *node, int prop, float v[4])
     case PROP_BACKGROUND: color_out(node->background, v); break;
     case PROP_COLOR: color_out(node->color, v); break;
     case PROP_BORDER_COLOR: color_out(node->border_color, v); break;
+    case PROP_SKEW_X: v[0] = node->skew_x; break;
+    case PROP_SKEW_Y: v[0] = node->skew_y; break;
+    case PROP_TILT: v[0] = node->tilt; break;
+    case PROP_REVEAL: v[0] = node->reveal; break;
+    case PROP_FROM: v[0] = node->arc_from; break;
+    case PROP_TO: v[0] = node->arc_to; break;
     }
 }
 
@@ -369,6 +375,12 @@ void node_prop_write(Node *node, int prop, const float v[4])
     case PROP_BACKGROUND: node->background = color_in(v); break;
     case PROP_COLOR: node->color = color_in(v); break;
     case PROP_BORDER_COLOR: node->border_color = color_in(v); break;
+    case PROP_SKEW_X: node->skew_x = fmaxf(-80, fminf(80, v[0])); break;
+    case PROP_SKEW_Y: node->skew_y = fmaxf(-80, fminf(80, v[0])); break;
+    case PROP_TILT: node->tilt = fmaxf(-85, fminf(85, v[0])); break;
+    case PROP_REVEAL: node->reveal = fmaxf(0, fminf(1, v[0])); break;
+    case PROP_FROM: node->arc_from = v[0]; break;
+    case PROP_TO: node->arc_to = v[0]; break;
     }
 }
 
@@ -428,18 +440,67 @@ Node *tree_copy(Tree *tree, const Node *source)
 
 /* p in the node's own frame: its translate, scale and rotation about its
    center undone. */
-static bool untransform(const Node *node, float *x, float *y)
+static void mat_multiply(const float a[9], const float b[9], float out[9])
+{
+    float m[9];
+    for (int r = 0; r < 3; ++r) {
+        for (int c = 0; c < 3; ++c)
+            m[3 * r + c] = a[3 * r] * b[c] + a[3 * r + 1] * b[3 + c] + a[3 * r + 2] * b[6 + c];
+    }
+    memcpy(out, m, sizeof m);
+}
+
+/* About the box's center: moved, turned, slanted and scaled, the plane
+   tilted away first. */
+bool node_matrix(const Node *node, double scale, float m[9])
 {
     float tx = node->translate_x + node->shift_x, ty = node->translate_y + node->shift_y;
-    if (tx == 0 && ty == 0 && node->scale == 1 && node->rotation == 0)
-        return true;
-    if (node->scale <= 0)
+    if (tx == 0 && ty == 0 && node->scale == 1 && node->rotation == 0 && node->skew_x == 0 &&
+        node->skew_y == 0 && node->tilt == 0) {
+        static const float identity[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+        memcpy(m, identity, sizeof identity);
         return false;
-    float cx = node->x + node->w / 2, cy = node->y + node->h / 2;
-    float dx = *x - cx - tx, dy = *y - cy - ty;
-    float angle = -node->rotation * (float)M_PI / 180, c = cosf(angle), s = sinf(angle);
-    *x = cx + (c * dx - s * dy) / node->scale;
-    *y = cy + (s * dx + c * dy) / node->scale;
+    }
+    float s = (float)scale;
+    float cx = (node->x + node->w / 2) * s, cy = (node->y + node->h / 2) * s;
+    float angle = node->rotation * (float)M_PI / 180, c = cosf(angle), n = sinf(angle);
+    float kx = tanf(node->skew_x * (float)M_PI / 180), ky = tanf(node->skew_y * (float)M_PI / 180);
+    float tilt = node->tilt * (float)M_PI / 180;
+    float distance = (node->perspective > 0 ? node->perspective : 1000) * s;
+    float to[9] = {1, 0, cx + tx * s, 0, 1, cy + ty * s, 0, 0, 1};
+    float turn[9] = {c, -n, 0, n, c, 0, 0, 0, 1};
+    float slant[9] = {1, kx, 0, ky, 1, 0, 0, 0, 1};
+    float size[9] = {node->scale, 0, 0, 0, node->scale, 0, 0, 0, 1};
+    /* The plane turned about the vertical axis, x into depth, seen from
+       distance: w grows with depth, so the far side is smaller. */
+    float lean[9] = {cosf(tilt), 0, 0, 0, 1, 0, sinf(tilt) / distance, 0, 1};
+    float from[9] = {1, 0, -cx, 0, 1, -cy, 0, 0, 1};
+    mat_multiply(to, turn, m);
+    mat_multiply(m, slant, m);
+    mat_multiply(m, size, m);
+    mat_multiply(m, lean, m);
+    mat_multiply(m, from, m);
+    return true;
+}
+
+/* p in the node's own frame: the inverse of node_matrix. */
+static bool untransform(const Node *node, float *x, float *y)
+{
+    float m[9];
+    if (!node_matrix(node, 1, m))
+        return true;
+    float i[9] = {
+        m[4] * m[8] - m[5] * m[7], m[2] * m[7] - m[1] * m[8], m[1] * m[5] - m[2] * m[4],
+        m[5] * m[6] - m[3] * m[8], m[0] * m[8] - m[2] * m[6], m[2] * m[3] - m[0] * m[5],
+        m[3] * m[7] - m[4] * m[6], m[1] * m[6] - m[0] * m[7], m[0] * m[4] - m[1] * m[3],
+    };
+    float det = m[0] * i[0] + m[1] * i[3] + m[2] * i[6];
+    if (fabsf(det) < 1e-9f)
+        return false;
+    float px = i[0] * *x + i[1] * *y + i[2], py = i[3] * *x + i[4] * *y + i[5], pw = i[6] * *x + i[7] * *y + i[8];
+    if (pw / det <= 0)
+        return false;
+    *x = px / pw, *y = py / pw;
     return true;
 }
 
@@ -473,6 +534,33 @@ static int hit(Node *node, float x, float y, Node **path, int depth, int max)
         return 0;
     path[depth] = node;
     return depth + 1;
+}
+
+static Node *local(Node *node, uint64_t key, float *x, float *y)
+{
+    if (node->ghost)
+        return NULL;
+    float lx = *x, ly = *y;
+    if (!untransform(node, &lx, &ly))
+        return NULL;
+    if (node->key == key) {
+        *x = lx, *y = ly;
+        return node;
+    }
+    for (int i = 0; i < node->child_count; ++i) {
+        float cx = lx, cy = ly;
+        Node *found = local(node->children[i], key, &cx, &cy);
+        if (found) {
+            *x = cx, *y = cy;
+            return found;
+        }
+    }
+    return NULL;
+}
+
+Node *tree_local(Node *root, uint64_t key, float *x, float *y)
+{
+    return root ? local(root, key, x, y) : NULL;
 }
 
 int tree_hit(Node *root, float x, float y, Node **path, int max)

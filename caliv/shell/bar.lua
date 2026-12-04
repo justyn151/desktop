@@ -208,7 +208,7 @@ local function volume_chip()
   return chip {
     id = "volume",
     on_click = function(button)
-      if button == "right" then exec.run("vol mixer") else audio.toggle_muted() end
+      if button == "right" then caliv.send("mixer", "toggle", "output") else audio.toggle_muted() end
     end,
     on_scroll = function(steps) audio.change_volume(-steps * 0.05) end,
     -- Muted: the crossed speaker, dimmed like the other off states.

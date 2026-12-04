@@ -70,7 +70,8 @@ static struct {
     GLuint program, quad;
     GLint a_corner;
     GLint u_box, u_view, u_uv, u_rect, u_radius, u_fill, u_fill2, u_dir, u_gradient, u_border, u_border_color,
-        u_mode, u_texture, u_opacity, u_mx, u_my;
+        u_mode, u_texture, u_opacity, u_mx, u_my, u_mw, u_clips, u_view_f;
+    GLint u_clip_inv[2], u_clip_rect[2], u_clip_radius[2], u_clip_circle[2];
     int view_width, view_height;
 
     struct font_entry *fonts;
@@ -186,8 +187,9 @@ static const char vertex_source[] =
     "uniform vec4 u_box;\n"  /* The quad: x, y, width, height in buffer pixels. */
     "uniform vec2 u_view;\n"
     "uniform vec4 u_uv;\n"   /* Texture coordinates at the quad's corners. */
-    "uniform vec3 u_mx;\n"   /* The transform's rows: screen = (dot(u_mx, p1), dot(u_my, p1)). */
+    "uniform vec3 u_mx;\n"   /* The transform's rows: screen = (mx·p, my·p) / (mw·p). */
     "uniform vec3 u_my;\n"
+    "uniform vec3 u_mw;\n"
     "varying vec2 v_pos;\n"
     "varying vec2 v_uv;\n"
     "void main() {\n"
@@ -195,8 +197,9 @@ static const char vertex_source[] =
     "    v_pos = p;\n"
     "    v_uv = mix(u_uv.xy, u_uv.zw, a_corner);\n"
     "    vec3 p1 = vec3(p, 1.0);\n"
-    "    vec2 ndc = vec2(dot(u_mx, p1), dot(u_my, p1)) / u_view * 2.0 - 1.0;\n"
-    "    gl_Position = vec4(ndc.x, -ndc.y, 0.0, 1.0);\n"
+    "    float w = dot(u_mw, p1);\n"
+    "    vec2 ndc = vec2(dot(u_mx, p1), dot(u_my, p1)) / u_view * 2.0 - w;\n"
+    "    gl_Position = vec4(ndc.x, -ndc.y, 0.0, w);\n"
     "}\n";
 
 /* One shader for every shape: a rounded rectangle as a signed distance, with
@@ -218,9 +221,36 @@ static const char fragment_source[] =
     "uniform float u_gradient;\n"
     "uniform float u_border;\n"
     "uniform vec4 u_border_color;\n"
-    "uniform float u_mode;\n"        /* 0 shape, 1 text, 2 image, 3 shadow (u_border is its sigma). */
+    "uniform float u_mode;\n"        /* 0 shape, 1 text, 2 image, 3 shadow (u_border is its sigma), 4 arc. */
+    /* Up to two shaped clips, each in its own widget's frame: a rounded
+       rectangle (its radius) and a circle (center, radius; < 0 none). */
+    "uniform float u_clips;\n"
+    "uniform mat3 u_clip_inv[2];\n"
+    "uniform vec4 u_clip_rect[2];\n"
+    "uniform vec4 u_clip_radius[2];\n"
+    "uniform vec3 u_clip_circle[2];\n"
+    "uniform vec2 u_view_f;\n"
     "uniform sampler2D u_texture;\n"
     "uniform float u_opacity;\n"
+    "float rounded(vec2 at, vec4 rect, vec4 radius) {\n"
+    "    vec2 hs = rect.zw * 0.5;\n"
+    "    vec2 p = at - (rect.xy + hs);\n"
+    "    vec2 rr = p.x > 0.0 ? radius.yz : radius.xw;\n"
+    "    float r = min(p.y > 0.0 ? rr.y : rr.x, min(hs.x, hs.y));\n"
+    "    vec2 q = abs(p) - hs + r;\n"
+    "    return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;\n"
+    "}\n"
+    "float clip_cover(int i, vec2 screen) {\n"
+    "    vec3 local = u_clip_inv[i] * vec3(screen, 1.0);\n"
+    "    if (local.z <= 0.0) return 0.0;\n"
+    "    vec2 at = local.xy / local.z;\n"
+    "    float cover = 1.0;\n"
+    "    if (u_clip_rect[i].z > 0.0)\n"
+    "        cover = clamp(0.5 - rounded(at, u_clip_rect[i], u_clip_radius[i]), 0.0, 1.0);\n"
+    "    if (u_clip_circle[i].z >= 0.0)\n"
+    "        cover *= clamp(0.5 - (length(at - u_clip_circle[i].xy) - u_clip_circle[i].z), 0.0, 1.0);\n"
+    "    return cover;\n"
+    "}\n"
     "void main() {\n"
     "    vec2 hs = u_rect.zw * 0.5;\n"
     "    vec2 p = v_pos - (u_rect.xy + hs);\n"
@@ -243,6 +273,27 @@ static const char fragment_source[] =
     "        color = u_fill * texture2D(u_texture, v_uv).a;\n"
     "    } else if (u_mode < 2.5) {\n"
     "        color = texture2D(u_texture, v_uv) * cover;\n"
+    "    } else if (u_mode > 3.5) {\n"
+    /* An arc: u_radius is from and to (turns from the top, clockwise) and
+       the thickness; round caps. */
+    "        float t = u_radius.z;\n"
+    "        float ring = min(hs.x, hs.y) - t * 0.5;\n"
+    "        float span = u_radius.y - u_radius.x;\n"
+    "        float ad;\n"
+    "        if (span >= 0.9999) {\n"
+    "            ad = abs(length(p) - ring) - t * 0.5;\n"
+    "        } else {\n"
+    "            float a = atan(p.x, -p.y) / 6.2831853;\n"
+    "            float rel = fract(a - u_radius.x);\n"
+    "            if (rel <= span) {\n"
+    "                ad = abs(length(p) - ring) - t * 0.5;\n"
+    "            } else {\n"
+    "                float a0 = u_radius.x * 6.2831853, a1 = u_radius.y * 6.2831853;\n"
+    "                vec2 c0 = ring * vec2(sin(a0), -cos(a0)), c1 = ring * vec2(sin(a1), -cos(a1));\n"
+    "                ad = min(length(p - c0), length(p - c1)) - t * 0.5;\n"
+    "            }\n"
+    "        }\n"
+    "        color = u_fill * (span > 0.0 ? clamp(0.5 - ad, 0.0, 1.0) : 0.0);\n"
     "    } else {\n"
     /* A Gaussian blur of the shape, from the distance: 1 - Φ(d / σ). */
     "        float x = d / (max(u_border, 0.5) * 1.41421356);\n"
@@ -251,6 +302,9 @@ static const char fragment_source[] =
     "                  + 0.254829592) * t * exp(-x * x);\n"
     "        color = u_fill * (0.5 - 0.5 * sign(x) * e);\n"
     "    }\n"
+    "    vec2 screen = vec2(gl_FragCoord.x, u_view_f.y - gl_FragCoord.y);\n"
+    "    if (u_clips > 0.5) color *= clip_cover(0, screen);\n"
+    "    if (u_clips > 1.5) color *= clip_cover(1, screen);\n"
     "    gl_FragColor = color * u_opacity;\n"
     "}\n";
 
@@ -309,6 +363,17 @@ static bool gl_ready(void)
     UNIFORM(u_opacity);
     UNIFORM(u_mx);
     UNIFORM(u_my);
+    UNIFORM(u_mw);
+    UNIFORM(u_clips);
+    UNIFORM(u_view_f);
+#undef UNIFORM
+#define UNIFORM(name)                                                                                                  \
+    gl.name[0] = glGetUniformLocation(gl.program, #name "[0]");                                                         \
+    gl.name[1] = glGetUniformLocation(gl.program, #name "[1]")
+    UNIFORM(u_clip_inv);
+    UNIFORM(u_clip_rect);
+    UNIFORM(u_clip_radius);
+    UNIFORM(u_clip_circle);
 #undef UNIFORM
     static const GLfloat corners[] = {0, 0, 1, 0, 0, 1, 1, 1};
     glGenBuffers(1, &gl.quad);
@@ -649,26 +714,56 @@ void render_trim(void)
 
 /* Drawing */
 
-/* An affine transform: x' = m[0] x + m[1] y + m[2], y' = m[3] x + m[4] y + m[5]. */
+/* A projective transform by rows: x' = (m0 x + m1 y + m2) / w, y' = (m3 x +
+   m4 y + m5) / w, w = m6 x + m7 y + m8. */
 typedef struct {
-    float m[6];
+    float m[9];
 } Matrix;
 
-static const Matrix identity = {{1, 0, 0, 0, 1, 0}};
+static const Matrix identity = {{1, 0, 0, 0, 1, 0, 0, 0, 1}};
 
 static Matrix multiply(Matrix a, Matrix b)
 {
-    return (Matrix){{
-        a.m[0] * b.m[0] + a.m[1] * b.m[3], a.m[0] * b.m[1] + a.m[1] * b.m[4], a.m[0] * b.m[2] + a.m[1] * b.m[5] + a.m[2],
-        a.m[3] * b.m[0] + a.m[4] * b.m[3], a.m[3] * b.m[1] + a.m[4] * b.m[4], a.m[3] * b.m[2] + a.m[4] * b.m[5] + a.m[5],
+    Matrix out;
+    for (int r = 0; r < 3; ++r) {
+        for (int c = 0; c < 3; ++c)
+            out.m[3 * r + c] = a.m[3 * r] * b.m[c] + a.m[3 * r + 1] * b.m[3 + c] + a.m[3 * r + 2] * b.m[6 + c];
+    }
+    return out;
+}
+
+static Matrix inverse(Matrix a)
+{
+    const float *m = a.m;
+    Matrix i = {{
+        m[4] * m[8] - m[5] * m[7], m[2] * m[7] - m[1] * m[8], m[1] * m[5] - m[2] * m[4],
+        m[5] * m[6] - m[3] * m[8], m[0] * m[8] - m[2] * m[6], m[2] * m[3] - m[0] * m[5],
+        m[3] * m[7] - m[4] * m[6], m[1] * m[6] - m[0] * m[7], m[0] * m[4] - m[1] * m[3],
     }};
+    float det = m[0] * i.m[0] + m[1] * i.m[3] + m[2] * i.m[6];
+    if (fabsf(det) < 1e-12f)
+        return identity;
+    for (int k = 0; k < 9; ++k)
+        i.m[k] /= det;
+    return i;
 }
 
 static void set_matrix(const Matrix *matrix)
 {
     glUniform3f(gl.u_mx, matrix->m[0], matrix->m[1], matrix->m[2]);
     glUniform3f(gl.u_my, matrix->m[3], matrix->m[4], matrix->m[5]);
+    glUniform3f(gl.u_mw, matrix->m[6], matrix->m[7], matrix->m[8]);
 }
+
+/* A shaped clip: what the fragment shader cuts to, in a widget's frame. */
+struct shaped_clip {
+    Matrix inverse;        /* Screen to the widget's frame. */
+    float rect[4];         /* Rounded rectangle; width 0: none. */
+    float radius[4];
+    float circle[3];       /* Center and radius; radius < 0: none. */
+};
+
+#define MAX_SHAPED_CLIPS 2
 
 struct draw {
     double scale;
@@ -676,7 +771,26 @@ struct draw {
     int clip[4];
     Matrix matrix;
     bool transformed; /* matrix isn't the identity. */
+    /* The innermost shaped clips, outermost first; older ones fall back
+       to the scissor alone. */
+    struct shaped_clip shaped[MAX_SHAPED_CLIPS];
+    int shaped_count;
 };
+
+static void set_clips(const struct draw *draw)
+{
+    glUniform1f(gl.u_clips, (float)draw->shaped_count);
+    for (int i = 0; i < draw->shaped_count; ++i) {
+        const struct shaped_clip *c = &draw->shaped[i];
+        /* GLSL's mat3 is by columns. */
+        const float *m = c->inverse.m;
+        float columns[9] = {m[0], m[3], m[6], m[1], m[4], m[7], m[2], m[5], m[8]};
+        glUniformMatrix3fv(gl.u_clip_inv[i], 1, GL_FALSE, columns);
+        glUniform4fv(gl.u_clip_rect[i], 1, c->rect);
+        glUniform4fv(gl.u_clip_radius[i], 1, c->radius);
+        glUniform3fv(gl.u_clip_circle[i], 1, c->circle);
+    }
+}
 
 typedef struct {
     float x, y, w, h;
@@ -864,11 +978,52 @@ static void transformed_bounds(const Matrix *matrix, Rect r, float out[4])
     float xs[4] = {r.x, r.x + r.w, r.x, r.x + r.w}, ys[4] = {r.y, r.y, r.y + r.h, r.y + r.h};
     out[0] = out[1] = INFINITY, out[2] = out[3] = -INFINITY;
     for (int i = 0; i < 4; ++i) {
-        float x = matrix->m[0] * xs[i] + matrix->m[1] * ys[i] + matrix->m[2];
-        float y = matrix->m[3] * xs[i] + matrix->m[4] * ys[i] + matrix->m[5];
+        float w = matrix->m[6] * xs[i] + matrix->m[7] * ys[i] + matrix->m[8];
+        if (w <= 1e-4f) { /* Behind the eye: no useful box. */
+            out[0] = out[1] = -INFINITY, out[2] = out[3] = INFINITY;
+            return;
+        }
+        float x = (matrix->m[0] * xs[i] + matrix->m[1] * ys[i] + matrix->m[2]) / w;
+        float y = (matrix->m[3] * xs[i] + matrix->m[4] * ys[i] + matrix->m[5]) / w;
         out[0] = fminf(out[0], x), out[1] = fminf(out[1], y);
         out[2] = fmaxf(out[2], x), out[3] = fmaxf(out[3], y);
     }
+}
+
+static void push_shaped(struct draw *draw, struct shaped_clip clip)
+{
+    if (draw->shaped_count == MAX_SHAPED_CLIPS) {
+        /* The outermost falls back to the scissor alone. */
+        memmove(draw->shaped, draw->shaped + 1, (MAX_SHAPED_CLIPS - 1) * sizeof *draw->shaped);
+        --draw->shaped_count;
+    }
+    draw->shaped[draw->shaped_count++] = clip;
+    set_clips(draw);
+}
+
+/* An Arc: its track, the whole ring, then the part from..to. */
+static void draw_arc(const Node *node, Rect r, double scale, float opacity)
+{
+    float thickness = (float)(node->thickness * scale);
+    if (thickness <= 0)
+        return;
+    glUniform1f(gl.u_mode, 4);
+    glUniform1f(gl.u_opacity, 1);
+    if (node->track.a > 0) {
+        glUniform4f(gl.u_radius, 0, 1, thickness, 0);
+        premultiplied(gl.u_fill, node->track, opacity);
+        quad(r, r, no_uv);
+    }
+    float from = node->arc_from, to = node->arc_to;
+    if (to < from) {
+        float t = from;
+        from = to, to = t;
+    }
+    if (to - from <= 0 || node->color.a <= 0)
+        return;
+    glUniform4f(gl.u_radius, from, to, thickness, 0);
+    premultiplied(gl.u_fill, node->color, opacity);
+    quad(r, r, no_uv);
 }
 
 static void draw_node(const Node *node, struct draw *draw, float opacity)
@@ -879,16 +1034,29 @@ static void draw_node(const Node *node, struct draw *draw, float opacity)
     Rect r = snapped(node, draw->scale);
     Matrix parent = draw->matrix;
     bool parent_transformed = draw->transformed;
-    float move_x = node->translate_x + node->shift_x, move_y = node->translate_y + node->shift_y;
-    if (move_x != 0 || move_y != 0 || node->scale != 1 || node->rotation != 0) {
-        /* Moved, then turned and scaled about the box's center. */
-        float cx = r.x + r.w / 2, cy = r.y + r.h / 2;
-        float tx = (float)(move_x * draw->scale), ty = (float)(move_y * draw->scale);
-        float angle = node->rotation * (float)M_PI / 180, c = cosf(angle) * node->scale, s = sinf(angle) * node->scale;
-        Matrix local = {{c, -s, cx + tx - c * cx + s * cy, s, c, cy + ty - s * cx - c * cy}};
+    Matrix local;
+    if (node_matrix(node, draw->scale, local.m)) {
         draw->matrix = multiply(parent, local);
         draw->transformed = true;
         set_matrix(&draw->matrix);
+    }
+    /* Shaped clips this node adds, restored at the end. */
+    struct shaped_clip saved_shaped[MAX_SHAPED_CLIPS];
+    int saved_shaped_count = draw->shaped_count;
+    bool shaping = node->reveal < 1 || (node->clip && node->child_count > 0 &&
+                                        (draw->transformed || node->radius[0] > 0 || node->radius[1] > 0 ||
+                                         node->radius[2] > 0 || node->radius[3] > 0));
+    if (shaping)
+        memcpy(saved_shaped, draw->shaped, sizeof saved_shaped);
+    if (node->reveal < 1) {
+        /* The circle grows from its origin to the farthest corner. */
+        float ox = r.x + r.w * node->reveal_x, oy = r.y + r.h * node->reveal_y;
+        float far_x = fmaxf(ox - r.x, r.x + r.w - ox), far_y = fmaxf(oy - r.y, r.y + r.h - oy);
+        float reach = sqrtf(far_x * far_x + far_y * far_y);
+        if (node->reveal <= 0)
+            goto done;
+        push_shaped(draw, (struct shaped_clip){.inverse = inverse(draw->matrix),
+                                               .circle = {ox, oy, reach * node->reveal}});
     }
     float bounds[4] = {r.x, r.y, r.x + r.w, r.y + r.h};
     if (draw->transformed)
@@ -904,6 +1072,8 @@ static void draw_node(const Node *node, struct draw *draw, float opacity)
         draw_text(node, r, draw->scale, opacity);
     } else if (node->kind == NODE_IMAGE) {
         draw_image(node, r, draw->scale, opacity);
+    } else if (node->kind == NODE_ARC) {
+        draw_arc(node, r, draw->scale, opacity);
     } else if (node->kind == NODE_INPUT) {
         int saved[4];
         memcpy(saved, draw->clip, sizeof saved);
@@ -928,6 +1098,14 @@ static void draw_node(const Node *node, struct draw *draw, float opacity)
         for (int i = 2; i < 4; ++i)
             draw->clip[i] = box[i] < draw->clip[i] ? box[i] : draw->clip[i];
         set_scissor(draw->clip);
+        if (shaping) {
+            /* Rounded corners, or a turned box the scissor can't follow. */
+            struct shaped_clip shape = {.inverse = inverse(draw->matrix), .rect = {r.x, r.y, r.w, r.h},
+                                        .circle = {0, 0, -1}};
+            for (int i = 0; i < 4; ++i)
+                shape.radius[i] = (float)(node->radius[i] * draw->scale);
+            push_shaped(draw, shape);
+        }
     }
     for (int i = 0; i < node->child_count; ++i)
         draw_node(node->children[i], draw, opacity);
@@ -938,6 +1116,12 @@ static void draw_node(const Node *node, struct draw *draw, float opacity)
         set_scissor(draw->clip);
     }
 done:
+    if (shaping && (draw->shaped_count != saved_shaped_count ||
+                    memcmp(draw->shaped, saved_shaped, sizeof saved_shaped) != 0)) {
+        memcpy(draw->shaped, saved_shaped, sizeof saved_shaped);
+        draw->shaped_count = saved_shaped_count;
+        set_clips(draw);
+    }
     if (draw->transformed != parent_transformed || memcmp(&draw->matrix, &parent, sizeof parent) != 0) {
         draw->matrix = parent;
         draw->transformed = parent_transformed;
@@ -957,6 +1141,8 @@ static void draw_tree(int width, int height, double scale, const Node *root, boo
     glEnable(GL_SCISSOR_TEST);
     glUseProgram(gl.program);
     glUniform2f(gl.u_view, (float)width, (float)height);
+    glUniform2f(gl.u_view_f, (float)width, (float)height);
+    glUniform1f(gl.u_clips, 0);
     glUniform1i(gl.u_texture, 0);
     glActiveTexture(GL_TEXTURE0);
     glBindBuffer(GL_ARRAY_BUFFER, gl.quad);

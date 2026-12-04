@@ -36,6 +36,7 @@ enum node_kind {
     NODE_IMAGE,
     NODE_INPUT,  /* One line of editable text. */
     NODE_SCROLL, /* Children top to bottom, scrolled within its height. */
+    NODE_ARC,    /* A ring, or part of one, in the middle of its box. */
 };
 
 enum align {
@@ -66,6 +67,12 @@ enum prop {
     PROP_BACKGROUND,
     PROP_COLOR,
     PROP_BORDER_COLOR,
+    PROP_SKEW_X,
+    PROP_SKEW_Y,
+    PROP_TILT,
+    PROP_REVEAL,
+    PROP_FROM, /* An Arc's ends, in turns. */
+    PROP_TO,
     PROP_COUNT,
 };
 
@@ -102,6 +109,7 @@ enum {
     EVENT_PRESS = 1 << 3, /* on_press(button), on_release(button) */
     EVENT_KEY = 1 << 4,   /* on_key(key, mods, text) */
     EVENT_TEXT = 1 << 5,  /* An Input: on_change(text), on_submit(text) */
+    EVENT_DRAG = 1 << 6,  /* on_drag(x, y, phase): fractions of the widget, "start", "move", "end" */
 };
 
 enum cursor_shape { CURSOR_INHERIT, CURSOR_DEFAULT, CURSOR_POINTER, CURSOR_TEXT, CURSOR_GRAB, CURSOR_NOT_ALLOWED };
@@ -138,8 +146,21 @@ struct Node {
     bool clip;               /* Cut children to this box (its rectangle). */
     Shadow shadow;           /* Drawn when its color has alpha. */
 
-    /* Drawn moved, scaled and turned about the center; layout ignores it. */
+    /* Drawn moved, scaled, turned, slanted (degrees) and tilted away about
+       the vertical axis (degrees, seen from perspective logical pixels
+       away), about the center; layout ignores it. */
     float translate_x, translate_y, scale, rotation;
+    float skew_x, skew_y, tilt, perspective;
+
+    /* Drawn only inside a circle from (reveal_x, reveal_y), fractions of
+       the box, whose radius goes from 0 at reveal = 0 to covering the box
+       at 1: the widget and its children. */
+    float reveal, reveal_x, reveal_y;
+
+    /* Arc: from and to in turns from the top, clockwise; the ring's
+       thickness; the track is the whole ring under it, when it has alpha. */
+    float arc_from, arc_to, thickness;
+    Color track;
 
     const NodeAnim *anim;    /* NULL when nothing animates. */
 
@@ -242,6 +263,13 @@ void node_prop_set(Node *node, int prop, const float v[4]);
    deepest, after layout; return how many (at most max). Transforms are
    undone; clipped children are only hit inside their parent. */
 int tree_hit(Node *root, float x, float y, Node **path, int max);
+/* The node keyed key, and (x, y) in its own frame (through every
+   transform above it); NULL when it isn't in the tree. */
+Node *tree_local(Node *root, uint64_t key, float *x, float *y);
+/* The node's own transform at a scale (1: logical pixels), as a 3×3
+   matrix by rows, mapping its laid-out box to where it's drawn within its
+   parent's frame; false when it's the identity. */
+bool node_matrix(const Node *node, double scale, float m[9]);
 
 /* Put back the sizes the build gave, which animation overwrites. */
 void tree_restore_sizes(Node *root);
@@ -324,6 +352,7 @@ bool script_build(Script *script, Tree *tree, const BuildContext *context, char 
 void script_click(Script *script, const void *slot, uint64_t key, const char *handler, const char *button);
 void script_scroll(Script *script, const void *slot, uint64_t key, int steps_y, int steps_x);
 void script_hover(Script *script, const void *slot, uint64_t key, bool inside);
+void script_drag(Script *script, const void *slot, uint64_t key, double x, double y, const char *phase);
 /* on_key(name, mods, text) of the widget keyed key: whether it took the key. */
 bool script_key(Script *script, const void *slot, uint64_t key, const char *name, unsigned mods, const char *text);
 /* An Input's on_change or on_submit (handler) with its text; false if it has none. */
@@ -350,6 +379,7 @@ enum {
     WATCH_NOTIFICATIONS = 1 << 9,
     WATCH_BRIGHTNESS = 1 << 10,
     WATCH_APPS = 1 << 11,
+    WATCH_METER = 1 << 12,   /* audio.meter: a peak moved. */
 };
 
 /* For services' Lua functions: what = WATCH_* was read; it counts when a
@@ -413,6 +443,8 @@ void compositor_lua(struct lua_State *L);
 /* audio.c: the default output's and input's volume and mute. */
 bool audio_start(void);
 void audio_stop(void);
+double audio_deadline(void); /* -1: none. */
+void audio_tick(double now);
 int audio_fd(void);
 void audio_dispatch(void);
 void audio_lua(struct lua_State *L);
@@ -435,6 +467,9 @@ void ipc_stop(void);
 int ipc_send(int count, char **words);
 /* caliv.c: deliver a message; false with why in reply. */
 bool components_message(int count, char **words, char *reply, size_t size);
+/* caliv.send: the same, delivered on the loop's next turn; false when out
+   of memory. */
+bool components_post(int count, char **words);
 
 /* apps.c: desktop applications and PATH commands, matched as run does. */
 void apps_stop(void);

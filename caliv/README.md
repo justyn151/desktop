@@ -34,7 +34,7 @@ caliv --snapshot COMPONENT.lua OUT.png [-w WIDTH] [-H HEIGHT] [-s SCALE]
 
 `caliv` loads every `*.lua` in `~/.config/caliv/` (or `DIRECTORY`) in name
 order and draws each on its layer surfaces. The shipped components
-([shell/](shell/): `bar.lua`, `launcher.lua`, `osd.lua`) are written there
+([shell/](shell/): `bar.lua`, `launcher.lua`, `mixer.lua`, `osd.lua`) are written there
 the first time a caliv that has them starts. The directory's `.shipped`
 lists them with a hash of what was written: a new caliv adds the components
 it brings and replaces the ones still exactly as an earlier caliv wrote
@@ -48,7 +48,8 @@ stderr when it didn't (caliv isn't running, there's no such component, it
 has no `on_message` or failed in it). With no words it only checks that the
 component is loaded. dwl's Super+D runs `caliv msg launcher toggle`, and
 `run` when that fails; notify leaves its own OSD out while `caliv msg osd`
-succeeds.
+succeeds. The bar's volume chip opens the sound panel on a right-click
+(`caliv msg mixer toggle`, or `toggle input`, `apps`, `devices` for a tab).
 
 - **Saving a file reloads that component** and nothing else. Adding a file
   loads it; removing or renaming it away closes it.
@@ -123,6 +124,7 @@ return Layer {
 | `Text { "text" }` | One line of text |
 | `Icon { "\u{f028}" }` | A glyph from the icon font (Nerd Font symbols) |
 | `Image { "~/path.png" }` | A PNG, JPEG, GIF (first frame) or SVG |
+| `Arc { from = 0, to = 0.7 }` | A ring's stretch, as a gauge: turns from the top, clockwise, with round ends |
 | `Input { value = ..., on_change = ... }` | A one-line text field |
 | `Scroll { ... }` | A column taller than the room it has, scrolled by the wheel or touchpad; clips its children |
 | `List { ... }` | A column whose children come in, go out and move to new places animated (give each an `id`) |
@@ -149,10 +151,13 @@ Every widget:
 | `radius` | Corner radius: a number or `{ top-left, top-right, bottom-right, bottom-left }` |
 | `border`, `border_color` | Width inside the edge, and its color (the palette's `border_active` by default) |
 | `opacity` | 0 to 1, multiplied down the tree |
-| `clip` | `true` cuts the children to this widget's rectangle |
+| `clip` | `true` cuts the children to this widget's shape: its rounded corners, through its transform (two nested shaped clips at most; one further out cuts to its box) |
 | `shadow` | `{ x = 0, y = 2, blur = 8, spread = 0, color = "#00000059" }`, each optional; follows the radius |
 | `translate_x`, `translate_y` | Drawn moved by this much; layout doesn't see it |
 | `scale`, `rotation` | Drawn scaled, and turned by degrees, about the widget's center; children follow |
+| `skew_x`, `skew_y` | Slanted by degrees (±80): `skew_x = -12` makes a parallelogram |
+| `tilt`, `perspective` | Turned by degrees (±85) about the vertical axis, in perspective: the near edge grows. `perspective` is the eye's distance, 1000 by default |
+| `reveal`, `reveal_x`, `reveal_y` | 0 to 1: shows only a circle that grows from (`reveal_x`, `reveal_y`), fractions of the widget (the center by default), until at 1 it covers it; with `enter = { reveal = 0 }` it opens as a growing circle |
 | `id` | A name that keeps a widget's animation when its place changes, as in a list |
 | `animate`, `enter`, `exit` | See [Animation](#animation) |
 
@@ -160,7 +165,10 @@ Every widget:
 `theme.font`), `size` (pixels, default `theme.font_size`), `color` (default
 `theme.foreground`), `bold`, `italic`. `Icon`: `icon`, `font` (default
 `theme.icon_font`), `size`, `color`. `Image`: `path` (or the first entry),
-`fit`: `contain` (default), `cover` or `fill`.
+`fit`: `contain` (default), `cover` or `fill`. `Arc`: `from` and `to`
+(fractions of the turn, so `to = 0.25` is a quarter), `thickness` (4),
+`color` (`theme.accent`), `track` (a color drawn under the whole ring, or
+nil); its size is its `width` and `height`.
 
 `Input`: `value` (what it holds: setting it, as a binding, replaces what's
 typed), `placeholder` (shown while empty), `font`, `size`, `color`,
@@ -208,6 +216,7 @@ Colors are `"#rgb"`, `"#rrggbb"` or `"#rrggbbaa"`.
 | `on_press`, `on_release` | The same, for each half |
 | `on_scroll = function(down, right)` | Wheel steps (negative up or left); a touchpad's every 40 px |
 | `on_hover = function(inside)` | The pointer came onto the widget (or a child), or left |
+| `on_drag = function(x, y, phase)` | The left button held on the widget: where the pointer is, as fractions (0 to 1) of the widget in its own frame, on `"start"`, each `"move"` and `"end"`. For sliders |
 | `hovered = { ... }`, `pressed = { ... }` | Values that apply while the pointer is over it, or a button is held on it: anything `animate` takes, such as `{ background = "#313244", scale = 0.95 }`. With `animate`, they ease in and out |
 | `cursor` | `default`, `pointer`, `text`, `grab` or `not-allowed`; widgets with `on_click` show `pointer` |
 
@@ -256,6 +265,13 @@ Read in a binding, these build the component again when they change.
 | `apps.search(query, { limit = 50, commands })` | The desktop's applications, and the commands on `PATH` (by default only when `query` isn't empty), matched as `run` matches; a list of `{ id, name, generic, icon, terminal, command }` and the count before `limit`. `icon` is a path from the icon theme (GTK's, then hicolor, Adwaita, breeze), or `nil` |
 | `apps.launch(id)`, `apps.run("line")` | Start a result, in the terminal when it asks for one, or a command line through `sh`; `true`, or `false` and why |
 | `apps.refresh()` | Read the applications again if any changed (the launcher calls it on opening) |
+| `apps.icon(name)` | An icon theme name's file, such as a stream's icon, or `nil` |
+| `audio.outputs()`, `audio.inputs()` | Every output, and every microphone (`inputs { monitors = true }` adds the outputs' monitors): `{ id, name, kind, volume, muted, default, playing, meter }`. `kind` is `speaker`, `headphones`, `headset`, `hdmi`, `bluetooth`, `usb` or `microphone` |
+| `audio.streams()` | What applications play: `{ id, app, title, icon, volume, muted, output, playing, adjustable }`; `output` is the id of the output it plays on |
+| `audio.cards()` | Sound cards: `{ id, name, profile, profiles = { { name, label, available } } }` |
+| `audio.meter(id)` | The peak level of a device's `meter` now, 0 to 1 on the volume's scale, or `nil`. Reading it opens the meter (25 times a second); one not read for a second closes |
+| `audio.set_level(kind, id, v)`, `set_mute(kind, id, b)`, `set_default(kind, id)` | `kind` is `"output"`, `"input"` or `"stream"` (not for `set_default`); `v` up to 1.5; `set_mute` toggles when `b` is nil |
+| `audio.move_stream(id, output)`, `audio.set_profile(card, name)` | Play a stream on another output; switch a card's profile |
 
 The compositor service speaks dwl's IPC (`dwl-ipc-unstable-v2`); on the new
 compositor it will speak ext-workspace and foreign toplevels, and components
@@ -314,6 +330,7 @@ pops up when the volume changes:
 |---|---|
 | `caliv.on_change(source, f)` | `source()` runs again whenever what it read changes; when its value is different, `f(now, before)` runs. Not for the first value |
 | `caliv.on_message(f)` | `f(word, ...)` gets what `caliv msg NAME word ...` sends; an error in it is the sender's error too |
+| `caliv.send(name, word, ...)` | Hand words to another component's `on_message`, as `caliv msg` does, on the loop's next turn; a failure goes to stderr. The bar opens the mixer this way |
 
 States, timers, commands and watched files are made at the top of the file
 or in callbacks, not inside bindings, which would make a new one on every
@@ -369,16 +386,19 @@ text and images. Text is rendered by desk's fonts (with fontconfig's
 fallback, so Nerd Font icons and other scripts work) into a texture per
 string, at the output's scale; images are decoded by desk and mipmapped.
 Shadows come from the same distance, blurred as a Gaussian would; moves,
-scales and turns are a transform on each quad. Surfaces follow fractional
+scales, turns, slants and tilts are one projective transform on each quad,
+which hit testing inverts. A shaped clip or `reveal` is tested per pixel
+in the shader against the clipping widget's own frame. Surfaces follow fractional
 scale through the viewporter. Frames are paced by frame callbacks: one is
 drawn per vertical refresh while something animates, and nothing is drawn
 while nothing changes. Between changes caliv wakes only for the clock turns,
 timers and commands components asked for, and every 30 s to drop textures
 that are no longer drawn.
 
-Not in 0.4, and when they come:
+Not yet, and when they come:
 
-- Popups (xdg_popup, for menus off the bar): 0.5.
+- Popups (xdg_popup): the panels are overlay layers instead, which close
+  on a click outside; xdg popups come when a menu needs one.
 - Pasting into an `Input` (desk copies but can't paste yet), input methods
   and compose, selecting by dragging, and a blinking cursor.
 - Without the compositor's cursor-shape protocol (dwl has it), the cursor
@@ -386,10 +406,9 @@ Not in 0.4, and when they come:
 - Hit testing uses rectangles, not rounded corners.
 - The whole surface is redrawn on a change; damage tracking and a glyph
   atlas are for 0.8, when there's a measured need.
-- `clip` cuts to the rectangle (the box around a turned widget), not the
-  rounded corners; `opacity` applies to each widget, so overlapping children
-  of a faded parent show through each other. Both need layers drawn
-  offscreen.
+- `clip` shapes nest two deep; `opacity` applies to each widget, so
+  overlapping children of a faded parent show through each other (that
+  needs layers drawn offscreen).
 - A surface's size comes from the build, not from where an animation is: a
   surface sized by its content takes its new size at once while the content
   animates. A bar (full width, fixed height) isn't affected.

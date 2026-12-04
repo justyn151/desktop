@@ -130,6 +130,7 @@ static struct {
         bool has_target;
         uint64_t target;        /* The widget it went down on, with on_click or on_press. */
         struct surface *target_surface;
+        bool dragging;          /* The press went to a widget with on_drag: target is it. */
         bool discrete;          /* This frame's scrolling came in wheel steps. */
         int steps[2];           /* Vertical, horizontal. */
         int value120[2];        /* Partial wheel steps. */
@@ -1201,11 +1202,30 @@ static void pointer_leave(void *data, struct wl_pointer *pointer, uint32_t seria
     pointer_leave_surface();
 }
 
+/* A drag: the pointer as fractions of the widget it went down on, in that
+   widget's own frame. */
+static void pointer_drag(const char *phase)
+{
+    struct surface *surface = caliv.pointer.target_surface;
+    if (!surface || !surface->component->script || !surface->tree.root)
+        return;
+    float x = caliv.pointer.x, y = caliv.pointer.y;
+    Node *node = tree_local(surface->tree.root, caliv.pointer.target, &x, &y);
+    if (!node || node->w <= 0 || node->h <= 0)
+        return;
+    double fx = (x - node->x) / node->w, fy = (y - node->y) / node->h;
+    fx = fx < 0 ? 0 : fx > 1 ? 1 : fx;
+    fy = fy < 0 ? 0 : fy > 1 ? 1 : fy;
+    script_drag(surface->component->script, surface, caliv.pointer.target, fx, fy, phase);
+}
+
 static void pointer_motion(void *data, struct wl_pointer *pointer, uint32_t time, wl_fixed_t x, wl_fixed_t y)
 {
     (void)data, (void)pointer, (void)time;
     caliv.pointer.x = (float)wl_fixed_to_double(x);
     caliv.pointer.y = (float)wl_fixed_to_double(y);
+    if (caliv.pointer.held && caliv.pointer.dragging && caliv.pointer.target_surface == caliv.pointer.focus)
+        pointer_drag("move");
     pointer_update();
 }
 
@@ -1236,7 +1256,7 @@ static void pointer_button(void *data, struct wl_pointer *pointer, uint32_t seri
     Script *script = surface->component->script;
     Node *path[MAX_PATH];
     int count = pointer_path(surface, path);
-    Node *target = path_target(path, count, EVENT_CLICK | EVENT_PRESS);
+    Node *target = path_target(path, count, EVENT_CLICK | EVENT_PRESS | EVENT_DRAG);
     const char *name = button_name(button);
     if (state == WL_POINTER_BUTTON_STATE_PRESSED) {
         /* A press on an Input gives it the keyboard and puts the cursor there. */
@@ -1249,8 +1269,11 @@ static void pointer_button(void *data, struct wl_pointer *pointer, uint32_t seri
         caliv.pointer.has_target = target != NULL;
         caliv.pointer.target = target ? target->key : 0;
         caliv.pointer.target_surface = surface;
+        caliv.pointer.dragging = target && (target->events & EVENT_DRAG) && button == BTN_LEFT;
         if (script && target && (target->events & EVENT_PRESS))
             script_click(script, surface, target->key, "on_press", name);
+        if (caliv.pointer.dragging)
+            pointer_drag("start");
         if (!surface->pressed) {
             surface->pressed = true;
             if (surface->hover_styled && surface_build(surface))
@@ -1260,6 +1283,9 @@ static void pointer_button(void *data, struct wl_pointer *pointer, uint32_t seri
     }
     caliv.pointer.held = false;
     bool had = caliv.pointer.has_target && caliv.pointer.target_surface == surface;
+    if (had && caliv.pointer.dragging)
+        pointer_drag("end");
+    caliv.pointer.dragging = false;
     uint64_t down = caliv.pointer.target;
     caliv.pointer.has_target = false;
     if (script && had) {
@@ -1910,8 +1936,60 @@ static struct pollfd *fds_reserve(size_t used, size_t count)
 
 /* The poll timeout in milliseconds: the soonest of the error panel's end,
    the clock's next turn and every script's next timer. */
+/* caliv.send's messages, waiting for the loop. */
+struct posted {
+    int count;
+    char **words; /* One allocation, the strings after the pointers. */
+};
+
+static struct {
+    struct posted *items;
+    size_t count;
+} posted;
+
+bool components_post(int count, char **words)
+{
+    size_t bytes = (size_t)count * sizeof(char *);
+    for (int i = 0; i < count; ++i)
+        bytes += strlen(words[i]) + 1;
+    struct posted *grown = realloc(posted.items, (posted.count + 1) * sizeof *grown);
+    if (!grown)
+        return false;
+    posted.items = grown;
+    char **copy = malloc(bytes);
+    if (!copy)
+        return false;
+    char *at = (char *)(copy + count);
+    for (int i = 0; i < count; ++i) {
+        size_t n = strlen(words[i]) + 1;
+        memcpy(at, words[i], n);
+        copy[i] = at;
+        at += n;
+    }
+    posted.items[posted.count++] = (struct posted){count, copy};
+    return true;
+}
+
+static void deliver_posted(void)
+{
+    /* Messages these post wait for the next turn. */
+    size_t count = posted.count;
+    struct posted *items = posted.items;
+    posted.items = NULL;
+    posted.count = 0;
+    for (size_t i = 0; i < count; ++i) {
+        char reply[256];
+        if (!components_message(items[i].count, items[i].words, reply, sizeof reply))
+            fprintf(stderr, "caliv: caliv.send to %s: %s\n", items[i].words[0], reply);
+        free(items[i].words);
+    }
+    free(items);
+}
+
 static int loop_timeout(void)
 {
+    if (posted.count)
+        return 0;
     double now = now_seconds(), soonest = -1;
     if (caliv.errors_until > 0)
         soonest = caliv.errors_until;
@@ -1923,7 +2001,7 @@ static int loop_timeout(void)
         if (deadline >= 0 && (soonest < 0 || deadline < soonest))
             soonest = deadline;
     }
-    double services[] = {battery_deadline(), status_deadline(now)};
+    double services[] = {battery_deadline(), status_deadline(now), audio_deadline()};
     for (size_t i = 0; i < sizeof services / sizeof *services; ++i) {
         if (services[i] >= 0 && (soonest < 0 || services[i] < soonest))
             soonest = services[i];
@@ -2136,12 +2214,14 @@ static int run(const char *directory)
         if (fds[FD_AUDIO].revents & POLLIN)
             audio_dispatch();
         battery_dispatch(fds[FD_BATTERY].revents & POLLIN, now);
+        audio_tick(now);
         status_dispatch(now);
         if (fds[FD_INOTIFY].revents & POLLIN)
             directory_changed();
         if (fds[FD_PALETTE].revents && desk_watch_changed(&caliv.palette_watch, fds[FD_PALETTE].revents))
             palette_changed();
         clock_tick();
+        deliver_posted();
         wl_list_for_each_safe(component, next, &caliv.components, link) {
             if (!component->script)
                 continue;

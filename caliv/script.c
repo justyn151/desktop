@@ -42,6 +42,7 @@ double now_seconds(void)
 const char *const prop_names[PROP_COUNT] = {
     "width", "height", "opacity", "translate_x", "translate_y", "scale",
     "rotation", "radius", "border", "background", "color", "border_color",
+    "skew_x", "skew_y", "tilt", "reveal", "from", "to",
 };
 
 /* caliv.keep */
@@ -276,7 +277,7 @@ static bool call_callback_result(Script *script, int nargs)
 /* Widgets */
 
 static const char *const widget_names[] = {"Layer", "Box",  "Stack",  "Row",   "Column", "Spacer",
-                                           "Text",  "Icon", "Image", "Input", "Scroll", "List"};
+                                           "Text",  "Icon", "Image", "Input", "Scroll", "List", "Arc"};
 
 /* Row { ... }: mark the table with its widget name. Text "hi" and Icon "x"
    take a bare string. */
@@ -628,6 +629,21 @@ static int caliv_on_change(lua_State *L)
 
 /* caliv.on_message(function(...) end): what `caliv msg NAME ...` sends
    this component, its words as arguments. */
+/* caliv.send(name, word, ...): hand words to another component's
+   caliv.on_message, as `caliv msg` does, on the loop's next turn. */
+static int caliv_send(lua_State *L)
+{
+    int count = lua_gettop(L);
+    if (count < 1 || count > 64)
+        return luaL_error(L, "caliv.send(component, word, ...): from 1 to 64 arguments");
+    char *words[64];
+    for (int i = 0; i < count; ++i)
+        words[i] = (char *)luaL_checkstring(L, i + 1);
+    if (!components_post(count, words))
+        return luaL_error(L, "out of memory");
+    return 0;
+}
+
 static int caliv_on_message(lua_State *L)
 {
     not_in_binding(L, "caliv.on_message()");
@@ -1090,6 +1106,7 @@ static void open_environment(Script *script)
     set_function(L, "after", caliv_after);
     set_function(L, "on_change", caliv_on_change);
     set_function(L, "on_message", caliv_on_message);
+    set_function(L, "send", caliv_send);
     lua_pushliteral(L, CALIV_VERSION);
     lua_setfield(L, -2, "version");
     lua_setglobal(L, "caliv");
@@ -1320,8 +1337,9 @@ static const int justify_values[] = {ALIGN_START, ALIGN_CENTER, ALIGN_END, ALIGN
 static const char *const common_keys[] = {
     "id", "width", "height", "min_width", "min_height", "max_width", "max_height", "grow", "padding", "gap",
     "align", "justify", "self", "background", "gradient", "radius", "border", "border_color", "opacity", "clip",
-    "shadow", "translate_x", "translate_y", "scale", "rotation", "animate", "enter", "exit", "on_click",
-    "on_scroll", "on_hover", "on_press", "on_release", "on_key", "cursor", "hovered", "pressed", NULL};
+    "shadow", "translate_x", "translate_y", "scale", "rotation", "skew_x", "skew_y", "tilt", "perspective",
+    "reveal", "reveal_x", "reveal_y", "animate", "enter", "exit", "on_click",
+    "on_scroll", "on_hover", "on_press", "on_release", "on_key", "on_drag", "cursor", "hovered", "pressed", NULL};
 static const char *const text_keys[] = {"text", "font", "size", "color", "bold", "italic", NULL};
 static const char *const icon_keys[] = {"icon", "font", "size", "color", NULL};
 static const char *const image_keys[] = {"path", "fit", NULL};
@@ -1329,6 +1347,7 @@ static const char *const input_keys[] = {"value", "placeholder", "font", "size",
                                          "selection_color", "cursor_color", "on_change", "on_submit", "focus",
                                          NULL};
 static const char *const scroll_keys[] = {"follow", "scrollbar", NULL};
+static const char *const arc_keys[] = {"from", "to", "thickness", "color", "track", NULL};
 static const char *const layer_keys[] = {"layer", "anchor", "margin", "exclusive", "output",
                                          "namespace", "visible", "input", "keyboard", NULL};
 
@@ -1524,8 +1543,8 @@ static void read_anim(Script *script, int t, Node *node)
             int prop = name ? prop_index(name) : -1;
             if (prop < 0)
                 fail(script, "animate", "%s isn't something that animates: %s", name ? name : "a number",
-                     "position, width, height, opacity, translate_x, translate_y, scale, rotation, radius, border, "
-                     "background, color, border_color");
+                     "position, width, height, opacity, translate_x, translate_y, scale, rotation, skew_x, skew_y, "
+                     "tilt, reveal, radius, border, background, color, border_color, and an Arc's from and to");
             anim->spec[prop] = spec_value(script, "animate");
             lua_pop(L, 1);
         }
@@ -1565,7 +1584,7 @@ static void read_events(Script *script, int t, Node *node)
         unsigned bit;
     } handlers[] = {{"on_click", EVENT_CLICK},   {"on_scroll", EVENT_SCROLL}, {"on_hover", EVENT_HOVER},
                     {"on_press", EVENT_PRESS},   {"on_release", EVENT_PRESS}, {"on_key", EVENT_KEY},
-                    {"on_change", EVENT_TEXT},  {"on_submit", EVENT_TEXT}};
+                    {"on_change", EVENT_TEXT},  {"on_submit", EVENT_TEXT}, {"on_drag", EVENT_DRAG}};
     for (size_t i = 0; i < sizeof handlers / sizeof *handlers; ++i) {
         int type = lua_getfield(L, t, handlers[i].name);
         if (type == LUA_TFUNCTION)
@@ -1614,7 +1633,8 @@ static void read_style(Script *script, int t, Node *node, const char *key, bool 
             int prop = name ? prop_index(name) : -1;
             if (prop < 0)
                 fail(script, key, "%s can't change on hover: width, height, opacity, translate_x, translate_y, scale, "
-                                  "rotation, radius, border, background, color, border_color",
+                                  "rotation, skew_x, skew_y, tilt, reveal, radius, border, background, color, "
+                                  "border_color, from, to",
                      name ? name : "a number");
             if (lua_type(L, -1) == LUA_TFUNCTION)
                 lua_call(L, 0, 1);
@@ -1678,6 +1698,13 @@ static void read_common(Script *script, int t, Node *node)
     node->translate_y = number_field(script, t, "translate_y", 0, -16384, 16384);
     node->scale = number_field(script, t, "scale", 1, 0, 100);
     node->rotation = number_field(script, t, "rotation", 0, -36000, 36000);
+    node->skew_x = number_field(script, t, "skew_x", 0, -80, 80);
+    node->skew_y = number_field(script, t, "skew_y", 0, -80, 80);
+    node->tilt = number_field(script, t, "tilt", 0, -85, 85);
+    node->perspective = number_field(script, t, "perspective", 1000, 50, 100000);
+    node->reveal = number_field(script, t, "reveal", 1, 0, 1);
+    node->reveal_x = number_field(script, t, "reveal_x", 0.5, -10, 10);
+    node->reveal_y = number_field(script, t, "reveal_y", 0.5, -10, 10);
     read_shadow(script, t, node);
     read_anim(script, t, node);
     read_events(script, t, node);
@@ -1869,6 +1896,8 @@ static Node *read_node(Script *script, int t, uint64_t parent_key, int index)
         kind = NODE_SCROLL, keys = scroll_keys;
     } else if (strcmp(name, "List") == 0) {
         kind = NODE_COLUMN;
+    } else if (strcmp(name, "Arc") == 0) {
+        kind = NODE_ARC, keys = arc_keys, container = false;
     } else if (strcmp(name, "Layer") == 0) {
         keys = layer_keys;
     }
@@ -1928,6 +1957,14 @@ static Node *read_node(Script *script, int t, uint64_t parent_key, int index)
         node->fit = choice_field(script, t, "fit", fit_names, fit_values, 3, FIT_CONTAIN);
     } else if (kind == NODE_INPUT) {
         read_input(script, t, node);
+    } else if (kind == NODE_ARC) {
+        node->arc_from = number_field(script, t, "from", 0, -100, 100);
+        node->arc_to = number_field(script, t, "to", 1, -100, 100);
+        node->thickness = number_field(script, t, "thickness", 4, 0, 4096);
+        node->color = theme_color(theme, DESK_ACCENT);
+        color_field(script, t, "color", &node->color);
+        node->track = (Color){0};
+        color_field(script, t, "track", &node->track);
     } else if (container) {
         read_children(script, t, node);
         if (kind == NODE_SCROLL) {
@@ -2410,6 +2447,16 @@ void script_scroll(Script *script, const void *slot, uint64_t key, int steps_y, 
     lua_pushinteger(script->L, steps_y);
     lua_pushinteger(script->L, steps_x);
     call_callback(script, 2);
+}
+
+void script_drag(Script *script, const void *slot, uint64_t key, double x, double y, const char *phase)
+{
+    if (!push_handler(script, slot, key, "on_drag"))
+        return;
+    lua_pushnumber(script->L, x);
+    lua_pushnumber(script->L, y);
+    lua_pushstring(script->L, phase);
+    call_callback(script, 3);
 }
 
 void script_hover(Script *script, const void *slot, uint64_t key, bool inside)

@@ -1,0 +1,419 @@
+-- The sound panel: drops from the bar's volume chip (right-click it, or
+-- `caliv msg mixer toggle`). Four tabs:
+--
+--   Output    every output: its level, mute, and which one is the default
+--   Input     every microphone, the same
+--   Apps      what's playing: each stream's level, and the output it plays on
+--   Devices   each sound card's profile (HDMI, Bluetooth A2DP or HFP, Off)
+--
+-- Drag or scroll a slider to set a level, click a device's badge to mute
+-- it and its name to make it the default. Escape, or a click outside,
+-- closes it. Keys: 1 to 4 or Tab for the tabs, Left and Right change the
+-- default output's level, M mutes it.
+
+local font = theme.sans -- caliv.conf's [font] sans
+local width = 400       -- The card.
+local pad = 16
+local inner = width - 2 * pad
+local badge = 40
+local percent_width = 42
+local row_pad = 10
+local slider_width = inner - 2 * row_pad - badge - 12 - 12 - percent_width
+
+local function tone(level) return caliv.mix(theme.background, theme.foreground, level) end
+local surface = caliv.alpha(tone(0.05), 0.98)
+local container = tone(0.10)
+local container_high = tone(0.14)
+local on_surface = theme.foreground
+local on_variant = caliv.alpha(theme.foreground, 0.62)
+local primary = theme.accent
+local on_primary = theme.background
+local track = caliv.alpha(theme.foreground, 0.12)
+local layer_hover = caliv.alpha(theme.foreground, 0.07)
+local clear = caliv.alpha(theme.foreground, 0)
+
+local quick = spring { stiffness = 420, damping = 34 }
+local soft = ease { duration = 0.16 }
+
+local icons = {
+  speaker = "\u{f04c3}", headphones = "\u{f02cb}", headset = "\u{f02ce}", hdmi = "\u{f0502}",
+  bluetooth = "\u{f00b0}", usb = "\u{f0553}", microphone = "\u{f036c}", mic_off = "\u{f036d}",
+  muted = "\u{f0581}", apps = "\u{f003b}", card = "\u{f08ae}", sound = "\u{f057e}",
+  check = "\u{f012c}", down = "\u{f0140}", music = "\u{f075a}",
+}
+
+local tabs = {
+  { id = "output", label = "Output", icon = icons.speaker },
+  { id = "input", label = "Input", icon = icons.microphone },
+  { id = "apps", label = "Apps", icon = icons.apps },
+  { id = "devices", label = "Devices", icon = icons.card },
+}
+
+local open = state(false)
+local tab = caliv.keep("tab", "output")
+local expanded = state(nil) -- The stream or card whose choices are open.
+
+local function close() open.value = false end
+
+caliv.on_message(function(what, which)
+  if what == "toggle" then
+    open.value = not open.value
+  elseif what == "show" then
+    open.value = true
+  elseif what == "hide" then
+    close()
+  end
+  if which then tab.value = which end
+  expanded.value = nil
+end)
+
+-- Pieces
+
+local function label(text, size, color, weight)
+  return Text { text, font = font .. (weight and (":" .. weight) or ""), size = size or 14, color = color or on_surface }
+end
+
+-- Text cut to a width, for names that run long.
+local function clipped(text, w, size, color, weight)
+  return Box { width = w, clip = true, align = "start", label(text, size, color, weight) }
+end
+
+-- A level slider: drag or scroll it. value 1 is 100%; the track shows up
+-- to 100%, the number past it.
+local function slider(id, value, muted, set, meter)
+  local frac = math.max(0, math.min(1, value))
+  local fill = muted and on_variant or primary
+  return Column {
+    gap = 3,
+    Box {
+      id = id, width = slider_width, height = 20, cursor = "pointer",
+      on_drag = function(x) set(math.floor(x * 100 + 0.5) / 100) end,
+      on_scroll = function(down) set(math.max(0, math.min(1, value - down * 0.05))) end,
+      Box {
+        width = slider_width, height = 6, radius = 3, background = track, align = "start",
+        Box { width = math.max(6, slider_width * frac), height = 6, radius = 3, background = fill,
+              animate = { width = quick, background = soft } },
+      },
+      Box {
+        width = 16, height = 16, radius = 8, background = fill,
+        border = 3, border_color = surface,
+        translate_x = slider_width * frac - slider_width / 2,
+        hovered = { scale = 1.15 },
+        animate = { translate_x = quick, scale = quick, background = soft },
+      },
+    },
+    -- What's playing (or being heard) now, as a thin line.
+    Box {
+      width = slider_width, height = 2, radius = 1, align = "start",
+      background = meter and caliv.alpha(theme.highlight, 0.18) or clear,
+      meter and Box { width = math.max(2, slider_width * meter), height = 2, radius = 1,
+                      background = theme.highlight } or nil,
+    },
+  }
+end
+
+local function percent(value, muted)
+  return Row {
+    width = percent_width, justify = "end",
+    label(math.floor(value * 100 + 0.5) .. "%", 13, muted and on_variant or on_surface, "semibold"),
+  }
+end
+
+-- A round badge with an icon: the primary colour when on, a click toggles.
+local function badge_button(icon, on, click, image)
+  return Box {
+    width = badge, height = badge, radius = badge / 2,
+    background = on and primary or container_high,
+    hovered = { scale = 1.06 }, pressed = { scale = 0.94 },
+    animate = { background = soft, scale = quick },
+    on_click = click,
+    image and Image { image, width = 24, height = 24 }
+      or Icon { icon, size = 20, color = on and on_primary or on_surface },
+  }
+end
+
+local function row(t)
+  t.padding = t.padding or { 10, row_pad }
+  t.radius = 20
+  t.gap = 12
+  t.background = t.background or clear
+  t.animate = { background = soft }
+  return Row(t)
+end
+
+local function empty(text, icon)
+  return Column {
+    id = "empty", padding = { 28, 0 }, gap = 8, align = "center",
+    enter = { opacity = 0 },
+    Icon { icon, size = 28, color = on_variant },
+    label(text, 14, on_variant),
+  }
+end
+
+-- Output and Input
+
+local function device_row(kind, d)
+  local is_input = kind == "input"
+  local icon = icons[d.kind] or (is_input and icons.microphone or icons.speaker)
+  if d.muted then icon = is_input and icons.mic_off or icons.muted end
+  local name_width = slider_width + 12 + percent_width
+  return row {
+    id = kind .. d.id,
+    background = d.default and caliv.alpha(primary, 0.10) or clear,
+    badge_button(icon, d.default and not d.muted, function() audio.set_mute(kind, d.id) end),
+    Column {
+      gap = 6,
+      Row {
+        gap = 8, cursor = "pointer",
+        on_click = function() audio.set_default(kind, d.id) end,
+        clipped(d.name, d.default and (name_width - 64) or name_width, 14,
+                on_surface, "semibold"),
+        d.default and Box {
+          height = 18, padding = { 0, 7 }, radius = 9, background = caliv.alpha(primary, 0.18),
+          label("Default", 11, primary, "semibold"),
+        } or nil,
+      },
+      Row {
+        gap = 12,
+        slider(kind .. "level" .. d.id, d.volume, d.muted, function(v) audio.set_level(kind, d.id, v) end,
+               d.meter and audio.meter(d.meter)),
+        percent(d.volume, d.muted),
+      },
+    },
+  }
+end
+
+local function devices(kind)
+  local list = kind == "output" and audio.outputs() or audio.inputs()
+  if #list == 0 then
+    return empty(kind == "output" and "No outputs" or "No microphones",
+                 kind == "output" and icons.speaker or icons.microphone)
+  end
+  local rows = {}
+  for i, d in ipairs(list) do rows[i] = device_row(kind, d) end
+  return List { gap = 4, rows }
+end
+
+-- Apps
+
+local function output_name(id)
+  for _, o in ipairs(audio.outputs()) do if o.id == id then return o.name end end
+  return "Nowhere"
+end
+
+local function stream_row(s)
+  local icon_path = s.icon and apps.icon(s.icon)
+  local open_choice = expanded.value == "s" .. s.id
+  local choices = nil
+  if open_choice then
+    local list = {}
+    for _, o in ipairs(audio.outputs()) do
+      local here = o.id == s.output
+      list[#list + 1] = Row {
+        id = "to" .. o.id, height = 32, padding = { 0, 12 }, gap = 8, radius = 16,
+        background = here and caliv.alpha(primary, 0.16) or container,
+        hovered = not here and { background = container_high } or nil,
+        animate = { background = soft },
+        on_click = function() audio.move_stream(s.id, o.id) expanded.value = nil end,
+        Icon { here and icons.check or (icons[o.kind] or icons.speaker), size = 15,
+               color = here and primary or on_variant },
+        clipped(o.name, inner - 90, 13, on_surface, here and "semibold" or nil),
+      }
+    end
+    choices = Column { id = "choices" .. s.id, gap = 4, padding = { 2, 0, 4, 52 },
+                       enter = { opacity = 0, translate_y = -6 }, list }
+  end
+  return Column {
+    id = "stream" .. s.id,
+    row {
+      badge_button(icons.music, not s.muted, function() audio.set_mute("stream", s.id) end, icon_path),
+      Column {
+        gap = 4,
+        clipped(s.app, slider_width + 12 + percent_width, 14, on_surface, "semibold"),
+        Row {
+          gap = 6, cursor = "pointer",
+          on_click = function() expanded.value = open_choice and nil or ("s" .. s.id) end,
+          clipped(s.title ~= s.app and s.title or "", 140, 12, on_variant),
+          Spacer {},
+          Row {
+            height = 22, padding = { 0, 8 }, gap = 4, radius = 11, background = container,
+            hovered = { background = container_high }, animate = { background = soft },
+            clipped(s.output and output_name(s.output) or "Nowhere", 110, 11, on_variant, "semibold"),
+            Icon { icons.down, size = 13, color = on_variant, rotation = open_choice and 180 or 0,
+                   animate = { rotation = quick } },
+          },
+        },
+        s.adjustable and Row {
+          gap = 12,
+          slider("streamlevel" .. s.id, s.volume, s.muted, function(v) audio.set_level("stream", s.id, v) end),
+          percent(s.volume, s.muted),
+        } or label("Its level is fixed", 12, on_variant),
+      },
+    },
+    choices,
+  }
+end
+
+local function streams()
+  local list = audio.streams()
+  if #list == 0 then return empty("Nothing is playing", icons.music) end
+  local rows = {}
+  for i, s in ipairs(list) do rows[i] = stream_row(s) end
+  return List { gap = 4, rows }
+end
+
+-- Devices
+
+local function profile_label(card)
+  for _, p in ipairs(card.profiles) do if p.name == card.profile then return p.label end end
+  return card.profile ~= "" and card.profile or "Off"
+end
+
+local function card_row(card)
+  local open_choice = expanded.value == "c" .. card.id
+  local choices = nil
+  if open_choice then
+    local list = {}
+    for _, p in ipairs(card.profiles) do
+      if p.available or p.name == card.profile then
+        local here = p.name == card.profile
+        list[#list + 1] = Row {
+          id = "p" .. p.name, height = 32, padding = { 0, 12 }, gap = 8, radius = 16,
+          background = here and caliv.alpha(primary, 0.16) or container,
+          hovered = not here and { background = container_high } or nil,
+          animate = { background = soft },
+          on_click = function() audio.set_profile(card.id, p.name) expanded.value = nil end,
+          Icon { icons.check, size = 15, color = here and primary or clear },
+          clipped(p.label, inner - 90, 13, on_surface, here and "semibold" or nil),
+        }
+      end
+    end
+    choices = Column { id = "profiles" .. card.id, gap = 4, padding = { 2, 0, 4, 52 },
+                       enter = { opacity = 0, translate_y = -6 }, list }
+  end
+  return Column {
+    id = "card" .. card.id,
+    row {
+      cursor = "pointer",
+      hovered = { background = layer_hover },
+      on_click = function() expanded.value = open_choice and nil or ("c" .. card.id) end,
+      badge_button(icons.card, card.profile ~= "off"),
+      Column {
+        gap = 3, grow = 1,
+        clipped(card.name, inner - 2 * row_pad - badge - 48, 14, on_surface, "semibold"),
+        clipped(profile_label(card), inner - 2 * row_pad - badge - 48, 12, on_variant),
+      },
+      Icon { icons.down, size = 18, color = on_variant, rotation = open_choice and 180 or 0,
+             animate = { rotation = quick } },
+    },
+    choices,
+  }
+end
+
+local function cards()
+  local list = audio.cards()
+  if #list == 0 then return empty("No sound cards", icons.card) end
+  local rows = {}
+  for i, c in ipairs(list) do rows[i] = card_row(c) end
+  return List { gap = 4, rows }
+end
+
+-- The panel
+
+local function tab_bar()
+  local items = {}
+  for i, t in ipairs(tabs) do
+    local on = tab.value == t.id
+    items[i] = Row {
+      id = "tab" .. t.id, grow = 1, height = 34, radius = 17, gap = 6, justify = "center",
+      background = on and primary or clear,
+      hovered = not on and { background = layer_hover } or nil,
+      animate = { background = soft },
+      on_click = function() tab.value = t.id expanded.value = nil end,
+      Icon { t.icon, size = 15, color = on and on_primary or on_variant },
+      label(t.label, 12, on and on_primary or on_variant, "semibold"),
+    }
+  end
+  return Row { radius = 21, padding = 4, gap = 2, background = container, items }
+end
+
+local function body()
+  local content
+  if tab.value == "output" then content = devices("output")
+  elseif tab.value == "input" then content = devices("input")
+  elseif tab.value == "apps" then content = streams()
+  else content = cards() end
+  return Scroll { id = "body" .. tab.value, max_height = 440, enter = { opacity = 0 }, content }
+end
+
+local function header()
+  local out = audio.output
+  return Row {
+    gap = 10, padding = { 2, 4, 0, 4 },
+    Icon { icons.sound, size = 20, color = primary },
+    label("Sound", 17, on_surface, "bold"),
+    Spacer {},
+    out.present and label(out.muted and "Muted" or (math.floor((out.volume or 0) * 100 + 0.5) .. "%"), 13,
+                          on_variant, "semibold") or nil,
+  }
+end
+
+local function on_key(key, mods)
+  if key == "Escape" then close() return true end
+  local n = tonumber(key)
+  if n and tabs[n] then tab.value = tabs[n].id expanded.value = nil return true end
+  if key == "Tab" then
+    local at = 1
+    for i, t in ipairs(tabs) do if t.id == tab.value then at = i end end
+    at = (at + (mods.shift and -2 or 0)) % #tabs + 1
+    tab.value = tabs[at].id
+    expanded.value = nil
+    return true
+  end
+  if key == "Left" or key == "Right" then
+    audio.change_volume(key == "Right" and 0.05 or -0.05)
+    return true
+  end
+  if key == "m" then audio.toggle_muted() return true end
+  return false
+end
+
+return Layer {
+  layer = "overlay",
+  anchor = "fill",
+  exclusive = -1,
+  output = "focused",
+  keyboard = "exclusive",
+  namespace = "caliv-mixer",
+  visible = function() return open.value end,
+  on_key = on_key,
+
+  -- Anywhere but the card closes it; nothing is dimmed.
+  Column {
+    self = "stretch", align = "end", padding = { 48, 6, 0, 0 },
+    on_click = close,
+    cursor = "default",
+    Column {
+      id = "card",
+      width = width, padding = pad, gap = 14, radius = 28,
+      background = surface,
+      border = 1, border_color = caliv.alpha(on_surface, 0.07),
+      shadow = { y = 10, blur = 36, color = "#00000066" },
+      clip = true,
+      on_click = function() end, -- Clicks on the card stay on it.
+      -- Opens as a circle growing from the volume chip's corner.
+      reveal_x = 0.82, reveal_y = 0,
+      enter = { reveal = 0, opacity = 0.6, translate_y = -8 },
+      exit = { reveal = 0, opacity = 0 },
+      animate = {
+        reveal = spring { stiffness = 170, damping = 26 },
+        opacity = ease { duration = 0.2 },
+        translate_y = spring { stiffness = 300, damping = 28 },
+        height = spring { stiffness = 380, damping = 36 },
+      },
+      header,
+      tab_bar,
+      body,
+    },
+  },
+}
