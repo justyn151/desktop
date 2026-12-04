@@ -2,6 +2,7 @@
 #include "caliv.h"
 
 #include <dirent.h>
+#include <math.h>
 #include <linux/netlink.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -18,7 +19,7 @@
    battery's charge doesn't send one on every percent; and the backlight
    from /sys/class/backlight, read again on its uevent, which the kernel
    sends whenever brightness is written (logind's SetBrightness, as dwl's
-   keys use, writes it). */
+   keys use, writes it). brightness.set and .change write it the same way. */
 
 #define BATTERY_SECONDS 30.0
 
@@ -33,6 +34,7 @@ struct power {
 struct backlight {
     bool present;
     int percent; /* 0 to 100. */
+    long value, max; /* Raw, as the driver counts. */
     char name[256];
 };
 
@@ -154,6 +156,8 @@ static struct backlight read_backlight(void)
     if (value[0] < 0 || value[1] <= 0)
         return light;
     light.present = true;
+    light.value = value[0];
+    light.max = value[1];
     light.percent = (int)((value[0] * 100 + value[1] / 2) / value[1]);
     return light;
 }
@@ -264,10 +268,59 @@ static int battery_index(lua_State *L)
     return 1;
 }
 
-/* Lua: brightness.present, .percent (read-only until 0.5). */
+/* Ask logind for a raw level, never dark, and show it at once: a scroll's
+   next step goes on from here rather than from a level the kernel hasn't
+   reported yet. Its uevent corrects it. */
+static void set_backlight(long value)
+{
+    struct backlight *light = &battery.light;
+    long floor = light->max / 100 > 1 ? light->max / 100 : 1;
+    value = value < floor ? floor : value > light->max ? light->max : value;
+    if (value == light->value || !status_set_brightness(light->name, (uint32_t)value))
+        return;
+    light->value = value;
+    int percent = (int)((value * 100 + light->max / 2) / light->max);
+    if (percent != light->percent) {
+        light->percent = percent;
+        services_changed(WATCH_BRIGHTNESS);
+    }
+}
+
+/* brightness.set(p): to p percent, 1 at the least. */
+static int brightness_set(lua_State *L)
+{
+    script_no_binding(L, "brightness.set()");
+    double percent = luaL_checknumber(L, 1);
+    if (battery.light.present)
+        set_backlight(lround(percent * (double)battery.light.max / 100));
+    return 0;
+}
+
+/* brightness.change(d): up or down by d percent, as dwl's keys step:
+   below 10% a percent at a time, so the low end stays usable. */
+static int brightness_change(lua_State *L)
+{
+    script_no_binding(L, "brightness.change()");
+    double delta = luaL_checknumber(L, 1);
+    const struct backlight *light = &battery.light;
+    if (!light->present || delta == 0)
+        return 0;
+    bool low = delta > 0 ? light->value * 100 < light->max * 10 : light->value * 100 <= light->max * 10;
+    long step = low ? light->max / 100 : lround(fabs(delta) * (double)light->max / 100);
+    if (step < 1)
+        step = 1;
+    set_backlight(light->value + (delta > 0 ? step : -step));
+    return 0;
+}
+
+/* Lua: brightness.present, .percent, .set(p), .change(d). */
 static int brightness_index(lua_State *L)
 {
     const char *key = luaL_checkstring(L, 2);
+    if (strcmp(key, "set") == 0 || strcmp(key, "change") == 0) {
+        lua_pushcfunction(L, key[0] == 's' ? brightness_set : brightness_change);
+        return 1;
+    }
     script_reads(L, WATCH_BRIGHTNESS);
     if (strcmp(key, "present") == 0)
         lua_pushboolean(L, battery.light.present);
@@ -276,7 +329,7 @@ static int brightness_index(lua_State *L)
     else if (strcmp(key, "percent") == 0)
         lua_pushnil(L);
     else
-        return luaL_error(L, "brightness has present and percent, not %s", key);
+        return luaL_error(L, "brightness has present, percent, set and change, not %s", key);
     return 1;
 }
 

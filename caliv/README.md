@@ -279,6 +279,7 @@ Read in a binding, these build the component again when they change.
 | `bluetooth.notice` | What the last action came to, such as `Connected to WH-CH720N` or why it failed, for 6 s |
 | `notifications.present`, `.dnd`, `.unread` | notify's do not disturb and unread count |
 | `brightness.present`, `.percent` | The first backlight, 0 to 100 |
+| `brightness.set(p)`, `brightness.change(d)` | Set it to `p` percent, or move it by `d` percent as dwl's keys step (a percent at a time below 10%), through logind's `SetBrightness`; it never goes dark |
 | `apps.search(query, { limit = 50, commands })` | The desktop's applications, and the commands on `PATH` (by default only when `query` isn't empty), matched as `run` matches; a list of `{ id, name, generic, icon, terminal, command }` and the count before `limit`. `icon` is a path from the icon theme (GTK's, then hicolor, Adwaita, breeze), or `nil` |
 | `apps.launch(id)`, `apps.run("line")` | Start a result, in the terminal when it asks for one, or a command line through `sh`; `true`, or `false` and why |
 | `apps.refresh()` | Read the applications again if any changed (the launcher calls it on opening) |

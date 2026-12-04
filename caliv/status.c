@@ -2390,6 +2390,28 @@ double status_deadline(double now)
     return soonest;
 }
 
+/* Brightness, set through logind's SetBrightness as dwl's keys do: no
+   root or udev rule. On the network's system bus, or Bluetooth's when the
+   network's isn't open; the kernel's uevent brings the new level back. */
+static int brightness_reply(sd_bus_message *message, void *data, sd_bus_error *error)
+{
+    (void)data, (void)error;
+    const sd_bus_error *failed = sd_bus_message_get_error(message);
+    if (failed)
+        fprintf(stderr, "caliv: couldn't set the brightness: %s\n", failed->message ? failed->message : failed->name);
+    return 0;
+}
+
+bool status_set_brightness(const char *device, uint32_t value)
+{
+    sd_bus *bus = network.link.bus ? network.link.bus : bluetooth.link.bus;
+    if (!bus)
+        return false;
+    return sd_bus_call_method_async(bus, NULL, "org.freedesktop.login1", "/org/freedesktop/login1/session/auto",
+                                    "org.freedesktop.login1.Session", "SetBrightness", brightness_reply, NULL,
+                                    "ssu", "backlight", device, value) >= 0;
+}
+
 void status_stop(void)
 {
     for (size_t i = 0; i < BUS_COUNT; ++i)

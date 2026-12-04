@@ -484,6 +484,7 @@ void status_dispatch(double now);
 size_t status_pollfds(struct pollfd *fds); /* Fills STATUS_FDS. */
 double status_deadline(double now);
 void status_stop(void);
+bool status_set_brightness(const char *device, uint32_t value); /* logind's SetBrightness, raw. */
 void status_lua(struct lua_State *L);
 #define STATUS_FDS 3
 
