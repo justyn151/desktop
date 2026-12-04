@@ -190,6 +190,56 @@ Done 2026-12-03 (checks on the real session pending, listed in `caliv/README.md`
 - `power.lua`: lock, logout, suspend, reboot, shut down.
 - cal and todo widgets once they exist.
 
+## 2.0 (idea, not scheduled): caliv as the toolkit for the apps
+
+Noted 2026-12-04. desk is the shared library for functions; caliv would become the shared program for UI. Every app's windows, buttons, lists and dialogs would be written in Lua, the same way the bar is, and the C that's left would do only the work Lua shouldn't: decoding, rendering documents, file operations and protocols. This reverses the decision above that real applications stay in C. It's possible because the hard parts already exist for the shell: the GPU renderer, layout, text, animation, pointer input, reloading on save and errors that keep the last good version. QML apps and web apps work the same way, with a declarative UI in a script language over a native engine.
+
+**Shape:**
+
+```text
+desk      C functions: files, config, palette, spawn, clipboard, images, text editing
+caliv     the runtime: renderer, layout, input, animation, Lua, and desk exposed to Lua
+apps      Lua: files.lua, view.lua, page.lua, ... (+ their own C, if any, as modules)
+```
+
+- **One process per app** (`caliv app files`, or a `files` launcher that runs it), separate from the shell. A crash or a hang in an app doesn't take the bar down, each app is its own client with its own `app_id` to the compositor, and its memory goes when it closes. It's the same binary and runtime as the shell.
+- **Apps are plain xdg-shell clients:** they work on dwl, on our compositor and anywhere else.
+- **Heavy work stays in C, behind Lua modules,** and runs on worker threads that hand results back to Lua through callbacks, so a UI never blocks. Examples are page's MuPDF rendering, view's image decoding, files' copying with progress and thumbnails, and directory scans. A `Canvas` or `Texture` widget shows what C drew, such as a rendered PDF page or a zoomed image.
+- **Saving an app's Lua reloads the running window,** as it does for components now.
+
+**What caliv needs beyond the shell** (most of this is new work; some of it 0.4 and 0.8 start):
+
+- A `Window` root beside `Layer`: xdg_toplevel, title, `app_id`, resizing, several windows per app, and dialogs.
+- Popups and menus (xdg_popup), keyboard focus, shortcuts, and text fields: one line first, then multi-line, with selection, the clipboard and input methods.
+- **Partial rebuilds.** Today a change rebuilds the component's whole tree, which is fine for a bar but not for a file manager. Sub-components with their own state would rebuild only their subtree. This is the biggest change to the runtime, and the one to design first.
+- Scrolling containers and virtualised lists, so only the visible rows of a 10,000-file directory are built.
+- Damage tracking and a glyph atlas: optional in 0.8, required here.
+- Drag and drop, the file chooser portal (files serves it now), and opening with another app.
+- Lua bindings for desk: `fs` (list, stat, watch, trash, copy), MIME and open-with, `config`, `clipboard`, `image`, `spawn`.
+
+**Which apps, in order** (each one keeps its C version until the Lua one reaches parity, then the C UI is removed):
+
+1. **vol's mixer, blue and net as windows:** they're already panels in 0.5, so they only need the `Window` root.
+2. **view:** a small app that tests textures, async decoding and zoom gestures.
+3. **files:** the biggest win and the biggest test (11k lines of C, most of it UI), covering lists, text fields, drag and drop and the portal.
+4. **page and mark:** the Lua UI around their C renderers.
+
+**What stays C:** deal and lead (a terminal's grid renderer is the app; their config could move to Lua), lock (security), wall's renderer, shot's capture, clip's daemon and the compositor.
+
+**Costs to measure before committing:**
+
+- Time to the first window: target under 100 ms, including EGL and Lua start-up.
+- Memory per app: a Lua VM and a GL context for each.
+- Scrolling a large directory at the output's refresh rate.
+
+If these miss the target, the fallback is one process hosting several apps, which gives up the crash isolation.
+
+**Open questions:**
+
+- Where apps live (`~/.local/share/caliv/apps/<name>/`?) and how their C modules are built and loaded.
+- Whether apps share Lua widget libraries (buttons, lists, dialogs) with the shell. This is tied to the `require` question below.
+- Accessibility (AT-SPI): there is none today, in caliv or in the C apps.
+
 ## Later, not scheduled
 
 - The floating-mode taskbar layout of `bar.lua`, with the new compositor (Phase 7).

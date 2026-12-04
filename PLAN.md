@@ -344,6 +344,7 @@ The desktop shell, after Quickshell. Today every surface on the edge of the scre
 - **It outlives dwl.** Components only see a `compositor` service (workspaces, windows, the mode); behind it, a dwl backend reads `dwl-ipc-unstable-v2`, and the new compositor's backend reads standard protocols (`ext-workspace-v1`, `wlr-foreign-toplevel-management`) plus a small extension for the floating/tiling mode. Everything else caliv uses is standard, so moving to the new compositor changes no component.
 - **What moves into it:** bar, run, notify's cards, OSD and server, vol's mixer, blue and net as panels, clip's picker, wall's browser, power, and later cal and todo widgets. **What stays in C:** real applications (deal, lead, files, page, view, mark, shot), lock, wall's renderer, clip's daemon, and the compositor.
 - It changes Phase 3 for the apps it replaces: bar and run move into caliv rather than onto desk, and desk becomes caliv's foundation.
+- **Idea for 2.0 (2026-12-04, not scheduled):** caliv as the UI toolkit for the apps too. Windows and widgets would be in Lua, with the heavy work in C modules on desk, one process per app, starting with vol's mixer, blue and net, then view, files and page. This would reverse "what stays in C" above for everything but deal, lead, lock and the compositor. Details are in the roadmap's 2.0 section.
 
 | Version | Milestone | Status |
 |---|---|---|
