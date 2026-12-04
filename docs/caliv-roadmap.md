@@ -77,7 +77,7 @@ caliv splits that in two:
   The backend is picked by which globals the compositor advertises, so the same scripts run on both, and moving to the new compositor changes no component.
 - **Only standard protocols outside that service.** Layer shell, xdg popups and positioners, fractional scale and viewporter, cursor shape, data control, xdg-activation (to start apps with a token, so they get focus), idle notify. Everything the new compositor has to support anyway.
 - **Keyboard focus only when asked.** Surfaces take no keyboard focus by default. A component sets `keyboard = "exclusive"` (run, the clip picker) or `"on_demand"` (a panel with a password field) while it needs it.
-- **What stays in C.** Real applications and anything that isn't a panel on the edge of the screen: dwl and the new compositor, deal, lead, files, page, view, mark, shot, lock (the session lock has to be as small and certain as possible), wall's renderer and palette generation, and clip's daemon. Daemons whose state must outlive a reload are services in caliv's C side, not scripts.
+- **What stays in C.** Until 2.0 (decided 2026-12-04, see below), real applications and anything that isn't a panel on the edge of the screen: dwl and the new compositor, deal, lead, files, page, view, mark, shot, lock (the session lock has to be as small and certain as possible), wall's renderer and palette generation, and clip's daemon. Daemons whose state must outlive a reload are services in caliv's C side, not scripts.
 - **The source layout is an exception to one `.c` and one `.h`.** Like the compositor, caliv is split by file: the host, the renderer, the Lua bindings, the animation, and one file per service. Components ship in `caliv/shell/` and install to `~/.config/caliv/`, where they're yours to change; `caliv --defaults` shows what changed against the shipped ones.
 - **Started by dwl.** dwl's startup command starts caliv in place of bar. A crash restarts it (dwl's `-s` child, as bar is now).
 
@@ -190,9 +190,9 @@ Done 2026-12-03 (checks on the real session pending, listed in `caliv/README.md`
 - `power.lua`: lock, logout, suspend, reboot, shut down.
 - cal and todo widgets once they exist.
 
-## 2.0 (idea, not scheduled): caliv as the toolkit for the apps
+## 2.0 (decided 2026-12-04, after 1.0): caliv as the toolkit for the apps
 
-Noted 2026-12-04. desk is the shared library for functions; caliv would become the shared program for UI. Every app's windows, buttons, lists and dialogs would be written in Lua, the same way the bar is, and the C that's left would do only the work Lua shouldn't: decoding, rendering documents, file operations and protocols. This reverses the decision above that real applications stay in C. It's possible because the hard parts already exist for the shell: the GPU renderer, layout, text, animation, pointer input, reloading on save and errors that keep the last good version. QML apps and web apps work the same way, with a declarative UI in a script language over a native engine.
+Decided 2026-12-04; scheduled after 1.0, details to settle then. desk is the shared library for functions; caliv would become the shared program for UI. Every app's windows, buttons, lists and dialogs would be written in Lua, the same way the bar is, and the C that's left would do only the work Lua shouldn't: decoding, rendering documents, file operations and protocols. This replaces the decision above that real applications stay in C: from 2.0 on, only deal, lead, lock, wall's renderer, shot's capture, clip's daemon and the compositor do. It's possible because the hard parts already exist for the shell: the GPU renderer, layout, text, animation, pointer input, reloading on save and errors that keep the last good version. QML apps and web apps work the same way, with a declarative UI in a script language over a native engine.
 
 **Shape:**
 
