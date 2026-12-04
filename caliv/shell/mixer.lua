@@ -383,7 +383,7 @@ end
 return Layer {
   layer = "overlay",
   anchor = "fill",
-  exclusive = -1,
+  exclusive = 0, -- Below the bar, which stays clickable; the bar closes it.
   output = "focused",
   keyboard = "on_demand", -- Keys go to it once it's clicked; typing elsewhere goes on.
   namespace = "caliv-mixer",
@@ -392,7 +392,7 @@ return Layer {
 
   -- Anywhere but the card closes it; nothing is dimmed.
   Column {
-    self = "stretch", align = "end", padding = { 48, 6, 0, 0 },
+    self = "stretch", align = "end", padding = { 6, 6, 0, 0 },
     on_click = close,
     cursor = "default",
     Column {

@@ -62,6 +62,19 @@ local function chip(t)
   return Row(t)
 end
 
+-- The panels that drop from the bar sit below it, so it stays clickable
+-- while one is open: a click anywhere on the bar closes them and still
+-- does what it does, leaving open only the panel it opens.
+local panels = { "mixer", "bluetooth", "wifi" }
+local function hide_panels(keep)
+  for _, name in ipairs(panels) do
+    if name ~= keep then caliv.send(name, "hide") end
+  end
+end
+local function closing(f, keep)
+  return function(...) hide_panels(keep) return f(...) end
+end
+
 -- What the pointer is over, for chips that say more on hover.
 local hovering = {
   network = state(false), bluetooth = state(false), battery = state(false),
@@ -96,9 +109,9 @@ local function workspace_dots()
       list[#list + 1] = Box {
         id = "ws" .. w.index,
         padding = workspace_numbers and { 4, 1 } or { 9, 3 }, -- A bigger target than the dot.
-        on_click = function(button)
+        on_click = closing(function(button)
           if button == "right" then compositor.toggle_view(w.index) else compositor.view(w.index) end
-        end,
+        end),
         workspace_numbers and Box {
           id = "dot" .. w.index,
           width = w.active and 30 or 18, height = 18, radius = 9,
@@ -149,7 +162,7 @@ local clock_chip = chip {
   gap = 8,
   background = container,
   hovered = { background = tone(0.16) },
-  on_click = function() show_date.value = not show_date.value end,
+  on_click = closing(function() show_date.value = not show_date.value end),
   Text { function() return clock.format("%H:%M") end, font = font .. ":bold", size = 14, color = on_surface },
   function()
     if not show_date.value then return nil end
@@ -164,9 +177,9 @@ local function notifications_chip()
   local unread = notifications.unread
   return chip {
     id = "notifications",
-    on_click = function(button)
+    on_click = closing(function(button)
       if button == "left" then exec.run("notify history") else exec.run("notify dnd toggle") end
-    end,
+    end),
     Box {
       Icon { notifications.dnd and icons.bell_off or icons.bell, size = 16,
              color = notifications.dnd and on_variant or on_surface },
@@ -191,7 +204,7 @@ local function bluetooth_chip()
   return chip {
     id = "bluetooth",
     on_hover = hover("bluetooth"),
-    on_click = function() caliv.send("bluetooth", "toggle") end,
+    on_click = closing(function() caliv.send("bluetooth", "toggle") end, "bluetooth"),
     Icon { icon, size = 16, color = bluetooth.powered and on_surface or on_variant },
     hovering.bluetooth.value and label(text, { enter = { opacity = 0 } }) or nil,
   }
@@ -212,7 +225,7 @@ local function network_chip()
   return chip {
     id = "network",
     on_hover = hover("network"),
-    on_click = function() caliv.send("wifi", "toggle") end,
+    on_click = closing(function() caliv.send("wifi", "toggle") end, "wifi"),
     Icon { icon, size = 16, color = network.connected and on_surface or on_variant },
     hovering.network.value and label(text, { enter = { opacity = 0 } }) or nil,
   }
@@ -225,9 +238,10 @@ local function volume_chip()
   local icon = out.muted and icons.volume_off or icons.volume[percent < 34 and 1 or percent < 67 and 2 or 3]
   return chip {
     id = "volume",
-    on_click = function(button)
+    -- Muting with the mixer open leaves it open, to show it.
+    on_click = closing(function(button)
       if button == "right" then caliv.send("mixer", "toggle", "output") else audio.toggle_muted() end
-    end,
+    end, "mixer"),
     on_scroll = function(steps) audio.change_volume(-steps * 0.05) end,
     -- Muted: the crossed speaker, dimmed like the other off states.
     Icon { icon, size = 16, color = out.muted and on_variant or on_surface },
@@ -274,6 +288,8 @@ return Layer {
   Box {
     id = "island",
     self = "stretch",
+    on_click = function() hide_panels() end, -- Between and around the chips too.
+    cursor = "default",
     radius = height / 2,
     background = surface,
     border = 1, border_color = caliv.alpha(on_surface, 0.06),

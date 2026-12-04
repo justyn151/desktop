@@ -53,7 +53,9 @@ succeeds. The bar's volume chip opens the sound panel on a right-click
 (`caliv msg mixer toggle`, or `toggle input`, `apps`, `devices` for a tab),
 its Bluetooth chip the Bluetooth panel on a click (`caliv msg bluetooth
 toggle`), and its network chip the Wi-Fi panel (`caliv msg wifi toggle`). The panels take the keyboard once clicked, so typing goes on to
-the window until then; a click outside, or Escape, closes them.
+the window until then; a click outside, or Escape, closes them. They sit
+below the bar rather than over it, so a click on the bar closes them and
+still does what it does: another chip's panel opens in the same click.
 
 - **Saving a file reloads that component** and nothing else. Adding a file
   loads it; removing or renaming it away closes it.
