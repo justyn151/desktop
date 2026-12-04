@@ -7,7 +7,7 @@
 --   Tab                                put the selected name in the search
 --   Ctrl+U                             clear the search
 
-local font = "Noto Sans"
+local font = theme.sans -- caliv.conf's [font] sans
 local rows = 7          -- How many results show before it scrolls.
 local row_height = 56
 

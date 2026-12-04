@@ -143,8 +143,17 @@ static struct {
         DeskRepeat repeat;
         struct surface *focus;
     } keyboard;
+    /* caliv.conf's [font]: fontconfig patterns, families in order of
+       preference; glyphs none of them has (Japanese, Korean, …) come from
+       whatever fontconfig finds. */
+    struct fonts {
+        char sans[256], mono[256];
+    } fonts;
     bool running;
 } caliv;
+
+#define DEFAULT_SANS "Inter,Noto Sans,Noto Sans CJK JP,Source Han Sans"
+#define DEFAULT_MONO "monospace"
 
 static const DeskPalette fallback_palette = {{
     0x1e1e2e, 0xcdd6f4, 0x89b4fa, 0xf9e2af, 0x6c7086, 0x45475a, 0xcdd6f4, 0x89b4fa, 0x313244, 0xf38ba8,
@@ -160,7 +169,10 @@ static void theme_load(void)
         caliv.theme.rgb[i] = palette.rgb[i];
         caliv.theme.names[i] = desk_role_name((enum desk_role)i);
     }
-    caliv.theme.font = "monospace";
+    if (!caliv.fonts.sans[0]) /* --snapshot reads no caliv.conf. */
+        caliv.fonts = (struct fonts){DEFAULT_SANS, DEFAULT_MONO};
+    caliv.theme.font = caliv.fonts.mono;
+    caliv.theme.sans = caliv.fonts.sans;
     caliv.theme.font_size = 14;
     caliv.theme.icon_font = "Symbols Nerd Font Mono";
 }
@@ -171,10 +183,12 @@ static Color role_color(int role)
     return (Color){(rgb >> 16 & 0xff) / 255.0f, (rgb >> 8 & 0xff) / 255.0f, (rgb & 0xff) / 255.0f, 1};
 }
 
-/* caliv.conf, beside the components: [animation] speed and enabled. */
+/* caliv.conf, beside the components: [animation] speed and enabled,
+   [font] sans and mono. */
 struct config {
     double speed;
     bool enabled;
+    struct fonts fonts;
 };
 
 static void config_line(void *data, const char *section, const char *key, const char *value, int line)
@@ -194,14 +208,22 @@ static void config_line(void *data, const char *section, const char *key, const 
     } else if (strcmp(section, "animation") == 0 && strcmp(key, "enabled") == 0) {
         if (!desk_parse_bool(value, &config->enabled))
             fprintf(stderr, "caliv: caliv.conf:%d: enabled is true or false\n", line);
+    } else if (strcmp(section, "font") == 0 && (strcmp(key, "sans") == 0 || strcmp(key, "mono") == 0)) {
+        char *field = strcmp(key, "sans") == 0 ? config->fonts.sans : config->fonts.mono;
+        if (!*value || strlen(value) >= sizeof config->fonts.sans || strchr(value, ':'))
+            fprintf(stderr, "caliv: caliv.conf:%d: %s is font families, as \"Inter, Noto Sans\"\n", line, key);
+        else
+            snprintf(field, sizeof config->fonts.sans, "%s", value);
     } else {
         fprintf(stderr, "caliv: caliv.conf:%d: unknown setting [%s] %s\n", line, section, key);
     }
 }
 
+static void palette_changed(void);
+
 static void config_load(void)
 {
-    struct config config = {1, true};
+    struct config config = {.speed = 1, .enabled = true, .fonts = {DEFAULT_SANS, DEFAULT_MONO}};
     char *path = NULL;
     if (asprintf(&path, "%s/caliv.conf", caliv.directory) >= 0) {
         int error = desk_ini_load(path, config_line, &config);
@@ -210,6 +232,10 @@ static void config_load(void)
         free(path);
     }
     anim_settings(config.speed, config.enabled);
+    bool fonts_changed = memcmp(&config.fonts, &caliv.fonts, sizeof config.fonts) != 0;
+    caliv.fonts = config.fonts;
+    if (fonts_changed && caliv.theme.count)
+        palette_changed(); /* What reads theme builds again with the new fonts. */
 }
 
 /* Surfaces */
@@ -1708,22 +1734,60 @@ static char *components_directory(void)
 }
 
 /* Whether name is one of the lines of list. */
-static bool has_line(const char *list, const char *name)
+/* FNV-1a, to tell whether a shipped component is still as caliv wrote it. */
+static uint64_t content_hash(const void *bytes, size_t size)
 {
-    size_t n = strlen(name);
-    for (const char *line = list; line && *line;) {
-        const char *end = strchr(line, '\n');
-        size_t length = end ? (size_t)(end - line) : strlen(line);
-        if (length == n && strncmp(line, name, n) == 0)
+    uint64_t hash = 0xcbf29ce484222325u;
+    for (size_t i = 0; i < size; ++i)
+        hash = (hash ^ ((const unsigned char *)bytes)[i]) * 0x100000001b3u;
+    return hash;
+}
+
+/* Versions shipped before .shipped kept hashes (0.1 to 0.4): a file that
+   is one of these is unedited. Later versions' hashes are in .shipped. */
+static const uint64_t earlier_versions[] = {
+    0xae5a36e2c204ff81u, 0xe37c6d035d165799u, 0x130cb9b55cbe9d16u, 0x0aeb0346cb13e3bcu, /* bar.lua */
+    0x5e49b00faa67d38bu, /* launcher.lua */
+    0xefe373273b216aa2u, /* osd.lua */
+};
+
+struct shipped_entry {
+    char name[128];
+    uint64_t hash; /* Of what caliv last wrote; 0 when not known. */
+};
+
+/* The file's hash, or false when it can't be read (gone, too big). */
+static bool file_hash(const char *path, uint64_t *hash)
+{
+    FILE *stream = fopen(path, "rb");
+    if (!stream)
+        return false;
+    uint64_t h = 0xcbf29ce484222325u;
+    int c;
+    while ((c = getc(stream)) != EOF)
+        h = (h ^ (unsigned char)c) * 0x100000001b3u;
+    bool ok = !ferror(stream);
+    fclose(stream);
+    *hash = h;
+    return ok;
+}
+
+static bool unedited(uint64_t now, uint64_t written)
+{
+    if (written)
+        return now == written;
+    for (size_t i = 0; i < sizeof earlier_versions / sizeof *earlier_versions; ++i) {
+        if (now == earlier_versions[i])
             return true;
-        line = end ? end + 1 : NULL;
     }
     return false;
 }
 
-/* Each shipped component is written to the directory once: .shipped lists
-   the ones that were, so a new one arrives with an upgrade, and one that
-   was deleted stays deleted. A directory from before .shipped counts as
+/* The shipped components go into the directory: each is written once, and
+   .shipped lists those that were with the hash of what was written. A new
+   caliv adds the components it brings, replaces the ones still as an
+   earlier caliv wrote them with its own versions, and leaves alone the
+   ones you edited or deleted. A directory from before .shipped counts as
    having had bar.lua. */
 static void write_defaults(const char *directory)
 {
@@ -1732,61 +1796,82 @@ static void write_defaults(const char *directory)
     char *list_path = NULL;
     if (asprintf(&list_path, "%s/.shipped", directory) < 0)
         return;
-    char *list = NULL;
-    size_t length = 0;
+    struct shipped_entry entries[64];
+    size_t count = 0;
     FILE *stream = fopen(list_path, "r");
     if (stream) {
         char line[256];
-        while (fgets(line, sizeof line, stream)) {
-            if (line[0] == '#')
+        while (count < 64 && fgets(line, sizeof line, stream)) {
+            if (line[0] == '#' || line[0] == '\n')
                 continue;
-            size_t n = strlen(line);
-            char *grown = realloc(list, length + n + 1);
-            if (!grown)
-                break;
-            list = grown;
-            memcpy(list + length, line, n + 1);
-            length += n;
+            struct shipped_entry entry = {0};
+            unsigned long long hash = 0;
+            if (sscanf(line, "%127s %llx", entry.name, &hash) >= 1) {
+                entry.hash = hash;
+                entries[count++] = entry;
+            }
         }
         fclose(stream);
     } else if (!fresh) {
-        list = strdup("bar.lua\n");
-        length = list ? strlen(list) : 0;
+        entries[count++] = (struct shipped_entry){"bar.lua", 0};
     }
     bool changed = !stream;
     for (size_t i = 0; i < sizeof shipped / sizeof *shipped; ++i) {
-        char needle[300];
-        snprintf(needle, sizeof needle, "%s\n", shipped[i].name);
-        if (has_line(list, shipped[i].name))
-            continue;
+        uint64_t ours = content_hash(shipped[i].bytes, shipped[i].size);
+        struct shipped_entry *entry = NULL;
+        for (size_t j = 0; j < count; ++j) {
+            if (strcmp(entries[j].name, shipped[i].name) == 0)
+                entry = &entries[j];
+        }
+        if (entry && entry->hash == ours)
+            continue; /* Up to date, or edited back to it. */
         char *path = NULL;
         if (asprintf(&path, "%s/%s", directory, shipped[i].name) < 0)
             continue;
-        int error = desk_write_default(path, shipped[i].bytes, shipped[i].size);
-        if (error == 0)
-            fprintf(stderr, "caliv: wrote %s\n", path);
-        else if (error != EEXIST)
-            fprintf(stderr, "caliv: can't write %s: %s\n", path, strerror(error));
-        free(path);
-        if (error == 0 || error == EEXIST) {
-            char *grown = realloc(list, length + strlen(needle) + 1);
-            if (grown) {
-                list = grown;
-                memcpy(list + length, needle, strlen(needle) + 1);
-                length += strlen(needle);
+        uint64_t now;
+        if (!entry) {
+            /* New to this directory: written unless a file of that name is there. */
+            int error = desk_write_default(path, shipped[i].bytes, shipped[i].size);
+            if (error == 0)
+                fprintf(stderr, "caliv: wrote %s\n", path);
+            else if (error != EEXIST)
+                fprintf(stderr, "caliv: can't write %s: %s\n", path, strerror(error));
+            if ((error == 0 || error == EEXIST) && count < 64) {
+                entries[count] = (struct shipped_entry){0};
+                snprintf(entries[count].name, sizeof entries[count].name, "%s", shipped[i].name);
+                /* One that was there already is someone's own: never replaced. */
+                entries[count++].hash = error == 0 ? ours : 1;
                 changed = true;
             }
+        } else if (file_hash(path, &now) && unedited(now, entry->hash)) {
+            DeskAtomic atomic;
+            if (desk_atomic_open(&atomic, path, 0644) == 0) {
+                fwrite(shipped[i].bytes, 1, shipped[i].size, atomic.file);
+                if (desk_atomic_commit(&atomic, true) == 0) {
+                    fprintf(stderr, "caliv: updated %s to this caliv's version\n", path);
+                    entry->hash = ours;
+                    changed = true;
+                } else {
+                    fprintf(stderr, "caliv: can't update %s\n", path);
+                }
+                desk_atomic_abort(&atomic);
+            }
+        } else if (access(path, F_OK) == 0) {
+            fprintf(stderr, "caliv: %s is edited, so this caliv's version isn't put in its place; "
+                            "delete it and its line in .shipped to get the new one\n", path);
         }
+        free(path);
     }
     DeskAtomic atomic;
-    if (changed && list && desk_atomic_open(&atomic, list_path, 0644) == 0) {
-        fputs("# Shipped components caliv has written here; delete one and it stays deleted.\n", atomic.file);
-        fwrite(list, 1, length, atomic.file);
+    if (changed && desk_atomic_open(&atomic, list_path, 0644) == 0) {
+        fputs("# Shipped components caliv has written here, with the hash of what it wrote.\n"
+              "# One still as written is updated with caliv; an edited or deleted one is left.\n", atomic.file);
+        for (size_t j = 0; j < count; ++j)
+            fprintf(atomic.file, "%s %016llx\n", entries[j].name, (unsigned long long)entries[j].hash);
         if (desk_atomic_commit(&atomic, true) != 0)
             fprintf(stderr, "caliv: can't write %s\n", list_path);
         desk_atomic_abort(&atomic);
     }
-    free(list);
     free(list_path);
 }
 
@@ -1905,8 +1990,8 @@ static int run(const char *directory)
     caliv.errors.name = "";
     caliv.errors.anims = anim_new();
     caliv.palette_path = desk_palette_path();
-    theme_load();
     config_load();
+    theme_load();
     caliv.second = time(NULL);
     caliv.minute = (long)(caliv.second / 60);
 

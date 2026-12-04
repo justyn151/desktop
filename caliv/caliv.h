@@ -208,7 +208,8 @@ typedef struct {
     uint32_t rgb[16];
     const char *names[16];
     int count;
-    const char *font;
+    const char *font;  /* Monospace: theme.font. */
+    const char *sans;  /* The interface's: theme.sans. */
     float font_size;
     const char *icon_font;
 } Theme;

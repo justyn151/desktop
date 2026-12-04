@@ -2,7 +2,7 @@
 -- the microphone or the brightness changes, from the keys, the bar, the
 -- mixer or anything else. It slips away after a moment.
 
-local font = "Noto Sans"
+local font = theme.sans -- caliv.conf's [font] sans
 local seconds = 1.5 -- How long it stays after the last change.
 
 local function tone(level) return caliv.mix(theme.background, theme.foreground, level) end
@@ -57,8 +57,10 @@ local function icon()
   return icons.volume[p < 34 and 1 or p < 67 and 2 or 3]
 end
 
-local width, height = 300, 52
-local bar_width = 160
+local height = 52
+local bar_width = 172 -- The track.
+local text_width = 44 -- Room for "100%" and "Muted", right-aligned.
+local width = 8 + 36 + 12 + bar_width + 12 + text_width + 16
 
 return Layer {
   layer = "overlay",
@@ -74,7 +76,7 @@ return Layer {
   Row {
     id = "pill",
     width = width, height = height,
-    padding = { 0, 18, 0, 8 }, gap = 14,
+    padding = { 0, 16, 0, 8 }, gap = 12,
     radius = height / 2,
     background = surface,
     border = 1, border_color = caliv.alpha(on_surface, 0.06),
@@ -107,7 +109,7 @@ return Layer {
         }
       end
       return Row {
-        grow = 1, gap = 14,
+        grow = 1, gap = 12,
         -- The level: a track with a fill that springs to the new value.
         Box {
           id = "track",
@@ -115,16 +117,20 @@ return Layer {
           align = "start",
           Box {
             id = "fill",
-            width = math.max(6, bar_width * level.value / 100), height = 6, radius = 3,
+            width = math.max(6, bar_width * math.min(level.value, 100) / 100), height = 6, radius = 3,
             background = muted.value and on_variant or primary,
             animate = { width = spring { stiffness = 420, damping = 34 }, background = ease { duration = 0.18 } },
           },
         },
-        Text {
-          muted.value and "Muted" or (level.value .. "%"),
-          font = font .. ":medium", size = 14,
-          color = muted.value and on_variant or on_surface,
-          min_width = 44,
+        -- Right-aligned in a fixed slot, so the edge stays tidy and the
+        -- pill doesn't shift as the number changes width.
+        Row {
+          width = text_width, justify = "end",
+          Text {
+            muted.value and "Muted" or (level.value .. "%"),
+            font = font .. ":medium", size = 14,
+            color = muted.value and on_variant or on_surface,
+          },
         },
       }
     end,

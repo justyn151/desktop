@@ -35,10 +35,11 @@ caliv --snapshot COMPONENT.lua OUT.png [-w WIDTH] [-H HEIGHT] [-s SCALE]
 `caliv` loads every `*.lua` in `~/.config/caliv/` (or `DIRECTORY`) in name
 order and draws each on its layer surfaces. The shipped components
 ([shell/](shell/): `bar.lua`, `launcher.lua`, `osd.lua`) are written there
-the first time a caliv that has them starts, and never again: the directory's
-`.shipped` lists those already written, so one you deleted stays deleted and
-one you edited is left alone, while a new version of caliv still adds the
-components it brings.
+the first time a caliv that has them starts. The directory's `.shipped`
+lists them with a hash of what was written: a new caliv adds the components
+it brings and replaces the ones still exactly as an earlier caliv wrote
+them, while one you edited is left alone (caliv says so on stderr) and one
+you deleted stays deleted.
 
 One caliv runs per Wayland display: a second one says so and exits.
 `caliv msg NAME WORD...` hands the words to the running caliv's `NAME.lua`
@@ -71,7 +72,17 @@ succeeds.
   [animation]
   speed = 1       # 2 is twice as fast; from 0.05 to 20
   enabled = true  # false: everything jumps straight to its value
+
+  [font]
+  sans = Inter, Noto Sans, Noto Sans CJK JP, Source Han Sans   # theme.sans
+  mono = monospace                                              # theme.font
   ```
+
+  Each is a list of font families, the first one installed winning.
+  Characters it lacks (Japanese, Korean, Chinese, emoji, …) come from
+  whatever installed font has them, through fontconfig, so CJK text needs
+  only a CJK font installed (`noto-fonts-cjk`). The shipped components use
+  `theme.sans`; saving the file rebuilds everything with the new fonts.
 
 `--snapshot` draws one component offscreen into a PNG, without a compositor
 (through Mesa's surfaceless EGL), and exits: for checking a component, or
@@ -255,7 +266,7 @@ until caliv 0.5; until then the bar opens `net`, `blue` and
 | Name | What it is |
 |---|---|
 | `theme.background`, `.foreground`, `.accent`, `.highlight`, `.muted`, `.selection_background`, `.selection_foreground`, `.border_active`, `.border_inactive`, `.urgent` | The palette, as colors |
-| `theme.font`, `theme.font_size`, `theme.icon_font` | `monospace`, 14, `Symbols Nerd Font Mono` |
+| `theme.sans`, `theme.font`, `theme.font_size`, `theme.icon_font` | The interface font and the monospace one (both from `caliv.conf`'s `[font]`), 14, `Symbols Nerd Font Mono` |
 | `caliv.alpha(color, a)` | The color with its alpha multiplied by `a` |
 | `caliv.mix(a, b, t)` | Between two colors: `t` = 0 is `a`, 1 is `b` |
 | `caliv.log(...)`, `print(...)` | A line on stderr with the file and line |

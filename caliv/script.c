@@ -721,6 +721,8 @@ static int theme_index(lua_State *L)
     }
     if (strcmp(key, "font") == 0)
         lua_pushstring(L, theme->font);
+    else if (strcmp(key, "sans") == 0)
+        lua_pushstring(L, theme->sans);
     else if (strcmp(key, "font_size") == 0)
         lua_pushnumber(L, theme->font_size);
     else if (strcmp(key, "icon_font") == 0)

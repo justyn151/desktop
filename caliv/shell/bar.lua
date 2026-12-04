@@ -9,7 +9,7 @@
 -- scroll to step through. Volume: scroll to change, click to mute,
 -- right-click for the mixer. Hover the status icons for more.
 
-local font = "Noto Sans"
+local font = theme.sans -- caliv.conf's [font] sans
 local height = 34   -- The island's own height.
 local margin = 6    -- Around it; the bottom one leaves room for its shadow.
 
