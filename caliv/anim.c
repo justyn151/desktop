@@ -160,8 +160,10 @@ static void reconcile_node(AnimStore *store, Node *node, double now)
                 memcpy(anim->value, target, sizeof anim->value);
                 memcpy(anim->target, target, sizeof anim->target);
             }
-        } else if (node->ghost) {
-            /* Removed: on its way out. */
+        } else if (node->ghost || (store->exiting && has_exit)) {
+            /* Removed, or the surface is leaving: on its way out. A build
+               while it leaves (a meter's, 25 times a second) mustn't send
+               it back toward its value, or start its ease again. */
             anim->spec = spec;
             if (has_exit && !same(anim->target, settings->exit[prop], channels(prop)))
                 retarget(anim, settings->exit[prop], now);

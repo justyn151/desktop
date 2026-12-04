@@ -117,7 +117,7 @@ local function row(result, index)
     icon(result),
     Column {
       grow = 1, gap = 1,
-      Text { result.name, font = font .. ":semibold", size = 15, color = chosen and primary or on_surface },
+      Text { result.name, font = font .. ":semibold", size = 15, color = on_surface },
       sub and Text { sub, font = font, size = 12, color = on_variant } or nil,
     },
     chosen and Icon { icons.enter, size = 16, color = caliv.alpha(primary, 0.8),
@@ -144,7 +144,8 @@ local function results()
     id = "results",
     max_height = rows * row_height + (rows - 1) * 2,
     follow = chosen and ("r" .. chosen.id) or nil,
-    List { gap = 2, items },
+    -- Room on the right for the scrollbar, when there is one.
+    List { gap = 2, padding = #list > rows and { 0, 12, 0, 0 } or 0, items },
   }
 end
 
