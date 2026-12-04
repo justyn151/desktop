@@ -2,6 +2,9 @@
 #include "caliv.h"
 
 #include <poll.h>
+#include <stdarg.h>
+#include <stdlib.h>
+#include <strings.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -10,10 +13,10 @@
 #include <lua.h>
 #include <systemd/sd-bus.h>
 
-/* Read-only status over D-Bus, ported from bar: the network from
-   NetworkManager, Bluetooth from BlueZ (both on the system bus), and
-   notify's unread count and do not disturb (org.desk.Notify, on the
-   session bus). The full services, with actions, come in caliv 0.5. Each
+/* Status over D-Bus: the network from NetworkManager (read-only until
+   the Wi-Fi panel), Bluetooth from BlueZ in full, with its actions and a
+   pairing agent (both on the system bus), and notify's unread count and do
+   not disturb (org.desk.Notify, on the session bus). Each
    bus is opened again 3 s after it fails, so caliv starting before
    NetworkManager or notify is fine. */
 
@@ -56,9 +59,47 @@ static struct {
     char ssid[64];
 } network = {.strength = -1};
 
+#define MAX_DEVICES 64
+#define MAX_CALLS 8
+#define SCAN_SECONDS 60.0
+#define AGENT_PATH "/org/desk/caliv/agent"
+
+struct bt_device {
+    char path[PATH_SIZE], name[NAME_SIZE], icon[48], address[18];
+    bool paired, trusted, bonded, connected;
+    int battery; /* -1: not told. */
+};
+
+enum bt_op { OP_NONE, OP_CONNECT, OP_DISCONNECT, OP_PAIR };
+enum prompt_kind { PROMPT_NONE, PROMPT_CONFIRM, PROMPT_AUTHORIZE, PROMPT_DISPLAY, PROMPT_PIN, PROMPT_PASSKEY };
+
+/* A connect, disconnect or pair waiting for BlueZ. */
+struct bt_call {
+    char path[PATH_SIZE];
+    enum bt_op op;
+    sd_bus_slot *slot;
+};
+
 static struct {
     struct link link;
-    bool present, powered;
+    bool present, powered, discovering, pairable;
+    char adapter[PATH_SIZE];
+    struct bt_device devices[MAX_DEVICES];
+    size_t count;
+    struct bt_call calls[MAX_CALLS];
+    bool scanning, restore_pairable; /* We started a search; and made the adapter pairable for it. */
+    double scan_until;
+    char owner[NAME_SIZE]; /* BlueZ's unique name: the agent answers only it. */
+    bool agent;
+    struct {
+        enum prompt_kind kind;
+        char device[PATH_SIZE], code[16], service[32];
+        unsigned entered;
+        sd_bus_message *request; /* NULL for a code shown to type. */
+    } prompt;
+    char notice[200];
+    double notice_until;
+    /* The bar's summary. */
     unsigned connected;
     int battery;
     char device[NAME_SIZE];
@@ -71,6 +112,14 @@ static struct {
 } notify;
 
 /* Helpers */
+
+static void push_number_or_nil(lua_State *L, int value)
+{
+    if (value >= 0)
+        lua_pushinteger(L, value);
+    else
+        lua_pushnil(L);
+}
 
 static int next_property(sd_bus_message *message, const char **name, const char **type)
 {
@@ -382,9 +431,12 @@ static void network_lost(void)
     network.kind = NETWORK_OFFLINE;
 }
 
-/* Bluetooth */
+/* Bluetooth: BlueZ's first adapter, every device it knows or hears, the
+   actions on them, and a pairing agent whose questions the panel answers.
+   Ported from blue. */
 
-/* Signal strength and similar chatter while searching don't change what's shown. */
+/* Device1 changes worth reading everything again for: not the chatter of
+   a search (signal strength, advertised data). */
 static bool bluetooth_relevant(const char *interface, sd_bus_message *message)
 {
     if (!strcmp(interface, BLUEZ ".Adapter1") || !strcmp(interface, BLUEZ ".Battery1"))
@@ -396,7 +448,8 @@ static bool bluetooth_relevant(const char *interface, sd_bus_message *message)
         const char *name;
         if (sd_bus_message_read(message, "s", &name) <= 0)
             break;
-        relevant = !strcmp(name, "Connected") || !strcmp(name, "Alias");
+        relevant = strcmp(name, "RSSI") && strcmp(name, "TxPower") && strcmp(name, "ManufacturerData") &&
+                   strcmp(name, "ServiceData");
         if (sd_bus_message_skip(message, "v") < 0 || sd_bus_message_exit_container(message) < 0)
             break;
     }
@@ -426,7 +479,7 @@ static int bluetooth_interfaces_changed(sd_bus_message *message, void *data, sd_
         if (sd_bus_message_read(message, "s", &interface) <= 0)
             break;
         if (!strcmp(interface, BLUEZ ".Adapter1") || !strcmp(interface, BLUEZ ".Battery1") ||
-            (!added && !strcmp(interface, BLUEZ ".Device1")))
+            !strcmp(interface, BLUEZ ".Device1"))
             bluetooth.link.refresh = true;
         if (added && (sd_bus_message_skip(message, "a{sv}") < 0 || sd_bus_message_exit_container(message) < 0))
             break;
@@ -434,51 +487,348 @@ static int bluetooth_interfaces_changed(sd_bus_message *message, void *data, sd_
     return 0;
 }
 
-static int bluetooth_owner_changed(sd_bus_message *message, void *data, sd_bus_error *error)
+static void bluetooth_notice(const char *format, ...) __attribute__((format(printf, 1, 2)));
+static void bluetooth_notice(const char *format, ...)
 {
-    (void)message, (void)data, (void)error;
-    bluetooth.link.request = sd_bus_slot_unref(bluetooth.link.request);
-    bluetooth.link.refresh = true;
+    va_list list;
+    va_start(list, format);
+    vsnprintf(bluetooth.notice, sizeof bluetooth.notice, format, list);
+    va_end(list);
+    bluetooth.notice_until = now_seconds() + 6;
+    services_changed(WATCH_BLUETOOTH);
+}
+
+/* BlueZ's errors, said plainly. */
+static const char *bluez_error(const sd_bus_error *error)
+{
+    static const struct {
+        const char *name, *text;
+    } known[] = {
+        {BLUEZ ".Error.AuthenticationFailed", "the codes didn't match"},
+        {BLUEZ ".Error.AuthenticationCanceled", "it was canceled"},
+        {BLUEZ ".Error.AuthenticationRejected", "it was refused"},
+        {BLUEZ ".Error.AuthenticationTimeout", "it took too long"},
+        {BLUEZ ".Error.ConnectionAttemptFailed", "the device didn't answer"},
+        {BLUEZ ".Error.NotReady", "Bluetooth is off"},
+        {BLUEZ ".Error.InProgress", "it's already under way"},
+        {BLUEZ ".Error.AlreadyConnected", "it's already connected"},
+        {BLUEZ ".Error.DoesNotExist", "the device is gone"},
+        {"org.freedesktop.DBus.Error.NoReply", "the device didn't answer in time"},
+    };
+    for (size_t i = 0; i < sizeof known / sizeof *known; ++i) {
+        if (error->name && !strcmp(error->name, known[i].name))
+            return known[i].text;
+    }
+    return error->message && *error->message ? error->message : error->name ? error->name : "it failed";
+}
+
+static struct bt_device *bluetooth_find(const char *path)
+{
+    for (size_t i = 0; i < bluetooth.count; ++i) {
+        if (!strcmp(bluetooth.devices[i].path, path))
+            return &bluetooth.devices[i];
+    }
+    return NULL;
+}
+
+static const char *bluetooth_name(const char *path)
+{
+    const struct bt_device *device = bluetooth_find(path);
+    return device ? device->name : "the device";
+}
+
+/* Questions from the agent */
+
+static void prompt_close(const char *error)
+{
+    if (bluetooth.prompt.request) {
+        if (error)
+            sd_bus_reply_method_errorf(bluetooth.prompt.request, error, "Canceled");
+        bluetooth.prompt.request = sd_bus_message_unref(bluetooth.prompt.request);
+    }
+    if (bluetooth.prompt.kind != PROMPT_NONE)
+        services_changed(WATCH_BLUETOOTH);
+    memset(&bluetooth.prompt, 0, sizeof bluetooth.prompt);
+}
+
+static bool from_bluez(sd_bus_message *message)
+{
+    const char *sender = sd_bus_message_get_sender(message);
+    return sender && bluetooth.owner[0] && !strcmp(sender, bluetooth.owner);
+}
+
+/* One question at a time; it's answered later, from the panel. */
+static int prompt_begin(sd_bus_message *message, enum prompt_kind kind, const char *device)
+{
+    if (!from_bluez(message))
+        return sd_bus_reply_method_errorf(message, BLUEZ ".Error.Rejected", "Not from BlueZ");
+    if (bluetooth.prompt.request)
+        return sd_bus_reply_method_errorf(message, BLUEZ ".Error.Rejected", "Busy with another request");
+    prompt_close(NULL);
+    bluetooth.prompt.kind = kind;
+    snprintf(bluetooth.prompt.device, sizeof bluetooth.prompt.device, "%s", device);
+    bluetooth.prompt.request = sd_bus_message_ref(message);
+    services_changed(WATCH_BLUETOOTH);
+    return 1;
+}
+
+static int agent_release(sd_bus_message *message, void *data, sd_bus_error *error)
+{
+    (void)data, (void)error;
+    bluetooth.agent = false;
+    prompt_close(BLUEZ ".Error.Canceled");
+    return sd_bus_reply_method_return(message, "");
+}
+
+static int agent_request_pin(sd_bus_message *message, void *data, sd_bus_error *error)
+{
+    (void)data, (void)error;
+    const char *device;
+    int result = sd_bus_message_read(message, "o", &device);
+    return result < 0 ? result : prompt_begin(message, PROMPT_PIN, device);
+}
+
+static int agent_request_passkey(sd_bus_message *message, void *data, sd_bus_error *error)
+{
+    (void)data, (void)error;
+    const char *device;
+    int result = sd_bus_message_read(message, "o", &device);
+    return result < 0 ? result : prompt_begin(message, PROMPT_PASSKEY, device);
+}
+
+static int agent_request_confirmation(sd_bus_message *message, void *data, sd_bus_error *error)
+{
+    (void)data, (void)error;
+    const char *device;
+    uint32_t passkey;
+    int result = sd_bus_message_read(message, "ou", &device, &passkey);
+    if (result < 0)
+        return result;
+    result = prompt_begin(message, PROMPT_CONFIRM, device);
+    if (bluetooth.prompt.kind == PROMPT_CONFIRM)
+        snprintf(bluetooth.prompt.code, sizeof bluetooth.prompt.code, "%06u", passkey % 1000000);
+    return result;
+}
+
+static int agent_request_authorization(sd_bus_message *message, void *data, sd_bus_error *error)
+{
+    (void)data, (void)error;
+    const char *device;
+    int result = sd_bus_message_read(message, "o", &device);
+    return result < 0 ? result : prompt_begin(message, PROMPT_AUTHORIZE, device);
+}
+
+/* What a service UUID is for, in a word or two. */
+static const char *service_name(const char *uuid)
+{
+    static const struct {
+        const char *prefix, *name;
+    } services[] = {
+        {"0000110a", "audio"},          {"0000110b", "audio"},          {"0000110d", "audio"},
+        {"0000110c", "media controls"}, {"0000110e", "media controls"}, {"0000111e", "calls"},
+        {"0000111f", "calls"},          {"00001108", "calls"},          {"00001112", "calls"},
+        {"00001124", "input"},          {"00001812", "input"},          {"00001105", "file transfer"},
+        {"00001106", "file transfer"},  {"00001115", "networking"},     {"00001116", "networking"},
+    };
+    for (size_t i = 0; i < sizeof services / sizeof *services; ++i) {
+        if (!strncasecmp(uuid, services[i].prefix, 8))
+            return services[i].name;
+    }
+    return "a service";
+}
+
+static int agent_authorize_service(sd_bus_message *message, void *data, sd_bus_error *error)
+{
+    (void)data, (void)error;
+    const char *device, *uuid;
+    int result = sd_bus_message_read(message, "os", &device, &uuid);
+    if (result < 0)
+        return result;
+    result = prompt_begin(message, PROMPT_AUTHORIZE, device);
+    if (bluetooth.prompt.kind == PROMPT_AUTHORIZE)
+        snprintf(bluetooth.prompt.service, sizeof bluetooth.prompt.service, "%s", service_name(uuid));
+    return result;
+}
+
+/* Codes to type on the device: answered at once, shown until pairing ends. */
+static int agent_display(sd_bus_message *message, const char *device, const char *code, unsigned entered)
+{
+    if (!from_bluez(message))
+        return sd_bus_reply_method_errorf(message, BLUEZ ".Error.Rejected", "Not from BlueZ");
+    if (bluetooth.prompt.request)
+        return sd_bus_reply_method_errorf(message, BLUEZ ".Error.Rejected", "Busy with another request");
+    bluetooth.prompt.kind = PROMPT_DISPLAY;
+    snprintf(bluetooth.prompt.device, sizeof bluetooth.prompt.device, "%s", device);
+    snprintf(bluetooth.prompt.code, sizeof bluetooth.prompt.code, "%s", code);
+    bluetooth.prompt.entered = entered;
+    services_changed(WATCH_BLUETOOTH);
+    return sd_bus_reply_method_return(message, "");
+}
+
+static int agent_display_pin(sd_bus_message *message, void *data, sd_bus_error *error)
+{
+    (void)data, (void)error;
+    const char *device, *pin;
+    int result = sd_bus_message_read(message, "os", &device, &pin);
+    return result < 0 ? result : agent_display(message, device, pin, 0);
+}
+
+static int agent_display_passkey(sd_bus_message *message, void *data, sd_bus_error *error)
+{
+    (void)data, (void)error;
+    const char *device;
+    uint32_t passkey;
+    uint16_t entered;
+    int result = sd_bus_message_read(message, "ouq", &device, &passkey, &entered);
+    if (result < 0)
+        return result;
+    char code[16];
+    snprintf(code, sizeof code, "%06u", passkey % 1000000);
+    return agent_display(message, device, code, entered);
+}
+
+static int agent_cancel(sd_bus_message *message, void *data, sd_bus_error *error)
+{
+    (void)data, (void)error;
+    if (!from_bluez(message))
+        return sd_bus_reply_method_errorf(message, BLUEZ ".Error.Rejected", "Not from BlueZ");
+    if (bluetooth.prompt.kind != PROMPT_NONE) {
+        /* BlueZ gave up on the call: there's nothing left to answer. */
+        bluetooth.prompt.request = sd_bus_message_unref(bluetooth.prompt.request);
+        prompt_close(NULL);
+        bluetooth_notice("Pairing canceled");
+    }
+    return sd_bus_reply_method_return(message, "");
+}
+
+static const sd_bus_vtable agent_vtable[] = {
+    SD_BUS_VTABLE_START(0),
+    SD_BUS_METHOD("Release", "", "", agent_release, SD_BUS_VTABLE_UNPRIVILEGED),
+    SD_BUS_METHOD("RequestPinCode", "o", "s", agent_request_pin, SD_BUS_VTABLE_UNPRIVILEGED),
+    SD_BUS_METHOD("DisplayPinCode", "os", "", agent_display_pin, SD_BUS_VTABLE_UNPRIVILEGED),
+    SD_BUS_METHOD("RequestPasskey", "o", "u", agent_request_passkey, SD_BUS_VTABLE_UNPRIVILEGED),
+    SD_BUS_METHOD("DisplayPasskey", "ouq", "", agent_display_passkey, SD_BUS_VTABLE_UNPRIVILEGED),
+    SD_BUS_METHOD("RequestConfirmation", "ou", "", agent_request_confirmation, SD_BUS_VTABLE_UNPRIVILEGED),
+    SD_BUS_METHOD("RequestAuthorization", "o", "", agent_request_authorization, SD_BUS_VTABLE_UNPRIVILEGED),
+    SD_BUS_METHOD("AuthorizeService", "os", "", agent_authorize_service, SD_BUS_VTABLE_UNPRIVILEGED),
+    SD_BUS_METHOD("Cancel", "", "", agent_cancel, SD_BUS_VTABLE_UNPRIVILEGED),
+    SD_BUS_VTABLE_END,
+};
+
+static int agent_default_reply(sd_bus_message *message, void *data, sd_bus_error *error)
+{
+    (void)data, (void)error;
+    bluetooth.agent = !sd_bus_message_is_method_error(message, NULL);
     return 0;
 }
 
-static void bluetooth_result(bool present, bool powered, unsigned connected, int battery, const char *device)
+static int agent_registered(sd_bus_message *message, void *data, sd_bus_error *error)
 {
-    char name[NAME_SIZE];
-    copy_utf8(name, sizeof name, device ? device : "");
-    if (bluetooth.present != present || bluetooth.powered != powered || bluetooth.connected != connected ||
-        bluetooth.battery != battery || strcmp(bluetooth.device, name))
-        services_changed(WATCH_BLUETOOTH);
-    bluetooth.present = present;
-    bluetooth.powered = powered;
-    bluetooth.connected = connected;
-    bluetooth.battery = battery;
-    strcpy(bluetooth.device, name);
+    (void)data, (void)error;
+    const sd_bus_error *failed = sd_bus_message_get_error(message);
+    if (failed && strcmp(failed->name, BLUEZ ".Error.AlreadyExists"))
+        return 0;
+    /* The default agent also answers pairing a phone or a keyboard starts. */
+    sd_bus_call_method_async(bluetooth.link.bus, NULL, BLUEZ, "/org/bluez", BLUEZ ".AgentManager1",
+                             "RequestDefaultAgent", agent_default_reply, NULL, "o", AGENT_PATH);
+    return 0;
 }
 
-/* GetManagedObjects: the first adapter by path, and its connected devices.
-   The device shown is the first connected one by path, so it doesn't jump. */
+static void agent_register(void)
+{
+    sd_bus_call_method_async(bluetooth.link.bus, NULL, BLUEZ, "/org/bluez", BLUEZ ".AgentManager1", "RegisterAgent",
+                             agent_registered, NULL, "os", AGENT_PATH, "KeyboardDisplay");
+}
+
+static int bluez_owner_reply(sd_bus_message *message, void *data, sd_bus_error *error)
+{
+    (void)data, (void)error;
+    const char *owner;
+    if (sd_bus_message_is_method_error(message, NULL) || sd_bus_message_read(message, "s", &owner) <= 0)
+        return 0;
+    snprintf(bluetooth.owner, sizeof bluetooth.owner, "%s", owner);
+    agent_register();
+    return 0;
+}
+
+static int bluetooth_owner_changed(sd_bus_message *message, void *data, sd_bus_error *error)
+{
+    (void)data, (void)error;
+    const char *name, *old, *owner;
+    bluetooth.link.request = sd_bus_slot_unref(bluetooth.link.request);
+    bluetooth.link.refresh = true;
+    if (sd_bus_message_read(message, "sss", &name, &old, &owner) <= 0)
+        return 0;
+    /* BlueZ restarted, or left: what it was asking and doing is gone. */
+    prompt_close(NULL);
+    bluetooth.agent = bluetooth.scanning = bluetooth.restore_pairable = false;
+    for (size_t i = 0; i < MAX_CALLS; ++i) {
+        bluetooth.calls[i].slot = sd_bus_slot_unref(bluetooth.calls[i].slot);
+        bluetooth.calls[i].op = OP_NONE;
+    }
+    snprintf(bluetooth.owner, sizeof bluetooth.owner, "%s", owner);
+    if (*owner)
+        agent_register();
+    return 0;
+}
+
+/* The model */
+
+static void bluetooth_result(bool present)
+{
+    /* The bar's summary: the first connected device by path, so it doesn't jump. */
+    unsigned connected = 0;
+    const struct bt_device *shown = NULL;
+    for (size_t i = 0; i < bluetooth.count; ++i) {
+        const struct bt_device *device = &bluetooth.devices[i];
+        if (!device->connected)
+            continue;
+        ++connected;
+        if (!shown || strcmp(device->path, shown->path) < 0)
+            shown = device;
+    }
+    bluetooth.present = present;
+    bluetooth.connected = connected;
+    bluetooth.battery = shown ? shown->battery : -1;
+    snprintf(bluetooth.device, sizeof bluetooth.device, "%s", shown ? shown->name : "");
+    services_changed(WATCH_BLUETOOTH);
+}
+
+static int device_order(const void *a, const void *b)
+{
+    const struct bt_device *x = a, *y = b;
+    if (x->paired != y->paired)
+        return x->paired ? -1 : 1;
+    if (x->connected != y->connected)
+        return x->connected ? -1 : 1;
+    int names = strcasecmp(x->name, y->name);
+    return names ? names : strcmp(x->path, y->path);
+}
+
+/* GetManagedObjects: the first adapter by path, and its devices. */
 static int bluetooth_reply(sd_bus_message *message, void *data, sd_bus_error *error)
 {
     (void)data, (void)error;
     bluetooth.link.request = sd_bus_slot_unref(bluetooth.link.request);
     if (sd_bus_message_is_method_error(message, NULL) ||
         sd_bus_message_enter_container(message, 'a', "{oa{sa{sv}}}") <= 0) {
-        bluetooth_result(false, false, 0, -1, NULL);
+        bluetooth.count = 0;
+        bluetooth.adapter[0] = '\0';
+        bluetooth_result(false);
         return 0;
     }
-    enum { MAX_LINKS = 16 };
-    struct {
-        char path[PATH_SIZE], owner[PATH_SIZE], name[NAME_SIZE];
-        int battery;
-    } links[MAX_LINKS];
-    size_t link_count = 0;
+    static struct {
+        struct bt_device device;
+        char owner[PATH_SIZE];
+    } found[MAX_DEVICES];
+    size_t found_count = 0;
     char adapter[PATH_SIZE] = "";
-    bool powered = false;
+    bool powered = false, discovering = false, pairable = false;
     while (sd_bus_message_enter_container(message, 'e', "oa{sa{sv}}") > 0) {
-        const char *path, *alias = NULL, *owner = NULL;
-        bool is_adapter = false, is_device = false, on = false, link = false;
-        int percent = -1;
+        const char *path, *alias = NULL, *owner = NULL, *icon = NULL, *address = NULL;
+        bool is_adapter = false, is_device = false, named = false;
+        bool on = false, finding = false, open = false;
+        struct bt_device device = {.battery = -1};
         if (sd_bus_message_read(message, "o", &path) <= 0 ||
             sd_bus_message_enter_container(message, 'a', "{sa{sv}}") <= 0)
             break;
@@ -494,22 +844,42 @@ static int bluetooth_reply(sd_bus_message *message, void *data, sd_bus_error *er
             if (sd_bus_message_enter_container(message, 'a', "{sv}") <= 0)
                 break;
             while (next_property(message, &key, &type) > 0) {
-                int read = 0, flag;
+                int read = 0, flag = 0;
                 uint8_t level;
-                if (adapter_props && !strcmp(key, "Powered") && !strcmp(type, "b")) {
+                const char *text;
+                if (adapter_props && !strcmp(type, "b") &&
+                    (!strcmp(key, "Powered") || !strcmp(key, "Discovering") || !strcmp(key, "Pairable"))) {
                     read = sd_bus_message_read(message, "b", &flag);
-                    on = read > 0 && flag;
-                } else if (device_props && !strcmp(key, "Connected") && !strcmp(type, "b")) {
+                    bool *to = key[0] == 'P' && key[1] == 'o' ? &on : key[0] == 'D' ? &finding : &open;
+                    *to = read > 0 && flag;
+                } else if (device_props && !strcmp(type, "b") &&
+                           (!strcmp(key, "Connected") || !strcmp(key, "Paired") || !strcmp(key, "Trusted") ||
+                            !strcmp(key, "Bonded"))) {
                     read = sd_bus_message_read(message, "b", &flag);
-                    link = read > 0 && flag;
+                    bool value = read > 0 && flag;
+                    if (key[0] == 'C')
+                        device.connected = value;
+                    else if (key[0] == 'P')
+                        device.paired = value;
+                    else if (key[0] == 'T')
+                        device.trusted = value;
+                    else
+                        device.bonded = value;
                 } else if (device_props && !strcmp(key, "Alias") && !strcmp(type, "s")) {
                     read = sd_bus_message_read(message, "s", &alias);
+                } else if (device_props && !strcmp(key, "Name") && !strcmp(type, "s")) {
+                    read = sd_bus_message_read(message, "s", &text);
+                    named = read > 0 && *text;
+                } else if (device_props && !strcmp(key, "Icon") && !strcmp(type, "s")) {
+                    read = sd_bus_message_read(message, "s", &icon);
+                } else if (device_props && !strcmp(key, "Address") && !strcmp(type, "s")) {
+                    read = sd_bus_message_read(message, "s", &address);
                 } else if (device_props && !strcmp(key, "Adapter") && !strcmp(type, "o")) {
                     read = sd_bus_message_read(message, "o", &owner);
                 } else if (battery_props && !strcmp(key, "Percentage") && !strcmp(type, "y")) {
                     read = sd_bus_message_read(message, "y", &level);
                     if (read > 0 && level <= 100)
-                        percent = level;
+                        device.battery = level;
                 }
                 if (!finish_property(message, read, type))
                     break;
@@ -521,27 +891,30 @@ static int bluetooth_reply(sd_bus_message *message, void *data, sd_bus_error *er
         sd_bus_message_exit_container(message);
         if (is_adapter && strlen(path) < sizeof adapter && (!*adapter || strcmp(path, adapter) < 0)) {
             strcpy(adapter, path);
-            powered = on;
+            powered = on, discovering = finding, pairable = open;
         }
-        if (is_device && link && owner && link_count < MAX_LINKS && strlen(path) < PATH_SIZE &&
-            strlen(owner) < PATH_SIZE) {
-            strcpy(links[link_count].path, path);
-            strcpy(links[link_count].owner, owner);
-            copy_utf8(links[link_count].name, NAME_SIZE, alias ? alias : "");
-            links[link_count++].battery = percent;
+        /* A device heard nearby but never named is a beacon or the like: left out. */
+        if (is_device && owner && found_count < MAX_DEVICES && strlen(path) < PATH_SIZE &&
+            strlen(owner) < PATH_SIZE && (named || device.paired || device.connected)) {
+            strcpy(device.path, path);
+            copy_utf8(device.name, sizeof device.name, alias ? alias : address ? address : "");
+            copy_utf8(device.icon, sizeof device.icon, icon ? icon : "");
+            copy_utf8(device.address, sizeof device.address, address ? address : "");
+            found[found_count].device = device;
+            strcpy(found[found_count++].owner, owner);
         }
     }
-    unsigned connected = 0;
-    size_t shown = MAX_LINKS;
-    for (size_t i = 0; i < link_count; ++i) {
-        if (strcmp(links[i].owner, adapter))
-            continue;
-        ++connected;
-        if (shown == MAX_LINKS || strcmp(links[i].path, links[shown].path) < 0)
-            shown = i;
+    bluetooth.count = 0;
+    for (size_t i = 0; i < found_count; ++i) {
+        if (!strcmp(found[i].owner, adapter))
+            bluetooth.devices[bluetooth.count++] = found[i].device;
     }
-    bluetooth_result(*adapter != '\0', powered, connected, shown < MAX_LINKS ? links[shown].battery : -1,
-                     shown < MAX_LINKS ? links[shown].name : NULL);
+    qsort(bluetooth.devices, bluetooth.count, sizeof *bluetooth.devices, device_order);
+    strcpy(bluetooth.adapter, adapter);
+    bluetooth.powered = powered;
+    bluetooth.discovering = discovering;
+    bluetooth.pairable = pairable;
+    bluetooth_result(*adapter != '\0');
     return 0;
 }
 
@@ -560,7 +933,10 @@ static bool bluetooth_open(struct link *link)
         sd_bus_add_match_async(link->bus, NULL,
                                "type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',"
                                "member='NameOwnerChanged',arg0='" BLUEZ "'",
-                               bluetooth_owner_changed, NULL, NULL) < 0)
+                               bluetooth_owner_changed, NULL, NULL) < 0 ||
+        sd_bus_add_object_vtable(link->bus, NULL, AGENT_PATH, BLUEZ ".Agent1", agent_vtable, NULL) < 0 ||
+        sd_bus_call_method_async(link->bus, NULL, "org.freedesktop.DBus", "/org/freedesktop/DBus",
+                                 "org.freedesktop.DBus", "GetNameOwner", bluez_owner_reply, NULL, "s", BLUEZ) < 0)
         return false;
     link->refresh = true;
     return true;
@@ -587,7 +963,366 @@ static int bluetooth_request(struct link *link)
 
 static void bluetooth_lost(void)
 {
-    bluetooth_result(false, false, 0, -1, NULL);
+    prompt_close(NULL);
+    for (size_t i = 0; i < MAX_CALLS; ++i) {
+        bluetooth.calls[i].slot = sd_bus_slot_unref(bluetooth.calls[i].slot);
+        bluetooth.calls[i].op = OP_NONE;
+    }
+    bluetooth.agent = bluetooth.scanning = bluetooth.restore_pairable = false;
+    bluetooth.owner[0] = bluetooth.adapter[0] = '\0';
+    bluetooth.count = 0;
+    bluetooth.powered = bluetooth.discovering = false;
+    bluetooth_result(false);
+}
+
+/* Actions */
+
+static int simple_reply(sd_bus_message *message, void *data, sd_bus_error *error)
+{
+    (void)error;
+    const sd_bus_error *failed = sd_bus_message_get_error(message);
+    if (failed)
+        bluetooth_notice("Couldn't %s: %s", (const char *)data, bluez_error(failed));
+    return 0;
+}
+
+static void set_flag(const char *path, const char *interface, const char *name, bool value, const char *what)
+{
+    sd_bus_call_method_async(bluetooth.link.bus, NULL, BLUEZ, path, DBUS_PROPERTIES, "Set", simple_reply,
+                             (void *)what, "ssv", interface, name, "b", (int)value);
+}
+
+static struct bt_call *call_for(const char *path)
+{
+    for (size_t i = 0; i < MAX_CALLS; ++i) {
+        if (bluetooth.calls[i].op != OP_NONE && !strcmp(bluetooth.calls[i].path, path))
+            return &bluetooth.calls[i];
+    }
+    return NULL;
+}
+
+static bool device_call(const char *path, enum bt_op op);
+
+static int device_reply(sd_bus_message *message, void *data, sd_bus_error *error)
+{
+    (void)error;
+    struct bt_call *call = data;
+    enum bt_op op = call->op;
+    char path[PATH_SIZE];
+    strcpy(path, call->path);
+    call->slot = sd_bus_slot_unref(call->slot);
+    call->op = OP_NONE;
+    const sd_bus_error *failed = sd_bus_message_get_error(message);
+    const char *name = bluetooth_name(path);
+    services_changed(WATCH_BLUETOOTH);
+    if (op == OP_PAIR) {
+        if (bluetooth.prompt.kind == PROMPT_DISPLAY && !strcmp(bluetooth.prompt.device, path))
+            prompt_close(NULL);
+        if (failed && strcmp(failed->name, BLUEZ ".Error.AlreadyExists")) {
+            bluetooth_notice("Couldn't pair with %s: %s", name, bluez_error(failed));
+            return 0;
+        }
+        /* Paired: trusted, so it may connect again on its own, then connected. */
+        set_flag(path, BLUEZ ".Device1", "Trusted", true, "trust it");
+        device_call(path, OP_CONNECT);
+        return 0;
+    }
+    if (failed)
+        bluetooth_notice("Couldn't %s %s: %s", op == OP_CONNECT ? "connect to" : "disconnect", name,
+                         bluez_error(failed));
+    else
+        bluetooth_notice("%s %s", op == OP_CONNECT ? "Connected to" : "Disconnected", name);
+    return 0;
+}
+
+static bool device_call(const char *path, enum bt_op op)
+{
+    static const char *const methods[] = {[OP_CONNECT] = "Connect", [OP_DISCONNECT] = "Disconnect", [OP_PAIR] = "Pair"};
+    static const uint64_t timeouts[] = {[OP_CONNECT] = 30000000, [OP_DISCONNECT] = 10000000, [OP_PAIR] = 60000000};
+    struct bt_call *call = NULL;
+    for (size_t i = 0; i < MAX_CALLS && !call; ++i) {
+        if (bluetooth.calls[i].op == OP_NONE)
+            call = &bluetooth.calls[i];
+    }
+    if (!call)
+        return false;
+    sd_bus_message *message = NULL;
+    int result =
+        sd_bus_message_new_method_call(bluetooth.link.bus, &message, BLUEZ, path, BLUEZ ".Device1", methods[op]);
+    if (result >= 0)
+        result = sd_bus_call_async(bluetooth.link.bus, &call->slot, message, device_reply, call, timeouts[op]);
+    sd_bus_message_unref(message);
+    if (result < 0)
+        return false;
+    snprintf(call->path, sizeof call->path, "%s", path);
+    call->op = op;
+    services_changed(WATCH_BLUETOOTH);
+    return true;
+}
+
+static void scan_stop(void)
+{
+    if (!bluetooth.scanning)
+        return;
+    bluetooth.scanning = false;
+    if (bluetooth.link.bus && bluetooth.adapter[0]) {
+        sd_bus_call_method_async(bluetooth.link.bus, NULL, BLUEZ, bluetooth.adapter, BLUEZ ".Adapter1",
+                                 "StopDiscovery", NULL, NULL, "");
+        if (bluetooth.restore_pairable)
+            set_flag(bluetooth.adapter, BLUEZ ".Adapter1", "Pairable", false, "stop being pairable");
+    }
+    bluetooth.restore_pairable = false;
+    services_changed(WATCH_BLUETOOTH);
+}
+
+static int scan_reply(sd_bus_message *message, void *data, sd_bus_error *error)
+{
+    (void)data, (void)error;
+    const sd_bus_error *failed = sd_bus_message_get_error(message);
+    if (failed && strcmp(failed->name, BLUEZ ".Error.InProgress")) {
+        scan_stop();
+        bluetooth_notice("Couldn't search: %s", bluez_error(failed));
+    }
+    return 0;
+}
+
+/* Lua: the actions, refused in bindings. */
+
+static const char *bluetooth_ready(lua_State *L, const char *what)
+{
+    script_no_binding(L, what);
+    if (!bluetooth.link.bus || !bluetooth.adapter[0])
+        return "there's no Bluetooth adapter";
+    return NULL;
+}
+
+static const struct bt_device *checked_device(lua_State *L, int index)
+{
+    const struct bt_device *device = bluetooth_find(luaL_checkstring(L, index));
+    if (!device)
+        luaL_argerror(L, index, "no such device");
+    return device;
+}
+
+/* Each returns true, or false and why. */
+static int bluetooth_failed(lua_State *L, const char *why)
+{
+    lua_pushboolean(L, false);
+    lua_pushstring(L, why);
+    return 2;
+}
+
+static int bluetooth_done(lua_State *L)
+{
+    lua_pushboolean(L, true);
+    return 1;
+}
+
+/* bluetooth.set_powered(on) */
+static int bluetooth_set_powered(lua_State *L)
+{
+    const char *why = bluetooth_ready(L, "bluetooth.set_powered()");
+    bool on = lua_toboolean(L, 1);
+    if (why)
+        return bluetooth_failed(L, why);
+    if (!on)
+        scan_stop();
+    set_flag(bluetooth.adapter, BLUEZ ".Adapter1", "Powered", on, on ? "turn Bluetooth on" : "turn Bluetooth off");
+    bluetooth.powered = on; /* Shown at once; BlueZ's answer confirms or corrects it. */
+    services_changed(WATCH_BLUETOOTH);
+    return bluetooth_done(L);
+}
+
+/* bluetooth.scan(on): search for devices nearby, for at most a minute. */
+static int bluetooth_scan(lua_State *L)
+{
+    const char *why = bluetooth_ready(L, "bluetooth.scan()");
+    bool on = lua_toboolean(L, 1);
+    if (why)
+        return on ? bluetooth_failed(L, why) : bluetooth_done(L);
+    if (!on) {
+        scan_stop();
+        return bluetooth_done(L);
+    }
+    if (!bluetooth.powered)
+        return bluetooth_failed(L, "Bluetooth is off");
+    bluetooth.scan_until = now_seconds() + SCAN_SECONDS;
+    if (bluetooth.scanning)
+        return bluetooth_done(L);
+    /* Pairable while searching, so the device found can pair. */
+    if (!bluetooth.pairable) {
+        set_flag(bluetooth.adapter, BLUEZ ".Adapter1", "Pairable", true, "become pairable");
+        bluetooth.restore_pairable = true;
+    }
+    if (sd_bus_call_method_async(bluetooth.link.bus, NULL, BLUEZ, bluetooth.adapter, BLUEZ ".Adapter1",
+                                 "StartDiscovery", scan_reply, NULL, "") < 0)
+        return bluetooth_failed(L, "couldn't ask BlueZ");
+    bluetooth.scanning = true;
+    services_changed(WATCH_BLUETOOTH);
+    return bluetooth_done(L);
+}
+
+static int device_action(lua_State *L, enum bt_op op, const char *what)
+{
+    const char *why = bluetooth_ready(L, what);
+    if (why)
+        return bluetooth_failed(L, why);
+    const struct bt_device *device = checked_device(L, 1);
+    if (call_for(device->path))
+        return bluetooth_failed(L, "it's already under way");
+    if (op != OP_DISCONNECT && !bluetooth.powered)
+        return bluetooth_failed(L, "Bluetooth is off");
+    if (!device_call(device->path, op))
+        return bluetooth_failed(L, "couldn't ask BlueZ");
+    return bluetooth_done(L);
+}
+
+/* bluetooth.connect(id), disconnect(id), pair(id): pairing trusts the
+   device and connects it once paired. */
+static int bluetooth_connect(lua_State *L) { return device_action(L, OP_CONNECT, "bluetooth.connect()"); }
+static int bluetooth_disconnect(lua_State *L) { return device_action(L, OP_DISCONNECT, "bluetooth.disconnect()"); }
+static int bluetooth_pair(lua_State *L) { return device_action(L, OP_PAIR, "bluetooth.pair()"); }
+
+/* bluetooth.forget(id): unpair it and drop it from the list. */
+static int bluetooth_forget(lua_State *L)
+{
+    const char *why = bluetooth_ready(L, "bluetooth.forget()");
+    if (why)
+        return bluetooth_failed(L, why);
+    const struct bt_device *device = checked_device(L, 1);
+    if (sd_bus_call_method_async(bluetooth.link.bus, NULL, BLUEZ, bluetooth.adapter, BLUEZ ".Adapter1",
+                                 "RemoveDevice", simple_reply, (void *)"forget it", "o", device->path) < 0)
+        return bluetooth_failed(L, "couldn't ask BlueZ");
+    bluetooth_notice("Forgot %s", device->name);
+    return bluetooth_done(L);
+}
+
+/* bluetooth.answer(yes, text): the agent's question. text is the PIN or
+   passkey it asked for; a display prompt is only dismissed. */
+static int bluetooth_answer(lua_State *L)
+{
+    script_no_binding(L, "bluetooth.answer()");
+    bool yes = lua_toboolean(L, 1);
+    const char *text = luaL_optstring(L, 2, "");
+    sd_bus_message *request = bluetooth.prompt.request;
+    enum prompt_kind kind = bluetooth.prompt.kind;
+    if (kind == PROMPT_NONE)
+        return bluetooth_failed(L, "nothing was asked");
+    if (!request) {
+        /* A code shown to type: stop pairing if it's declined. */
+        if (!yes && bluetooth.link.bus)
+            sd_bus_call_method_async(bluetooth.link.bus, NULL, BLUEZ, bluetooth.prompt.device, BLUEZ ".Device1",
+                                     "CancelPairing", NULL, NULL, "");
+        prompt_close(NULL);
+        return bluetooth_done(L);
+    }
+    if (!yes) {
+        prompt_close(BLUEZ ".Error.Rejected");
+        return bluetooth_done(L);
+    }
+    if (kind == PROMPT_PIN) {
+        if (!*text || strlen(text) > 16)
+            return bluetooth_failed(L, "a PIN is 1 to 16 characters");
+        sd_bus_reply_method_return(request, "s", text);
+    } else if (kind == PROMPT_PASSKEY) {
+        char *end;
+        unsigned long passkey = strtoul(text, &end, 10);
+        if (!*text || *end || passkey > 999999)
+            return bluetooth_failed(L, "a passkey is a number up to 999999");
+        sd_bus_reply_method_return(request, "u", (uint32_t)passkey);
+    } else {
+        sd_bus_reply_method_return(request, "");
+    }
+    bluetooth.prompt.request = sd_bus_message_unref(bluetooth.prompt.request);
+    prompt_close(NULL);
+    return bluetooth_done(L);
+}
+
+/* bluetooth.devices(): paired devices first (connected first, then by
+   name), then those heard nearby, each { id, name, icon, address, paired,
+   connected, trusted, battery, busy }. busy is "connecting",
+   "disconnecting" or "pairing". */
+static int bluetooth_devices(lua_State *L)
+{
+    script_reads(L, WATCH_BLUETOOTH);
+    static const char *const busy[] = {NULL, "connecting", "disconnecting", "pairing"};
+    lua_createtable(L, (int)bluetooth.count, 0);
+    for (size_t i = 0; i < bluetooth.count; ++i) {
+        const struct bt_device *device = &bluetooth.devices[i];
+        lua_createtable(L, 0, 9);
+        lua_pushstring(L, device->path);
+        lua_setfield(L, -2, "id");
+        lua_pushstring(L, device->name);
+        lua_setfield(L, -2, "name");
+        lua_pushstring(L, device->icon);
+        lua_setfield(L, -2, "icon");
+        lua_pushstring(L, device->address);
+        lua_setfield(L, -2, "address");
+        lua_pushboolean(L, device->paired || device->bonded);
+        lua_setfield(L, -2, "paired");
+        lua_pushboolean(L, device->connected);
+        lua_setfield(L, -2, "connected");
+        lua_pushboolean(L, device->trusted);
+        lua_setfield(L, -2, "trusted");
+        push_number_or_nil(L, device->battery);
+        lua_setfield(L, -2, "battery");
+        const struct bt_call *call = call_for(device->path);
+        if (call) {
+            lua_pushstring(L, busy[call->op]);
+            lua_setfield(L, -2, "busy");
+        }
+        lua_rawseti(L, -2, (lua_Integer)i + 1);
+    }
+    return 1;
+}
+
+static void push_prompt(lua_State *L)
+{
+    static const char *const kinds[] = {NULL, "confirm", "authorize", "display", "pin", "passkey"};
+    if (bluetooth.prompt.kind == PROMPT_NONE) {
+        lua_pushnil(L);
+        return;
+    }
+    lua_createtable(L, 0, 5);
+    lua_pushstring(L, kinds[bluetooth.prompt.kind]);
+    lua_setfield(L, -2, "kind");
+    lua_pushstring(L, bluetooth.prompt.device);
+    lua_setfield(L, -2, "id");
+    lua_pushstring(L, bluetooth_name(bluetooth.prompt.device));
+    lua_setfield(L, -2, "device");
+    if (bluetooth.prompt.code[0]) {
+        lua_pushstring(L, bluetooth.prompt.code);
+        lua_setfield(L, -2, "code");
+    }
+    if (bluetooth.prompt.service[0]) {
+        lua_pushstring(L, bluetooth.prompt.service);
+        lua_setfield(L, -2, "service");
+    }
+    if (bluetooth.prompt.kind == PROMPT_DISPLAY) {
+        lua_pushinteger(L, bluetooth.prompt.entered);
+        lua_setfield(L, -2, "entered");
+    }
+}
+
+/* Called from status_dispatch: a search ends after a minute, a notice after six seconds. */
+static void bluetooth_tick(double now)
+{
+    if (bluetooth.scanning && now >= bluetooth.scan_until)
+        scan_stop();
+    if (bluetooth.notice[0] && now >= bluetooth.notice_until) {
+        bluetooth.notice[0] = '\0';
+        services_changed(WATCH_BLUETOOTH);
+    }
+}
+
+static double bluetooth_deadline(void)
+{
+    double soonest = -1;
+    if (bluetooth.scanning)
+        soonest = bluetooth.scan_until;
+    if (bluetooth.notice[0] && (soonest < 0 || bluetooth.notice_until < soonest))
+        soonest = bluetooth.notice_until;
+    return soonest;
 }
 
 /* Notifications */
@@ -704,6 +1439,7 @@ static void bus_failed(const struct bus_service *service, double now)
 /* Open what's closed and due, read what came, send what's wanted. */
 void status_dispatch(double now)
 {
+    bluetooth_tick(now);
     for (size_t i = 0; i < BUS_COUNT; ++i) {
         const struct bus_service *service = &buses[i];
         struct link *link = service->link;
@@ -739,7 +1475,7 @@ size_t status_pollfds(struct pollfd *fds)
 
 double status_deadline(double now)
 {
-    double soonest = -1;
+    double soonest = bluetooth_deadline();
     for (size_t i = 0; i < BUS_COUNT; ++i) {
         const struct link *link = buses[i].link;
         double when = -1;
@@ -768,13 +1504,6 @@ void status_stop(void)
 
 /* Lua */
 
-static void push_number_or_nil(lua_State *L, int value)
-{
-    if (value >= 0)
-        lua_pushinteger(L, value);
-    else
-        lua_pushnil(L);
-}
 
 static int network_index(lua_State *L)
 {
@@ -810,8 +1539,15 @@ static int bluetooth_index(lua_State *L)
         lua_pushstring(L, bluetooth.connected ? bluetooth.device : NULL);
     else if (strcmp(key, "battery") == 0)
         push_number_or_nil(L, bluetooth.connected ? bluetooth.battery : -1);
+    else if (strcmp(key, "scanning") == 0)
+        lua_pushboolean(L, bluetooth.scanning || bluetooth.discovering);
+    else if (strcmp(key, "prompt") == 0)
+        push_prompt(L);
+    else if (strcmp(key, "notice") == 0)
+        lua_pushstring(L, bluetooth.notice[0] ? bluetooth.notice : NULL);
     else
-        return luaL_error(L, "bluetooth has present, powered, connected, device and battery, not %s", key);
+        return luaL_error(L, "bluetooth has present, powered, connected, device, battery, scanning, prompt, notice "
+                             "and its functions, not %s", key);
     return 1;
 }
 
@@ -830,9 +1566,12 @@ static int notifications_index(lua_State *L)
     return 1;
 }
 
-static void proxy(lua_State *L, const char *name, lua_CFunction index)
+/* A table whose fields are read live through index, with functions beside them. */
+static void proxy(lua_State *L, const char *name, lua_CFunction index, const luaL_Reg *functions)
 {
     lua_newtable(L);
+    if (functions)
+        luaL_setfuncs(L, functions, 0);
     lua_newtable(L);
     lua_pushcfunction(L, index);
     lua_setfield(L, -2, "__index");
@@ -842,7 +1581,12 @@ static void proxy(lua_State *L, const char *name, lua_CFunction index)
 
 void status_lua(lua_State *L)
 {
-    proxy(L, "network", network_index);
-    proxy(L, "bluetooth", bluetooth_index);
-    proxy(L, "notifications", notifications_index);
+    static const luaL_Reg bluetooth_functions[] = {
+        {"devices", bluetooth_devices},   {"set_powered", bluetooth_set_powered}, {"scan", bluetooth_scan},
+        {"connect", bluetooth_connect},   {"disconnect", bluetooth_disconnect},   {"pair", bluetooth_pair},
+        {"forget", bluetooth_forget},     {"answer", bluetooth_answer},           {NULL, NULL},
+    };
+    proxy(L, "network", network_index, NULL);
+    proxy(L, "bluetooth", bluetooth_index, bluetooth_functions);
+    proxy(L, "notifications", notifications_index, NULL);
 }

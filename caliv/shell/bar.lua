@@ -173,7 +173,7 @@ local function bluetooth_chip()
   return chip {
     id = "bluetooth",
     on_hover = hover("bluetooth"),
-    on_click = function() exec.run("deal --app-id blue --columns 84 --rows 26 -e blue") end,
+    on_click = function() caliv.send("bluetooth", "toggle") end,
     Icon { icon, size = 16, color = bluetooth.powered and on_surface or on_variant },
     hovering.bluetooth.value and label(text, { enter = { opacity = 0 } }) or nil,
   }

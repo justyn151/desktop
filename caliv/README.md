@@ -34,7 +34,7 @@ caliv --snapshot COMPONENT.lua OUT.png [-w WIDTH] [-H HEIGHT] [-s SCALE]
 
 `caliv` loads every `*.lua` in `~/.config/caliv/` (or `DIRECTORY`) in name
 order and draws each on its layer surfaces. The shipped components
-([shell/](shell/): `bar.lua`, `launcher.lua`, `mixer.lua`, `osd.lua`) are written there
+([shell/](shell/): `bar.lua`, `bluetooth.lua`, `launcher.lua`, `mixer.lua`, `osd.lua`) are written there
 the first time a caliv that has them starts. The directory's `.shipped`
 lists them with a hash of what was written: a new caliv adds the components
 it brings and replaces the ones still exactly as an earlier caliv wrote
@@ -49,7 +49,10 @@ has no `on_message` or failed in it). With no words it only checks that the
 component is loaded. dwl's Super+D runs `caliv msg launcher toggle`, and
 `run` when that fails; notify leaves its own OSD out while `caliv msg osd`
 succeeds. The bar's volume chip opens the sound panel on a right-click
-(`caliv msg mixer toggle`, or `toggle input`, `apps`, `devices` for a tab).
+(`caliv msg mixer toggle`, or `toggle input`, `apps`, `devices` for a tab),
+and its Bluetooth chip the Bluetooth panel on a click (`caliv msg bluetooth
+toggle`). The panels take the keyboard once clicked, so typing goes on to
+the window until then; a click outside, or Escape, closes them.
 
 - **Saving a file reloads that component** and nothing else. Adding a file
   loads it; removing or renaming it away closes it.
@@ -259,7 +262,12 @@ Read in a binding, these build the component again when they change.
 | `audio.set_volume(v)`, `change_volume(d)`, `set_muted(b)`, `toggle_muted()` | Change it; `change_volume` stops at 100%. `set_input_volume` and the rest for the microphone |
 | `battery.present`, `.percent`, `.status`, `.charging`, `.plugged`, `.seconds` | The batteries together; `seconds` until empty or full, when known |
 | `network.present`, `.connected`, `.kind`, `.ssid`, `.strength` | NetworkManager's primary connection: `kind` is `wifi`, `ethernet`, `other` or `offline` |
-| `bluetooth.present`, `.powered`, `.connected`, `.device`, `.battery` | The first adapter; `connected` counts devices, `device` is the first one's name |
+| `bluetooth.present`, `.powered`, `.connected`, `.device`, `.battery`, `.scanning` | The first adapter; `connected` counts devices, `device` is the first one's name |
+| `bluetooth.devices()` | Paired devices first (connected first, then by name), then named ones heard nearby: `{ id, name, icon, address, paired, connected, trusted, battery, busy }`. `icon` is BlueZ's (`audio-headset`, `input-mouse`, …); `busy` is `connecting`, `disconnecting` or `pairing` |
+| `bluetooth.set_powered(b)`, `scan(b)` | Turn the adapter on or off; search nearby (for a minute; `scan(false)` stops it). Each returns `true`, or `false` and why |
+| `bluetooth.connect(id)`, `disconnect(id)`, `pair(id)`, `forget(id)` | Pairing trusts the device and connects it once paired; forgetting unpairs it. The outcome comes as `bluetooth.notice` |
+| `bluetooth.prompt`, `bluetooth.answer(yes, text)` | caliv is BlueZ's pairing agent while it runs (so the adapter is pairable then; pairing still needs an answer). A question is `{ kind, id, device, code, service, entered }`: `kind` is `confirm` (does the device show `code`?), `authorize` (may it use `service`?), `display` (type `code` on it), `pin` or `passkey` (answer with `text`) |
+| `bluetooth.notice` | What the last action came to, such as `Connected to WH-CH720N` or why it failed, for 6 s |
 | `notifications.present`, `.dnd`, `.unread` | notify's do not disturb and unread count |
 | `brightness.present`, `.percent` | The first backlight, 0 to 100 |
 | `apps.search(query, { limit = 50, commands })` | The desktop's applications, and the commands on `PATH` (by default only when `query` isn't empty), matched as `run` matches; a list of `{ id, name, generic, icon, terminal, command }` and the count before `limit`. `icon` is a path from the icon theme (GTK's, then hicolor, Adwaita, breeze), or `nil` |
@@ -276,8 +284,8 @@ Read in a binding, these build the component again when they change.
 The compositor service speaks dwl's IPC (`dwl-ipc-unstable-v2`); on the new
 compositor it will speak ext-workspace and foreign toplevels, and components
 won't see the difference. Actions are refused in bindings: call them from
-handlers and timers. Network, Bluetooth and notifications are read-only
-until caliv 0.5; until then the bar opens `net`, `blue` and
+handlers and timers. The network and notifications are read-only until
+the Wi-Fi panel and caliv 0.6; until then the bar opens `net` and
 `notify history` for changes.
 
 ### What a component can use

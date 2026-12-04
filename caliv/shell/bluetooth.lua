@@ -1,0 +1,399 @@
+-- The Bluetooth panel: drops from the bar's Bluetooth chip (click it, or
+-- `caliv msg bluetooth toggle`). The switch turns the adapter on and off.
+--
+--   My devices   click one to connect or disconnect it; its arrow shows
+--                Forget
+--   Nearby       found while the panel is open (a search lasts a minute;
+--                Search starts another); click one to pair, trust and
+--                connect it
+--
+-- When a device asks to confirm a code, for a PIN, or to use a service,
+-- the question shows at the top, and the panel opens for it if it's closed. A click outside closes the panel; once it
+-- has been clicked it takes keys, and Escape closes it.
+
+local font = theme.sans -- caliv.conf's [font] sans
+local width = 380       -- The card.
+local pad = 16
+local inner = width - 2 * pad
+local badge = 40
+local row_pad = 10
+local text_width = inner - 2 * row_pad - badge - 12 - 12 - 84 -- Beside the badge and the action.
+
+local function tone(level) return caliv.mix(theme.background, theme.foreground, level) end
+local surface = caliv.alpha(tone(0.05), 0.98)
+local container = tone(0.10)
+local container_high = tone(0.14)
+local on_surface = theme.foreground
+local on_variant = caliv.alpha(theme.foreground, 0.62)
+local primary = theme.accent
+local on_primary = theme.background
+local layer_hover = caliv.alpha(theme.foreground, 0.07)
+local clear = caliv.alpha(theme.foreground, 0)
+
+local quick = spring { stiffness = 420, damping = 34 }
+local soft = ease { duration = 0.16 }
+
+local icons = {
+  bluetooth = "\u{f00af}", connected = "\u{f00b1}", off = "\u{f00b2}",
+  headset = "\u{f02ce}", headphones = "\u{f02cb}", speaker = "\u{f04c3}", keyboard = "\u{f030c}",
+  mouse = "\u{f037d}", gamepad = "\u{f0296}", phone = "\u{f011c}", computer = "\u{f0322}",
+  display = "\u{f0379}", watch = "\u{f0897}", down = "\u{f0140}", search = "\u{f0349}",
+  forget = "\u{f0a7a}", key = "\u{f0306}", shield = "\u{f0498}",
+}
+
+-- BlueZ's icon names (freedesktop's) to the glyphs.
+local kinds = {
+  ["audio-headset"] = icons.headset, ["audio-headphones"] = icons.headphones,
+  ["audio-card"] = icons.speaker, ["input-keyboard"] = icons.keyboard, ["input-mouse"] = icons.mouse,
+  ["input-tablet"] = icons.mouse, ["input-gaming"] = icons.gamepad, phone = icons.phone,
+  computer = icons.computer, ["video-display"] = icons.display, ["multimedia-player"] = icons.speaker,
+}
+local function kind_icon(name) return kinds[name] or icons.bluetooth end
+
+local open = state(false)
+local expanded = state(nil) -- The device whose Forget shows.
+local message = state(nil)  -- Why the last action was refused.
+local answer = state("")    -- What's typed for a PIN or passkey.
+local turns = state(0)      -- The search spinner's turns.
+
+local function close()
+  open.value = false
+  bluetooth.scan(false)
+end
+
+local function show()
+  open.value, expanded.value, message.value = true, nil, nil
+  bluetooth.scan(true)
+end
+
+caliv.on_message(function(what)
+  if what == "toggle" then
+    if open.value then close() else show() end
+  elseif what == "show" then
+    show()
+  elseif what == "hide" then
+    close()
+  end
+end)
+
+-- A device asking to pair (a phone, a keyboard) opens the panel to ask.
+caliv.on_change(function() return bluetooth.prompt and bluetooth.prompt.kind end, function(now)
+  if now and not open.value then open.value, expanded.value, message.value = true, nil, nil end
+end)
+
+-- The spinner turns once a second while a search runs and the panel shows.
+caliv.every(1, function()
+  if open.value and bluetooth.scanning then turns.value = turns.value + 1 end
+end)
+
+-- Each action says why when it's refused.
+local function act(ok, why) message.value = (not ok) and why or nil end
+
+local function toggle(id)
+  if expanded.value == id then expanded.value = nil else expanded.value = id end
+end
+
+-- Pieces
+
+local function label(text, size, color, weight)
+  return Text { text, font = font .. (weight and (":" .. weight) or ""), size = size or 14, color = color or on_surface }
+end
+
+local function clipped(text, w, size, color, weight)
+  return Box { width = w, clip = true, align = "start", label(text, size, color, weight) }
+end
+
+-- A pill button: filled for the main action, tonal for the rest.
+local function button(text, click, filled, id)
+  return Box {
+    id = id, height = 32, padding = { 0, 14 }, radius = 16,
+    background = filled and primary or container_high,
+    hovered = { background = filled and caliv.mix(primary, on_surface, 0.12) or caliv.mix(container_high, on_surface, 0.06) },
+    pressed = { scale = 0.95 },
+    animate = { background = soft, scale = quick },
+    on_click = click,
+    label(text, 13, filled and on_primary or on_surface, "semibold"),
+  }
+end
+
+-- The on/off switch.
+local function switch(on, click)
+  return Box {
+    id = "switch", width = 52, height = 30, radius = 15, cursor = "pointer",
+    background = on and primary or container_high,
+    border = on and 0 or 2, border_color = caliv.alpha(on_surface, 0.3),
+    animate = { background = soft },
+    on_click = click,
+    Box {
+      width = on and 22 or 16, height = on and 22 or 16, radius = 11,
+      background = on and on_primary or on_variant,
+      translate_x = on and 11 or -11,
+      animate = { translate_x = quick, width = quick, height = quick, background = soft },
+    },
+  }
+end
+
+local function section(text, extra)
+  return Row {
+    padding = { 6, 4, 2, 4 }, gap = 8,
+    label(text, 12, on_variant, "semibold"),
+    Spacer {},
+    extra or false,
+  }
+end
+
+local function empty(text, icon, extra)
+  return Column {
+    id = "empty", padding = { 24, 0 }, gap = 10, align = "center",
+    enter = { opacity = 0 },
+    Icon { icon, size = 30, color = on_variant },
+    label(text, 14, on_variant),
+    extra or false,
+  }
+end
+
+-- The question from the pairing agent.
+
+local function prompt_card(p)
+  local title, body, actions
+  if p.kind == "confirm" then
+    title = "Pair with " .. p.device .. "?"
+    body = "Check that it shows this code"
+    actions = { button("Cancel", function() act(bluetooth.answer(false)) end),
+                button("Pair", function() act(bluetooth.answer(true)) end, true) }
+  elseif p.kind == "authorize" then
+    title = "Allow " .. p.device .. "?"
+    body = p.service and ("It wants to use " .. p.service) or "It wants to pair"
+    actions = { button("Deny", function() act(bluetooth.answer(false)) end),
+                button("Allow", function() act(bluetooth.answer(true)) end, true) }
+  elseif p.kind == "display" then
+    title = "Type this on " .. p.device
+    body = "Then press Enter on it"
+    actions = { button("Cancel", function() act(bluetooth.answer(false)) end) }
+  else
+    title = p.device .. " asks for a " .. (p.kind == "pin" and "PIN" or "passkey")
+    body = p.kind == "pin" and "Often 0000 or 1234, or the one in its manual" or "The number it shows"
+    local function submit() act(bluetooth.answer(true, answer.value)) answer.value = "" end
+    actions = { button("Cancel", function() act(bluetooth.answer(false)) end),
+                button("Send", submit, true) }
+    body = Column {
+      gap = 8,
+      label(body, 12, on_variant),
+      Row {
+        height = 40, radius = 20, padding = { 0, 14 }, background = surface,
+        Input {
+          id = "code", grow = 1, size = 15, font = font,
+          value = function() return answer.value end,
+          placeholder = p.kind == "pin" and "PIN" or "Passkey",
+          focus = true,
+          on_change = function(text) answer.value = text end,
+          on_submit = submit,
+        },
+      },
+    }
+  end
+  return Column {
+    id = "prompt", padding = 16, gap = 10, radius = 22,
+    background = caliv.alpha(primary, 0.14),
+    enter = { opacity = 0, translate_y = -8 },
+    Row { gap = 10, Icon { icons.key, size = 18, color = primary }, label(title, 15, on_surface, "bold") },
+    type(body) == "string" and label(body, 12, on_variant) or body,
+    p.code and Row {
+      gap = 6, justify = "center", padding = { 4, 0 },
+      (function()
+        local digits = {}
+        for i = 1, #p.code do
+          local typed = p.kind == "display" and i <= (p.entered or 0)
+          digits[i] = Box {
+            width = 34, height = 42, radius = 10, background = typed and primary or surface,
+            label(p.code:sub(i, i), 22, typed and on_primary or on_surface, "bold"),
+          }
+        end
+        return digits
+      end)(),
+    } or false,
+    Row { gap = 8, justify = "end", actions },
+  }
+end
+
+-- Devices
+
+local function subtitle(d)
+  if d.busy then return (d.busy:gsub("^%l", string.upper)) .. "\u{2026}" end
+  if d.connected then return d.battery and ("Connected \u{00b7} " .. d.battery .. "%") or "Connected" end
+  if d.paired then return "Not connected" end
+  return d.address ~= "" and d.address or "Nearby"
+end
+
+local function device_row(d)
+  local more = expanded.value == d.id
+  local action
+  if d.busy then
+    action = Box { width = 32, height = 32,
+      Arc { width = 20, height = 20, from = 0, to = 0.7, thickness = 2.5, color = primary,
+            rotation = turns.value * 360, animate = { rotation = ease { duration = 1, curve = "linear" } } } }
+  elseif d.paired then
+    action = Box {
+      id = "more" .. d.id, width = 32, height = 32, radius = 16,
+      hovered = { background = layer_hover }, animate = { background = soft },
+      on_click = function() toggle(d.id) end,
+      Icon { icons.down, size = 18, color = on_variant, rotation = more and 180 or 0, animate = { rotation = quick } },
+    }
+  else
+    action = button("Pair", function() act(bluetooth.pair(d.id)) end, false, "pair" .. d.id)
+  end
+  local function click()
+    if d.busy then return end
+    if not d.paired then act(bluetooth.pair(d.id))
+    elseif d.connected then act(bluetooth.disconnect(d.id))
+    else act(bluetooth.connect(d.id)) end
+  end
+  return Column {
+    id = "device" .. d.id,
+    Row {
+      padding = { 10, row_pad }, gap = 12, radius = 20,
+      background = d.connected and caliv.alpha(primary, 0.10) or clear,
+      hovered = { background = d.connected and caliv.alpha(primary, 0.16) or layer_hover },
+      animate = { background = soft },
+      on_click = click,
+      Box {
+        width = badge, height = badge, radius = badge / 2,
+        background = d.connected and primary or container_high,
+        animate = { background = soft },
+        Icon { kind_icon(d.icon), size = 20, color = d.connected and on_primary or on_surface },
+      },
+      Column {
+        gap = 2, grow = 1,
+        clipped(d.name, text_width, 14, on_surface, "semibold"),
+        clipped(subtitle(d), text_width, 12, d.connected and primary or on_variant),
+      },
+      action,
+    },
+    more and Row {
+      id = "actions" .. d.id, gap = 8, padding = { 2, row_pad, 6, row_pad + badge + 12 },
+      enter = { opacity = 0, translate_y = -6 },
+      button(d.connected and "Disconnect" or "Connect", click, false, "connect" .. d.id),
+      Box {
+        id = "forget" .. d.id, height = 32, padding = { 0, 14 }, radius = 16, gap = 6,
+        background = caliv.alpha(theme.urgent, 0.14),
+        hovered = { background = caliv.alpha(theme.urgent, 0.22) }, animate = { background = soft },
+        on_click = function() expanded.value = nil act(bluetooth.forget(d.id)) end,
+        Row { gap = 6, Icon { icons.forget, size = 15, color = theme.urgent }, label("Forget", 13, theme.urgent, "semibold") },
+      },
+    } or false,
+  }
+end
+
+local function lists()
+  local mine, nearby = {}, {}
+  for _, d in ipairs(bluetooth.devices()) do
+    if d.paired then mine[#mine + 1] = device_row(d) else nearby[#nearby + 1] = device_row(d) end
+  end
+  local searching = bluetooth.scanning
+  local spinner = searching and Row {
+    gap = 6,
+    Arc { width = 14, height = 14, from = 0, to = 0.7, thickness = 2, color = primary,
+          rotation = turns.value * 360, animate = { rotation = ease { duration = 1, curve = "linear" } } },
+    label("Searching", 12, on_variant),
+  } or Box {
+    id = "search", height = 26, padding = { 0, 10 }, radius = 13, background = container,
+    hovered = { background = container_high }, animate = { background = soft },
+    on_click = function() act(bluetooth.scan(true)) end,
+    Row { gap = 5, Icon { icons.search, size = 13, color = on_variant }, label("Search", 12, on_variant, "semibold") },
+  }
+  return Scroll {
+    id = "lists", max_height = 420,
+    Column {
+      gap = 2,
+      #mine > 0 and section("My devices") or false,
+      #mine > 0 and List { gap = 2, mine } or false,
+      section("Nearby", spinner),
+      #nearby > 0 and List { gap = 2, nearby }
+        or Box { padding = { 8, 4, 12, 4 }, align = "start",
+                 label(searching and "Put the device in pairing mode" or "Nothing found", 13, on_variant) },
+    },
+  }
+end
+
+-- The panel
+
+local function body()
+  if not bluetooth.present then return empty("No Bluetooth adapter", icons.off) end
+  if not bluetooth.powered then
+    return empty("Bluetooth is off", icons.off,
+                 button("Turn on", function() act(bluetooth.set_powered(true)) bluetooth.scan(true) end, true))
+  end
+  return lists()
+end
+
+local function header()
+  local connected = bluetooth.connected or 0
+  return Row {
+    gap = 10, padding = { 2, 4, 0, 4 },
+    Icon { bluetooth.powered and icons.bluetooth or icons.off, size = 20, color = primary },
+    Column {
+      gap = 0, grow = 1,
+      label("Bluetooth", 17, on_surface, "bold"),
+      bluetooth.powered and connected > 0
+        and label(connected == 1 and (bluetooth.device or "1 device") or (connected .. " devices"), 12, on_variant)
+        or false,
+    },
+    bluetooth.present and switch(bluetooth.powered, function()
+      local on = not bluetooth.powered
+      act(bluetooth.set_powered(on))
+      if on then bluetooth.scan(true) end
+    end) or false,
+  }
+end
+
+local function footer()
+  local text = message.value or bluetooth.notice
+  if not text then return nil end
+  return Row {
+    id = "notice", padding = { 0, 6 }, enter = { opacity = 0 },
+    clipped(text, inner - 12, 12, message.value and theme.urgent or on_variant),
+  }
+end
+
+return Layer {
+  layer = "overlay",
+  anchor = "fill",
+  exclusive = -1,
+  output = "focused",
+  keyboard = "on_demand", -- Keys go to it once it's clicked; typing elsewhere goes on.
+  namespace = "caliv-bluetooth",
+  visible = function() return open.value end,
+  on_key = function(key)
+    if key == "Escape" then close() return true end
+    return false
+  end,
+
+  -- Anywhere but the card closes it.
+  Column {
+    self = "stretch", align = "end", padding = { 48, 6, 0, 0 },
+    on_click = close,
+    cursor = "default",
+    Column {
+      id = "card",
+      width = width, padding = pad, gap = 12, radius = 28,
+      background = surface,
+      border = 1, border_color = caliv.alpha(on_surface, 0.07),
+      shadow = { y = 10, blur = 36, color = "#00000066" },
+      clip = true,
+      on_click = function() end, -- Clicks on the card stay on it.
+      reveal_x = 0.7, reveal_y = 0,
+      enter = { reveal = 0, opacity = 0.6, translate_y = -8 },
+      exit = { reveal = 0, opacity = 0 },
+      animate = {
+        reveal = spring { stiffness = 170, damping = 26 },
+        opacity = ease { duration = 0.2 },
+        translate_y = spring { stiffness = 300, damping = 28 },
+        height = spring { stiffness = 380, damping = 36 },
+      },
+      header,
+      function() return bluetooth.prompt and prompt_card(bluetooth.prompt) or nil end,
+      body,
+      footer,
+    },
+  },
+}
