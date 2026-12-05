@@ -6,8 +6,10 @@
 --   ui.switch { on, on_change, id }                  on_change(new_value)
 --   ui.slider { value, on_change, width, step, id }  value 0 to 1; dragged or scrolled
 --   ui.segmented { options, value, on_change, id }   options: { { value, "Label" }, ... }
+--   ui.field { value, placeholder, on_submit, on_change, width, id }   a one-line text field
 --   ui.row { title, subtitle, leading, trailing, on_click, id }
 --   ui.section { "Title", ...rows }                  a heading over a card of rows
+--   ui.nav { icon, "Label", selected, on_click, id } a sidebar's entry
 --
 -- Everything follows `style`, so caliv.conf's [style] changes it too. Put a
 -- file of the same name in ~/.config/caliv/lib/ to change them all.
@@ -122,6 +124,22 @@ function ui.segmented(t)
   return Row { id = t.id, padding = 4, gap = 2, radius = style.round(20), background = style.container_high, items }
 end
 
+-- A one-line text field: on_submit(text) on Enter, on_change(text) at
+-- every edit.
+function ui.field(t)
+  return Row {
+    id = t.id, width = t.width or 240, height = 36, padding = { 0, 14 }, radius = style.round(12),
+    background = style.container_high, cursor = "text",
+    border = 1, border_color = style.outline,
+    Input {
+      id = (t.id or "field") .. ":input", grow = 1,
+      value = t.value, placeholder = t.placeholder,
+      font = style.font, size = 13, color = style.on_surface, placeholder_color = style.on_variant,
+      on_submit = t.on_submit, on_change = t.on_change,
+    },
+  }
+end
+
 -- A list row: an icon, a title over a subtitle, and something at the end.
 function ui.row(t)
   local leading = t.leading
@@ -144,6 +162,21 @@ function ui.row(t)
       t.subtitle and ui.text(t.subtitle, { size = 12, color = style.on_variant }) or nil,
     },
     t.trailing,
+  }
+end
+
+-- A sidebar's entry: Material 3's navigation drawer item.
+function ui.nav(t)
+  local on = t.selected
+  return Row {
+    id = t.id, height = 44, padding = { 0, 16 }, gap = 12, radius = style.round(22), cursor = "pointer",
+    background = on and caliv.alpha(style.primary, 0.18) or style.clear,
+    hovered = not on and { background = caliv.alpha(style.on_surface, 0.06) } or nil,
+    pressed = { scale = 0.97 },
+    animate = { background = style.soft, scale = style.quick },
+    on_click = t.on_click,
+    Icon { t[1], size = 18, color = on and style.primary or style.on_variant },
+    ui.text(t[2], { size = 14, weight = "semibold", color = on and style.on_surface or style.on_variant }),
   }
 end
 

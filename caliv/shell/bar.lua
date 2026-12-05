@@ -10,10 +10,16 @@
 -- panel, right-click for the quick switch (do not disturb, Bluetooth, Wi-Fi,
 -- mute); scroll the volume to change it. Hover them for more.
 
+-- caliv.conf's [bar] (Settings sets them):
+local conf = require "conf"
+local height = conf.get("bar", "height", 34)                         -- The bar's own height.
+local workspace_numbers = conf.get("bar", "workspace_numbers", false) -- Each workspace's number in its dot, or plain dots.
+local time_format = (conf.get("bar", "hours", 24) == 12 and "%-I:%M" or "%H:%M")
+  .. (conf.get("bar", "seconds", false) and ":%S" or "")
+  .. (conf.get("bar", "hours", 24) == 12 and " %p" or "")
+
 local font = style.font
-local height = 34   -- The island's own height.
 local margin = 6    -- Around it; the bottom one leaves room for its shadow.
-local workspace_numbers = false -- Each workspace's number in its dot, or plain dots.
 
 -- Colours, as Material 3 builds them from a few roles.
 local tone = style.tone
@@ -166,7 +172,7 @@ local clock_chip = chip {
   background = container,
   hovered = { background = tone(0.16) },
   on_click = closing(function() show_date.value = not show_date.value end),
-  Text { function() return clock.format("%H:%M") end, font = font .. ":bold", size = 14, color = on_surface },
+  Text { function() return clock.format(time_format) end, font = font .. ":bold", size = 14, color = on_surface },
   function()
     if not show_date.value then return nil end
     return label(clock.format("%A, %-d %B"), { color = on_variant, enter = { opacity = 0 } })

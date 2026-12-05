@@ -61,10 +61,12 @@ local function set_open(on)
   notifications.set_viewing(on)
 end
 
-caliv.on_message(function(what)
+-- `caliv msg history dnd on` (or off): do not disturb, as Settings sets it.
+caliv.on_message(function(what, value)
   if what == "toggle" then set_open(not open.value)
   elseif what == "show" then set_open(true)
-  elseif what == "hide" then set_open(false) end
+  elseif what == "hide" then set_open(false)
+  elseif what == "dnd" then notifications.set_dnd(value == "on") end
 end)
 
 local function label(text, size, color, weight)

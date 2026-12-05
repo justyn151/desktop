@@ -167,6 +167,7 @@ static struct {
         float tint, opacity, roundness;
         uint32_t danger;
     } look;
+    uint64_t sections; /* A hash of caliv.conf's other sections: the components' own. */
     bool running;
 } caliv;
 
@@ -214,13 +215,25 @@ static Color role_color(int role)
 }
 
 /* caliv.conf, beside the components: [animation] speed and enabled,
-   [font] sans and mono, [style] glass, tint, opacity, roundness, danger. */
+   [font] sans and mono, [style] glass, tint, opacity, roundness, danger.
+   Any other section, such as [bar], is the components' own (lib/conf.lua
+   reads it): caliv only notices that it changed. */
 struct config {
     double speed;
     bool enabled;
     struct fonts fonts;
     struct look look;
+    uint64_t sections;
 };
+
+static void hash_text(uint64_t *hash, const char *text)
+{
+    for (const char *c = text;; ++c) { /* FNV-1a, the terminator included. */
+        *hash = (*hash ^ (unsigned char)*c) * 0x100000001b3ull;
+        if (!*c)
+            break;
+    }
+}
 
 static bool config_fraction(const char *value, float low, float high, float *out)
 {
@@ -235,6 +248,12 @@ static bool config_fraction(const char *value, float low, float high, float *out
 static void config_line(void *data, const char *section, const char *key, const char *value, int line)
 {
     struct config *config = data;
+    if (strcmp(section, "animation") != 0 && strcmp(section, "font") != 0 && strcmp(section, "style") != 0) {
+        hash_text(&config->sections, section);
+        hash_text(&config->sections, key ? key : "");
+        hash_text(&config->sections, key ? value : "");
+        return;
+    }
     if (!key) {
         fprintf(stderr, "caliv: caliv.conf:%d: not a key = value line\n", line);
         return;
@@ -281,7 +300,8 @@ static void palette_changed(void);
 
 static void config_load(void)
 {
-    struct config config = {.speed = 1, .enabled = true, .fonts = {DEFAULT_SANS, DEFAULT_MONO}, .look = DEFAULT_LOOK};
+    struct config config = {.speed = 1, .enabled = true, .fonts = {DEFAULT_SANS, DEFAULT_MONO}, .look = DEFAULT_LOOK,
+                            .sections = 0xcbf29ce484222325ull};
     char *path = NULL;
     if (asprintf(&path, "%s/caliv.conf", caliv.directory) >= 0) {
         int error = desk_ini_load(path, config_line, &config);
@@ -293,9 +313,10 @@ static void config_load(void)
     bool changed = memcmp(&config.fonts, &caliv.fonts, sizeof config.fonts) != 0 ||
                    config.look.glass != caliv.look.glass || config.look.tint != caliv.look.tint ||
                    config.look.opacity != caliv.look.opacity || config.look.roundness != caliv.look.roundness ||
-                   config.look.danger != caliv.look.danger;
+                   config.look.danger != caliv.look.danger || config.sections != caliv.sections;
     caliv.fonts = config.fonts;
     caliv.look = config.look;
+    caliv.sections = config.sections;
     if (changed && caliv.theme.count)
         palette_changed(); /* What reads theme builds again with the new fonts and look. */
 }

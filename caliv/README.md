@@ -58,7 +58,7 @@ click and do their quick switch on a right-click. The volume chip opens the soun
 its Bluetooth chip the Bluetooth panel on a click (`caliv msg bluetooth
 toggle`), its network chip the Wi-Fi panel (`caliv msg wifi toggle`), and
 its bell the notification history (`caliv msg history toggle`, or `notify
-history`). A right-click turns do not disturb on and off on the bell, Bluetooth
+history`; `caliv msg history dnd on` or `off` sets do not disturb). A right-click turns do not disturb on and off on the bell, Bluetooth
 and Wi-Fi on and off on theirs, and mutes on the volume chip. The panels take the keyboard once clicked, so typing goes on to
 the window until then; a click outside, or Escape, closes them. They sit
 below the bar rather than over it, so a click on the bar closes them and
@@ -122,9 +122,28 @@ too.
   roundness = 1
   # Buttons that destroy something.
   danger = #d93a3f
+
+  [bar]
+  # Each workspace's number in its dot.
+  workspace_numbers = false
+  # The bar's height: 30, 34 or 40 in Settings.
+  height = 34
+  # 24 or 12, and whether the clock shows seconds.
+  hours = 24
+  seconds = false
+
+  [notifications]
+  # Seconds a card stays, cards on screen at once, entries the history keeps.
+  timeout = 4
+  max_visible = 4
+  history = 100
   ```
 
   Comments go on lines of their own: a `#` after a value is part of it.
+  `[animation]`, `[font]` and `[style]` are caliv's; any other section
+  belongs to the components (`[bar]` to bar.lua, `[notifications]` to
+  notifications.lua), which read it with `conf.get` (below). Saving one
+  runs the components again.
 
   `[style]` is the look every shipped component shares, through `style`
   (below); saving it redraws them all.
@@ -161,10 +180,26 @@ return Window {
 ```
 
 caliv ships one app so far, **Settings** (`caliv app settings`, or
-"Settings" in the launcher): frosted glass, the glass's tint, panel
-opacity, corners, animations and their speed, and a way to the wallpaper
-picker. It writes `caliv.conf` as you change things, keeping your comments
-and whatever it doesn't show, so the shell and every app restyle at once.
+"Settings" in the launcher), a page for each part of the desktop:
+
+- **Appearance:** frosted glass, its tint, panel opacity, corners, the
+  fonts, animations and their speed (`caliv.conf`).
+- **Bar:** workspace numbers, the height, the clock's hours and seconds
+  (`caliv.conf`'s `[bar]`).
+- **Notifications:** do not disturb, how long cards stay, how many show at
+  once, how much the history keeps (`[notifications]`).
+- **Wallpaper:** the picker, how the wallpaper meets the screen, the
+  background around it, the picker's folders (wall's selection and
+  `wall.conf`).
+- **Windows:** gaps, smart gaps, border width and whether borders take the
+  wallpaper's colours (`dwl.conf`, which dwl reads again on save).
+- **Screenshots:** the folder, the clipboard, the notification, opening
+  each one, the pointer (`shot.conf`).
+- **Devices:** the sound, Bluetooth and Wi-Fi panels.
+
+It writes each file as you change things, keeping your comments and
+whatever it doesn't show, and follows the files, so a change made in an
+editor shows there too.
 
 Closing the window ends the app. An app follows its own file and
 `caliv.conf`, so the shell's look changes reach it too. It holds none of
@@ -418,6 +453,16 @@ component and app again. caliv ships `ui`, widgets in the shared look:
 | `ui.segmented { options, value, on_change, id }` | `options` as `{ { value, "Label" }, ... }` |
 | `ui.row { title, subtitle, leading, trailing, on_click, id }` | A list row; `leading` an icon or a widget |
 | `ui.section { "Title", row, row, ... }` | A heading over a card of rows |
+| `ui.field { value, placeholder, on_submit, on_change, width, id }` | A one-line text field; `on_submit(text)` on Enter |
+| `ui.nav { icon, "Label", selected, on_click, id }` | A sidebar's entry |
+
+and `conf`, for ini files such as `caliv.conf`:
+
+| `local conf = require "conf"` | |
+|---|---|
+| `conf.get(section, key, default)` | A value from `caliv.conf`, as `default`'s type (a boolean, a number or a string); `default` when it's missing or isn't one |
+| `conf.parse(text)`, `conf.value(parsed, section, key, default)` | Any ini text as `{ section = { key = "value" } }`, and a value from it: with `files.read`, a file that a binding follows |
+| `conf.set(path, section, key, value)` | Change one value in a file, keeping the rest and its comments; the section is made when missing |
 
 ### Live values
 

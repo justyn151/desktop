@@ -8,9 +8,11 @@
 -- open in the browser. While the history panel (history.lua) is open, the
 -- cards step aside: what comes in lands there.
 
-local timeout = 4       -- Seconds a card stays (low urgency: 60% of it); critical ones stay.
-local max_visible = 4   -- Cards on screen; more wait for a place, critical ones first.
-local history = 100     -- Kept in the history panel.
+-- caliv.conf's [notifications] (Settings sets them):
+local conf = require "conf"
+local timeout = conf.get("notifications", "timeout", 4)         -- Seconds a card stays (low urgency: 60% of it); critical ones stay.
+local max_visible = conf.get("notifications", "max_visible", 4) -- Cards on screen; more wait for a place, critical ones first.
+local history = conf.get("notifications", "history", 100)       -- Kept in the history panel.
 notifications.setup { timeout = timeout, max_visible = max_visible, history = history }
 
 local font = style.font
