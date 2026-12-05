@@ -425,12 +425,14 @@ Node *tree_copy(Tree *tree, const Node *source)
     Node *node = tree_alloc(tree, sizeof *node);
     if (!node)
         return NULL;
-    *node = *source;
+    memcpy(node, source, sizeof *node); /* Padding too, for CALIV_CHECK's comparison. */
     node->type = copy_string(tree, source->type);
     node->id = copy_string(tree, source->id);
     node->text = copy_string(tree, source->text);
     node->font = copy_string(tree, source->font);
     node->image = copy_string(tree, source->image);
+    node->previous = copy_string(tree, source->previous);
+    node->map = copy_string(tree, source->map);
     node->placeholder = copy_string(tree, source->placeholder);
     node->follow = copy_string(tree, source->follow);
     if (source->style) {
@@ -456,7 +458,7 @@ Node *tree_copy(Tree *tree, const Node *source)
         NodeAnim *anim = tree_alloc(tree, sizeof *anim);
         if (!anim)
             return NULL;
-        *anim = *source->anim;
+        memcpy(anim, source->anim, sizeof *anim);
         node->anim = anim;
     }
     node->children = NULL;

@@ -512,6 +512,19 @@ build; doing so is an error that says so. Bindings only read: one that sets
 a state is an error too. Commands run in their own process group and are
 stopped when the component is saved, removed, or caliv quits.
 
+A build runs only the bindings that need it. A function among a widget's
+children is a **scope**: when nothing it read has changed (states, the
+services, `theme`, the clock), its widgets are copied from the last build
+instead; when only something read by a scope inside it has changed, what it
+returned last time is read again without calling it, and only that inner
+scope runs. So a binding runs again when a state or a service it read
+changes, and only then: a plain Lua variable changed in a callback shows up
+when something the binding reads changes too. Keep what's shown in states.
+
+`CALIV_CHECK=1 caliv` builds everything a second time without scopes and
+says which widget came out differently: a binding that read something other
+than a state or a service. `CALIV_NO_SCOPES=1` turns scopes off.
+
 ### Animation
 
 `animate` makes properties move to new values instead of jumping:

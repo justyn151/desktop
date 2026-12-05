@@ -92,6 +92,8 @@ static struct kept *keep_find(KeepStore *keep, const char *name)
 
 struct cell {
     Script *script;
+    uint32_t id;       /* Its place in by_id, which scopes remember it by. */
+    uint64_t changed;  /* The serial of its latest change. */
     bool read;    /* A binding read it in the latest build. */
     bool watched; /* An on_change source read it: setting it runs those again. */
     char *keep;   /* Its caliv.keep name, or NULL. */
@@ -138,6 +140,41 @@ struct effect {
     bool pending;
 };
 
+/* What some code read: WATCH_* bits, and states by id. */
+struct reads {
+    unsigned watches;
+    uint32_t *cells;
+    int count, capacity;
+};
+
+/* A function child, as a scope. A build copies what it made when nothing
+   it or the scopes inside it read has changed; reads again what it
+   returned, without calling it, when only something a scope inside read
+   has; and calls it when something it read itself has. */
+struct scope {
+    uint64_t key;        /* Its parent's key and its place among the parent's children. */
+    uint64_t parent_key;
+    int index;           /* How many children the parent had before it: its widgets' keys follow. */
+    uint64_t serial;     /* When it was last known clean: changes after it count. */
+    struct reads own;    /* Its function's reads, and its widgets' bindings' outside the scopes inside. */
+    struct reads deep;   /* ... and the scopes' inside it. */
+    bool styled;         /* It made a hovered or pressed with a binding... */
+    uint64_t hover;      /* ... so the pointer it was built for counts too. */
+    Node **nodes;        /* What it made, as built, in the table's arena. */
+    int node_count;
+    int result;          /* Registry reference to what its function returned. */
+    int nested;          /* How many scopes inside it follow it in the table. */
+};
+
+/* The scopes of one slot's builds (a surface; NULL for the build without
+   one): the last good build's, and the one being made. */
+struct scope_table {
+    const void *slot;
+    Tree arena;
+    struct scope *items;
+    size_t count, capacity;
+};
+
 struct Script {
     lua_State *L;
     char *name;
@@ -173,6 +210,23 @@ struct Script {
     Tree *tree;
     const BuildContext *context;
     int handlers; /* Stack index of the table of widgets with handlers, by key; 0 for none. */
+    int old_handlers; /* Stack index of the slot's last handler table; 0 for none. */
+
+    /* Scopes. Every change to a state or a service gets the next serial. */
+    uint64_t serial;
+    uint64_t watch_serial[32]; /* By WATCH_* bit: its latest touch. */
+    struct cell **by_id;       /* Every state by id; NULL once collected. */
+    size_t id_count, id_capacity;
+    struct scope_table *tables;
+    size_t table_count;
+    bool scoping;              /* Off for CALIV_CHECK's full build. */
+    struct scope_table next;   /* The scopes of the build in progress. */
+    const struct scope_table *last;
+    int open[32];              /* The scopes running, outermost first, as indexes into next. */
+    int open_count;
+    int fresh;                 /* Inside a scope whose function ran: what it made is new. */
+    uint64_t checked[64];      /* Widgets CALIV_CHECK has spoken of, each once. */
+    size_t checked_count;
     int nodes;
     const char *path[MAX_DEPTH + 1];
     int depth;
@@ -184,6 +238,45 @@ static const char handlers_key = 0;
 static Script *script_of(lua_State *L)
 {
     return *(Script **)lua_getextraspace(L);
+}
+
+static void reads_cell(Script *script, struct reads *reads, uint32_t id)
+{
+    for (int i = 0; i < reads->count; ++i) {
+        if (reads->cells[i] == id)
+            return;
+    }
+    if (reads->count == reads->capacity) {
+        int capacity = reads->capacity ? reads->capacity * 2 : 4;
+        uint32_t *grown = realloc(reads->cells, sizeof *grown * (size_t)capacity);
+        if (!grown)
+            luaL_error(script->L, "out of memory");
+        reads->cells = grown;
+        reads->capacity = capacity;
+    }
+    reads->cells[reads->count++] = id;
+}
+
+/* A state (by id) or services (what, WATCH_* bits) read: the innermost
+   running scope's own, and every running scope's deep. */
+static void scope_cell(Script *script, uint32_t id)
+{
+    for (int i = 0; i < script->open_count; ++i) {
+        struct scope *scope = &script->next.items[script->open[i]];
+        reads_cell(script, &scope->deep, id);
+        if (i == script->open_count - 1)
+            reads_cell(script, &scope->own, id);
+    }
+}
+
+static void scope_watch(Script *script, unsigned what)
+{
+    for (int i = 0; i < script->open_count; ++i) {
+        struct scope *scope = &script->next.items[script->open[i]];
+        scope->deep.watches |= what;
+        if (i == script->open_count - 1)
+            scope->own.watches |= what;
+    }
 }
 
 static void *lua_allocate(void *data, void *pointer, size_t old_size, size_t new_size)
@@ -387,8 +480,11 @@ static void cell_forget(Script *script, struct cell *cell)
 static int cell_gc(lua_State *L)
 {
     struct cell *cell = luaL_checkudata(L, 1, CELL);
-    if (cell->script)
+    if (cell->script) {
+        if (cell->id < cell->script->id_count)
+            cell->script->by_id[cell->id] = NULL;
         cell_forget(cell->script, cell);
+    }
     free(cell->keep);
     cell->keep = NULL;
     return 0;
@@ -400,8 +496,10 @@ static int cell_index(lua_State *L)
     const char *key = lua_tostring(L, 2);
     if (!key || strcmp(key, "value") != 0)
         return luaL_error(L, "a state has only .value, not .%s", key ? key : luaL_typename(L, 2));
-    if (cell->script->building)
+    if (cell->script->building) {
         cell->read = true;
+        scope_cell(cell->script, cell->id);
+    }
     if (cell->script->tracking) {
         cell->watched = true;
         cell->script->tracked_state = true;
@@ -415,6 +513,7 @@ static int cell_index(lua_State *L)
 static void cell_changed(struct cell *cell)
 {
     Script *script = cell->script;
+    cell->changed = ++script->serial;
     if (cell->read)
         script->dirty = true;
     if (!cell->watched)
@@ -487,8 +586,17 @@ static struct cell *cell_new(lua_State *L, int value)
         script->cells = grown;
         script->cell_capacity = capacity;
     }
+    if (script->id_count == script->id_capacity) {
+        size_t capacity = script->id_capacity ? script->id_capacity * 2 : 64;
+        struct cell **grown = realloc(script->by_id, capacity * sizeof *grown);
+        if (!grown)
+            luaL_error(L, "out of memory");
+        script->by_id = grown;
+        script->id_capacity = capacity;
+    }
     struct cell *cell = lua_newuserdatauv(L, sizeof *cell, 1);
-    *cell = (struct cell){.script = script};
+    *cell = (struct cell){.script = script, .id = (uint32_t)script->id_count};
+    script->by_id[script->id_count++] = cell;
     luaL_setmetatable(L, CELL);
     lua_pushvalue(L, value);
     lua_setiuservalue(L, -2, 1);
@@ -726,6 +834,7 @@ static int clock_format(lua_State *L)
             }
         }
         script->watches |= seconds ? WATCH_SECOND : WATCH_MINUTE;
+        scope_watch(script, seconds ? WATCH_SECOND : WATCH_MINUTE);
     }
     time_t now = time(NULL);
     struct tm local;
@@ -739,8 +848,10 @@ static int clock_format(lua_State *L)
 static int clock_time(lua_State *L)
 {
     Script *script = script_of(L);
-    if (script->building)
+    if (script->building) {
         script->watches |= WATCH_SECOND;
+        scope_watch(script, WATCH_SECOND);
+    }
     lua_pushinteger(L, (lua_Integer)time(NULL));
     return 1;
 }
@@ -752,6 +863,8 @@ static int theme_index(lua_State *L)
     Script *script = script_of(L);
     const char *key = luaL_checkstring(L, 2);
     script->watches |= script->building ? WATCH_THEME : WATCH_THEME_TOP;
+    if (script->building)
+        scope_watch(script, WATCH_THEME);
     const Theme *theme = script->theme;
     for (int i = 0; i < theme->count; ++i) {
         if (strcmp(theme->names[i], key) == 0) {
@@ -1087,8 +1200,10 @@ static int screen_index(lua_State *L)
 void script_reads(lua_State *L, unsigned what)
 {
     Script *script = script_of(L);
-    if (script->building)
+    if (script->building) {
         script->watches |= what;
+        scope_watch(script, what);
+    }
     if (script->tracking)
         script->tracked |= what;
 }
@@ -1928,6 +2043,21 @@ static uint64_t hash_bytes(uint64_t hash, const void *data, size_t length)
 static Node *read_node(Script *script, int t, uint64_t parent_key, int index);
 
 /* Append the widget on top (or each widget of a plain list) to children. */
+static void append_child(Script *script, Node *node, Node ***children, int *capacity, Node *child)
+{
+    if (node->child_count == *capacity) {
+        int grown = *capacity ? *capacity * 2 : 8;
+        Node **bigger = tree_alloc(script->tree, sizeof *bigger * (size_t)grown);
+        if (!bigger)
+            fail(script, NULL, "out of memory");
+        if (node->child_count)
+            memcpy(bigger, *children, sizeof *bigger * (size_t)node->child_count);
+        *children = bigger;
+        *capacity = grown;
+    }
+    (*children)[node->child_count++] = child;
+}
+
 static void add_child(Script *script, Node *node, Node ***children, int *capacity, uint64_t key, int *index)
 {
     lua_State *L = script->L;
@@ -1956,20 +2086,244 @@ static void add_child(Script *script, Node *node, Node ***children, int *capacit
         }
         return;
     }
-    if (node->child_count == *capacity) {
-        int grown = *capacity ? *capacity * 2 : 8;
-        Node **bigger = tree_alloc(script->tree, sizeof *bigger * (size_t)grown);
-        if (!bigger)
-            fail(script, NULL, "out of memory");
-        if (node->child_count)
-            memcpy(bigger, *children, sizeof *bigger * (size_t)node->child_count);
-        *children = bigger;
-        *capacity = grown;
-    }
     Node *child = read_node(script, child_table, key, (*index)++);
     if (child->type && (strcmp(child->type, "Layer") == 0 || strcmp(child->type, "Window") == 0))
         fail(script, NULL, "a %s can't be inside another widget", child->type);
-    (*children)[node->child_count++] = child;
+    append_child(script, node, children, capacity, child);
+}
+
+/* Scopes */
+
+static void scope_table_free(Script *script, struct scope_table *table)
+{
+    for (size_t i = 0; i < table->count; ++i) {
+        free(table->items[i].own.cells);
+        free(table->items[i].deep.cells);
+        if (script->L)
+            luaL_unref(script->L, LUA_REGISTRYINDEX, table->items[i].result);
+    }
+    free(table->items);
+    tree_free(&table->arena);
+    *table = (struct scope_table){0};
+}
+
+static const struct scope *scope_find(const struct scope_table *table, uint64_t key)
+{
+    for (size_t i = 0; table && i < table->count; ++i) {
+        if (table->items[i].key == key)
+            return &table->items[i];
+    }
+    return NULL;
+}
+
+/* A new scope in next, as an index: a pointer would move as next grows. */
+static int scope_add(Script *script)
+{
+    struct scope_table *table = &script->next;
+    if (table->count == table->capacity) {
+        size_t capacity = table->capacity ? table->capacity * 2 : 16;
+        struct scope *grown = realloc(table->items, capacity * sizeof *grown);
+        if (!grown)
+            fail(script, NULL, "out of memory");
+        table->items = grown;
+        table->capacity = capacity;
+    }
+    table->items[table->count] = (struct scope){.result = LUA_NOREF};
+    return (int)table->count++;
+}
+
+static void reads_copy(Script *script, struct reads *to, const struct reads *from)
+{
+    to->watches |= from->watches;
+    for (int i = 0; i < from->count; ++i)
+        reads_cell(script, to, from->cells[i]);
+}
+
+/* Where the pointer is, for scopes whose look follows it through a build. */
+static uint64_t hover_hash(const BuildContext *context)
+{
+    uint64_t hash = 14695981039346656037ull;
+    if (context) {
+        hash = hash_bytes(hash, context->hovered, sizeof *context->hovered * context->hovered_count);
+        hash = hash_bytes(hash, &context->pressed, sizeof context->pressed);
+    }
+    return hash;
+}
+
+static bool any_styled(const Node *node)
+{
+    if (node->styled)
+        return true;
+    for (int i = 0; i < node->child_count; ++i) {
+        if (any_styled(node->children[i]))
+            return true;
+    }
+    return false;
+}
+
+/* Nothing in reads has changed since the scope was last known clean. */
+static bool reads_clean(const Script *script, const struct reads *reads, uint64_t serial)
+{
+    for (unsigned bit = 0; bit < 32; ++bit) {
+        if ((reads->watches >> bit & 1) && script->watch_serial[bit] > serial)
+            return false;
+    }
+    for (int i = 0; i < reads->count; ++i) {
+        uint32_t id = reads->cells[i];
+        const struct cell *cell = id < script->id_count ? script->by_id[id] : NULL;
+        if (cell && cell->changed > serial)
+            return false;
+    }
+    return true;
+}
+
+/* What was read before still counts: a change to it builds again, and the
+   running scopes read it too. */
+static void reads_replay(Script *script, const struct reads *reads)
+{
+    for (int i = 0; i < reads->count; ++i) {
+        uint32_t id = reads->cells[i];
+        if (id < script->id_count && script->by_id[id])
+            script->by_id[id]->read = true;
+        for (int j = 0; j < script->open_count; ++j)
+            reads_cell(script, &script->next.items[script->open[j]].deep, id);
+    }
+    script->watches |= reads->watches;
+    for (int j = 0; j < script->open_count; ++j)
+        script->next.items[script->open[j]].deep.watches |= reads->watches;
+}
+
+/* A widget copied from a scope: its hovered and pressed as the pointer is
+   now, its handlers from the slot's last build, and it counts. */
+static void reuse_node(Script *script, Node *node)
+{
+    if (++script->nodes > MAX_NODES)
+        fail(script, NULL, "more than %d widgets", MAX_NODES);
+    const NodeStyle *style = node->style;
+    if (style) {
+        bool over = is_hovered(script, node->key), pressed = over && script->context && script->context->pressed;
+        for (int i = 0; i < style->base_count; ++i)
+            node_prop_set(node, style->base[i].prop, style->base[i].value);
+        for (int i = 0; over && i < style->hovered_count; ++i)
+            node_prop_set(node, style->hovered[i].prop, style->hovered[i].value);
+        for (int i = 0; pressed && i < style->pressed_count; ++i)
+            node_prop_set(node, style->pressed[i].prop, style->pressed[i].value);
+    }
+    if (node->events && script->handlers && script->old_handlers) {
+        lua_State *L = script->L;
+        if (lua_rawgeti(L, script->old_handlers, (lua_Integer)node->key) == LUA_TTABLE)
+            lua_rawseti(L, script->handlers, (lua_Integer)node->key);
+        else
+            lua_pop(L, 1);
+    }
+    for (int i = 0; i < node->child_count; ++i)
+        reuse_node(script, node->children[i]);
+}
+
+/* A scope from the last build into next, as it was, known clean now. */
+static void scope_carry(Script *script, const struct scope *old)
+{
+    int at = scope_add(script);
+    struct scope *scope = &script->next.items[at];
+    *scope = *old;
+    scope->serial = script->serial;
+    scope->own = scope->deep = (struct reads){0};
+    scope->nodes = NULL;
+    scope->node_count = 0;
+    scope->result = LUA_NOREF;
+    reads_copy(script, &script->next.items[at].own, &old->own);
+    reads_copy(script, &script->next.items[at].deep, &old->deep);
+    scope = &script->next.items[at];
+    lua_rawgeti(script->L, LUA_REGISTRYINDEX, old->result);
+    scope->result = luaL_ref(script->L, LUA_REGISTRYINDEX);
+    if (old->node_count) {
+        scope->nodes = tree_alloc(&script->next.arena, sizeof *scope->nodes * (size_t)old->node_count);
+        if (!scope->nodes)
+            fail(script, NULL, "out of memory");
+    }
+    for (int i = 0; i < old->node_count; ++i) {
+        Node *kept = tree_copy(&script->next.arena, old->nodes[i]);
+        if (!kept)
+            fail(script, NULL, "out of memory");
+        scope->nodes[scope->node_count++] = kept;
+    }
+}
+
+/* A function child, at the top of the stack. */
+static void read_function_child(Script *script, Node *node, Node ***children, int *capacity, int *index, int place)
+{
+    lua_State *L = script->L;
+    int max_open = (int)(sizeof script->open / sizeof *script->open);
+    if (!script->scoping || script->open_count == max_open) {
+        lua_call(L, 0, 1);
+        add_child(script, node, children, capacity, node->key, index);
+        return;
+    }
+    uint64_t key = hash_bytes(node->key ^ 0x5c09e5c09e5c09e5ull, &place, sizeof place);
+    const struct scope *old = script->fresh ? NULL : scope_find(script->last, key);
+    if (old && (old->parent_key != node->key || old->index != node->child_count))
+        old = NULL; /* Something before it made a different number of widgets: its keys would differ. */
+    if (old && reads_clean(script, &old->deep, old->serial) &&
+        (!old->styled || old->hover == hover_hash(script->context))) {
+        /* Nothing in it changed: what it made, copied. */
+        for (int i = 0; i <= old->nested; ++i)
+            scope_carry(script, old + i);
+        for (int i = 0; i < old->node_count; ++i) {
+            Node *live = tree_copy(script->tree, old->nodes[i]);
+            if (!live)
+                fail(script, NULL, "out of memory");
+            reuse_node(script, live);
+            append_child(script, node, children, capacity, live);
+            ++*index;
+        }
+        reads_replay(script, &old->deep);
+        lua_pop(L, 1);
+        lua_pushnil(L); /* For the caller's pop. */
+        return;
+    }
+    bool again = old && reads_clean(script, &old->own, old->serial);
+    int at = scope_add(script);
+    struct scope *scope = &script->next.items[at];
+    scope->key = key;
+    scope->parent_key = node->key;
+    scope->index = node->child_count;
+    scope->serial = script->serial;
+    if (again) {
+        /* Only something inside changed: what it returned, read again. */
+        reads_replay(script, &old->own);
+        reads_copy(script, &script->next.items[at].own, &old->own);
+        reads_copy(script, &script->next.items[at].deep, &old->own);
+        lua_pop(L, 1);
+        lua_rawgeti(L, LUA_REGISTRYINDEX, old->result);
+    }
+    script->open[script->open_count++] = at;
+    if (!again) {
+        script->fresh++;
+        lua_call(L, 0, 1);
+    }
+    lua_pushvalue(L, -1);
+    script->next.items[at].result = luaL_ref(L, LUA_REGISTRYINDEX);
+    add_child(script, node, children, capacity, node->key, index);
+    if (!again)
+        script->fresh--;
+    script->open_count--;
+    scope = &script->next.items[at];
+    scope->nested = (int)script->next.count - at - 1;
+    int count = node->child_count - scope->index;
+    if (count) {
+        scope->nodes = tree_alloc(&script->next.arena, sizeof *scope->nodes * (size_t)count);
+        if (!scope->nodes)
+            fail(script, NULL, "out of memory");
+    }
+    for (int i = 0; i < count; ++i) {
+        Node *kept = tree_copy(&script->next.arena, (*children)[scope->index + i]);
+        if (!kept)
+            fail(script, NULL, "out of memory");
+        scope->nodes[scope->node_count++] = kept;
+        scope->styled |= any_styled(kept);
+    }
+    if (scope->styled)
+        scope->hover = hover_hash(script->context);
 }
 
 static void read_children(Script *script, int t, Node *node)
@@ -1980,8 +2334,9 @@ static void read_children(Script *script, int t, Node *node)
     int capacity = 0, index = 0;
     for (int i = 1; i <= count; ++i) {
         if (lua_rawgeti(L, t, i) == LUA_TFUNCTION)
-            lua_call(L, 0, 1);
-        add_child(script, node, &children, &capacity, node->key, &index);
+            read_function_child(script, node, &children, &capacity, &index, i);
+        else
+            add_child(script, node, &children, &capacity, node->key, &index);
         lua_pop(L, 1);
     }
     node->children = children;
@@ -2325,10 +2680,14 @@ static void read_window(Script *script, int t, LayerConfig *layer)
 static int build_protected(lua_State *L)
 {
     Script *script = script_of(L);
-    script->handlers = 0;
+    script->handlers = script->old_handlers = 0;
     if (script->context && script->context->slot) {
         lua_newtable(L);
         script->handlers = lua_gettop(L);
+        /* The last build's, for the widgets scopes copy. */
+        lua_rawgetp(L, LUA_REGISTRYINDEX, &handlers_key);
+        if (lua_rawgetp(L, -1, script->context->slot) == LUA_TTABLE)
+            script->old_handlers = lua_gettop(L);
     }
     lua_rawgeti(L, LUA_REGISTRYINDEX, script->root);
     int t = lua_gettop(L);
@@ -2427,6 +2786,7 @@ Script *script_open(const char *name, const char *source, size_t length, const T
     script->keep = keep;
     script->root = LUA_NOREF;
     script->on_message = LUA_NOREF;
+    script->scoping = !getenv("CALIV_NO_SCOPES");
     script->L = lua_newstate(lua_allocate, script);
     if (!script->L) {
         snprintf(error, error_size, "out of memory");
@@ -2453,9 +2813,47 @@ Script *script_open(const char *name, const char *source, size_t length, const T
     return script;
 }
 
-bool script_build(Script *script, Tree *tree, const BuildContext *context, char *error, size_t error_size)
+static struct scope_table *scope_table_of(Script *script, const void *slot)
+{
+    for (size_t i = 0; i < script->table_count; ++i) {
+        if (script->tables[i].slot == slot)
+            return &script->tables[i];
+    }
+    return NULL;
+}
+
+/* The build worked: its scopes are the slot's now. */
+static void scope_commit(Script *script)
+{
+    struct scope_table *table = scope_table_of(script, script->next.slot);
+    if (!table) {
+        struct scope_table *grown = realloc(script->tables, (script->table_count + 1) * sizeof *grown);
+        if (!grown) {
+            scope_table_free(script, &script->next);
+            return;
+        }
+        script->tables = grown;
+        table = &script->tables[script->table_count++];
+    } else {
+        scope_table_free(script, table);
+    }
+    *table = script->next;
+    script->next = (struct scope_table){0};
+}
+
+static bool build_once(Script *script, Tree *tree, const BuildContext *context, char *error, size_t error_size)
 {
     lua_State *L = script->L;
+    script->open_count = script->fresh = 0;
+    script->last = NULL;
+    if (script->scoping) {
+        script->last = scope_table_of(script, context->slot);
+        if (!tree_init(&script->next.arena)) {
+            snprintf(error, error_size, "out of memory");
+            return false;
+        }
+        script->next.slot = context->slot;
+    }
     if (!tree_init(tree)) {
         snprintf(error, error_size, "out of memory");
         return false;
@@ -2478,11 +2876,118 @@ bool script_build(Script *script, Tree *tree, const BuildContext *context, char 
     script->building = false;
     script->tree = NULL;
     script->context = NULL;
+    script->open_count = script->fresh = 0;
+    script->last = NULL;
     if (status != LUA_OK) {
         name_message(script, lua_tostring(L, -1), status, error, error_size);
         lua_pop(L, 1);
         tree_free(tree);
+        scope_table_free(script, &script->next);
         return false;
+    }
+    if (script->scoping)
+        scope_commit(script);
+    return true;
+}
+
+/* CALIV_CHECK=1: each build is made again without scopes, and what differs
+   is said, as a scope that should have run and didn't. */
+
+static bool same_text(const char *a, const char *b)
+{
+    return strcmp(a ? a : "", b ? b : "") == 0;
+}
+
+static bool same_style(const NodeStyle *a, const NodeStyle *b)
+{
+    if (!a || !b)
+        return a == b;
+    return a->base_count == b->base_count && a->hovered_count == b->hovered_count &&
+           a->pressed_count == b->pressed_count &&
+           memcmp(a->base, b->base, sizeof *a->base * (size_t)a->base_count) == 0 &&
+           memcmp(a->hovered, b->hovered, sizeof *a->hovered * (size_t)a->hovered_count) == 0 &&
+           memcmp(a->pressed, b->pressed, sizeof *a->pressed * (size_t)a->pressed_count) == 0;
+}
+
+/* The node's own values: its strings, children and layout left out. */
+static void check_blank(Node *node)
+{
+    node->type = node->id = node->text = node->font = node->image = node->previous = node->map = NULL;
+    node->placeholder = node->follow = NULL;
+    node->children = NULL;
+    node->anim = NULL;
+    node->style = NULL;
+    node->x = node->y = node->w = node->h = node->measured_w = node->measured_h = 0;
+}
+
+static void check_node(Script *script, const Node *a, const Node *b, int *reported)
+{
+    if (*reported >= 5)
+        return;
+    const char *what = NULL;
+    if (a->kind != b->kind || a->key != b->key)
+        what = "a different widget";
+    else if (a->child_count != b->child_count)
+        what = "its children";
+    else if (!same_text(a->text, b->text) || !same_text(a->font, b->font) || !same_text(a->image, b->image) ||
+             !same_text(a->previous, b->previous) || !same_text(a->map, b->map) ||
+             !same_text(a->placeholder, b->placeholder) || !same_text(a->follow, b->follow) ||
+             !same_text(a->id, b->id))
+        what = "its text, font, image or id";
+    else if ((a->anim == NULL) != (b->anim == NULL) || (a->anim && memcmp(a->anim, b->anim, sizeof *a->anim) != 0))
+        what = "its animate, enter or exit";
+    else if (!same_style(a->style, b->style))
+        what = "its hovered or pressed";
+    else {
+        Node x, y;
+        memcpy(&x, a, sizeof x);
+        memcpy(&y, b, sizeof y);
+        check_blank(&x);
+        check_blank(&y);
+        if (memcmp(&x, &y, sizeof x) != 0)
+            what = "its properties";
+    }
+    for (size_t i = 0; what && i < script->checked_count; ++i) {
+        if (script->checked[i] == a->key)
+            return; /* Said already. */
+    }
+    if (what && script->checked_count < sizeof script->checked / sizeof *script->checked)
+        script->checked[script->checked_count++] = a->key;
+    if (what) {
+        fprintf(stderr, "caliv: CALIV_CHECK: %s: a %s%s%s isn't as a full build makes it (%s): a binding read "
+                        "something that isn't a state or a service\n",
+                script->name, a->type ? a->type : "widget", a->id ? " with id " : "", a->id ? a->id : "", what);
+        ++*reported;
+        return;
+    }
+    for (int i = 0; i < a->child_count; ++i)
+        check_node(script, a->children[i], b->children[i], reported);
+}
+
+static bool check_wanted(void)
+{
+    static int wanted = -1;
+    if (wanted < 0) {
+        const char *value = getenv("CALIV_CHECK");
+        wanted = value && *value && strcmp(value, "0") != 0;
+    }
+    return wanted;
+}
+
+bool script_build(Script *script, Tree *tree, const BuildContext *context, char *error, size_t error_size)
+{
+    if (!build_once(script, tree, context, error, error_size))
+        return false;
+    if (check_wanted() && tree->root) {
+        Tree full;
+        char ignored[256];
+        script->scoping = false;
+        if (build_once(script, &full, context, ignored, sizeof ignored)) {
+            int reported = 0;
+            check_node(script, tree->root, full.root, &reported);
+            tree_free(&full);
+        }
+        script->scoping = true;
     }
     return true;
 }
@@ -2499,6 +3004,10 @@ unsigned script_watches(const Script *script)
 
 void script_touch(Script *script, unsigned what)
 {
+    for (unsigned bit = 0; bit < 32; ++bit) {
+        if (what >> bit & 1)
+            script->watch_serial[bit] = ++script->serial;
+    }
     if (script->watches & what)
         script->dirty = true;
     for (size_t i = 0; i < script->effect_count; ++i) {
@@ -2722,6 +3231,11 @@ void script_forget(Script *script, const void *slot)
 {
     if (!script)
         return;
+    struct scope_table *table = scope_table_of(script, slot);
+    if (table) {
+        scope_table_free(script, table);
+        *table = script->tables[--script->table_count];
+    }
     lua_State *L = script->L;
     lua_rawgetp(L, LUA_REGISTRYINDEX, &handlers_key);
     lua_pushnil(L);
@@ -2750,6 +3264,11 @@ void script_close(Script *script)
         desk_watch_close(&script->files[i].watch);
         free(script->files[i].path);
     }
+    /* The scopes hold references into the Lua state: before it goes. */
+    for (size_t i = 0; i < script->table_count; ++i)
+        scope_table_free(script, &script->tables[i]);
+    free(script->tables);
+    scope_table_free(script, &script->next);
     /* Cells are freed with the Lua state; they mustn't find the script. */
     for (size_t i = 0; i < script->cell_count; ++i)
         script->cells[i]->script = NULL;
@@ -2761,6 +3280,7 @@ void script_close(Script *script)
     free(script->effects);
     free(script->timers);
     free(script->cells);
+    free(script->by_id);
     free(script->error);
     free(script->taken);
     free(script->name);
