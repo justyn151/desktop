@@ -243,6 +243,7 @@ Moved from 2.0 (asked 2026-12-05): the settings for 0.8's shared look want a rea
 - Shared widget modules (buttons, switches, sliders, lists, dialogs) that the shell's components and the apps both `require`, reading 0.8's style. This settles the `require` question below.
 - The desk bindings the settings window needs (`config`, the palette, fonts).
 - Done (2026-12-05): `Window` and `caliv app NAME`. An app is `apps/NAME.lua` returning a `Window { title, app_id, size, min_size }`, an xdg toplevel through desk, in its own process; closing it ends the app. It follows its own file and `caliv.conf`, and leaves the notification server, the wallpaper, the pairing agent and `caliv msg` to the shell. Shipped apps are embedded and written to `apps/` like the components.
+- Done (2026-12-05): shared modules. `require` finds `DIRECTORY/lib/NAME.lua`, then the modules caliv ships (embedded from `caliv/lib/`); a save in `lib/` runs everything again. The first is `ui`: text, buttons by kind, icon buttons, the switch, the slider, segmented choices, list rows and sections, all from `style`. Moving the panels onto it is left for when they're next reworked.
 - **The settings window** (PLAN's `ctl`), the first app: the shared look (surfaces and glass, tint, tones, radii, fonts, the accent), the bar's options, notification timeout and do not disturb, wallpaper modes. It writes the same files a hand edit would, and the shell redraws as you change them.
 - The costs from 2.0 measured here, on the settings window: time to the first window under 100 ms, memory per app.
 

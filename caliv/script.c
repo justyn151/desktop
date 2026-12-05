@@ -1111,10 +1111,62 @@ static void set_function(lua_State *L, const char *name, lua_CFunction function)
     lua_setfield(L, -2, name);
 }
 
+/* The shipped modules, from lib/: require "ui". */
+static const struct {
+    const char *name;
+    const unsigned char *bytes;
+    size_t size;
+} modules[] = {
+#include "lib-modules.h"
+};
+
+/* require's searcher for the shipped modules, after DIRECTORY/lib's own
+   files: one there of the same name is used instead. */
+static int module_search(lua_State *L)
+{
+    const char *name = luaL_checkstring(L, 1);
+    char file[160];
+    snprintf(file, sizeof file, "%s.lua", name);
+    for (size_t i = 0; i < sizeof modules / sizeof *modules; ++i) {
+        if (strcmp(modules[i].name, file) != 0)
+            continue;
+        char chunk[176];
+        snprintf(chunk, sizeof chunk, "=%s", file);
+        if (luaL_loadbufferx(L, (const char *)modules[i].bytes, modules[i].size, chunk, "t") != LUA_OK)
+            return lua_error(L);
+        lua_pushstring(L, file);
+        return 2;
+    }
+    lua_pushfstring(L, "no shipped module '%s'", name);
+    return 1;
+}
+
+/* require finds DIRECTORY/lib/NAME.lua, then the shipped NAME; no C
+   modules and none of the system's. */
+static void open_modules(lua_State *L)
+{
+    lua_getglobal(L, "package");
+    if (caliv_lib_directory)
+        lua_pushfstring(L, "%s/?.lua", caliv_lib_directory);
+    else
+        lua_pushliteral(L, "");
+    lua_setfield(L, -2, "path");
+    lua_pushliteral(L, "");
+    lua_setfield(L, -2, "cpath");
+    lua_getfield(L, -1, "searchers");
+    /* 1 preload, 2 package.path; 3 the shipped ones in place of C's. */
+    lua_pushcfunction(L, module_search);
+    lua_rawseti(L, -2, 3);
+    lua_pushnil(L);
+    lua_rawseti(L, -2, 4);
+    lua_pop(L, 2);
+}
+
 static void open_environment(Script *script)
 {
     lua_State *L = script->L;
     luaL_openlibs(L);
+    open_modules(L);
     for (size_t i = 0; i < sizeof widget_names / sizeof *widget_names; ++i) {
         lua_pushstring(L, widget_names[i]);
         lua_pushcclosure(L, widget_new, 1);

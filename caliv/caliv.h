@@ -18,6 +18,8 @@
 /* Running as an app (`caliv app NAME`): one Window, none of the services
    only the shell may hold. */
 extern bool caliv_app;
+/* Where shared modules can be overridden: DIRECTORY/lib, NULL when unknown. */
+extern const char *caliv_lib_directory;
 
 #define CALIV_VERSION "0.7.0"
 

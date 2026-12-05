@@ -398,6 +398,21 @@ Lua's standard libraries are all there (`os.date`, `string`, `io`, …). Each
 component runs in its own Lua state, which stays alive while it's loaded, so
 one can't reach another's globals.
 
+`require "NAME"` loads a shared module: `~/.config/caliv/lib/NAME.lua` when
+there is one, else the one caliv ships. Saving a file in `lib/` runs every
+component and app again. caliv ships `ui`, widgets in the shared look:
+
+| `local ui = require "ui"` | |
+|---|---|
+| `ui.text(text, { size, color, weight, ... })` | A label in `style.font` |
+| `ui.button { "Save", kind, icon, on_click, id, grow }` | A pill; `kind` is `"filled"`, `"tonal"` (default), `"danger"` or `"text"` |
+| `ui.icon_button { icon, on_click, selected, id, size }` | A round button with an icon, filled when `selected` |
+| `ui.switch { on, on_change, id }` | `on_change(new)` |
+| `ui.slider { value, on_change, width, step, id }` | `value` from 0 to 1, dragged or scrolled |
+| `ui.segmented { options, value, on_change, id }` | `options` as `{ { value, "Label" }, ... }` |
+| `ui.row { title, subtitle, leading, trailing, on_click, id }` | A list row; `leading` an icon or a widget |
+| `ui.section { "Title", row, row, ... }` | A heading over a card of rows |
+
 ### Live values
 
 Any property, a `Text`'s text, a child, or a `Layer` setting can be a

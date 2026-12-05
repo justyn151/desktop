@@ -1,0 +1,161 @@
+-- Shared widgets in the shared look: local ui = require "ui".
+--
+--   ui.text(text, { size, color, weight, ... })     a label in style.font
+--   ui.button { "Save", kind, icon, on_click, id }   kind: filled, tonal (default), danger, text
+--   ui.icon_button { icon, on_click, selected, id, size }
+--   ui.switch { on, on_change, id }                  on_change(new_value)
+--   ui.slider { value, on_change, width, step, id }  value 0 to 1; dragged or scrolled
+--   ui.segmented { options, value, on_change, id }   options: { { value, "Label" }, ... }
+--   ui.row { title, subtitle, leading, trailing, on_click, id }
+--   ui.section { "Title", ...rows }                  a heading over a card of rows
+--
+-- Everything follows `style`, so caliv.conf's [style] changes it too. Put a
+-- file of the same name in ~/.config/caliv/lib/ to change them all.
+
+local ui = {}
+
+local function merge(t, extra)
+  for k, v in pairs(extra or {}) do t[k] = v end
+  return t
+end
+
+function ui.text(text, options)
+  options = options or {}
+  local weight = options.weight
+  local t = {
+    text, font = style.font .. (weight and (":" .. weight) or ""),
+    size = options.size or 14, color = options.color or style.on_surface,
+  }
+  options.weight, options.size, options.color = nil, nil, nil
+  return Text(merge(t, options))
+end
+
+function ui.button(t)
+  local kind = style.button(t.kind or "tonal")
+  local height = t.height or 36
+  return Row {
+    id = t.id, height = height, padding = { 0, t.icon and 14 or 18, 0, t.icon and 12 or 18 }, gap = 6,
+    radius = style.round(height / 2), justify = "center", grow = t.grow,
+    background = kind.background, cursor = "pointer",
+    hovered = { background = kind.hovered }, pressed = { scale = 0.96 },
+    animate = { background = style.soft, scale = style.quick },
+    on_click = t.on_click,
+    t.icon and Icon { t.icon, size = 16, color = kind.text } or nil,
+    ui.text(t[1], { size = 13, color = kind.text, weight = "semibold" }),
+  }
+end
+
+function ui.icon_button(t)
+  local size = t.size or 36
+  local on = t.selected
+  return Box {
+    id = t.id, width = size, height = size, radius = style.round(size / 2), cursor = "pointer",
+    background = on and style.primary or style.clear,
+    hovered = { background = on and caliv.mix(style.primary, style.on_surface, 0.12) or caliv.alpha(style.on_surface, 0.08) },
+    pressed = { scale = 0.92 },
+    animate = { background = style.soft, scale = style.quick },
+    on_click = t.on_click,
+    Icon { t[1], size = math.floor(size * 0.5), color = on and style.on_primary or style.on_surface },
+  }
+end
+
+-- Material 3's switch: the track fills with the accent and the thumb grows.
+function ui.switch(t)
+  local on = t.on
+  return Box {
+    id = t.id, width = 52, height = 32, radius = style.round(16), cursor = "pointer",
+    background = on and style.primary or style.container_high,
+    border = on and 0 or 2, border_color = caliv.alpha(style.on_surface, 0.3),
+    animate = { background = style.soft },
+    on_click = function() if t.on_change then t.on_change(not on) end end,
+    Box {
+      width = on and 24 or 16, height = on and 24 or 16, radius = style.round(12),
+      background = on and style.on_primary or style.on_variant,
+      translate_x = on and 10 or -10,
+      animate = { translate_x = style.quick, width = style.quick, height = style.quick, background = style.soft },
+    },
+  }
+end
+
+function ui.slider(t)
+  local width = t.width or 220
+  local step = t.step or 0.01
+  local value = math.max(0, math.min(1, t.value or 0))
+  local function set(v)
+    v = math.floor(math.max(0, math.min(1, v)) / step + 0.5) * step
+    if t.on_change and v ~= value then t.on_change(v) end
+  end
+  return Box {
+    id = t.id, width = width, height = 24, cursor = "pointer",
+    on_drag = function(x) set(x) end,
+    on_scroll = function(down) set(value - down * step * 5) end,
+    Box {
+      width = width, height = 6, radius = style.round(3), background = style.container_high, align = "start",
+      Box { width = math.max(6, width * value), height = 6, radius = style.round(3), background = style.primary,
+            animate = { width = style.quick } },
+    },
+    Box {
+      width = 18, height = 18, radius = style.round(9), background = style.primary,
+      border = 3, border_color = style.surface,
+      translate_x = width * value - width / 2,
+      hovered = { scale = 1.15 },
+      animate = { translate_x = style.quick, scale = style.quick },
+    },
+  }
+end
+
+-- A row of choices, one of them selected.
+function ui.segmented(t)
+  local items = {}
+  for i, option in ipairs(t.options) do
+    local chosen = option[1] == t.value
+    items[#items + 1] = Box {
+      id = (t.id or "segmented") .. ":" .. tostring(option[1]),
+      height = 32, padding = { 0, 14 }, radius = style.round(16), cursor = "pointer",
+      background = chosen and style.primary or style.clear,
+      hovered = not chosen and { background = caliv.alpha(style.on_surface, 0.08) } or nil,
+      animate = { background = style.soft },
+      on_click = function() if t.on_change and not chosen then t.on_change(option[1]) end end,
+      ui.text(option[2], { size = 13, weight = "semibold", color = chosen and style.on_primary or style.on_surface }),
+    }
+  end
+  return Row { id = t.id, padding = 4, gap = 2, radius = style.round(20), background = style.container_high, items }
+end
+
+-- A list row: an icon, a title over a subtitle, and something at the end.
+function ui.row(t)
+  local leading = t.leading
+  if type(leading) == "string" then
+    leading = Box {
+      width = 36, height = 36, radius = style.round(12), background = caliv.alpha(style.primary, 0.14),
+      Icon { leading, size = 18, color = style.primary },
+    }
+  end
+  return Row {
+    id = t.id, padding = { 10, 16 }, gap = 14, radius = style.round(16),
+    cursor = t.on_click and "pointer" or nil,
+    hovered = t.on_click and { background = caliv.alpha(style.on_surface, 0.05) } or nil,
+    animate = { background = style.soft },
+    on_click = t.on_click,
+    leading,
+    Column {
+      grow = 1, gap = 2, align = "start",
+      ui.text(t.title, { size = 14, weight = "semibold" }),
+      t.subtitle and ui.text(t.subtitle, { size = 12, color = style.on_variant }) or nil,
+    },
+    t.trailing,
+  }
+end
+
+-- A heading over a card holding rows.
+function ui.section(t)
+  local rows = {}
+  for i = 2, #t do rows[#rows + 1] = t[i] end
+  return Column {
+    id = t.id, gap = 8, align = "stretch",
+    Row { padding = { 0, 6 }, ui.text(t[1], { size = 13, weight = "semibold", color = style.primary }) },
+    Column { gap = 2, padding = 6, radius = style.round(22), background = style.container, align = "stretch", rows },
+  }
+end
+
+return ui

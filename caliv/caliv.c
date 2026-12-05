@@ -117,6 +117,8 @@ static struct {
        (DIRECTORY/apps) and the watch on it. */
     char *app_file, *app_directory;
     int app_watch;
+    char *lib_directory; /* DIRECTORY/lib: a change there reloads everything. */
+    int lib_watch;
     int inotify;
     char *palette_path;
     DeskWatch palette_watch;
@@ -177,6 +179,7 @@ static const DeskPalette fallback_palette = {{
 }};
 
 bool caliv_app;
+const char *caliv_lib_directory;
 
 static void theme_load(void)
 {
@@ -1115,6 +1118,15 @@ static void directory_changed(void)
             }
             if (!event->len)
                 continue;
+            if (event->wd == caliv.lib_watch) {
+                /* A shared module: whatever required it runs again. */
+                if (!is_component(event->name))
+                    continue;
+                fprintf(stderr, "caliv: lib/%s changed: reloading everything\n", event->name);
+                struct component *component, *following;
+                wl_list_for_each_safe(component, following, &caliv.components, link) component_load(component);
+                continue;
+            }
             bool in_apps = caliv.app_file && event->wd == caliv.app_watch;
             if (caliv.app_file && (in_apps ? strcmp(event->name, caliv.app_file) != 0
                                            : strcmp(event->name, "caliv.conf") != 0))
@@ -2346,6 +2358,8 @@ static int run(const char *directory, const char *app)
             fprintf(stderr, "caliv: %s\n", problem);
     }
     caliv.directory = strdup(directory);
+    if (asprintf(&caliv.lib_directory, "%s/lib", directory) >= 0)
+        caliv_lib_directory = caliv.lib_directory;
     if (caliv_app && (asprintf(&caliv.app_file, "%s.lua", app) < 0 ||
                       asprintf(&caliv.app_directory, "%s/apps", directory) < 0)) {
         fprintf(stderr, "caliv: out of memory\n");
@@ -2392,6 +2406,11 @@ static int run(const char *directory, const char *app)
         if (caliv.app_watch < 0)
             fprintf(stderr, "caliv: can't watch %s, so saving won't reload: %s\n", caliv.app_directory,
                     strerror(errno));
+    }
+    caliv.lib_watch = -1;
+    if (caliv.inotify >= 0 && caliv.lib_directory) { /* Only when there is one. */
+        caliv.lib_watch = inotify_add_watch(caliv.inotify, caliv.lib_directory,
+                                            IN_CLOSE_WRITE | IN_MOVED_TO | IN_MOVED_FROM | IN_DELETE);
     }
     caliv.palette_watch.fd = -1;
     if (caliv.palette_path)
@@ -2585,6 +2604,7 @@ static int run(const char *directory, const char *app)
     free(caliv.fds);
     free(caliv.palette_path);
     free(caliv.directory);
+    free(caliv.lib_directory);
     free(caliv.app_file);
     free(caliv.app_directory);
     return status;

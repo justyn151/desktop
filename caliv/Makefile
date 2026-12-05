@@ -39,7 +39,7 @@ caliv: $(OBJECTS)
 
 SHELL_FILES = $(sort $(wildcard shell/*.lua)) $(sort $(wildcard apps/*.lua))
 
-$(BUILD)/%.o: %.c caliv.h $(HEADERS) $(DESK)/desk.h $(BUILD)/default-shell.h $(BUILD)/style-lua.h
+$(BUILD)/%.o: %.c caliv.h $(HEADERS) $(DESK)/desk.h $(BUILD)/default-shell.h $(BUILD)/style-lua.h $(BUILD)/lib-modules.h
 	$(CC) $(CPPFLAGS) $(PKG_CFLAGS) $(CFLAGS) $(CALIV_CFLAGS) -c -o $@ $<
 
 $(BUILD)/desk.o: $(DESK)/desk.c $(DESK)/desk.h $(HEADERS) | $(BUILD)
@@ -50,6 +50,17 @@ $(BUILD)/%-protocol.o: $(BUILD)/%-protocol.c
 
 $(BUILD):
 	mkdir -p $@
+
+LIB_FILES = $(filter-out lib/style.lua,$(sort $(wildcard lib/*.lua)))
+
+# The shipped modules for require, embedded as bytes like the components.
+$(BUILD)/lib-modules.h: $(LIB_FILES) | $(BUILD)
+	for f in $(LIB_FILES); do \
+		printf '{"%s", (const unsigned char[]){' "$${f#lib/}"; \
+		LC_ALL=C od -An -v -tu1 "$$f" | awk '{ for (i = 1; i <= NF; ++i) printf "%s,", $$i }'; \
+		printf '}, %s},\n' "$$(wc -c < "$$f")"; \
+	done > "$@.tmp"
+	mv -f "$@.tmp" "$@"
 
 # The built-in style every component starts with, embedded as bytes.
 $(BUILD)/style-lua.h: lib/style.lua | $(BUILD)
