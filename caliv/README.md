@@ -143,6 +143,29 @@ too.
 caliv itself, without touching the screen. A bar anchored on both sides is
 drawn 1280 wide unless `-w` says otherwise.
 
+### Apps
+
+`caliv app NAME` runs `~/.config/caliv/apps/NAME.lua` as an app: a window
+of its own, in a process of its own, beside the shell. Its file returns a
+`Window` where a component returns a `Layer`, and everything else is the
+same: widgets, states, services, `style`, reloading on save.
+
+```lua
+return Window {
+  title = "Settings",           -- Can be a binding.
+  app_id = "caliv.settings",    -- What the compositor's rules match.
+  size = { 760, 540 },          -- To start at, when the compositor leaves it to the app.
+  min_size = { 520, 400 },
+  Column { self = "stretch", background = style.surface, ... },
+}
+```
+
+Closing the window ends the app. An app follows its own file and
+`caliv.conf`, so the shell's look changes reach it too. It holds none of
+what only the shell may: the notification server, the wallpaper and wall's
+socket, Bluetooth's pairing agent and `caliv msg`. The shipped apps are
+written to `apps/` like the shipped components, and updated the same way.
+
 ## Writing components
 
 A component is a Lua file that returns one `Layer`. Widgets are functions

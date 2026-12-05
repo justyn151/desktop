@@ -37,7 +37,7 @@ all: caliv
 caliv: $(OBJECTS)
 	$(CC) $(LDFLAGS) -o $@ $(OBJECTS) $(PKG_LIBS) -lm -pthread $(LDLIBS)
 
-SHELL_FILES = $(sort $(wildcard shell/*.lua))
+SHELL_FILES = $(sort $(wildcard shell/*.lua)) $(sort $(wildcard apps/*.lua))
 
 $(BUILD)/%.o: %.c caliv.h $(HEADERS) $(DESK)/desk.h $(BUILD)/default-shell.h $(BUILD)/style-lua.h
 	$(CC) $(CPPFLAGS) $(PKG_CFLAGS) $(CFLAGS) $(CALIV_CFLAGS) -c -o $@ $<
@@ -56,8 +56,9 @@ $(BUILD)/style-lua.h: lib/style.lua | $(BUILD)
 	LC_ALL=C od -An -v -tu1 $< | awk '{ for (i = 1; i <= NF; ++i) printf "%s,", $$i } END { print "" }' > "$@.tmp"
 	mv -f "$@.tmp" "$@"
 
-# The shipped components, embedded as bytes: { "name.lua", (const unsigned
-# char[]){ ... }, size }, written to the components directory once each.
+# The shipped components and apps, embedded as bytes: { "name.lua" or
+# "apps/name.lua", (const unsigned char[]){ ... }, size }, written to the
+# components directory once each.
 $(BUILD)/default-shell.h: $(SHELL_FILES) | $(BUILD)
 	for f in $(SHELL_FILES); do \
 		printf '{"%s", (const unsigned char[]){' "$${f#shell/}"; \

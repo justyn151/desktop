@@ -279,7 +279,7 @@ static bool call_callback_result(Script *script, int nargs)
 
 /* Widgets */
 
-static const char *const widget_names[] = {"Layer", "Box",  "Stack",  "Row",   "Column", "Spacer",
+static const char *const widget_names[] = {"Layer", "Window", "Box",  "Stack",  "Row",   "Column", "Spacer",
                                            "Text",  "Icon", "Image", "Input", "Scroll", "List", "Arc"};
 
 /* Row { ... }: mark the table with its widget name. Text "hi" and Icon "x"
@@ -1387,6 +1387,7 @@ static const char *const scroll_keys[] = {"follow", "scrollbar", NULL};
 static const char *const arc_keys[] = {"from", "to", "thickness", "color", "track", NULL};
 static const char *const layer_keys[] = {"layer", "anchor", "margin", "exclusive", "output",
                                          "namespace", "visible", "input", "keyboard", NULL};
+static const char *const window_keys[] = {"title", "app_id", "size", "min_size", "visible", NULL};
 
 static bool listed(const char *const *keys, const char *key)
 {
@@ -1825,8 +1826,8 @@ static void add_child(Script *script, Node *node, Node ***children, int *capacit
         *capacity = grown;
     }
     Node *child = read_node(script, child_table, key, (*index)++);
-    if (child->type && strcmp(child->type, "Layer") == 0)
-        fail(script, NULL, "a Layer can't be inside another widget");
+    if (child->type && (strcmp(child->type, "Layer") == 0 || strcmp(child->type, "Window") == 0))
+        fail(script, NULL, "a %s can't be inside another widget", child->type);
     (*children)[node->child_count++] = child;
 }
 
@@ -1941,13 +1942,15 @@ static Node *read_node(Script *script, int t, uint64_t parent_key, int index)
         kind = NODE_ARC, keys = arc_keys, container = false;
     } else if (strcmp(name, "Layer") == 0) {
         keys = layer_keys;
+    } else if (strcmp(name, "Window") == 0) {
+        keys = window_keys;
     }
     Node *node = tree_alloc(script->tree, sizeof *node);
     if (!node)
         fail(script, NULL, "out of memory");
     node_defaults(node, kind);
     node->type = name;
-    if (strcmp(name, "Layer") == 0)
+    if (strcmp(name, "Layer") == 0 || strcmp(name, "Window") == 0)
         node->align = ALIGN_STRETCH;
 
     /* The key: the widget's id when it has one, else its place. Animation
@@ -2148,6 +2151,36 @@ static void read_layer(Script *script, int t, LayerConfig *layer)
                                    ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE);
 }
 
+/* A Window's settings: { width, height } pairs. */
+static void pair_field(Script *script, int t, const char *key, int out[2])
+{
+    lua_State *L = script->L;
+    int type = field(script, t, key);
+    out[0] = out[1] = 0;
+    if (type == LUA_TTABLE) {
+        for (int i = 0; i < 2; ++i) {
+            lua_rawgeti(L, -1, i + 1);
+            if (!lua_isnumber(L, -1))
+                fail(script, key, "expected { width, height }");
+            out[i] = (int)number_value(script, key, 0, 16384);
+            lua_pop(L, 1);
+        }
+    } else if (type != LUA_TNIL) {
+        fail(script, key, "expected { width, height }, got %s", lua_typename(L, type));
+    }
+    lua_pop(L, 1);
+}
+
+static void read_window(Script *script, int t, LayerConfig *layer)
+{
+    *layer = (LayerConfig){.window = true, .input = INPUT_ALL, .output = "all", .name_space = "caliv"};
+    layer->title = string_field(script, t, "title", "caliv");
+    layer->app_id = string_field(script, t, "app_id", "caliv");
+    layer->visible = bool_field(script, t, "visible", true);
+    pair_field(script, t, "size", layer->size);
+    pair_field(script, t, "min_size", layer->min_size);
+}
+
 /* Running */
 
 static int build_protected(lua_State *L)
@@ -2164,8 +2197,12 @@ static int build_protected(lua_State *L)
     script->nodes = 0;
     script->tree->root = read_node(script, t, 0, 0);
     script->depth = 0;
-    script->path[0] = "Layer";
-    read_layer(script, t, &script->tree->layer);
+    bool window = script->tree->root->type && strcmp(script->tree->root->type, "Window") == 0;
+    script->path[0] = window ? "Window" : "Layer";
+    if (window)
+        read_window(script, t, &script->tree->layer);
+    else
+        read_layer(script, t, &script->tree->layer);
     if (script->handlers) {
         /* It worked: these are the slot's handlers now. */
         lua_rawgetp(L, LUA_REGISTRYINDEX, &handlers_key);
@@ -2187,12 +2224,15 @@ static int load_protected(lua_State *L)
         return lua_error(L);
     lua_call(L, 0, 0);
     lua_call(L, 0, 1);
+    /* The shell's components are Layers; an app is a Window. */
+    const char *want = caliv_app ? "Window" : "Layer";
     if (lua_type(L, -1) != LUA_TTABLE)
-        return luaL_error(L, "the file must return a Layer { ... }, not %s", luaL_typename(L, -1));
+        return luaL_error(L, "the file must return a %s { ... }, not %s", want, luaL_typename(L, -1));
     lua_getfield(L, -1, "__widget");
-    if (!lua_isstring(L, -1) || strcmp(lua_tostring(L, -1), "Layer") != 0)
-        return luaL_error(L, "the file must return a Layer { ... }, not a %s",
-                          lua_isstring(L, -1) ? lua_tostring(L, -1) : "plain table");
+    if (!lua_isstring(L, -1) || strcmp(lua_tostring(L, -1), want) != 0)
+        return luaL_error(L, "the file must return a %s { ... }, not a %s%s", want,
+                          lua_isstring(L, -1) ? lua_tostring(L, -1) : "plain table",
+                          caliv_app ? "" : " (a Window is an app's: run it with caliv app NAME)");
     lua_pop(L, 1);
     script->root = luaL_ref(L, LUA_REGISTRYINDEX);
     return 0;

@@ -25,6 +25,7 @@
 #include "desk.h"
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
 #include "xdg-output-unstable-v1-client-protocol.h"
+#include "xdg-shell-client-protocol.h"
 
 /* Touchpad scrolling: this many logical pixels are one step. */
 #define SCROLL_STEP 40.0
@@ -112,6 +113,10 @@ static struct {
     Node *errors_track, *errors_left; /* Its countdown: the track, and what's left of it. */
 
     char *directory;
+    /* caliv app NAME: the app's file ("settings.lua"), its directory
+       (DIRECTORY/apps) and the watch on it. */
+    char *app_file, *app_directory;
+    int app_watch;
     int inotify;
     char *palette_path;
     DeskWatch palette_watch;
@@ -170,6 +175,8 @@ static struct {
 static const DeskPalette fallback_palette = {{
     0x1e1e2e, 0xcdd6f4, 0x89b4fa, 0xf9e2af, 0x6c7086, 0x45475a, 0xcdd6f4, 0x89b4fa, 0x313244, 0xf38ba8,
 }};
+
+bool caliv_app;
 
 static void theme_load(void)
 {
@@ -369,6 +376,10 @@ static bool surface_layout(struct surface *surface)
 static void surface_place(struct surface *surface)
 {
     const struct output *output = surface->output;
+    if (surface_tree(surface)->layer.window) { /* Where a window is isn't known. */
+        render_set_screen(0, 0, 0, 0);
+        return;
+    }
     if (!output) { /* The compositor's choice: the first output that has a size. */
         struct output *any;
         wl_list_for_each(any, &caliv.outputs, link) {
@@ -481,6 +492,17 @@ static void surface_update_size(struct surface *surface)
     Tree *tree = surface_tree(surface);
     if (!tree->root)
         return;
+    if (tree->layer.window) {
+        if (!surface->window.title || strcmp(surface->window.title, tree->layer.title) != 0)
+            desk_window_set_title(&surface->window, tree->layer.title);
+        if (tree->layer.min_size[0] != surface->width || tree->layer.min_size[1] != surface->height) {
+            surface->width = tree->layer.min_size[0], surface->height = tree->layer.min_size[1];
+            xdg_toplevel_set_min_size(surface->window.toplevel, surface->width, surface->height);
+        }
+        surface_layout(surface);
+        desk_window_redraw(&surface->window);
+        return;
+    }
     int width, height, exclusive;
     surface_request(tree, &width, &height, &exclusive);
     if (width != surface->width || height != surface->height) {
@@ -547,9 +569,22 @@ static void surface_closed(void *data, DeskWindow *window)
     (void)window;
     struct surface *surface = data;
     surface->closed = true;
+    if (caliv_app && surface_tree(surface)->layer.window)
+        caliv.running = false; /* An app ends with its window. */
 }
 
-static const DeskWindowListener surface_listener = {.draw = surface_draw, .close = surface_closed};
+/* A Window's size to start at: its size = { w, h }, or desk's default. */
+static void surface_initial_size(void *data, DeskWindow *window, int *width, int *height)
+{
+    (void)window;
+    struct surface *surface = data;
+    const LayerConfig *layer = &surface_tree(surface)->layer;
+    if (layer->size[0] > 0 && layer->size[1] > 0)
+        *width = layer->size[0], *height = layer->size[1];
+}
+
+static const DeskWindowListener surface_listener = {
+    .draw = surface_draw, .close = surface_closed, .initial_size = surface_initial_size};
 
 static void pointer_surface_gone(struct surface *surface);
 
@@ -589,6 +624,22 @@ static void surface_create(struct component *component, struct output *output)
         }
     }
     const Tree *tree = surface_tree(surface);
+    if (tree->layer.window) {
+        if (!desk_window_open(&surface->window, &caliv.globals, tree->layer.app_id, &surface_listener, surface)) {
+            tree_free(&surface->tree);
+            anim_free(surface->anims);
+            widgets_free(surface->widgets);
+            free(surface);
+            return;
+        }
+        desk_window_set_title(&surface->window, tree->layer.title);
+        surface->width = tree->layer.min_size[0], surface->height = tree->layer.min_size[1];
+        if (surface->width || surface->height)
+            xdg_toplevel_set_min_size(surface->window.toplevel, surface->width, surface->height);
+        surface->input = INPUT_ALL;
+        wl_list_insert(component->surfaces.prev, &surface->link);
+        return;
+    }
     surface_request(tree, &surface->width, &surface->height, &surface->exclusive);
     DeskLayerConfig config = {
         .layer = tree->layer.layer,
@@ -632,9 +683,16 @@ static void component_redraw(struct component *component)
 /* Give the component a surface on each output its Layer asks for. */
 static void component_open_surfaces(struct component *component)
 {
-    if (!component->tree.root || !component->tree.layer.visible || !caliv.layer_shell)
+    if (!component->tree.root || !component->tree.layer.visible)
         return;
     bool had = !wl_list_empty(&component->surfaces);
+    if (component->tree.layer.window) {
+        if (!had)
+            surface_create(component, NULL);
+        return;
+    }
+    if (!caliv.layer_shell)
+        return;
     const char *want = component->tree.layer.output;
     if (strcmp(want, "focused") == 0) {
         if (!had)
@@ -967,7 +1025,8 @@ static void component_add(const char *name)
         if (!component)
             return;
         component->keep = keep_new();
-        if (asprintf(&component->path, "%s/%s", caliv.directory, name) < 0 || !component->keep ||
+        if (asprintf(&component->path, "%s/%s", caliv.app_file ? caliv.app_directory : caliv.directory, name) < 0 ||
+            !component->keep ||
             !(component->name = strdup(name))) {
             keep_free(component->keep);
             free(component->path);
@@ -1001,9 +1060,18 @@ static int name_compare(const void *a, const void *b)
     return strcmp(*(char *const *)a, *(char *const *)b);
 }
 
-/* Load every component in the directory, in name order. */
+/* Load every component in the directory, in name order; an app loads
+   only its own file. */
 static void components_scan(void)
 {
+    if (caliv.app_file) {
+        char *path = NULL;
+        if (asprintf(&path, "%s/%s", caliv.app_directory, caliv.app_file) >= 0 && access(path, F_OK) != 0)
+            fprintf(stderr, "caliv: there's no %s\n", path);
+        free(path);
+        component_add(caliv.app_file);
+        return;
+    }
     DIR *dir = opendir(caliv.directory);
     if (!dir) {
         fprintf(stderr, "caliv: %s: %s\n", caliv.directory, strerror(errno));
@@ -1047,7 +1115,11 @@ static void directory_changed(void)
             }
             if (!event->len)
                 continue;
-            if (strcmp(event->name, "caliv.conf") == 0) {
+            bool in_apps = caliv.app_file && event->wd == caliv.app_watch;
+            if (caliv.app_file && (in_apps ? strcmp(event->name, caliv.app_file) != 0
+                                           : strcmp(event->name, "caliv.conf") != 0))
+                continue; /* An app follows only its own file and caliv.conf. */
+            if (!in_apps && strcmp(event->name, "caliv.conf") == 0) {
                 fprintf(stderr, "caliv: reloading caliv.conf\n");
                 config_load();
                 continue;
@@ -2044,6 +2116,12 @@ static void write_defaults(const char *directory)
         entries[count++] = (struct shipped_entry){"bar.lua", 0};
     }
     bool changed = !stream;
+    char *apps = NULL;
+    if (asprintf(&apps, "%s/apps", directory) >= 0) {
+        mkdir(directory, 0755);
+        mkdir(apps, 0755); /* The shipped apps go in it. */
+        free(apps);
+    }
     for (size_t i = 0; i < sizeof shipped / sizeof *shipped; ++i) {
         uint64_t ours = content_hash(shipped[i].bytes, shipped[i].size);
         struct shipped_entry *entry = NULL;
@@ -2254,17 +2332,25 @@ bool components_message(int count, char **words, char *reply, size_t size)
     return false;
 }
 
-static int run(const char *directory)
+static int run(const char *directory, const char *app)
 {
     char problem[512];
-    int listening = ipc_start(problem, sizeof problem);
-    if (listening < 0) {
-        fprintf(stderr, "caliv: %s\n", problem);
+    caliv_app = app != NULL;
+    if (!caliv_app) { /* `caliv msg` talks to the shell. */
+        int listening = ipc_start(problem, sizeof problem);
+        if (listening < 0) {
+            fprintf(stderr, "caliv: %s\n", problem);
+            return 1;
+        }
+        if (listening == 0)
+            fprintf(stderr, "caliv: %s\n", problem);
+    }
+    caliv.directory = strdup(directory);
+    if (caliv_app && (asprintf(&caliv.app_file, "%s.lua", app) < 0 ||
+                      asprintf(&caliv.app_directory, "%s/apps", directory) < 0)) {
+        fprintf(stderr, "caliv: out of memory\n");
         return 1;
     }
-    if (listening == 0)
-        fprintf(stderr, "caliv: %s\n", problem);
-    caliv.directory = strdup(directory);
     wl_list_init(&caliv.outputs);
     wl_list_init(&caliv.components);
     wl_list_init(&caliv.errors.surfaces);
@@ -2285,7 +2371,7 @@ static int run(const char *directory)
     wl_registry_add_listener(caliv.registry, &registry_listener, NULL);
     wl_display_roundtrip(caliv.display);
     const char *missing = desk_globals_missing(&caliv.globals);
-    if (missing || !caliv.layer_shell) {
+    if (missing || (!caliv.layer_shell && !caliv_app)) {
         fprintf(stderr, "caliv: the compositor has no %s\n", missing ? missing : "wlr-layer-shell");
         return 1;
     }
@@ -2300,6 +2386,13 @@ static int run(const char *directory)
         inotify_add_watch(caliv.inotify, caliv.directory,
                           IN_CLOSE_WRITE | IN_MOVED_TO | IN_MOVED_FROM | IN_DELETE | IN_DELETE_SELF) < 0)
         fprintf(stderr, "caliv: can't watch %s, so saving won't reload: %s\n", caliv.directory, strerror(errno));
+    if (caliv_app && caliv.inotify >= 0) {
+        caliv.app_watch = inotify_add_watch(caliv.inotify, caliv.app_directory,
+                                            IN_CLOSE_WRITE | IN_MOVED_TO | IN_MOVED_FROM | IN_DELETE);
+        if (caliv.app_watch < 0)
+            fprintf(stderr, "caliv: can't watch %s, so saving won't reload: %s\n", caliv.app_directory,
+                    strerror(errno));
+    }
     caliv.palette_watch.fd = -1;
     if (caliv.palette_path)
         desk_watch_open(&caliv.palette_watch, caliv.palette_path);
@@ -2317,8 +2410,10 @@ static int run(const char *directory)
     if (desk_keyboard_open(&caliv.keyboard.xkb) != 0 || desk_repeat_open(&caliv.keyboard.repeat) != 0)
         fprintf(stderr, "caliv: can't set up the keyboard\n");
     battery_start();
-    notifications_start();
-    wallpaper_start();
+    if (!caliv_app) { /* One notification server and one wallpaper: the shell's. */
+        notifications_start();
+        wallpaper_start();
+    }
     status_dispatch(now_seconds());
     notifications_dispatch(now_seconds());
     wl_display_roundtrip(caliv.display); /* Outputs' names, done events and the compositor's state. */
@@ -2470,7 +2565,8 @@ static int run(const char *directory)
     keyboard_release();
     desk_keyboard_close(&caliv.keyboard.xkb);
     desk_repeat_close(&caliv.keyboard.repeat);
-    ipc_stop();
+    if (!caliv_app)
+        ipc_stop();
     if (caliv.cursor_manager)
         wp_cursor_shape_manager_v1_destroy(caliv.cursor_manager);
     if (caliv.seat)
@@ -2489,6 +2585,8 @@ static int run(const char *directory)
     free(caliv.fds);
     free(caliv.palette_path);
     free(caliv.directory);
+    free(caliv.app_file);
+    free(caliv.app_directory);
     return status;
 }
 
@@ -2563,6 +2661,7 @@ static void usage(FILE *stream)
     fprintf(stream,
             "Usage: caliv [-d DIRECTORY]\n"
             "       caliv msg COMPONENT [WORD...]\n"
+            "       caliv app NAME [-d DIRECTORY]\n"
             "       caliv --snapshot COMPONENT.lua OUT.png [-w WIDTH] [-H HEIGHT] [-s SCALE]\n"
             "\n"
             "Draw the desktop's panels from the Lua components in DIRECTORY\n"
@@ -2571,6 +2670,7 @@ static void usage(FILE *stream)
             "  msg COMPONENT WORD... hand the words to the running caliv's COMPONENT\n"
             "                        (its caliv.on_message), as `caliv msg launcher toggle`;\n"
             "                        with no words, succeed if COMPONENT is loaded\n"
+            "  app NAME              run DIRECTORY/apps/NAME.lua, a Window, as an app of its own\n"
             "  -d, --directory DIR   load components from DIR\n"
             "      --snapshot        draw one component offscreen into a PNG and exit\n"
             "  -w, --width N         the snapshot's width (default the component's, or 1280)\n"
@@ -2588,6 +2688,15 @@ int main(int argc, char **argv)
             return 2;
         }
         return ipc_send(argc - 2, argv + 2);
+    }
+    const char *app = NULL;
+    if (argc >= 2 && strcmp(argv[1], "app") == 0) {
+        if (argc < 3 || !argv[2][0] || strchr(argv[2], '/') || argv[2][0] == '.') {
+            fprintf(stderr, "Usage: caliv app NAME [-d DIRECTORY]\n");
+            return 2;
+        }
+        app = argv[2];
+        argc -= 2, argv += 2; /* The options after NAME. */
     }
     static const struct option options[] = {
         {"directory", required_argument, NULL, 'd'},
@@ -2662,7 +2771,7 @@ int main(int argc, char **argv)
         write_defaults(default_directory);
         directory = default_directory;
     }
-    int status = run(directory);
+    int status = run(directory, app);
     free(default_directory);
     return status;
 }

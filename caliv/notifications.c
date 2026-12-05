@@ -1022,6 +1022,8 @@ void notifications_pollfd(struct pollfd *fd)
 
 double notifications_deadline(void)
 {
+    if (caliv_app) /* The shell's: an app never serves notifications. */
+        return -1;
     double soonest = -1;
     if (!n.bus) {
         soonest = n.retry;
@@ -1040,6 +1042,8 @@ double notifications_deadline(void)
 
 void notifications_dispatch(double now)
 {
+    if (caliv_app)
+        return;
     if (!n.bus && now >= n.retry && !bus_open()) {
         bus_close();
         n.retry = now + RETRY_SECONDS;

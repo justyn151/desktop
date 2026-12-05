@@ -15,6 +15,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/* Running as an app (`caliv app NAME`): one Window, none of the services
+   only the shell may hold. */
+extern bool caliv_app;
+
 #define CALIV_VERSION "0.7.0"
 
 struct wl_display;
@@ -232,6 +236,10 @@ typedef struct {
     bool visible;
     int input; /* INPUT_*: where it takes the pointer; elsewhere clicks go through to what's below. */
     int keyboard; /* ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_*. */
+    /* A Window instead: an app's xdg toplevel. */
+    bool window;
+    const char *title, *app_id;
+    int size[2], min_size[2]; /* Logical; 0 for the compositor's choice. */
 } LayerConfig;
 
 /* What a component produced: its nodes and its layer, in one arena. */

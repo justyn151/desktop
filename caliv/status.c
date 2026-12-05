@@ -1615,6 +1615,8 @@ static int agent_registered(sd_bus_message *message, void *data, sd_bus_error *e
 
 static void agent_register(void)
 {
+    if (caliv_app) /* The shell answers pairing, not an app. */
+        return;
     sd_bus_call_method_async(bluetooth.link.bus, NULL, BLUEZ, "/org/bluez", BLUEZ ".AgentManager1", "RegisterAgent",
                              agent_registered, NULL, "os", AGENT_PATH, "KeyboardDisplay");
 }
