@@ -1090,10 +1090,6 @@ static int name_compare(const void *a, const void *b)
 static void components_scan(void)
 {
     if (caliv.app_file) {
-        char *path = NULL;
-        if (asprintf(&path, "%s/%s", caliv.app_directory, caliv.app_file) >= 0 && access(path, F_OK) != 0)
-            fprintf(stderr, "caliv: there's no %s\n", path);
-        free(path);
         component_add(caliv.app_file);
         return;
     }
@@ -2387,6 +2383,20 @@ static int run(const char *directory, const char *app)
                       asprintf(&caliv.app_directory, "%s/apps", directory) < 0)) {
         fprintf(stderr, "caliv: out of memory\n");
         return 1;
+    }
+    if (caliv_app) {
+        /* With no file there's no window to show: say so and stop, rather
+           than run with nothing on screen. */
+        char *path = NULL;
+        if (asprintf(&path, "%s/%s", caliv.app_directory, caliv.app_file) >= 0 && access(path, F_OK) != 0) {
+            fprintf(stderr,
+                    "caliv: there's no %s; if caliv ships it, delete its line in %s/.shipped and start the "
+                    "shell again to get it back\n",
+                    path, directory);
+            free(path);
+            return 1;
+        }
+        free(path);
     }
     wl_list_init(&caliv.outputs);
     wl_list_init(&caliv.components);

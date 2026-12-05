@@ -248,6 +248,7 @@ Moved from 2.0 (asked 2026-12-05): the settings for 0.8's shared look want a rea
 - Done (2026-12-05): Settings grows to a sidebar of pages: Appearance (adds the fonts), Bar (workspace numbers, height, the clock's hours and seconds), Notifications (do not disturb, card time, cards at once, history size), Wallpaper (fit, background, the picker's folders), Windows (dwl.conf's gaps, smart gaps, border width and colours, which dwl reads again on save), Screenshots (shot.conf), Devices (the sound, Bluetooth and Wi-Fi panels). caliv.conf's sections other than caliv's own belong to components, read with the new `conf` module; a change in them runs the components again. `ui.field` and `ui.nav` join `ui`. Later, each needing more: keyboard and touchpad (dwl reads them from config.h today), displays (output management), night light, idle and lock times, default apps, a list of shortcuts.
 - **The settings window** (PLAN's `ctl`), the first app: the shared look (surfaces and glass, tint, tones, radii, fonts, the accent), the bar's options, notification timeout and do not disturb, wallpaper modes. It writes the same files a hand edit would, and the shell redraws as you change them.
 - The costs from 2.0 measured here, on the settings window: time to the first window under 100 ms, memory per app.
+- Measured (2026-12-05, headless dwl, Mesa in software, five runs): Settings' first frame 67 to 73 ms after launch, at full size by 73 to 79 ms; 111 MB PSS, 44 MB of it anonymous. Under the 100 ms goal; memory is the one to watch as apps multiply.
 
 ## 1.0
 
