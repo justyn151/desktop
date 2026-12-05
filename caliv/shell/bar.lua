@@ -17,7 +17,7 @@ local workspace_numbers = false -- Each workspace's number in its dot, or plain 
 -- Colours, as Material 3 builds them from a few roles.
 local function tone(level) return caliv.mix(theme.background, theme.foreground, level) end
 local frost = true  -- The island is frosted glass over the wallpaper; false for a plain surface.
-local surface = caliv.alpha(tone(0.04), frost and 0.55 or 0.94)
+local surface = caliv.alpha(tone(0.04), frost and 0.32 or 0.94)
 local container = tone(0.10)
 local on_surface = theme.foreground
 local on_variant = caliv.alpha(theme.foreground, 0.62)

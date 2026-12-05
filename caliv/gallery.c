@@ -724,7 +724,7 @@ static void work(struct job *job)
             job->soft_h = (int)fmax(1, round((double)job->soft_w * image.height / image.width));
             job->soft = shrink(image.pixels, (int)image.width, (int)image.height, job->soft_w, job->soft_h);
             if (job->soft)
-                blur(job->soft, job->soft_w, job->soft_h, 4, 3);
+                blur(job->soft, job->soft_w, job->soft_h, 2, 2);
         }
         return;
     }
