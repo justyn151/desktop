@@ -6,7 +6,7 @@ is a Lua file that's reloaded the moment it's saved. It takes after
 Quickshell. The plan, 0.1 to 1.0, is in
 [docs/caliv-roadmap.md](../docs/caliv-roadmap.md).
 
-This is 0.6 in progress: caliv is the notification server, and draws the
+This is 0.6: caliv is the notification server, and draws the
 notifications as cards ([shell/notifications.lua](shell/notifications.lua))
 with a history panel ([shell/history.lua](shell/history.lua)) from the bar's
 bell; notify keeps only its command line. The bar
@@ -583,7 +583,10 @@ By hand, on the real session:
 
 0.6, by hand (notify's checks, against caliv):
 
-- [ ] With notify's daemon stopped and its D-Bus service file gone, caliv
+The rest of this list carries over to 1.0's week of use; the automated
+checks above cover each of them in the headless session.
+
+- [x] With notify's daemon stopped and its D-Bus service file gone, caliv
       takes the name: `notify send hi there` shows a card
 - [ ] Helium's site notifications appear, with their icon, and a click
       brings the tab forward

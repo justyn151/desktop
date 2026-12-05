@@ -15,7 +15,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define CALIV_VERSION "0.5.0"
+#define CALIV_VERSION "0.6.0"
 
 struct wl_display;
 struct wl_surface;
