@@ -218,6 +218,8 @@ static void measure(Node *node, double scale)
         }
     }
     }
+    if (node->virtual_rows) /* Every row counts, built or not. */
+        content_h = node->virtual_rows * node->row_height + (float)(node->virtual_rows - 1) * node->gap;
     float w = node->width >= 0 ? node->width : content_w + node->padding[1] + node->padding[3];
     float h = node->height >= 0 ? node->height : content_h + node->padding[0] + node->padding[2];
     node->measured_w = clampf(w, node->min_width, node->max_width);
@@ -245,6 +247,23 @@ static void arrange(Node *node, float x, float y, float w, float h)
     float inner_w = fmaxf(0, w - node->padding[1] - node->padding[3]);
     float inner_h = fmaxf(0, h - node->padding[0] - node->padding[2]);
 
+    if (node->kind == NODE_SCROLL && node->virtual_rows) {
+        /* Rows of items, each at its place among them all. */
+        float pitch = node->row_height + node->gap;
+        for (int i = 0; i < node->child_count; ++i) {
+            Node *child = node->children[i];
+            if (child->ghost)
+                continue;
+            enum align align = child->self >= 0 ? (enum align)child->self : node->align;
+            float cw = align == ALIGN_STRETCH && child->width < 0 ? clampf(inner_w, child->min_width, child->max_width)
+                                                                   : child->measured_w;
+            float offset = align == ALIGN_CENTER ? (inner_w - cw) / 2 : align == ALIGN_END ? inner_w - cw : 0;
+            arrange(child, left + offset, top - node->scroll_y + (float)child->row_index * pitch, cw, node->row_height);
+        }
+        node->content_h = (float)node->virtual_rows * pitch - node->gap + node->padding[0] + node->padding[2];
+        arrange_ghosts(node);
+        return;
+    }
     if (node->kind == NODE_SCROLL) {
         /* A column at its children's own heights, moved up by the scroll. */
         float position = top - node->scroll_y, content = 0;

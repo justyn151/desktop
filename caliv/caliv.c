@@ -78,6 +78,7 @@ struct surface {
     uint64_t *hovered;
     size_t hovered_count;
     bool hover_styled; /* One of hovered changes its look on hover. */
+    bool rows_wanted;  /* A Scroll of items scrolled past its rows: build again. */
     bool pressed;
 };
 
@@ -398,6 +399,8 @@ static bool surface_layout(struct surface *surface)
         if (result & WIDGETS_RELAYOUT)
             tree_layout(root, width, height, scale);
         moving |= result & WIDGETS_MOVING;
+        if (result & WIDGETS_ROWS)
+            surface->rows_wanted = true; /* Built on the loop's next turn, not in the middle of a frame. */
     }
     return moving;
 }
@@ -449,6 +452,7 @@ static bool surface_build(struct surface *surface)
         .hovered = surface->hovered,
         .hovered_count = surface->hovered_count,
         .pressed = surface->pressed,
+        .widgets = surface->widgets,
     };
     Tree tree;
     char error[2048];
@@ -1021,7 +1025,7 @@ static void component_build(struct component *component)
        each surface for its own (in component_apply). */
     Tree tree;
     char error[2048];
-    BuildContext context = {.first = true};
+    BuildContext context = {.first = true, .layer_only = true};
     if (!script_build(component->script, &tree, &context, error, sizeof error)) {
         set_error(component, error, false);
         return;
@@ -2235,6 +2239,11 @@ static void component_surfaces_update(struct component *component)
 {
     struct surface *surface, *following;
     wl_list_for_each_safe(surface, following, &component->surfaces, link) {
+        if (surface->rows_wanted && !surface->closed && !surface->closing) {
+            surface->rows_wanted = false;
+            if (surface_build(surface))
+                desk_window_redraw(&surface->window);
+        }
         if (!surface->closed && !surface->closing)
             desk_window_update(&surface->window);
         /* Closed by the compositor, or its exit's last frame was just drawn. */

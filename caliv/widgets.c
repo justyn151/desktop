@@ -26,6 +26,7 @@ struct scroll {
     float fling;       /* Pixels per second from the touchpad, for momentum. */
     double fling_at;
     uint64_t follow;   /* Hash of the followed id and its place, to follow only when that changes. */
+    float view;        /* Its height inside the padding, at the last layout. */
     bool seen;
 };
 
@@ -391,6 +392,7 @@ static bool settle_scroll(Widgets *widgets, Node *node)
     if (!scroll)
         return false;
     float view = node->h - node->padding[0] - node->padding[2];
+    scroll->view = view;
     float most = fmaxf(0, node->content_h - node->h);
     if (node->follow) {
         Node *item = find_id(node, node->follow);
@@ -489,6 +491,29 @@ static bool slide(Widgets *widgets, Node *node, const Node *parent, double dt)
     return moving;
 }
 
+/* A Scroll of items: the rows in view now or on the way are all built. */
+static bool rows_built(const Widgets *widgets, const Node *node)
+{
+    float top, bottom;
+    if (!node->virtual_rows || !widgets_scroll_view(widgets, node->key, &top, &bottom))
+        return true;
+    float pitch = node->row_height + node->gap;
+    int first = (int)floorf(top / pitch), last = (int)ceilf(bottom / pitch);
+    if (first < 0)
+        first = 0;
+    if (last > node->virtual_rows - 1)
+        last = node->virtual_rows - 1;
+    int low = node->virtual_rows, high = -1;
+    for (int i = 0; i < node->child_count; ++i) {
+        const Node *row = node->children[i];
+        if (row->ghost)
+            continue;
+        low = row->row_index < low ? row->row_index : low;
+        high = row->row_index > high ? row->row_index : high;
+    }
+    return last < first || (low <= first && high >= last);
+}
+
 static int after(Widgets *widgets, Node *node, const Node *parent, double dt, double scale)
 {
     int result = 0;
@@ -496,6 +521,8 @@ static int after(Widgets *widgets, Node *node, const Node *parent, double dt, do
         return 0;
     if (node->kind == NODE_SCROLL && settle_scroll(widgets, node))
         result |= WIDGETS_RELAYOUT;
+    if (node->kind == NODE_SCROLL && !rows_built(widgets, node))
+        result |= WIDGETS_ROWS;
     if (node->kind == NODE_INPUT)
         settle_input(widgets, node, scale);
     if (parent && node->anim && node->anim->position.kind != ANIM_NONE && slide(widgets, node, parent, dt))
@@ -592,6 +619,19 @@ void widgets_scroll(Widgets *widgets, const Node *node, float pixels, double now
     float speed = dt > 0 && dt < 0.1 ? (float)(pixels / dt) : 0;
     scroll->fling = dt < 0.1 ? scroll->fling * 0.6f + speed * 0.4f : speed;
     scroll->fling_at = now;
+}
+
+bool widgets_scroll_view(const Widgets *widgets, uint64_t key, float *top, float *bottom)
+{
+    for (size_t i = 0; widgets && i < widgets->scroll_count; ++i) {
+        const struct scroll *scroll = &widgets->scrolls[i];
+        if (scroll->key == key && scroll->view > 0) {
+            *top = fminf(scroll->offset, scroll->target);
+            *bottom = fmaxf(scroll->offset, scroll->target) + scroll->view;
+            return true;
+        }
+    }
+    return false;
 }
 
 void widgets_scroll_stop(Widgets *widgets, const Node *node, double now)

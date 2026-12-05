@@ -164,6 +164,7 @@ struct scope {
     int node_count;
     int result;          /* Registry reference to what its function returned. */
     int nested;          /* How many scopes inside it follow it in the table. */
+    int function, item;  /* A row's: its row function and item, as registry references; equal ones are needed. */
 };
 
 /* The scopes of one slot's builds (a surface; NULL for the build without
@@ -1556,7 +1557,7 @@ static const char *const image_keys[] = {"path", "fit", "previous", "map", "prog
 static const char *const input_keys[] = {"value", "placeholder", "font", "size", "color", "placeholder_color",
                                          "selection_color", "cursor_color", "on_change", "on_submit", "focus",
                                          "secret", NULL};
-static const char *const scroll_keys[] = {"follow", "scrollbar", NULL};
+static const char *const scroll_keys[] = {"follow", "scrollbar", "items", "row", "key", "row_height", NULL};
 static const char *const arc_keys[] = {"from", "to", "thickness", "color", "track", NULL};
 static const char *const layer_keys[] = {"layer", "anchor", "margin", "exclusive", "output",
                                          "namespace", "visible", "input", "keyboard", NULL};
@@ -2099,8 +2100,11 @@ static void scope_table_free(Script *script, struct scope_table *table)
     for (size_t i = 0; i < table->count; ++i) {
         free(table->items[i].own.cells);
         free(table->items[i].deep.cells);
-        if (script->L)
+        if (script->L) {
             luaL_unref(script->L, LUA_REGISTRYINDEX, table->items[i].result);
+            luaL_unref(script->L, LUA_REGISTRYINDEX, table->items[i].function);
+            luaL_unref(script->L, LUA_REGISTRYINDEX, table->items[i].item);
+        }
     }
     free(table->items);
     tree_free(&table->arena);
@@ -2128,7 +2132,7 @@ static int scope_add(Script *script)
         table->items = grown;
         table->capacity = capacity;
     }
-    table->items[table->count] = (struct scope){.result = LUA_NOREF};
+    table->items[table->count] = (struct scope){.result = LUA_NOREF, .function = LUA_NOREF, .item = LUA_NOREF};
     return (int)table->count++;
 }
 
@@ -2221,6 +2225,14 @@ static void reuse_node(Script *script, Node *node)
 }
 
 /* A scope from the last build into next, as it was, known clean now. */
+static int ref_again(lua_State *L, int ref)
+{
+    if (ref == LUA_NOREF)
+        return LUA_NOREF;
+    lua_rawgeti(L, LUA_REGISTRYINDEX, ref);
+    return luaL_ref(L, LUA_REGISTRYINDEX);
+}
+
 static void scope_carry(Script *script, const struct scope *old)
 {
     int at = scope_add(script);
@@ -2230,12 +2242,13 @@ static void scope_carry(Script *script, const struct scope *old)
     scope->own = scope->deep = (struct reads){0};
     scope->nodes = NULL;
     scope->node_count = 0;
-    scope->result = LUA_NOREF;
+    scope->result = scope->function = scope->item = LUA_NOREF;
     reads_copy(script, &script->next.items[at].own, &old->own);
     reads_copy(script, &script->next.items[at].deep, &old->deep);
     scope = &script->next.items[at];
-    lua_rawgeti(script->L, LUA_REGISTRYINDEX, old->result);
-    scope->result = luaL_ref(script->L, LUA_REGISTRYINDEX);
+    scope->result = ref_again(script->L, old->result);
+    scope->function = ref_again(script->L, old->function);
+    scope->item = ref_again(script->L, old->item);
     if (old->node_count) {
         scope->nodes = tree_alloc(&script->next.arena, sizeof *scope->nodes * (size_t)old->node_count);
         if (!scope->nodes)
@@ -2249,20 +2262,43 @@ static void scope_carry(Script *script, const struct scope *old)
     }
 }
 
-/* A function child, at the top of the stack. */
-static void read_function_child(Script *script, Node *node, Node ***children, int *capacity, int *index, int place)
+/* How a scope is called: a function child, or a row of a Scroll's items. */
+struct scope_call {
+    uint64_t key;        /* The scope's. */
+    int place;           /* What its place must be for the last one to count: the parent's child count, or the row. */
+    uint64_t parent_key; /* Its widgets' keys follow from it... */
+    int *index;          /* ... and their count. */
+    int nargs;           /* Arguments above the function on the stack. */
+    int function, item;  /* A row's, as stack indexes: equal to the last ones, or it runs; 0 for a function child. */
+};
+
+static bool same_ref(lua_State *L, int ref, int index)
+{
+    lua_rawgeti(L, LUA_REGISTRYINDEX, ref);
+    bool same = lua_rawequal(L, -1, index);
+    lua_pop(L, 1);
+    return same;
+}
+
+/* The function on the stack under its arguments, as a scope: copied, read
+   again or called, as what it read says. Leaves one value for the
+   caller's pop. */
+static void scope_run(Script *script, Node *node, Node ***children, int *capacity, const struct scope_call *call)
 {
     lua_State *L = script->L;
     int max_open = (int)(sizeof script->open / sizeof *script->open);
     if (!script->scoping || script->open_count == max_open) {
-        lua_call(L, 0, 1);
-        add_child(script, node, children, capacity, node->key, index);
+        lua_call(L, call->nargs, 1);
+        add_child(script, node, children, capacity, call->parent_key, call->index);
         return;
     }
-    uint64_t key = hash_bytes(node->key ^ 0x5c09e5c09e5c09e5ull, &place, sizeof place);
-    const struct scope *old = script->fresh ? NULL : scope_find(script->last, key);
-    if (old && (old->parent_key != node->key || old->index != node->child_count))
+    /* A function child inside one that ran is new; a row is the same when its function and item are. */
+    const struct scope *old = script->fresh && !call->function ? NULL : scope_find(script->last, call->key);
+    if (old && (old->parent_key != node->key || old->index != call->place))
         old = NULL; /* Something before it made a different number of widgets: its keys would differ. */
+    if (old && call->function &&
+        !(same_ref(L, old->function, call->function) && same_ref(L, old->item, call->item)))
+        old = NULL;
     if (old && reads_clean(script, &old->deep, old->serial) &&
         (!old->styled || old->hover == hover_hash(script->context))) {
         /* Nothing in it changed: what it made, copied. */
@@ -2274,49 +2310,56 @@ static void read_function_child(Script *script, Node *node, Node ***children, in
                 fail(script, NULL, "out of memory");
             reuse_node(script, live);
             append_child(script, node, children, capacity, live);
-            ++*index;
+            ++*call->index;
         }
         reads_replay(script, &old->deep);
-        lua_pop(L, 1);
-        lua_pushnil(L); /* For the caller's pop. */
+        lua_pop(L, 1 + call->nargs);
+        lua_pushnil(L);
         return;
     }
     bool again = old && reads_clean(script, &old->own, old->serial);
     int at = scope_add(script);
     struct scope *scope = &script->next.items[at];
-    scope->key = key;
+    scope->key = call->key;
     scope->parent_key = node->key;
-    scope->index = node->child_count;
+    scope->index = call->place;
     scope->serial = script->serial;
+    if (call->function) {
+        lua_pushvalue(L, call->function);
+        script->next.items[at].function = luaL_ref(L, LUA_REGISTRYINDEX);
+        lua_pushvalue(L, call->item);
+        script->next.items[at].item = luaL_ref(L, LUA_REGISTRYINDEX);
+    }
     if (again) {
         /* Only something inside changed: what it returned, read again. */
         reads_replay(script, &old->own);
         reads_copy(script, &script->next.items[at].own, &old->own);
         reads_copy(script, &script->next.items[at].deep, &old->own);
-        lua_pop(L, 1);
+        lua_pop(L, 1 + call->nargs);
         lua_rawgeti(L, LUA_REGISTRYINDEX, old->result);
     }
     script->open[script->open_count++] = at;
     if (!again) {
         script->fresh++;
-        lua_call(L, 0, 1);
+        lua_call(L, call->nargs, 1);
     }
     lua_pushvalue(L, -1);
     script->next.items[at].result = luaL_ref(L, LUA_REGISTRYINDEX);
-    add_child(script, node, children, capacity, node->key, index);
+    int start = node->child_count;
+    add_child(script, node, children, capacity, call->parent_key, call->index);
     if (!again)
         script->fresh--;
     script->open_count--;
     scope = &script->next.items[at];
     scope->nested = (int)script->next.count - at - 1;
-    int count = node->child_count - scope->index;
+    int count = node->child_count - start;
     if (count) {
         scope->nodes = tree_alloc(&script->next.arena, sizeof *scope->nodes * (size_t)count);
         if (!scope->nodes)
             fail(script, NULL, "out of memory");
     }
     for (int i = 0; i < count; ++i) {
-        Node *kept = tree_copy(&script->next.arena, (*children)[scope->index + i]);
+        Node *kept = tree_copy(&script->next.arena, (*children)[start + i]);
         if (!kept)
             fail(script, NULL, "out of memory");
         scope->nodes[scope->node_count++] = kept;
@@ -2333,13 +2376,107 @@ static void read_children(Script *script, int t, Node *node)
     Node **children = NULL;
     int capacity = 0, index = 0;
     for (int i = 1; i <= count; ++i) {
-        if (lua_rawgeti(L, t, i) == LUA_TFUNCTION)
-            read_function_child(script, node, &children, &capacity, &index, i);
-        else
+        if (lua_rawgeti(L, t, i) == LUA_TFUNCTION) {
+            struct scope_call call = {
+                .key = hash_bytes(node->key ^ 0x5c09e5c09e5c09e5ull, &i, sizeof i),
+                .place = node->child_count,
+                .parent_key = node->key,
+                .index = &index,
+            };
+            scope_run(script, node, &children, &capacity, &call);
+        } else
             add_child(script, node, &children, &capacity, node->key, &index);
         lua_pop(L, 1);
     }
     node->children = children;
+}
+
+/* Scroll { items = list, row = function(item, i) return Row { ... } end,
+   key = function(item) return item.id end, row_height = 40 }: only the
+   rows in view, and a screen's worth either side, are built; each is a
+   scope, kept while its function, its item and what it read stay the
+   same. Without key, an item's key is its place. */
+static void read_rows(Script *script, int t, Node *node)
+{
+    lua_State *L = script->L;
+    int base = lua_gettop(L);
+    if (lua_rawlen(L, t) > 0)
+        fail(script, "items", "a Scroll with items makes its rows with row, so it takes no children");
+    int type = field(script, t, "items");
+    if (type != LUA_TTABLE)
+        fail(script, "items", "expected a list, got %s", lua_typename(L, type));
+    int items = lua_gettop(L);
+    node->row_height = number_field(script, t, "row_height", -1, 1, 4096);
+    if (node->row_height < 0)
+        fail(script, "row_height", "a Scroll with items needs row_height, each row's height");
+    if (lua_getfield(L, t, "row") != LUA_TFUNCTION)
+        fail(script, "row", "expected a function (item, i) that returns the row's widget");
+    int row = lua_gettop(L);
+    type = lua_getfield(L, t, "key");
+    if (type != LUA_TFUNCTION && type != LUA_TNIL)
+        fail(script, "key", "expected a function (item) that returns its key, got %s", lua_typename(L, type));
+    int key = type == LUA_TFUNCTION ? lua_gettop(L) : 0;
+    int count = (int)lua_rawlen(L, items);
+    node->virtual_rows = count;
+
+    /* What's in view, from the last layout; before one, the top. */
+    float pitch = node->row_height + node->gap;
+    float top = 0, bottom = node->height > 0 ? node->height : 1080;
+    if (script->context && script->context->widgets)
+        widgets_scroll_view(script->context->widgets, node->key, &top, &bottom);
+    float margin = bottom - top;
+    int first = (int)floorf((top - margin) / pitch), last = (int)ceilf((bottom + margin) / pitch);
+    if (first < 0)
+        first = 0;
+    if (last > count - 1)
+        last = count - 1;
+    if (script->context && script->context->layer_only)
+        last = first - 1; /* Each surface builds its own. */
+
+    Node **children = NULL;
+    int capacity = 0;
+    uint64_t *keys = last >= first ? tree_alloc(script->tree, sizeof *keys * (size_t)(last - first + 1)) : NULL;
+    if (last >= first && !keys)
+        fail(script, NULL, "out of memory");
+    for (int i = first; i <= last; ++i) {
+        lua_rawgeti(L, items, i + 1);
+        int item = lua_gettop(L);
+        uint64_t hash = node->key ^ 0x7e57ab1e7e57ab1eull;
+        if (key) {
+            lua_pushvalue(L, key);
+            lua_pushvalue(L, item);
+            lua_call(L, 1, 1);
+            if (lua_type(L, -1) != LUA_TSTRING && lua_type(L, -1) != LUA_TNUMBER)
+                fail(script, "key", "returned %s for item %d: a string or a number", luaL_typename(L, -1), i + 1);
+            size_t length;
+            const char *text = lua_tolstring(L, -1, &length);
+            hash = hash_bytes(hash, text, length);
+            for (int j = 0; j < i - first; ++j) {
+                if (keys[j] == hash)
+                    fail(script, "key", "two items have the key %s: each needs its own", text);
+            }
+            lua_pop(L, 1);
+        } else {
+            hash = hash_bytes(hash, &i, sizeof i);
+        }
+        keys[i - first] = hash;
+        lua_pushvalue(L, row);
+        lua_pushvalue(L, item);
+        lua_pushinteger(L, i + 1);
+        int index = 0, start = node->child_count;
+        struct scope_call call = {
+            .key = hash, .place = i, .parent_key = hash, .index = &index, .nargs = 2, .function = row, .item = item,
+        };
+        scope_run(script, node, &children, &capacity, &call);
+        lua_pop(L, 1);
+        node->children = children;
+        if (node->child_count - start != 1)
+            fail(script, "row", "made %d widgets for item %d: it returns one", node->child_count - start, i + 1);
+        children[start]->row_index = i;
+        lua_pop(L, 1);
+    }
+    node->children = children;
+    lua_settop(L, base);
 }
 
 /* Input { value = q.value, placeholder = "Search", on_change = ..., focus = true } */
@@ -2522,7 +2659,14 @@ static Node *read_node(Script *script, int t, uint64_t parent_key, int index)
         node->track = (Color){0};
         color_field(script, t, "track", &node->track);
     } else if (container) {
-        read_children(script, t, node);
+        if (kind == NODE_SCROLL && lua_getfield(L, t, "items") != LUA_TNIL) {
+            lua_pop(L, 1);
+            read_rows(script, t, node);
+        } else {
+            if (kind == NODE_SCROLL)
+                lua_pop(L, 1);
+            read_children(script, t, node);
+        }
         if (kind == NODE_SCROLL) {
             int type = field(script, t, "follow");
             if (type == LUA_TSTRING || type == LUA_TNUMBER)

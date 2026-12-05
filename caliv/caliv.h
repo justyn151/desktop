@@ -225,6 +225,9 @@ struct Node {
     float scroll_y;          /* How far the content is scrolled. */
     float content_h;         /* The content's height, after layout. */
     const char *follow;      /* A descendant's id to keep in view. */
+    int virtual_rows;        /* A Scroll of items: how many rows in all, of which only those near the view are built. */
+    float row_height;        /* ... each this high, gap between. */
+    int row_index;           /* A row of one: its place among them all. */
     Color scrollbar;         /* Its thumb, drawn while the content overflows. */
 
     /* Lists */
@@ -341,7 +344,8 @@ bool color_parse(const char *text, Color *color);
 /* widgets.c: a surface's state for its widgets across builds. */
 typedef struct Widgets Widgets;
 typedef struct AnimStore AnimStore;
-enum { WIDGETS_MOVING = 1, WIDGETS_RELAYOUT = 2 };
+/* WIDGETS_ROWS: a Scroll of items scrolled past the rows built. */
+enum { WIDGETS_MOVING = 1, WIDGETS_RELAYOUT = 2, WIDGETS_ROWS = 4 };
 Widgets *widgets_new(void);
 void widgets_free(Widgets *widgets);
 /* A new build: its Inputs get their text and the focus, and widgets of old
@@ -362,6 +366,9 @@ void widgets_click(Widgets *widgets, Tree *tree, Node *input, float x, double sc
 /* Scroll a Scroll by pixels (down positive); the fingers lifting flings it. */
 void widgets_scroll(Widgets *widgets, const Node *node, float pixels, double now);
 void widgets_scroll_stop(Widgets *widgets, const Node *node, double now);
+/* The span of the Scroll keyed key's content that shows now or is on its
+   way to: from top to bottom, in pixels. False before its first layout. */
+bool widgets_scroll_view(const Widgets *widgets, uint64_t key, float *top, float *bottom);
 
 /* script.c */
 
@@ -391,6 +398,8 @@ typedef struct {
     size_t hovered_count;
     bool pressed;            /* A button is held on hovered. */
     bool first;              /* The first build of a change: what bindings read starts over. */
+    const Widgets *widgets;  /* The surface's: where its Scrolls are, for rows of items. */
+    bool layer_only;         /* Only the Layer's settings are wanted: Scrolls of items build no rows. */
 } BuildContext;
 
 /* Build the tree from what the component returned, running its bindings.

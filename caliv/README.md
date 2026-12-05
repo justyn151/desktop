@@ -251,6 +251,25 @@ return Layer {
 A child can be `nil` or `false`, so `muted and Icon { … }` works, or a
 function (a binding) that returns a widget, `nil`, or a list of widgets.
 
+A long list goes in a `Scroll` of items, which builds only the rows near
+what shows, so thousands cost no more than a screenful:
+
+```lua
+local function row(app, i)   -- At the top of the file: the same function each build.
+  return Row { padding = { 0, 12 }, Text { app.name } }
+end
+
+Scroll { grow = 1, gap = 2, items = apps, row = row, row_height = 36,
+         key = function(app) return app.id end }
+```
+
+`items` is a list (or a binding giving one); `row(item, i)` returns that
+item's one widget, `row_height` high; `key(item)`, a string or number of its
+own, follows the item where it moves (without it, an item is its place).
+Each row is a scope: it's built again when the item, `row` or something it
+read changes, so keep an item's table the same while it doesn't change.
+A Scroll with `items` takes no other children, and `follow` doesn't apply.
+
 ### Properties
 
 Every widget:

@@ -273,7 +273,7 @@ A frame at 60 Hz has 16 ms, so a full build is a few percent of one at today's s
    - **The root scope dirty:** this is today's full build. A new file, the theme or a failed build all go this way.
 
    Each surface of an `output = "all"` component keeps its own scopes.
-3. **A virtualised `Scroll`.** `List` is already taken (the animated column), and the part on screen is the `Scroll`'s to know, so these are options on it: `Scroll { items = ..., key = function(item) ... end, row = function(item, i) ... end, row_height = 40 }`.
+3. **A virtualised `Scroll`.** Done (2026-12-05): a 5,000-row list builds about 150 rows, scrolls building the rows that come into view, and passes `CALIV_CHECK`. Rows are reused when `row` and the item are the same Lua values (`rawequal`) and nothing they read changed. `List` is already taken (the animated column), and the part on screen is the `Scroll`'s to know, so these are options on it: `Scroll { items = ..., key = function(item) ... end, row = function(item, i) ... end, row_height = 40 }`.
    - Only the rows in view, plus a screen's margin, are built.
    - Each row is a scope keyed by its item's key. Scrolling builds only the rows that come into view, and a change to one item rebuilds only its row.
    - A fixed `row_height` comes first, since the launcher, files and history all use one. Variable heights come later: measure the rows that have been built and estimate the rest.
