@@ -1,0 +1,828 @@
+/* The wallpapers wall.conf's [browser] points at, for the picker: found by
+   a scan, with thumbnails and a hue made on a worker thread and kept in
+   ~/.cache/caliv/wallpapers (a JPEG per wallpaper, and the hues in one
+   file). The worker also decodes the wallpaper itself, so a change never
+   holds the surfaces while a large PNG decodes. */
+#define _GNU_SOURCE
+#include "caliv.h"
+#include "desk.h"
+
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <jpeglib.h>
+#include <lauxlib.h>
+#include <lua.h>
+#include <math.h>
+#include <pthread.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#define THUMB_W 1280      /* Thumbnails fit this box, keeping their shape. */
+#define THUMB_H 800
+#define SOFT_W 48         /* The blurred backdrop's width before the GPU stretches it. */
+#define RESIDENT 40       /* Thumbnails kept as images; the least used go first. */
+#define ENTRIES_MAX 20000
+#define DEPTH_MAX 12
+#define FULL_BYTES (256u << 20)
+
+enum job_kind { JOB_THUMB, JOB_INDEX, JOB_FULL };
+
+struct job {
+    struct job *next;
+    enum job_kind kind;
+    char *path;
+    uint64_t key;
+    /* Results */
+    unsigned char *pixels, *soft;
+    int width, height, soft_w, soft_h;
+    int hue; /* HUE_* or degrees. */
+    char error[160];
+};
+
+enum { HUE_UNKNOWN = -1, HUE_NEUTRAL = -2 };
+
+struct entry {
+    char *path;
+    const char *name; /* In path. */
+    uint64_t key;
+    int hue;
+    bool queued, ready;
+    double used;
+};
+
+static struct {
+    struct entry *entries;
+    size_t count;
+    bool scanned;
+    char *cache_dir;
+    /* key -> hue, from the hues file, sorted by key. */
+    struct hue_record { uint64_t key; int hue; } *hues;
+    size_t hue_count, hue_capacity;
+    /* The worker */
+    pthread_t thread;
+    bool started;
+    pthread_mutex_t lock;
+    pthread_cond_t wake;
+    struct job *urgent, *thumbs, *index; /* Queues, in that order. */
+    struct job *done;
+    bool quit;
+    int pipe[2];
+    unsigned full_serial;
+    void (*full_ready)(const char *path, const char *image, int width, int height, const char *error);
+} g = {.lock = PTHREAD_MUTEX_INITIALIZER, .wake = PTHREAD_COND_INITIALIZER, .pipe = {-1, -1}};
+
+/* Paths and keys */
+
+static uint64_t fnv(uint64_t hash, const void *data, size_t size)
+{
+    const unsigned char *byte = data;
+    for (size_t i = 0; i < size; ++i)
+        hash = (hash ^ byte[i]) * UINT64_C(1099511628211);
+    return hash;
+}
+
+/* The path, its size and its time: a changed file gets a new thumbnail. */
+static uint64_t file_key(const char *path, const struct stat *st)
+{
+    uint64_t hash = fnv(UINT64_C(14695981039346656037), path, strlen(path));
+    int64_t size = st->st_size, time = st->st_mtim.tv_sec, nano = st->st_mtim.tv_nsec;
+    hash = fnv(hash, &size, sizeof size);
+    hash = fnv(hash, &time, sizeof time);
+    return fnv(hash, &nano, sizeof nano);
+}
+
+static char *cache_dir(void)
+{
+    const char *base = getenv("XDG_CACHE_HOME"), *home = getenv("HOME");
+    char *path = NULL;
+    if (base && base[0] == '/') {
+        if (asprintf(&path, "%s/caliv/wallpapers", base) < 0)
+            path = NULL;
+    } else if (home && home[0]) {
+        if (asprintf(&path, "%s/.cache/caliv/wallpapers", home) < 0)
+            path = NULL;
+    }
+    return path;
+}
+
+static void thumb_path(char *out, size_t size, uint64_t key)
+{
+    snprintf(out, size, "%s/%016llx.jpg", g.cache_dir ? g.cache_dir : "/nonexistent", (unsigned long long)key);
+}
+
+/* The hues file: "<key> <hue>" lines, hue in degrees or -2 for neutral. */
+
+static int hue_compare(const void *a, const void *b)
+{
+    uint64_t x = ((const struct hue_record *)a)->key, y = ((const struct hue_record *)b)->key;
+    return x < y ? -1 : x > y;
+}
+
+static void hues_add(uint64_t key, int hue)
+{
+    if (g.hue_count == g.hue_capacity) {
+        size_t capacity = g.hue_capacity ? g.hue_capacity * 2 : 256;
+        struct hue_record *grown = realloc(g.hues, capacity * sizeof *grown);
+        if (!grown)
+            return;
+        g.hues = grown;
+        g.hue_capacity = capacity;
+    }
+    g.hues[g.hue_count++] = (struct hue_record){key, hue};
+}
+
+static void hues_load(void)
+{
+    char path[PATH_MAX];
+    snprintf(path, sizeof path, "%s/hues", g.cache_dir);
+    FILE *file = fopen(path, "r");
+    unsigned long long key;
+    int hue;
+    while (file && fscanf(file, "%llx %d", &key, &hue) == 2)
+        if (hue == HUE_NEUTRAL || (hue >= 0 && hue < 360))
+            hues_add(key, hue);
+    if (file)
+        fclose(file);
+    qsort(g.hues, g.hue_count, sizeof *g.hues, hue_compare);
+}
+
+static int hue_find(uint64_t key)
+{
+    struct hue_record probe = {key, 0};
+    struct hue_record *found = g.hue_count ? bsearch(&probe, g.hues, g.hue_count, sizeof *g.hues, hue_compare) : NULL;
+    return found ? found->hue : HUE_UNKNOWN;
+}
+
+static void hues_append(uint64_t key, int hue)
+{
+    char path[PATH_MAX];
+    snprintf(path, sizeof path, "%s/hues", g.cache_dir);
+    FILE *file = fopen(path, "a");
+    if (file) {
+        fprintf(file, "%016llx %d\n", (unsigned long long)key, hue);
+        fclose(file);
+    }
+}
+
+/* The scan */
+
+static bool wanted_file(const char *name)
+{
+    const char *dot = strrchr(name, '.');
+    return dot && (strcasecmp(dot, ".png") == 0 || strcasecmp(dot, ".jpg") == 0 || strcasecmp(dot, ".jpeg") == 0);
+}
+
+static void add_entry(const char *path, const struct stat *st, size_t *capacity)
+{
+    if (g.count >= ENTRIES_MAX)
+        return;
+    if (g.count == *capacity) {
+        size_t grown_size = *capacity ? *capacity * 2 : 128;
+        struct entry *grown = realloc(g.entries, grown_size * sizeof *grown);
+        if (!grown)
+            return;
+        g.entries = grown;
+        *capacity = grown_size;
+    }
+    char *copy = strdup(path);
+    if (!copy)
+        return;
+    uint64_t key = file_key(path, st);
+    g.entries[g.count++] = (struct entry){
+        .path = copy, .name = strrchr(copy, '/') + 1, .key = key, .hue = hue_find(key),
+    };
+}
+
+static void scan_dir(const char *dir, bool recursive, int depth, size_t *capacity)
+{
+    DIR *d = opendir(dir);
+    if (!d)
+        return;
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        if (e->d_name[0] == '.')
+            continue;
+        char path[PATH_MAX];
+        if (snprintf(path, sizeof path, "%s/%s", dir, e->d_name) >= (int)sizeof path)
+            continue;
+        struct stat st;
+        if (lstat(path, &st) != 0)
+            continue;
+        if (S_ISDIR(st.st_mode)) {
+            if (recursive && depth < DEPTH_MAX)
+                scan_dir(path, recursive, depth + 1, capacity);
+        } else if (wanted_file(e->d_name)) {
+            if (S_ISLNK(st.st_mode) && (stat(path, &st) != 0 || !S_ISREG(st.st_mode)))
+                continue;
+            if (S_ISREG(st.st_mode))
+                add_entry(path, &st, capacity);
+        }
+    }
+    closedir(d);
+}
+
+struct browser_config {
+    char *directories;
+    bool recursive;
+};
+
+static void browser_entry(void *data, const char *section, const char *key, const char *value, int line)
+{
+    (void)line;
+    struct browser_config *config = data;
+    if (!key || strcmp(section, "browser") != 0)
+        return;
+    if (strcmp(key, "directories") == 0) {
+        free(config->directories);
+        config->directories = strdup(value);
+    } else if (strcmp(key, "recursive") == 0) {
+        desk_parse_bool(value, &config->recursive);
+    }
+}
+
+static int entry_compare(const void *a, const void *b)
+{
+    const struct entry *x = a, *y = b;
+    int by_name = strcasecmp(x->name, y->name);
+    return by_name ? by_name : strcmp(x->path, y->path);
+}
+
+static void entries_free(void)
+{
+    for (size_t i = 0; i < g.count; ++i) {
+        if (g.entries[i].ready) {
+            char name[64];
+            snprintf(name, sizeof name, "memory:wallpapers/%016llx", (unsigned long long)g.entries[i].key);
+            render_image_drop(name);
+            snprintf(name, sizeof name, "memory:wallpapers/%016llx/soft", (unsigned long long)g.entries[i].key);
+            render_image_drop(name);
+        }
+        free(g.entries[i].path);
+    }
+    free(g.entries);
+    g.entries = NULL;
+    g.count = 0;
+}
+
+static void queue_push(struct job **queue, struct job *job)
+{
+    job->next = NULL;
+    while (*queue)
+        queue = &(*queue)->next;
+    *queue = job;
+}
+
+static struct job *job_new(enum job_kind kind, const char *path, uint64_t key)
+{
+    struct job *job = calloc(1, sizeof *job);
+    if (!job || !(job->path = strdup(path))) {
+        free(job);
+        return NULL;
+    }
+    job->kind = kind;
+    job->key = key;
+    job->hue = HUE_UNKNOWN;
+    return job;
+}
+
+static void jobs_free(struct job *job)
+{
+    while (job) {
+        struct job *next = job->next;
+        free(job->path);
+        free(job->pixels);
+        free(job->soft);
+        free(job);
+        job = next;
+    }
+}
+
+static void worker_start(void);
+
+static void scan(void)
+{
+    entries_free();
+    pthread_mutex_lock(&g.lock);
+    jobs_free(g.thumbs);
+    jobs_free(g.index);
+    g.thumbs = g.index = NULL;
+    pthread_mutex_unlock(&g.lock);
+
+    struct browser_config config = {.recursive = true};
+    char *conf = desk_config_path("wall");
+    if (conf)
+        desk_ini_load(conf, browser_entry, &config);
+    free(conf);
+    const char *list = config.directories ? config.directories : "~/Pictures/Wallpapers";
+    size_t capacity = 0;
+    char *copy = strdup(list);
+    for (char *save = NULL, *part = copy ? strtok_r(copy, ",", &save) : NULL; part; part = strtok_r(NULL, ",", &save)) {
+        while (*part == ' ' || *part == '\t')
+            ++part;
+        size_t length = strlen(part);
+        while (length && (part[length - 1] == ' ' || part[length - 1] == '\t'))
+            part[--length] = '\0';
+        char *dir = desk_expand_home(part);
+        if (dir)
+            scan_dir(dir, config.recursive, 0, &capacity);
+        free(dir);
+    }
+    free(copy);
+    free(config.directories);
+    qsort(g.entries, g.count, sizeof *g.entries, entry_compare);
+    /* Two files found twice (a directory listed twice) show once. */
+    size_t kept = 0;
+    for (size_t i = 0; i < g.count; ++i) {
+        if (kept && strcmp(g.entries[kept - 1].path, g.entries[i].path) == 0) {
+            free(g.entries[i].path);
+            continue;
+        }
+        g.entries[kept++] = g.entries[i];
+    }
+    g.count = kept;
+    g.scanned = true;
+
+    /* What has no hue yet gets indexed in the background. */
+    worker_start();
+    pthread_mutex_lock(&g.lock);
+    for (size_t i = 0; i < g.count; ++i) {
+        if (g.entries[i].hue != HUE_UNKNOWN)
+            continue;
+        struct job *job = job_new(JOB_INDEX, g.entries[i].path, g.entries[i].key);
+        if (job)
+            queue_push(&g.index, job);
+    }
+    pthread_cond_signal(&g.wake);
+    pthread_mutex_unlock(&g.lock);
+}
+
+/* The worker's pixel work */
+
+/* Area-average shrink of premultiplied RGBA. */
+static unsigned char *shrink(const unsigned char *src, int sw, int sh, int dw, int dh)
+{
+    unsigned char *dst = malloc((size_t)dw * dh * 4);
+    if (!dst)
+        return NULL;
+    for (int y = 0; y < dh; ++y) {
+        int y0 = (int)((int64_t)y * sh / dh), y1 = (int)((int64_t)(y + 1) * sh / dh);
+        if (y1 <= y0)
+            y1 = y0 + 1;
+        for (int x = 0; x < dw; ++x) {
+            int x0 = (int)((int64_t)x * sw / dw), x1 = (int)((int64_t)(x + 1) * sw / dw);
+            if (x1 <= x0)
+                x1 = x0 + 1;
+            uint32_t sum[4] = {0};
+            for (int yy = y0; yy < y1; ++yy) {
+                const unsigned char *p = src + ((size_t)yy * sw + x0) * 4;
+                for (int xx = x0; xx < x1; ++xx, p += 4) {
+                    sum[0] += p[0], sum[1] += p[1], sum[2] += p[2], sum[3] += p[3];
+                }
+            }
+            uint32_t n = (uint32_t)((y1 - y0) * (x1 - x0));
+            unsigned char *q = dst + ((size_t)y * dw + x) * 4;
+            for (int c = 0; c < 4; ++c)
+                q[c] = (unsigned char)((sum[c] + n / 2) / n);
+        }
+    }
+    return dst;
+}
+
+/* A few box blurs, horizontally then vertically, which look Gaussian. */
+static void blur(unsigned char *pixels, int w, int h, int radius, int passes)
+{
+    unsigned char *line = malloc((size_t)(w > h ? w : h) * 4);
+    if (!line)
+        return;
+    for (int pass = 0; pass < passes; ++pass) {
+        for (int axis = 0; axis < 2; ++axis) {
+            int count = axis ? w : h, length = axis ? h : w;
+            size_t step = axis ? (size_t)w * 4 : 4, stride = axis ? 4 : (size_t)w * 4;
+            for (int i = 0; i < count; ++i) {
+                unsigned char *base = pixels + (size_t)i * stride;
+                for (int j = 0; j < length; ++j) {
+                    uint32_t sum[4] = {0}, n = 0;
+                    for (int k = j - radius; k <= j + radius; ++k) {
+                        int at = k < 0 ? 0 : k >= length ? length - 1 : k;
+                        const unsigned char *p = base + (size_t)at * step;
+                        sum[0] += p[0], sum[1] += p[1], sum[2] += p[2], sum[3] += p[3];
+                        ++n;
+                    }
+                    for (int c = 0; c < 4; ++c)
+                        line[(size_t)j * 4 + c] = (unsigned char)(sum[c] / n);
+                }
+                for (int j = 0; j < length; ++j)
+                    memcpy(base + (size_t)j * step, line + (size_t)j * 4, 4);
+            }
+        }
+    }
+    free(line);
+}
+
+/* The hue most of its colourful pixels share, in 30° steps; or neutral. */
+static int dominant_hue(const unsigned char *pixels, int w, int h)
+{
+    double bins[12] = {0}, total = 0;
+    size_t samples = 0;
+    for (int y = 0; y < h; y += 3) {
+        for (int x = 0; x < w; x += 3) {
+            const unsigned char *p = pixels + ((size_t)y * w + x) * 4;
+            if (p[3] < 128)
+                continue;
+            double r = p[0] / 255.0, gg = p[1] / 255.0, b = p[2] / 255.0;
+            double max = fmax(r, fmax(gg, b)), min = fmin(r, fmin(gg, b)), chroma = max - min;
+            ++samples;
+            if (chroma < 0.12 || max < 0.15)
+                continue;
+            double hue = max == r ? fmod((gg - b) / chroma + 6, 6) : max == gg ? (b - r) / chroma + 2 : (r - gg) / chroma + 4;
+            int bin = (int)(hue * 2) % 12; /* 60° per unit, 30° bins. */
+            double weight = chroma * (chroma / max);
+            bins[bin] += weight;
+            total += weight;
+        }
+    }
+    if (!samples || total / (double)samples < 0.03)
+        return HUE_NEUTRAL;
+    int best = 0;
+    for (int i = 1; i < 12; ++i)
+        if (bins[i] > bins[best])
+            best = i;
+    return best * 30 + 15;
+}
+
+static bool jpeg_write(const char *path, const unsigned char *rgba, int w, int h)
+{
+    char temporary[PATH_MAX + 16];
+    snprintf(temporary, sizeof temporary, "%s.%d.tmp", path, (int)getpid());
+    FILE *file = fopen(temporary, "wb");
+    if (!file)
+        return false;
+    struct jpeg_compress_struct c;
+    struct jpeg_error_mgr err;
+    c.err = jpeg_std_error(&err);
+    jpeg_create_compress(&c);
+    jpeg_stdio_dest(&c, file);
+    c.image_width = (JDIMENSION)w;
+    c.image_height = (JDIMENSION)h;
+    c.input_components = 3;
+    c.in_color_space = JCS_RGB;
+    jpeg_set_defaults(&c);
+    jpeg_set_quality(&c, 90, TRUE);
+    jpeg_start_compress(&c, TRUE);
+    unsigned char *row = malloc((size_t)w * 3);
+    while (row && c.next_scanline < c.image_height) {
+        const unsigned char *p = rgba + (size_t)c.next_scanline * w * 4;
+        for (int x = 0; x < w; ++x) /* Premultiplied: over black. */
+            row[x * 3] = p[x * 4], row[x * 3 + 1] = p[x * 4 + 1], row[x * 3 + 2] = p[x * 4 + 2];
+        JSAMPROW rows[1] = {row};
+        jpeg_write_scanlines(&c, rows, 1);
+    }
+    bool ok = row != NULL;
+    if (ok)
+        jpeg_finish_compress(&c);
+    jpeg_destroy_compress(&c);
+    free(row);
+    ok = fclose(file) == 0 && ok;
+    if (ok && rename(temporary, path) == 0)
+        return true;
+    unlink(temporary);
+    return false;
+}
+
+static bool load(const char *path, DeskImage *image, size_t max, char *error, size_t size)
+{
+    FILE *file = fopen(path, "rb");
+    if (!file) {
+        snprintf(error, size, "can't open %s: %s", path, strerror(errno));
+        return false;
+    }
+    bool ok = desk_image_load(file, image, max, DESK_IMAGE_SHRINK, error, size);
+    fclose(file);
+    return ok;
+}
+
+static void work(struct job *job)
+{
+    DeskImage image = {0};
+    if (job->kind == JOB_FULL) {
+        if (load(job->path, &image, FULL_BYTES, job->error, sizeof job->error)) {
+            job->pixels = image.pixels;
+            job->width = (int)image.width;
+            job->height = (int)image.height;
+        }
+        return;
+    }
+    char cached[PATH_MAX];
+    thumb_path(cached, sizeof cached, job->key);
+    char ignored[160];
+    bool from_cache = load(cached, &image, FULL_BYTES, ignored, sizeof ignored);
+    if (!from_cache) {
+        if (!load(job->path, &image, FULL_BYTES, job->error, sizeof job->error))
+            return;
+        double fit = fmin(1.0, fmin((double)THUMB_W / image.width, (double)THUMB_H / image.height));
+        int w = (int)fmax(1, round(image.width * fit)), h = (int)fmax(1, round(image.height * fit));
+        if (w != (int)image.width || h != (int)image.height) {
+            unsigned char *small = shrink(image.pixels, (int)image.width, (int)image.height, w, h);
+            free(image.pixels);
+            image.pixels = small;
+            image.width = (uint32_t)w;
+            image.height = (uint32_t)h;
+            if (!small) {
+                snprintf(job->error, sizeof job->error, "out of memory");
+                return;
+            }
+        }
+        if (g.cache_dir && desk_mkdirs(g.cache_dir, 0700) == 0)
+            jpeg_write(cached, image.pixels, w, h);
+    }
+    job->hue = dominant_hue(image.pixels, (int)image.width, (int)image.height);
+    if (job->kind == JOB_THUMB) {
+        job->soft_w = SOFT_W;
+        job->soft_h = (int)fmax(1, round((double)SOFT_W * image.height / image.width));
+        job->soft = shrink(image.pixels, (int)image.width, (int)image.height, job->soft_w, job->soft_h);
+        if (job->soft)
+            blur(job->soft, job->soft_w, job->soft_h, 2, 3);
+        job->pixels = image.pixels;
+        job->width = (int)image.width;
+        job->height = (int)image.height;
+    } else {
+        free(image.pixels);
+    }
+}
+
+static void *worker(void *unused)
+{
+    (void)unused;
+    pthread_mutex_lock(&g.lock);
+    for (;;) {
+        while (!g.quit && !g.urgent && !g.thumbs && !g.index)
+            pthread_cond_wait(&g.wake, &g.lock);
+        if (g.quit)
+            break;
+        struct job **queue = g.urgent ? &g.urgent : g.thumbs ? &g.thumbs : &g.index;
+        struct job *job = *queue;
+        *queue = job->next;
+        pthread_mutex_unlock(&g.lock);
+        work(job);
+        pthread_mutex_lock(&g.lock);
+        queue_push(&g.done, job);
+        char byte = 1;
+        if (write(g.pipe[1], &byte, 1) < 0) {
+            /* Full: the main thread has a wake-up waiting already. */
+        }
+    }
+    pthread_mutex_unlock(&g.lock);
+    return NULL;
+}
+
+static void worker_start(void)
+{
+    if (g.started)
+        return;
+    if (pipe2(g.pipe, O_NONBLOCK | O_CLOEXEC) != 0)
+        return;
+    if (pthread_create(&g.thread, NULL, worker, NULL) != 0) {
+        close(g.pipe[0]);
+        close(g.pipe[1]);
+        g.pipe[0] = g.pipe[1] = -1;
+        return;
+    }
+    g.started = true;
+}
+
+/* The main thread's side */
+
+static struct entry *find_key(uint64_t key)
+{
+    for (size_t i = 0; i < g.count; ++i)
+        if (g.entries[i].key == key)
+            return &g.entries[i];
+    return NULL;
+}
+
+static struct entry *find_path(const char *path)
+{
+    for (size_t i = 0; i < g.count; ++i)
+        if (strcmp(g.entries[i].path, path) == 0)
+            return &g.entries[i];
+    return NULL;
+}
+
+static void image_names(uint64_t key, char *name, char *soft, size_t size)
+{
+    snprintf(name, size, "memory:wallpapers/%016llx", (unsigned long long)key);
+    snprintf(soft, size, "memory:wallpapers/%016llx/soft", (unsigned long long)key);
+}
+
+/* Keep RESIDENT thumbnails at most, dropping the longest unused. */
+static void evict(void)
+{
+    size_t ready = 0;
+    for (size_t i = 0; i < g.count; ++i)
+        ready += g.entries[i].ready;
+    while (ready > RESIDENT) {
+        struct entry *oldest = NULL;
+        for (size_t i = 0; i < g.count; ++i)
+            if (g.entries[i].ready && (!oldest || g.entries[i].used < oldest->used))
+                oldest = &g.entries[i];
+        if (!oldest)
+            break;
+        char name[64], soft[64];
+        image_names(oldest->key, name, soft, sizeof name);
+        render_image_drop(name);
+        render_image_drop(soft);
+        oldest->ready = false;
+        --ready;
+    }
+}
+
+void gallery_dispatch(bool readable)
+{
+    if (!readable || g.pipe[0] < 0)
+        return;
+    char bytes[256];
+    while (read(g.pipe[0], bytes, sizeof bytes) > 0)
+        ;
+    pthread_mutex_lock(&g.lock);
+    struct job *done = g.done;
+    g.done = NULL;
+    pthread_mutex_unlock(&g.lock);
+    bool changed = false;
+    for (struct job *job = done; job; job = job->next) {
+        if (job->kind == JOB_FULL) {
+            char name[64] = "";
+            if (job->pixels) {
+                snprintf(name, sizeof name, "memory:wallpaper/%u", ++g.full_serial);
+                if (!render_image_put(name, job->pixels, job->width, job->height))
+                    name[0] = '\0';
+            }
+            if (g.full_ready)
+                g.full_ready(job->path, name[0] ? name : NULL, job->width, job->height,
+                             name[0] ? NULL : job->error[0] ? job->error : "out of memory");
+            continue;
+        }
+        struct entry *entry = find_key(job->key);
+        if (!entry)
+            continue;
+        if (job->hue != HUE_UNKNOWN && entry->hue != job->hue) {
+            if (entry->hue == HUE_UNKNOWN && g.cache_dir)
+                hues_append(job->key, job->hue);
+            entry->hue = job->hue;
+            changed = true;
+        }
+        if (job->kind == JOB_THUMB) {
+            entry->queued = false;
+            if (job->pixels) {
+                char name[64], soft[64];
+                image_names(job->key, name, soft, sizeof name);
+                render_image_put(name, job->pixels, job->width, job->height);
+                if (job->soft)
+                    render_image_put(soft, job->soft, job->soft_w, job->soft_h);
+                entry->ready = true;
+                entry->used = now_seconds();
+                changed = true;
+            } else if (job->error[0]) {
+                fprintf(stderr, "caliv: %s\n", job->error);
+            }
+        }
+    }
+    jobs_free(done);
+    evict();
+    if (changed)
+        services_changed(WATCH_GALLERY);
+}
+
+int gallery_fd(void)
+{
+    return g.pipe[0];
+}
+
+void gallery_start(void (*full_ready)(const char *, const char *, int, int, const char *))
+{
+    g.full_ready = full_ready;
+    g.cache_dir = cache_dir();
+    if (g.cache_dir)
+        hues_load();
+    worker_start();
+}
+
+void gallery_stop(void)
+{
+    if (g.started) {
+        pthread_mutex_lock(&g.lock);
+        g.quit = true;
+        pthread_cond_signal(&g.wake);
+        pthread_mutex_unlock(&g.lock);
+        pthread_join(g.thread, NULL);
+        close(g.pipe[0]);
+        close(g.pipe[1]);
+        g.started = false;
+    }
+    jobs_free(g.urgent);
+    jobs_free(g.thumbs);
+    jobs_free(g.index);
+    jobs_free(g.done);
+    g.urgent = g.thumbs = g.index = g.done = NULL;
+    entries_free();
+    free(g.hues);
+    g.hues = NULL;
+    g.hue_count = g.hue_capacity = 0;
+    free(g.cache_dir);
+    g.cache_dir = NULL;
+}
+
+/* Decode the wallpaper itself; full_ready gets it. */
+void gallery_decode(const char *path)
+{
+    worker_start();
+    struct job *job = job_new(JOB_FULL, path, 0);
+    if (!job)
+        return;
+    pthread_mutex_lock(&g.lock);
+    queue_push(&g.urgent, job);
+    pthread_cond_signal(&g.wake);
+    pthread_mutex_unlock(&g.lock);
+}
+
+/* Lua */
+
+static int gallery_list(lua_State *L)
+{
+    script_reads(L, WATCH_GALLERY);
+    if (!g.scanned)
+        scan();
+    lua_createtable(L, (int)g.count, 0);
+    for (size_t i = 0; i < g.count; ++i) {
+        const struct entry *e = &g.entries[i];
+        lua_createtable(L, 0, 4);
+        lua_pushstring(L, e->path);
+        lua_setfield(L, -2, "path");
+        lua_pushstring(L, e->name);
+        lua_setfield(L, -2, "name");
+        if (e->hue >= 0) {
+            lua_pushinteger(L, e->hue);
+            lua_setfield(L, -2, "hue");
+        }
+        if (e->hue == HUE_NEUTRAL) {
+            lua_pushboolean(L, 1);
+            lua_setfield(L, -2, "neutral");
+        }
+        lua_rawseti(L, -2, (lua_Integer)i + 1);
+    }
+    return 1;
+}
+
+/* thumbnail(path [, soft]): its image's name, or nil while it's made. */
+static int gallery_thumbnail(lua_State *L)
+{
+    const char *path = luaL_checkstring(L, 1);
+    bool soft = lua_toboolean(L, 2);
+    script_reads(L, WATCH_GALLERY);
+    if (!g.scanned)
+        scan();
+    struct entry *entry = find_path(path);
+    if (!entry)
+        return 0;
+    entry->used = now_seconds();
+    if (entry->ready) {
+        char name[64], soft_name[64];
+        image_names(entry->key, name, soft_name, sizeof name);
+        lua_pushstring(L, soft ? soft_name : name);
+        return 1;
+    }
+    if (!entry->queued) {
+        struct job *job = job_new(JOB_THUMB, entry->path, entry->key);
+        if (job) {
+            entry->queued = true;
+            pthread_mutex_lock(&g.lock);
+            /* The newest asked first: it's what's on screen. */
+            job->next = g.thumbs;
+            g.thumbs = job;
+            pthread_cond_signal(&g.wake);
+            pthread_mutex_unlock(&g.lock);
+        }
+    }
+    return 0;
+}
+
+static int gallery_rescan(lua_State *L)
+{
+    (void)L;
+    scan();
+    services_changed(WATCH_GALLERY);
+    return 0;
+}
+
+void gallery_lua(lua_State *L)
+{
+    static const luaL_Reg functions[] = {
+        {"list", gallery_list}, {"thumbnail", gallery_thumbnail}, {"rescan", gallery_rescan}, {NULL, NULL},
+    };
+    luaL_setfuncs(L, functions, 0);
+}

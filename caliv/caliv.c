@@ -2181,7 +2181,7 @@ static int run(const char *directory)
     components_scan();
     errors_update();
 
-    enum { FD_DISPLAY, FD_INOTIFY, FD_PALETTE, FD_SIGNAL, FD_AUDIO, FD_BATTERY, FD_REPEAT, FD_IPC, FD_NOTIFY, FD_WALLPAPER,
+    enum { FD_DISPLAY, FD_INOTIFY, FD_PALETTE, FD_SIGNAL, FD_AUDIO, FD_BATTERY, FD_REPEAT, FD_IPC, FD_NOTIFY, FD_WALLPAPER, FD_GALLERY,
            FD_STATUS, FD_FIXED = FD_STATUS + STATUS_FDS };
     caliv.running = true;
     int status = 0;
@@ -2213,6 +2213,7 @@ static int run(const char *directory)
         status_pollfds(fds + FD_STATUS);
         notifications_pollfd(&fds[FD_NOTIFY]);
         wallpaper_pollfd(&fds[FD_WALLPAPER]);
+        fds[FD_GALLERY] = (struct pollfd){gallery_fd(), POLLIN, 0};
         /* Each script's commands and files, in component order. */
         size_t used = FD_FIXED;
         struct component *component, *next;
@@ -2282,6 +2283,7 @@ static int run(const char *directory)
         status_dispatch(now);
         notifications_dispatch(now);
         wallpaper_dispatch(fds[FD_WALLPAPER].revents & POLLIN, now);
+        gallery_dispatch(fds[FD_GALLERY].revents & POLLIN);
         if (fds[FD_INOTIFY].revents & POLLIN)
             directory_changed();
         if (fds[FD_PALETTE].revents && desk_watch_changed(&caliv.palette_watch, fds[FD_PALETTE].revents))

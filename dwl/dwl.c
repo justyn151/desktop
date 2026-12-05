@@ -1657,45 +1657,18 @@ findwall(void)
 	return NULL;
 }
 
-static void
-spawnwall(int browser)
-{
-	pid_t *slot = browser ? &browser_pid : &wall_pid;
-	pid_t pid;
-	int null;
-	static const char failure[] = "dwl: could not start the wallpaper utility\n";
-
-	if (!wall_path) {
-		fprintf(stderr, "dwl: cannot locate wallpaper utility (set DWL_WALL to its absolute path)\n");
-		return;
-	}
-	if (*slot <= 0) {
-		if ((pid = fork()) == 0) {
-			if (setsid() < 0 || (null = open("/dev/null", O_RDWR)) < 0)
-				goto child_failure;
-			if (dup2(null, STDIN_FILENO) < 0 || dup2(null, STDOUT_FILENO) < 0)
-				goto child_failure;
-			if (null > STDERR_FILENO)
-				close(null);
-			if (browser)
-				execl(wall_path, wall_path, "--browse", (char *)NULL);
-			else
-				execl(wall_path, wall_path, (char *)NULL);
-		child_failure:
-			(void)write(STDERR_FILENO, failure, sizeof failure - 1);
-			_exit(127);
-		}
-		if (pid > 0)
-			*slot = pid;
-		else
-			perror("dwl: fork wall");
-	}
-}
-
+/* caliv's picker when caliv runs, wall's browser otherwise. */
 void
 spawnwallbrowser(const Arg *arg)
 {
-	spawnwall(1);
+	if (fork() == 0) {
+		dup2(STDERR_FILENO, STDOUT_FILENO);
+		setsid();
+		execl("/bin/sh", "sh", "-c",
+				"caliv msg wallpapers toggle 2>/dev/null || { [ -n \"$0\" ] && exec \"$0\" --browse; }",
+				wall_path ? wall_path : "", (char *)NULL);
+		_exit(127);
+	}
 }
 
 void

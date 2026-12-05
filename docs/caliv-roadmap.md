@@ -217,8 +217,9 @@ Decided 2026-12-04, from two r/unixporn videos the user picked: caliv draws the 
 Progress and deviations (2026-12-05):
 
 - Done: the wallpaper itself. `wallpaper.c` keeps wall's state and serves wall's control socket (`WALL1` SET, GET, RELOAD, STOP) under wall's lock, so `wall --set`, `wall --get` and wall's browser work against caliv; the selection is saved in wall's file and the palette written by `wall --generate-colors`. While wall's renderer holds the lock caliv waits and takes over when it quits. `wallpaper.lua` draws it on every output in the background layer, with wall's modes (`Image` gained `fit = "center"`), the new one fading in over the old until the transition comes. dwl no longer starts wall's renderer.
-- Deviation: the picker isn't written yet, so Super+W still opens wall's browser, which talks to caliv.
-- Next: the picker, then the transition, then the frosted bar.
+- Done: the picker, `wallpapers.lua` on Super+W (dwl falls back to wall's browser without caliv): the accordion of leaning strips around a card, the selected wallpaper blurred as the backdrop (a tiny blurred thumbnail stretched), colour dots from each wallpaper's dominant hue, search by name. `gallery.c` scans wall.conf's `[browser]` directories and makes thumbnails and hues on a worker thread, cached in `~/.cache/caliv/wallpapers`; the same worker decodes the wallpaper itself, so a change never holds the surfaces.
+- Deviation: the screen behind the picker isn't blurred (a layer surface can't read the windows under it); the selected wallpaper, blurred, stands in for it.
+- Next: the transition, then the frosted bar.
 
 ## 0.8: Polish
 

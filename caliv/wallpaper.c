@@ -44,7 +44,49 @@ static struct {
     int lock, listener;
     char *socket_path;
     double retry_at;
+    /* The decoded wallpaper, and the one before it (for the fade), as images. */
+    char *image, *previous;
+    char *decoding; /* The path the worker decodes. */
 } w = {.lock = -1, .listener = -1};
+
+/* Decode what's set on the worker, unless there's nothing to draw. */
+static void decode(void)
+{
+    if (!w.path || strcmp(w.mode, "solid") == 0)
+        return;
+    if (w.decoding && strcmp(w.decoding, w.path) == 0)
+        return;
+    free(w.decoding);
+    w.decoding = strdup(w.path);
+    gallery_decode(w.path);
+}
+
+static void decoded(const char *path, const char *image, int width, int height, const char *error)
+{
+    (void)width, (void)height;
+    bool current = w.decoding && strcmp(path, w.decoding) == 0;
+    if (!image) {
+        fprintf(stderr, "caliv: the wallpaper %s: %s\n", path, error ? error : "can't decode it");
+        if (current) {
+            free(w.decoding);
+            w.decoding = NULL;
+        }
+        return;
+    }
+    if (!current) { /* Superseded while it decoded. */
+        render_image_drop(image);
+        return;
+    }
+    free(w.decoding);
+    w.decoding = NULL;
+    if (w.previous) {
+        render_image_drop(w.previous);
+        free(w.previous);
+    }
+    w.previous = w.image;
+    w.image = strdup(image);
+    services_changed(WATCH_WALLPAPER);
+}
 
 static bool known_mode(const char *mode)
 {
@@ -251,6 +293,7 @@ static bool set(const char *path, const char *mode, char *error, size_t size)
         snprintf(w.mode, sizeof w.mode, "%s", mode);
     selection_save();
     colors_publish();
+    decode();
     services_changed(WATCH_WALLPAPER);
     return true;
 }
@@ -349,6 +392,7 @@ static void take(void)
     /* wall may have changed it before it quit. */
     selection_load();
     config_load(false);
+    decode();
     services_changed(WATCH_WALLPAPER);
 }
 
@@ -422,6 +466,7 @@ static void serve(int fd)
 void wallpaper_start(void)
 {
     snprintf(w.mode, sizeof w.mode, "fill");
+    gallery_start(decoded);
     config_load(true);
     selection_load();
     take();
@@ -431,9 +476,13 @@ void wallpaper_start(void)
 void wallpaper_stop(void)
 {
     release();
+    gallery_stop();
     free(w.path);
     free(w.socket_path);
-    w.path = w.socket_path = NULL;
+    free(w.image);
+    free(w.previous);
+    free(w.decoding);
+    w.path = w.socket_path = w.image = w.previous = w.decoding = NULL;
 }
 
 void wallpaper_pollfd(struct pollfd *fd)
@@ -495,8 +544,13 @@ static int wallpaper_index(lua_State *L)
         lua_pushstring(L, w.background);
     } else if (strcmp(key, "owned") == 0) {
         lua_pushboolean(L, w.owned);
+    } else if (strcmp(key, "image") == 0) {
+        if (w.image && strcmp(w.mode, "solid") != 0)
+            lua_pushstring(L, w.image);
+        else
+            lua_pushnil(L);
     } else {
-        return luaL_error(L, "wallpaper has path, mode, background and owned, not %s", key);
+        return luaL_error(L, "wallpaper has path, image, mode, background and owned, not %s", key);
     }
     return 1;
 }
@@ -506,6 +560,7 @@ void wallpaper_lua(lua_State *L)
     static const luaL_Reg functions[] = {{"set", wallpaper_set}, {NULL, NULL}};
     lua_newtable(L);
     luaL_setfuncs(L, functions, 0);
+    gallery_lua(L);
     lua_newtable(L);
     lua_pushcfunction(L, wallpaper_index);
     lua_setfield(L, -2, "__index");

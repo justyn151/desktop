@@ -13,7 +13,8 @@ bell; notify keeps only its command line. The bar
 ([shell/bar.lua](shell/bar.lua)) came in 0.3, the launcher and the OSD in
 0.4, the sound, Bluetooth and Wi-Fi panels in 0.5. 0.7 is under way: caliv
 draws the wallpaper ([shell/wallpaper.lua](shell/wallpaper.lua)) and serves
-wall's control socket, so `wall --set` and wall's browser change it.
+wall's control socket, so `wall --set` changes it, and Super+W opens its
+picker ([shell/wallpapers.lua](shell/wallpapers.lua)).
 
 ## Build and install
 
@@ -38,7 +39,7 @@ caliv --snapshot COMPONENT.lua OUT.png [-w WIDTH] [-H HEIGHT] [-s SCALE]
 `caliv` loads every `*.lua` in `~/.config/caliv/` (or `DIRECTORY`) in name
 order and draws each on its layer surfaces. The shipped components
 ([shell/](shell/): `bar.lua`, `bluetooth.lua`, `history.lua`, `launcher.lua`,
-`mixer.lua`, `notifications.lua`, `osd.lua`, `wallpaper.lua`, `wifi.lua`) are written there
+`mixer.lua`, `notifications.lua`, `osd.lua`, `wallpaper.lua`, `wallpapers.lua`, `wifi.lua`) are written there
 the first time a caliv that has them starts. The directory's `.shipped`
 lists them with a hash of what was written: a new caliv adds the components
 it brings and replaces the ones still exactly as an earlier caliv wrote
@@ -310,6 +311,9 @@ Read in a binding, these build the component again when they change.
 | `notifications.set_dnd(b)`, `.toggle_dnd()`, `.hold(b)`, `.set_viewing(b)` | Do not disturb; hold the cards' timers while the pointer is on them (letting go gives each what it had left and a second); the history is on screen (it's all read, and so is what comes meanwhile) |
 | `notifications.setup { timeout, max_visible, history }` | Seconds a card stays (6; low urgency 60%, critical until dismissed), cards at once (4), history entries kept (100) |
 | `notifications.open_link(url)` | Open an http, https or mailto link with `xdg-open` |
+| `wallpaper.image` | The wallpaper decoded (on a worker thread, so a change never holds the surfaces), for `Image`; `nil` until it's ready and in `solid` mode |
+| `wallpaper.list()` | The wallpapers in wall.conf's `[browser] directories` (recursive unless `recursive = false`), by name: `{ path, name, hue, neutral }`. `hue` (degrees, in 30° steps) is the colour most of the picture shares, `neutral` when it has little colour; both come as the worker gets to each one, once, then from the cache |
+| `wallpaper.thumbnail(path [, soft])` | Its thumbnail (up to 1280×800), or with `soft` a tiny blurred one to stretch as a backdrop; `nil` while the worker makes it. Kept in `~/.cache/caliv/wallpapers`; the 40 used last stay in memory. `wallpaper.rescan()` looks again |
 | `wallpaper.path`, `.mode`, `.background`, `.owned` | The wallpaper (`nil` in `solid` mode or with none), its mode as wall.conf names it (`fill`, `fit`, `stretch`, `center`, `solid`), the background color from wall.conf, and whether caliv draws it (it holds wall's lock) |
 | `wallpaper.set(path [, mode])` | Change it, as `wall --set` does: saved for the next start, and the palette regenerated when wall.conf's `[colors]` is on. Returns true, or false and why |
 | `brightness.present`, `.percent` | The first backlight, 0 to 100 |
@@ -466,8 +470,7 @@ Not yet, and when they come:
 - Notifications: sound hints are ignored, there's no activation token
   with an action (the spec's `ActivationToken`), and the history is lost
   when caliv quits.
-- The wallpaper is decoded on the main thread: a large PNG holds every
-  surface for a moment when it changes. `wall --reload` rereads wall.conf's
+- `wall --reload` rereads wall.conf's
   background and `[colors]` but keeps the selection (wall's renderer
   applied wall.conf's path too).
 
@@ -618,12 +621,21 @@ after `wall --stop` takes the socket within two seconds and answers `wall
 over the old, saves the selection in wall's format and writes the palette,
 which the bar follows; a missing file and a file that isn't an image are
 refused with wall's messages; `center` draws the image at its own size and
-`solid` only the background.
+`solid` only the background. The picker: opens on the current
+wallpaper; the first run indexes 39 wallpapers' thumbnails and hues in a few
+seconds; Right slides the strips and opens the next card; typing filters by
+name and a dot by colour; a click on a strip selects it and one on the
+card applies it; the backdrop is the selected one blurred.
 
 0.7, by hand:
 
 - [ ] After `make -C dwl install` and a restart of dwl, the wallpaper comes
       from caliv alone (`pgrep -x wall` finds nothing until Super+W)
-- [ ] Super+W's browser changes it, with the fade, and the palette follows
+- [ ] Super+W opens the picker on the focused output: the strips slide
+      as Left and Right move, the wheel moves, typing searches, Up and Down
+      and the dots filter by colour, Enter or a click on the card applies it
+      with the fade and the palette follows; Escape clears, then closes
+- [ ] The picker opens at once with 39 wallpapers and stays smooth while
+      thumbnails come in
 - [ ] Every mode from `wall --set FILE --mode M` looks as wall drew it
 - [ ] An external output gets the wallpaper at its own size and scale

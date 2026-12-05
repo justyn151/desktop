@@ -11,19 +11,20 @@ local fits = { fill = "cover", fit = "contain", stretch = "fill", center = "cent
 local fade = 0.45 -- Seconds.
 
 -- What was there before a change, kept whole under the new one while it
--- fades in.
+-- fades in. The image is decoded off the main thread: until it's ready the
+-- old one stays.
 local under = state(nil)
 local done
-caliv.on_change(function() return wallpaper.mode .. "|" .. (wallpaper.path or "") end, function(_, before)
-  local mode, path = before:match("^([^|]*)|(.*)$")
-  under.value = path ~= "" and { path = path, mode = mode } or nil
+caliv.on_change(function() return (wallpaper.image or "") .. "|" .. wallpaper.mode end, function(_, before)
+  local image, mode = before:match("^(.*)|([^|]*)$")
+  under.value = image ~= "" and { image = image, mode = mode } or nil
   if done then done:stop() end
   done = caliv.after(fade + 0.05, function() under.value = nil end)
 end)
 
 local function picture(shown, entering)
   return Image {
-    shown.path, id = shown.mode .. ":" .. shown.path,
+    shown.image, id = shown.mode .. ":" .. shown.image,
     fit = fits[shown.mode] or "cover",
     self = "stretch",
     enter = entering and { opacity = 0 } or nil,
@@ -45,8 +46,8 @@ return Layer {
     function()
       local list = {}
       local old = under.value
-      if old and old.path and old.mode ~= "solid" then list[#list + 1] = picture(old, false) end
-      if wallpaper.path then list[#list + 1] = picture({ path = wallpaper.path, mode = wallpaper.mode }, true) end
+      if old and old.mode ~= "solid" then list[#list + 1] = picture(old, false) end
+      if wallpaper.image then list[#list + 1] = picture({ image = wallpaper.image, mode = wallpaper.mode }, true) end
       return list
     end,
   },

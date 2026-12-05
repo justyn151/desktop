@@ -11,7 +11,7 @@ PKG_CFLAGS = $(shell $(PKG_CONFIG) --cflags $(PACKAGES))
 PKG_LIBS = $(shell $(PKG_CONFIG) --libs $(PACKAGES))
 CFLAGS ?= -O2
 DESK_FLAGS = -DDESK_WAYLAND -DDESK_WINDOW -DDESK_LAYER -DDESK_FONT -DDESK_IMAGE -DDESK_IMAGE_GIF -DDESK_KEYBOARD
-CALIV_CFLAGS = -std=c11 -Wall -Wextra -Wpedantic $(DESK_FLAGS) -I$(BUILD) -I$(DESK)
+CALIV_CFLAGS = -pthread -std=c11 -Wall -Wextra -Wpedantic $(DESK_FLAGS) -I$(BUILD) -I$(DESK)
 
 DESK = ../desk
 BUILD = .build
@@ -28,13 +28,13 @@ NAMES = xdg-shell viewporter fractional-scale-v1 wlr-layer-shell-unstable-v1 cur
 	dwl-ipc-unstable-v2
 HEADERS = $(NAMES:%=$(BUILD)/%-client-protocol.h)
 PROTOCOLS = $(NAMES:%=$(BUILD)/%-protocol.c)
-SOURCES = caliv.c tree.c script.c anim.c render.c rich.c compositor.c audio.c battery.c status.c apps.c widgets.c ipc.c notifications.c wallpaper.c
+SOURCES = caliv.c tree.c script.c anim.c render.c rich.c compositor.c audio.c battery.c status.c apps.c widgets.c ipc.c notifications.c wallpaper.c gallery.c
 OBJECTS = $(SOURCES:%.c=$(BUILD)/%.o) $(BUILD)/desk.o $(PROTOCOLS:.c=.o)
 
 all: caliv
 
 caliv: $(OBJECTS)
-	$(CC) $(LDFLAGS) -o $@ $(OBJECTS) $(PKG_LIBS) -lm $(LDLIBS)
+	$(CC) $(LDFLAGS) -o $@ $(OBJECTS) $(PKG_LIBS) -lm -pthread $(LDLIBS)
 
 SHELL_FILES = $(sort $(wildcard shell/*.lua))
 

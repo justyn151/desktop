@@ -395,6 +395,7 @@ enum {
     WATCH_METER = 1 << 12,   /* audio.meter: a peak moved. */
     WATCH_WIFI = 1 << 13,    /* network.networks() and the Wi-Fi state. */
     WATCH_WALLPAPER = 1 << 14,
+    WATCH_GALLERY = 1 << 15, /* The wallpapers found, their hues and thumbnails. */
 };
 
 /* For services' Lua functions: what = WATCH_* was read; it counts when a
@@ -514,6 +515,15 @@ void wallpaper_pollfd(struct pollfd *fd);
 double wallpaper_deadline(void);
 void wallpaper_dispatch(bool readable, double now);
 void wallpaper_lua(struct lua_State *L);
+
+/* gallery.c: the wallpapers for the picker, and decoding on a worker. */
+void gallery_start(void (*full_ready)(const char *path, const char *image, int width, int height,
+                                      const char *error));
+void gallery_stop(void);
+int gallery_fd(void);
+void gallery_dispatch(bool readable);
+void gallery_decode(const char *path);
+void gallery_lua(struct lua_State *L);
 
 /* anim.c */
 
