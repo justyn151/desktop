@@ -127,7 +127,7 @@ return Layer {
 | `Box`, `Stack` | Children over each other, centered by default |
 | `Row`, `Column` | Children side by side, or one under another |
 | `Spacer` | Empty space that grows (`grow = 1`) |
-| `Text { "text" }` | One line of text |
+| `Text { "text" }` | Text: one line, or wrapped, with markup and links |
 | `Icon { "\u{f028}" }` | A glyph from the icon font (Nerd Font symbols) |
 | `Image { "~/path.png" }` | A PNG, JPEG, GIF (first frame) or SVG |
 | `Arc { from = 0, to = 0.7 }` | A ring's stretch, as a gauge: turns from the top, clockwise, with round ends |
@@ -170,7 +170,13 @@ Every widget:
 
 `Text`: `text` (or the first entry), `font` (a fontconfig pattern, default
 `theme.font`), `size` (pixels, default `theme.font_size`), `color` (default
-`theme.foreground`), `bold`, `italic`. `Icon`: `icon`, `font` (default
+`theme.foreground`), `bold`, `italic`; over more than one line: `wrap`
+(break at its `width`, or `max_width`), `max_lines` (cut with `…` past
+that many) and a newline in the text; `markup` (`<b>`, `<i>`, `<u>`,
+`<a href>` for http, https and mailto, `<br>` and entities; other tags are
+dropped with their text kept), `link_color` (default `theme.accent`), and
+`on_link(url)` for a click on a link (the pointer shows a hand over one).
+`Icon`: `icon`, `font` (default
 `theme.icon_font`), `size`, `color`. `Image`: `path` (or the first entry),
 `fit`: `contain` (default), `cover` or `fill`. `Arc`: `from` and `to`
 (fractions of the turn, so `to = 0.25` is a quarter), `thickness` (4),

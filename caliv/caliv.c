@@ -1064,6 +1064,21 @@ static Node *path_target(Node **path, int count, unsigned events)
     return NULL;
 }
 
+/* The link under the pointer, when the widget under it is a Text with
+   on_link. */
+static const char *link_under(struct surface *surface, Node **path, int count)
+{
+    if (count == 0)
+        return NULL;
+    const Node *node = path[count - 1];
+    if (node->kind != NODE_TEXT || !(node->events & EVENT_LINK))
+        return NULL;
+    const RichLayout *rich = node_rich(node, desk_window_scale(&surface->window));
+    return rich ? rich_link_at(rich, (float)caliv.pointer.x - node->x - node->padding[3],
+                               (float)caliv.pointer.y - node->y - node->padding[0])
+                : NULL;
+}
+
 static void pointer_set_cursor(int shape)
 {
     if (!caliv.pointer.cursor || shape == caliv.pointer.shape)
@@ -1104,8 +1119,8 @@ static void pointer_update(void)
             break;
         }
     }
-    if (surface->component == &caliv.errors)
-        shape = CURSOR_POINTER; /* A click dismisses it. */
+    if (surface->component == &caliv.errors || link_under(surface, path, count))
+        shape = CURSOR_POINTER; /* A click dismisses it, or opens the link. */
     pointer_set_cursor(shape);
 
     uint64_t keys[MAX_PATH];
@@ -1256,7 +1271,8 @@ static void pointer_button(void *data, struct wl_pointer *pointer, uint32_t seri
     Script *script = surface->component->script;
     Node *path[MAX_PATH];
     int count = pointer_path(surface, path);
-    Node *target = path_target(path, count, EVENT_CLICK | EVENT_PRESS | EVENT_DRAG);
+    const char *link = link_under(surface, path, count);
+    Node *target = link ? path[count - 1] : path_target(path, count, EVENT_CLICK | EVENT_PRESS | EVENT_DRAG);
     const char *name = button_name(button);
     if (state == WL_POINTER_BUTTON_STATE_PRESSED) {
         /* A press on an Input gives it the keyboard and puts the cursor there. */
@@ -1291,7 +1307,9 @@ static void pointer_button(void *data, struct wl_pointer *pointer, uint32_t seri
     if (script && had) {
         script_click(script, surface, down, "on_release", name);
         /* A click is a press and a release on the same widget. */
-        if (target && target->key == down && (target->events & EVENT_CLICK))
+        if (link && target->key == down && button == BTN_LEFT)
+            script_text(script, surface, down, "on_link", link);
+        else if (target && target->key == down && (target->events & EVENT_CLICK))
             script_click(script, surface, down, "on_click", name);
     }
     if (surface->pressed) {

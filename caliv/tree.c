@@ -168,9 +168,14 @@ static void measure(Node *node, double scale)
 {
     float content_w = 0, content_h = 0;
     switch (node->kind) {
-    case NODE_TEXT:
-        render_text_size(node->font, node->size, scale, node->text, &content_w, &content_h);
+    case NODE_TEXT: {
+        const RichLayout *rich = node_rich(node, scale);
+        if (rich)
+            content_w = rich->width, content_h = rich->height;
+        else
+            render_text_size(node->font, node->size, scale, node->text, &content_w, &content_h);
         break;
+    }
     case NODE_INPUT:
         measure_input(node, scale, &content_w, &content_h);
         break;

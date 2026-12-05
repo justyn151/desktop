@@ -110,6 +110,7 @@ enum {
     EVENT_KEY = 1 << 4,   /* on_key(key, mods, text) */
     EVENT_TEXT = 1 << 5,  /* An Input: on_change(text), on_submit(text) */
     EVENT_DRAG = 1 << 6,  /* on_drag(x, y, phase): fractions of the widget, "start", "move", "end" */
+    EVENT_LINK = 1 << 7,  /* A Text's on_link(url): a link in its markup clicked */
 };
 
 enum cursor_shape { CURSOR_INHERIT, CURSOR_DEFAULT, CURSOR_POINTER, CURSOR_TEXT, CURSOR_GRAB, CURSOR_NOT_ALLOWED };
@@ -174,6 +175,10 @@ struct Node {
     const char *font;        /* Fontconfig pattern. */
     float size;              /* Pixels. */
     Color color;
+    bool markup;             /* Text: <b>, <i>, <u>, <a href>, <br>, entities. */
+    bool wrap;               /* Text: over lines at its width or max_width. */
+    int max_lines;           /* Text: cut with "…" past this many; 0 none. */
+    Color link_color;
 
     const char *image;       /* Image: a path, with ~ expanded. */
     enum fit fit;
@@ -565,5 +570,41 @@ bool render_image_size(const char *path, int *width, int *height);
 
 /* Drop textures that haven't been drawn for a while. */
 void render_trim(void);
+/* A font at a size in pixels, kept open (NULL when it won't open). */
+struct DeskFont *render_font(const char *pattern, double pixel_size);
+
+/* Text over lines: wrapped, cut with "…", with markup. rich.c. */
+typedef struct {
+    const char *text; /* One style's piece of a line. */
+    const char *font; /* Its pattern, with :bold or :italic. */
+    float x, width;   /* Logical pixels from the line's start. */
+    int link;         /* Index into the layout's links, or -1. */
+    bool underline;
+} RichRun;
+
+typedef struct {
+    RichRun *runs;
+    int run_count;
+    float width;
+} RichLine;
+
+typedef struct {
+    RichLine *lines;
+    int line_count;
+    float width, height, line_height, ascent; /* Logical pixels. */
+    char **links;
+    int link_count;
+} RichLayout;
+
+/* A layout, kept until it goes unused: width < 0 doesn't wrap, max_lines
+   0 has no limit. NULL when out of memory or the font won't open. */
+const RichLayout *rich_layout(const char *font, float size, double scale, const char *text, bool markup, float width,
+                              int max_lines);
+/* A Text that needs one (markup, wrap, max_lines or a newline), or NULL. */
+const RichLayout *node_rich(const Node *node, double scale);
+/* The link at x, y logical pixels from the layout's corner, or NULL. */
+const char *rich_link_at(const RichLayout *layout, float x, float y);
+void rich_trim(double now);
+void rich_clear(void);
 
 #endif

@@ -130,6 +130,7 @@ void render_finish(void)
     eglMakeCurrent(gl.display, EGL_NO_SURFACE, EGL_NO_SURFACE, gl.context);
     texts_clear();
     images_clear();
+    rich_clear();
     for (size_t i = 0; i < gl.font_count; ++i) {
         desk_font_close(gl.fonts[i].font);
         free(gl.fonts[i].pattern);
@@ -402,6 +403,11 @@ static DeskFont *font_get(const char *pattern, double pixel_size)
         fprintf(stderr, "caliv: %s\n", error);
     gl.fonts[gl.font_count++] = (struct font_entry){strdup(pattern), pixel_size, font};
     return font;
+}
+
+struct DeskFont *render_font(const char *pattern, double pixel_size)
+{
+    return font_get(pattern, pixel_size);
 }
 
 void render_text_size(const char *font_pattern, float size, double scale, const char *text, float *width,
@@ -703,6 +709,7 @@ void render_trim(void)
             gl.texts[kept++] = gl.texts[i];
     }
     gl.text_count = kept;
+    rich_trim(now);
     for (size_t i = 0; i < gl.image_count; ++i) {
         struct image_entry *entry = &gl.images[i];
         if (now - entry->used > IMAGE_SECONDS && entry->texture) {
@@ -872,8 +879,50 @@ static void draw_shadow(const Node *node, Rect r, double scale, float opacity)
     quad(box, shape, no_uv);
 }
 
+static void fill_rect(Rect r, Color color, float radius, double scale, float opacity);
+
+/* Lines of runs from the top left, each run its own texture; underlines
+   and links' color from the runs. */
+static void draw_rich(const Node *node, const RichLayout *rich, Rect r, double scale, float opacity)
+{
+    double pixel = round(node->size * scale * 64) / 64;
+    float left = r.x + (float)(node->padding[3] * scale), top = r.y + (float)(node->padding[0] * scale);
+    float line_height = (float)(rich->line_height * scale);
+    for (int l = 0; l < rich->line_count; ++l) {
+        const RichLine *line = &rich->lines[l];
+        float y = (float)round(top + l * line_height);
+        for (int i = 0; i < line->run_count; ++i) {
+            const RichRun *run = &line->runs[i];
+            Color color = run->link >= 0 ? node->link_color : node->color;
+            if (color.a <= 0)
+                continue;
+            float x = (float)round(left + run->x * scale);
+            if (run->underline || run->link >= 0) {
+                float thickness = (float)fmax(1, round(scale));
+                Rect under = {x, (float)round(y + rich->ascent * scale + 2 * scale), (float)(run->width * scale),
+                              thickness};
+                fill_rect(under, color, 0, scale, opacity);
+            }
+            struct text_entry *entry = text_get(run->font, pixel, run->text);
+            if (!entry)
+                continue;
+            glBindTexture(GL_TEXTURE_2D, entry->texture);
+            glUniform1f(gl.u_mode, 1);
+            premultiplied(gl.u_fill, color, opacity);
+            glUniform1f(gl.u_opacity, 1);
+            Rect box = {x - (float)entry->pad, y - (float)entry->pad, (float)entry->width, (float)entry->height};
+            quad(box, box, no_uv);
+        }
+    }
+}
+
 static void draw_text(const Node *node, Rect r, double scale, float opacity)
 {
+    const RichLayout *rich = node_rich(node, scale);
+    if (rich) {
+        draw_rich(node, rich, r, scale, opacity);
+        return;
+    }
     if (!node->text[0] || node->color.a <= 0)
         return;
     struct text_entry *entry = text_get(node->font, round(node->size * scale * 64) / 64, node->text);
