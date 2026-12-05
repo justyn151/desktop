@@ -92,8 +92,9 @@ static struct kept *keep_find(KeepStore *keep, const char *name)
 
 struct cell {
     Script *script;
-    bool read;  /* A binding read it in the latest build. */
-    char *keep; /* Its caliv.keep name, or NULL. */
+    bool read;    /* A binding read it in the latest build. */
+    bool watched; /* An on_change source read it: setting it runs those again. */
+    char *keep;   /* Its caliv.keep name, or NULL. */
 };
 
 struct timer {
@@ -133,6 +134,7 @@ struct watched_file {
 struct effect {
     int source, callback, previous; /* Registry references. */
     unsigned watches;               /* What source read last time. */
+    bool states;                    /* It read a state last time. */
     bool pending;
 };
 
@@ -162,6 +164,7 @@ struct Script {
     bool effects_pending;
     bool tracking;     /* An on_change source is running: reads go to tracked. */
     unsigned tracked;
+    bool tracked_state; /* ... and it read a state. */
 
     char *error; /* From a callback, not yet taken. */
     char *taken;
@@ -399,8 +402,29 @@ static int cell_index(lua_State *L)
         return luaL_error(L, "a state has only .value, not .%s", key ? key : luaL_typename(L, 2));
     if (cell->script->building)
         cell->read = true;
+    if (cell->script->tracking) {
+        cell->watched = true;
+        cell->script->tracked_state = true;
+    }
     lua_getiuservalue(L, 1, 1);
     return 1;
+}
+
+/* A state an on_change source read was set: run again every source that
+   reads states. Its callback still only runs when its value is different. */
+static void cell_changed(struct cell *cell)
+{
+    Script *script = cell->script;
+    if (cell->read)
+        script->dirty = true;
+    if (!cell->watched)
+        return;
+    for (size_t i = 0; i < script->effect_count; ++i) {
+        if (script->effects[i].states) {
+            script->effects[i].pending = true;
+            script->effects_pending = true;
+        }
+    }
 }
 
 static void cell_store(lua_State *L, struct cell *cell, int value)
@@ -427,8 +451,7 @@ static void cell_store(lua_State *L, struct cell *cell, int value)
     }
     lua_pushvalue(L, value);
     lua_setiuservalue(L, 1, 1);
-    if (cell->read)
-        cell->script->dirty = true;
+    cell_changed(cell);
 }
 
 static int cell_newindex(lua_State *L)
@@ -536,8 +559,8 @@ static void cell_set(Script *script, int reference)
     lua_insert(L, -2);
     lua_setiuservalue(L, -2, 1);
     lua_pop(L, 1);
-    if (cell && cell->read)
-        script->dirty = true;
+    if (cell)
+        cell_changed(cell);
 }
 
 /* Timers: caliv.every(seconds, f) and caliv.after(seconds, f). */
@@ -579,7 +602,7 @@ static int timer_add(lua_State *L, bool repeat)
 }
 
 /* caliv.on_change(source, callback): source() runs again whenever a
-   service it read changes, and callback(now, before) runs when its value
+   service or state it read changes, and callback(now, before) runs when its value
    is different, for side effects such as showing the OSD. Not at the
    start: the first value is only remembered. */
 static int run_source(lua_State *L)
@@ -587,6 +610,7 @@ static int run_source(lua_State *L)
     Script *script = script_of(L);
     script->tracking = true;
     script->tracked = 0;
+    script->tracked_state = false;
     lua_call(L, 0, 1);
     script->tracking = false;
     return 1;
@@ -612,6 +636,7 @@ static int caliv_on_change(lua_State *L)
         return lua_error(L);
     struct effect *effect = &script->effects[script->effect_count++];
     effect->watches = script->tracked;
+    effect->states = script->tracked_state;
     effect->pending = false;
     /* The value in a table of its own: luaL_ref gives every nil the one
        LUA_REFNIL, and a nil stored in the registry leaves a hole that the
@@ -2292,6 +2317,7 @@ void script_run_effects(Script *script)
         }
         struct effect *effect = &script->effects[i];
         effect->watches = script->tracked;
+        effect->states = script->tracked_state;
         lua_rawgeti(L, LUA_REGISTRYINDEX, effect->previous);
         lua_rawgeti(L, -1, 1);
         if (lua_rawequal(L, -1, -3)) {

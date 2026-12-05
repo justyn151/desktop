@@ -345,7 +345,7 @@ pops up when the volume changes:
 
 | Name | What it is |
 |---|---|
-| `caliv.on_change(source, f)` | `source()` runs again whenever what it read changes; when its value is different, `f(now, before)` runs. Not for the first value |
+| `caliv.on_change(source, f)` | `source()` runs again whenever what it read changes: a service, a state (`state`, `caliv.keep`, `exec.poll`, `exec.watch`, a watched file); when its value is different, `f(now, before)` runs. Not for the first value |
 | `caliv.on_message(f)` | `f(word, ...)` gets what `caliv msg NAME word ...` sends; an error in it is the sender's error too |
 | `caliv.send(name, word, ...)` | Hand words to another component's `on_message`, as `caliv msg` does, on the loop's next turn; a failure goes to stderr. The bar opens the mixer this way |
 
