@@ -1,12 +1,11 @@
 -- The shared look: every component starts with `style` already made, from
 -- the wallpaper's palette and caliv.conf's [style]:
 --
---   [style]
---   glass = true       frosted glass where only the wallpaper is behind (the bar)
---   tint = 0.32        the glass's tint, 0 clear to 1 solid
---   opacity = 0.97     solid surfaces: panels, cards, the launcher, the OSD
---   roundness = 1      corner rounding, 0 square to 2 twice as round
---   danger = #d93a3f   buttons that destroy something
+--   glass      true: frosted glass where only the wallpaper is behind (the bar)
+--   tint       0.32: the glass's tint, 0 clear to 1 solid
+--   opacity    0.97: solid surfaces: panels, cards, the launcher, the OSD
+--   roundness  1: corner rounding, 0 square to 2 twice as round
+--   danger     #d93a3f: buttons that destroy something
 --
 -- Saving caliv.conf, or a new wallpaper, redraws every component with it.
 

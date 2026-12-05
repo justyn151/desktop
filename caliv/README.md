@@ -101,20 +101,30 @@ too.
 
   ```ini
   [animation]
-  speed = 1       # 2 is twice as fast; from 0.05 to 20
-  enabled = true  # false: everything jumps straight to its value
+  # 2 is twice as fast; from 0.05 to 20.
+  speed = 1
+  # false: everything jumps straight to its value.
+  enabled = true
 
   [font]
-  sans = Nunito, Rounded Mplus 1c, NanumGothic, Noto Sans CJK JP, Noto Sans   # theme.sans
-  mono = JetBrains Mono, monospace                                             # theme.font
+  # theme.sans and theme.font.
+  sans = Nunito, Rounded Mplus 1c, NanumGothic, Noto Sans CJK JP, Noto Sans
+  mono = JetBrains Mono, monospace
 
   [style]
-  glass = true      # frosted glass where only the wallpaper is behind (the bar)
-  tint = 0.32       # the glass's tint, 0 clear to 1 solid
-  opacity = 0.97    # solid surfaces: panels, cards, the launcher, the OSD
-  roundness = 1     # corner rounding, 0 square to 2 twice as round
-  danger = #d93a3f  # buttons that destroy something
+  # Frosted glass where only the wallpaper is behind (the bar).
+  glass = true
+  # The glass's tint, 0 clear to 1 solid.
+  tint = 0.32
+  # Solid surfaces: panels, cards, the launcher, the OSD.
+  opacity = 0.97
+  # Corner rounding, 0 square to 2 twice as round.
+  roundness = 1
+  # Buttons that destroy something.
+  danger = #d93a3f
   ```
+
+  Comments go on lines of their own: a `#` after a value is part of it.
 
   `[style]` is the look every shipped component shares, through `style`
   (below); saving it redraws them all.
