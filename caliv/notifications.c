@@ -67,6 +67,7 @@ struct note {
     bool memory;   /* image is a memory image of its own. */
     char *icon;    /* An icon theme name, for components to look up; NULL. */
     char *desktop; /* The desktop-entry hint; NULL. */
+    char *category; /* The category hint, such as im.received; NULL. */
     struct action actions[MAX_ACTIONS];
     int action_count;
     bool has_default;
@@ -166,6 +167,7 @@ static void note_free(struct note *note)
     free(note->image);
     free(note->icon);
     free(note->desktop);
+    free(note->category);
     for (int i = 0; i < note->action_count; ++i) {
         free(note->actions[i].key);
         free(note->actions[i].label);
@@ -461,7 +463,7 @@ struct hints {
     int urgency;
     bool resident, transient, has_value;
     struct image image_data, icon_data; /* image-data (or image_data), and the old icon_data. */
-    char *image_path, *desktop_entry;
+    char *image_path, *desktop_entry, *category;
 };
 
 static void hints_free(struct hints *hints)
@@ -470,6 +472,7 @@ static void hints_free(struct hints *hints)
     free(hints->icon_data.pixels);
     free(hints->image_path);
     free(hints->desktop_entry);
+    free(hints->category);
 }
 
 static int read_number(sd_bus_message *m, char type, int64_t *value)
@@ -570,12 +573,13 @@ static int read_hint(sd_bus_message *m, const char *key, const char *type, struc
         return read_image(m, &hints->image_data);
     if (strcmp(key, "icon_data") == 0 && strcmp(type, "(iiibiiay)") == 0)
         return read_image(m, &hints->icon_data);
-    if ((strcmp(key, "image-path") == 0 || strcmp(key, "image_path") == 0 || strcmp(key, "desktop-entry") == 0) &&
+    if ((strcmp(key, "image-path") == 0 || strcmp(key, "image_path") == 0 || strcmp(key, "desktop-entry") == 0 ||
+         strcmp(key, "category") == 0) &&
         strcmp(type, "s") == 0) {
         int r = sd_bus_message_read_basic(m, 's', &text);
         if (r < 0)
             return r;
-        char **slot = key[0] == 'd' ? &hints->desktop_entry : &hints->image_path;
+        char **slot = key[0] == 'd' ? &hints->desktop_entry : key[0] == 'c' ? &hints->category : &hints->image_path;
         free(*slot);
         *slot = clean(text, MAX_PATH_BYTES, false);
         return r;
@@ -659,6 +663,8 @@ static bool note_fill(struct note *note, const char *app, const char *icon, cons
     if (!note->app || !note->summary || !note->body)
         return false;
     if (hints->desktop_entry && !(note->desktop = strdup(hints->desktop_entry)))
+        return false;
+    if (hints->category && !(note->category = strdup(hints->category)))
         return false;
     for (size_t i = 0; actions && actions[i] && actions[i + 1]; i += 2) {
         if (strcmp(actions[i], "default") == 0) {
@@ -1091,6 +1097,10 @@ static void push_note(lua_State *L, const struct note *note)
     if (note->desktop) {
         lua_pushstring(L, note->desktop);
         lua_setfield(L, -2, "desktop");
+    }
+    if (note->category) {
+        lua_pushstring(L, note->category);
+        lua_setfield(L, -2, "category");
     }
     lua_pushstring(L, urgency_names[note->urgency]);
     lua_setfield(L, -2, "urgency");

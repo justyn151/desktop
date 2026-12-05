@@ -72,9 +72,18 @@ local function when(t)
   return os.date("%H:%M", t)
 end
 
+-- A screenshot's image is shown whole under the text, not as the picture.
+local function preview(n)
+  return n.image and n.category and n.category:find("screenshot") and n.image or nil
+end
+
 -- The picture: the image it sent, its icon from the theme, a glyph, or
 -- the app's first letter, in a rounded square.
 local function picture(n, size, critical)
+  if preview(n) then
+    return Box { width = size, height = size, radius = size * 0.28, background = caliv.alpha(primary, 0.16),
+                 Icon { icons.camera, size = size * 0.5, color = primary } }
+  end
   local file = n.image or (n.icon and apps.icon(n.icon)) or (n.desktop and apps.icon(n.desktop))
   if file then
     return Box {
@@ -161,6 +170,11 @@ local function card(n)
         } or false,
       },
     },
+    preview(n) and Box {
+      width = width - 2 * pad, height = math.floor((width - 2 * pad) * 9 / 16), radius = 14, clip = true,
+      background = container,
+      Image { preview(n), width = width - 2 * pad, height = math.floor((width - 2 * pad) * 9 / 16), fit = "cover" },
+    } or false,
     #actions > 0 and Row { gap = 8, actions } or false,
   }
 end

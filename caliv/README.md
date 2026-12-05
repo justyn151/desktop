@@ -72,6 +72,9 @@ everything but critical ones straight to the history, and is kept in
 `~/.local/state/caliv/notifications`. The history lives as long as caliv
 does. Level popups (the `value` hint, as vol and `notify osd` send) are
 taken and left to the OSD, which shows the same changes from the services.
+A notification whose `category` hint names a screenshot (shot sends
+`x-desk.screenshot`) shows its image at full card width, in the history
+too.
 
 - **Saving a file reloads that component** and nothing else. Adding a file
   loads it; removing or renaming it away closes it.
