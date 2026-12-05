@@ -352,10 +352,10 @@ The desktop shell, after Quickshell. Today every surface on the edge of the scre
 | 0.2 | Bindings, clock, timers, commands, the palette; springs, tweens, enter and exit animations | Done (checks on the real session pending) |
 | 0.3 | Pointer input, the `compositor` service on dwl; `bar.lua` replaces bar | Done (checks on the real session pending; dwl still starts bar) |
 | 0.4 | Keyboard, text fields, scrolling and animated lists, `caliv msg`; the launcher replaces run; the OSD replaces notify's | Done (checks on the real session pending; popups moved to 0.5) |
-| 0.5 | Popups; skew, perspective tilt, arcs and shape clipping; D-Bus services; the mixer, Bluetooth and Wi-Fi panels | Planned |
-| 0.6 | The notification server and cards; notify's daemon removed | Planned |
-| 0.7 | caliv draws the wallpaper: an accordion picker, sketch-and-reveal transitions, a frosted bar; every existing surface now in caliv | Done |
-| 0.8 | Several outputs, reference docs, measuring | Planned |
+| 0.5 | Popups; skew, perspective tilt, arcs and shape clipping; D-Bus services; the mixer, Bluetooth and Wi-Fi panels | Done |
+| 0.6 | The notification server and cards; notify's daemon removed | Done |
+| 0.7 | caliv draws the wallpaper: an accordion picker, sketch-and-reveal transitions, a frosted bar; every existing surface now in caliv | Done (every mode and an external output left for 0.8) |
+| 0.8 | Several outputs, one look for every component, reference docs, measuring | Planned |
 | 1.0 | A week of use, fuzzing, failure checks, README, tag | Planned |
 | 2.0 | caliv as the UI toolkit for the apps: `Window`, partial rebuilds, virtualised lists, desk in Lua; the mixer, blue and net as windows, then view, files, page and mark | Decided, after 1.0 |
 
