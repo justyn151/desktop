@@ -509,11 +509,12 @@ void wallpaper_pollfd(struct pollfd *fd)
     *fd = (struct pollfd){w.listener, POLLIN, 0};
 }
 
+/* When to try taking the wallpaper again, or -1 for never. */
 double wallpaper_deadline(void)
 {
     if (caliv_app) /* The shell's: an app never takes the wallpaper. */
-        return 0;
-    return w.owned || w.stopped ? 0 : w.retry_at;
+        return -1;
+    return w.owned || w.stopped ? -1 : w.retry_at;
 }
 
 void wallpaper_dispatch(bool readable, double now)
