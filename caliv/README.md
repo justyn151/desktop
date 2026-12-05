@@ -419,6 +419,24 @@ end,
 the keypad's Enter); `mods` is `{ shift, ctrl, alt, super }`; `text` what
 it types, if anything. Held keys repeat at the compositor's rate.
 
+A key no handler took does what it does in any app. Tab and Shift+Tab move
+the focus through the widgets that take it, in the order they're drawn,
+round from the end: Inputs, and widgets with `on_click` that hold none of
+their own (a backdrop that closes a panel when clicked holds the panel's
+buttons, so Tab skips it). Return or Space then clicks the one it's on
+(`on_click("left")`). The widget it's on looks hovered, its `hovered = {
+... }` applied, until the pointer moves onto another widget. In a `Popup`,
+Down and Up move it too, and Escape closes the popup. A handler that takes
+Tab, as the launcher's does, keeps it.
+
+Shortcuts are an `on_key` from `ui.keys`, which takes names such as
+`"ctrl+s"` or `"ctrl+shift+Tab"` (modifiers in any order; letters in either
+case; the modifiers held must be exactly those):
+
+```lua
+on_key = ui.keys { ["ctrl+q"] = caliv.quit, ["ctrl+f"] = function() searching.value = true end },
+```
+
 ### Services
 
 Read in a binding, these build the component again when they change.
@@ -507,6 +525,7 @@ component and app again. caliv ships `ui`, widgets in the shared look:
 | `ui.section { "Title", row, row, ... }` | A heading over a card of rows |
 | `ui.field { value, placeholder, on_submit, on_change, width, id }` | A one-line text field; `on_submit(text)` on Enter |
 | `ui.nav { icon, "Label", selected, on_click, id }` | A sidebar's entry |
+| `ui.keys { ["ctrl+q"] = f, Escape = g }` | Shortcuts, as an `on_key`; a function that returns `false` lets the key go on |
 
 and `conf`, for ini files such as `caliv.conf`:
 
@@ -551,6 +570,7 @@ pops up when the volume changes:
 |---|---|
 | `caliv.on_change(source, f)` | `source()` runs again whenever what it read changes: a service, a state (`state`, `caliv.keep`, `exec.poll`, `exec.watch`, a watched file); when its value is different, `f(now, before)` runs. Not for the first value |
 | `caliv.on_message(f)` | `f(word, ...)` gets what `caliv msg NAME word ...` sends; an error in it is the sender's error too |
+| `caliv.quit()` | In an app: its window closes and the app ends. Settings binds it to Ctrl+Q and Ctrl+W |
 | `caliv.send(name, word, ...)` | Hand words to another component's `on_message`, as `caliv msg` does, on the loop's next turn; a failure goes to stderr. The bar opens the mixer this way |
 
 States, timers, commands and watched files are made at the top of the file

@@ -779,6 +779,16 @@ static int caliv_send(lua_State *L)
     return 0;
 }
 
+/* caliv.quit(): an app's window closes and the app ends. Not in the shell. */
+static int caliv_quit(lua_State *L)
+{
+    not_in_binding(L, "caliv.quit()");
+    if (!caliv_app)
+        return luaL_error(L, "caliv.quit(): only an app can quit");
+    app_quit();
+    return 0;
+}
+
 static int caliv_on_message(lua_State *L)
 {
     not_in_binding(L, "caliv.on_message()");
@@ -1314,6 +1324,7 @@ static void open_environment(Script *script)
     set_function(L, "on_change", caliv_on_change);
     set_function(L, "on_message", caliv_on_message);
     set_function(L, "send", caliv_send);
+    set_function(L, "quit", caliv_quit);
     if (caliv_config_directory) {
         lua_pushstring(L, caliv_config_directory);
         lua_setfield(L, -2, "directory");

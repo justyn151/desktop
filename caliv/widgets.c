@@ -227,6 +227,8 @@ static void sync_inputs(Widgets *widgets, Tree *tree, Node *node, uint64_t *auto
             *autofocus = node->key;
         if (node->key == widgets->focus)
             *focus_found = true;
+    } else if ((node->events & EVENT_CLICK) && !node->ghost && node->key == widgets->focus) {
+        *focus_found = true; /* A button Tab went to. */
     }
     for (int i = 0; i < node->child_count; ++i)
         sync_inputs(widgets, tree, node->children[i], autofocus, focus_found);
@@ -566,6 +568,56 @@ static Node *find_key(Node *node, uint64_t key)
 uint64_t widgets_focus(const Widgets *widgets)
 {
     return widgets->focus;
+}
+
+/* What Tab stops at, in the order it's drawn: Inputs, and widgets with
+   on_click that hold none of their own (a backdrop that closes a panel
+   when clicked holds the panel's buttons, so it isn't one). */
+static bool focus_stops(Node *node, Node **stops, int *count, int most)
+{
+    if (node->ghost || node->w <= 0 || node->h <= 0)
+        return false;
+    bool inner = false;
+    for (int i = 0; i < node->child_count; ++i)
+        inner |= focus_stops(node->children[i], stops, count, most);
+    if (inner)
+        return true;
+    if (node->kind != NODE_INPUT && !(node->events & EVENT_CLICK))
+        return false;
+    if (*count < most)
+        stops[(*count)++] = node;
+    return true;
+}
+
+uint64_t widgets_focus_move(Widgets *widgets, Tree *tree, int by)
+{
+    enum { MOST = 512 };
+    Node *stops[MOST];
+    int count = 0;
+    if (!tree->root)
+        return 0;
+    focus_stops(tree->root, stops, &count, MOST);
+    if (count == 0)
+        return 0;
+    int at = -1;
+    for (int i = 0; i < count; ++i) {
+        if (stops[i]->key == widgets->focus)
+            at = i;
+    }
+    if (at < 0)
+        at = by > 0 ? 0 : count - 1;
+    else
+        at = ((at + by) % count + count) % count;
+    widgets->focus = stops[at]->key;
+    mark_focus(widgets, tree->root);
+    return widgets->focus;
+}
+
+void widgets_focus_clear(Widgets *widgets, Tree *tree)
+{
+    widgets->focus = 0;
+    if (tree->root)
+        mark_focus(widgets, tree->root);
 }
 
 static void show_field(Tree *tree, Node *node, const struct field *field)

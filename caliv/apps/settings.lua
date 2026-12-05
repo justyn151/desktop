@@ -531,6 +531,8 @@ return Window {
   app_id = "caliv.settings",
   size = { 880, 660 },
   min_size = { 680, 460 },
+  -- Tab and Shift+Tab move through the controls; Return or Space clicks.
+  on_key = ui.keys { ["ctrl+q"] = caliv.quit, ["ctrl+w"] = caliv.quit },
 
   Row {
     self = "stretch", background = style.window, align = "stretch", padding = { 12, 12, 12, 0 },

@@ -87,6 +87,7 @@ struct surface {
     uint64_t popup_key;     /* A popup's Popup widget. */
     DeskPopupPlace place;   /* Where it was put. */
     bool leaving;           /* A popup playing its exit. */
+    bool focus_shown;       /* Tab moved the focus: it looks hovered until the pointer moves. */
 };
 
 struct component {
@@ -648,17 +649,29 @@ static bool surface_build(struct surface *surface)
         .pressed = surface->pressed,
         .widgets = surface->widgets,
     };
-    /* What's hovered in its popup counts too: the popup's widgets are built here. */
+    /* What's hovered in its popup counts too: the popup's widgets are built
+       here. So does a widget Tab went to, which looks hovered. */
     struct surface *popup = surface->popup;
+    uint64_t focus = surface->focus_shown && surface->widgets ? widgets_focus(surface->widgets) : 0;
+    uint64_t popup_focus = popup && popup->focus_shown && popup->widgets ? widgets_focus(popup->widgets) : 0;
     uint64_t *both = NULL;
-    if (popup && popup->hovered_count) {
-        both = malloc(sizeof *both * (surface->hovered_count + popup->hovered_count));
+    if ((popup && popup->hovered_count) || focus || popup_focus) {
+        size_t extra = popup ? popup->hovered_count : 0;
+        both = malloc(sizeof *both * (surface->hovered_count + extra + 2));
         if (both) {
+            size_t n = 0;
             if (surface->hovered_count)
                 memcpy(both, surface->hovered, sizeof *both * surface->hovered_count);
-            memcpy(both + surface->hovered_count, popup->hovered, sizeof *both * popup->hovered_count);
+            n += surface->hovered_count;
+            if (extra)
+                memcpy(both + n, popup->hovered, sizeof *both * extra);
+            n += extra;
+            if (focus)
+                both[n++] = focus;
+            if (popup_focus)
+                both[n++] = popup_focus;
             context.hovered = both;
-            context.hovered_count = surface->hovered_count + popup->hovered_count;
+            context.hovered_count = n;
         }
     }
     if (popup && popup->pressed)
@@ -833,6 +846,11 @@ static void surface_draw(void *data, DeskWindow *window)
         surface->closing = true; /* It has left: close it from the loop. */
     else if (moving)
         window->dirty = true; /* Draw again on the next frame callback. */
+}
+
+void app_quit(void)
+{
+    caliv.running = false;
 }
 
 static void surface_closed(void *data, DeskWindow *window)
@@ -1622,6 +1640,10 @@ static void pointer_update(void)
         changed = keys[i] != surface->hovered[i];
     if (!changed)
         return;
+    if (surface->focus_shown) { /* The pointer took over from the keyboard. */
+        surface->focus_shown = false;
+        styled = true;
+    }
     uint64_t *old = surface->hovered;
     size_t old_count = surface->hovered_count;
     bool old_styled = surface->hover_styled;
@@ -2007,6 +2029,43 @@ static void key_name(xkb_keysym_t sym, char *name, size_t size)
 
 /* A key went down (or repeated): to the focused Input to edit, then to
    on_key from the Input (or the Layer, with none) up, until one takes it. */
+/* A key no handler took. Tab moves the focus (Shift+Tab back), and Down
+   and Up do in a popup; Return and Space click the widget it's on; Escape
+   closes a popup. */
+static void keyboard_default(struct surface *surface, const char *name, unsigned mods)
+{
+    Script *script = surface->component->script;
+    bool popup = surface->parent != NULL;
+    if (popup && strcmp(name, "Escape") == 0 && !surface->leaving) {
+        script_click(script, surface->parent, surface->popup_key, "on_close", "escape");
+        return;
+    }
+    if (!surface->widgets || (mods & (DESK_MOD_CTRL | DESK_MOD_ALT | DESK_MOD_LOGO)))
+        return;
+    int by = 0;
+    if (strcmp(name, "Tab") == 0)
+        by = mods & DESK_MOD_SHIFT ? -1 : 1;
+    else if (popup && strcmp(name, "Down") == 0)
+        by = 1;
+    else if (popup && strcmp(name, "Up") == 0)
+        by = -1;
+    if (by) {
+        if (widgets_focus_move(surface->widgets, &surface->tree, by)) {
+            surface->focus_shown = true;
+            surface_pointer_look(surface, true);
+        }
+        return;
+    }
+    uint64_t focus = widgets_focus(surface->widgets);
+    if (!focus || (strcmp(name, "Return") != 0 && strcmp(name, "space") != 0))
+        return;
+    Node *path[MAX_PATH];
+    int count = surface->tree.root ? path_to(surface->tree.root, focus, path, 0, MAX_PATH) : 0;
+    Node *node = count ? path[count - 1] : NULL;
+    if (node && node->kind != NODE_INPUT && (node->events & EVENT_CLICK))
+        script_click(script, slot_of(surface), focus, "on_click", "left");
+}
+
 static void keyboard_key_down(uint32_t key)
 {
     struct surface *surface = caliv.keyboard.focus;
@@ -2068,9 +2127,8 @@ static void keyboard_key_down(uint32_t key)
     bool taken = false;
     for (int i = 0; i < handlers && !taken; ++i)
         taken = script_key(script, slot_of(surface), keys[i], name, mods, utf8);
-    /* Escape in a popup that didn't take it closes it. */
-    if (!taken && surface->parent && strcmp(name, "Escape") == 0 && !surface->leaving)
-        script_click(script, surface->parent, surface->popup_key, "on_close", "escape");
+    if (!taken)
+        keyboard_default(surface, name, mods);
 }
 
 static void keyboard_keymap(void *data, struct wl_keyboard *keyboard, uint32_t format, int32_t fd, uint32_t size)

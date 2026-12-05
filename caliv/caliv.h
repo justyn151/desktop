@@ -364,8 +364,13 @@ bool widgets_before_layout(Widgets *widgets, Node *root, const AnimStore *anims,
 /* After layout: scrolls kept in range and following, Inputs scrolled to
    their cursor, widgets that changed places slide. WIDGETS_* bits. */
 int widgets_after_layout(Widgets *widgets, Node *root, double now, double scale);
-/* The focused Input's key, or 0. */
+/* The focused widget's key (an Input, or a widget with on_click Tab
+   went to), or 0. */
 uint64_t widgets_focus(const Widgets *widgets);
+/* Tab: the focus to the next widget that takes it (by 1) or the one
+   before (-1), round from the end; its key, or 0 for none. */
+uint64_t widgets_focus_move(Widgets *widgets, Tree *tree, int by);
+void widgets_focus_clear(Widgets *widgets, Tree *tree);
 /* A key for the focused Input: DESK_TEXT_*, and its text after. */
 int widgets_key(Widgets *widgets, Tree *tree, uint32_t sym, unsigned mods, const char *utf8, const char **text);
 /* A click on an Input at x: it takes the keyboard, the cursor goes there. */
@@ -541,6 +546,8 @@ bool components_message(int count, char **words, char *reply, size_t size);
 /* caliv.send: the same, delivered on the loop's next turn; false when out
    of memory. */
 bool components_post(int count, char **words);
+/* An app ends after this turn of the loop, its window closed. */
+void app_quit(void);
 
 /* apps.c: desktop applications and PATH commands, matched as run does. */
 void apps_stop(void);

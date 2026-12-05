@@ -10,6 +10,7 @@
 --   ui.row { title, subtitle, leading, trailing, on_click, id }
 --   ui.section { "Title", ...rows }                  a heading over a card of rows
 --   ui.nav { icon, "Label", selected, on_click, id } a sidebar's entry
+--   ui.keys { ["ctrl+q"] = quit, Escape = close }   shortcuts, as an on_key
 --
 -- Everything follows `style`, so caliv.conf's [style] changes it too. Put a
 -- file of the same name in ~/.config/caliv/lib/ to change them all.
@@ -190,6 +191,33 @@ function ui.section(t)
     Row { padding = { 0, 6 }, ui.text(t[1], { size = 13, weight = "semibold", color = style.primary }) },
     Column(card),
   }
+end
+
+-- Shortcuts, as an on_key handler: on_key = ui.keys { ["ctrl+s"] = save }.
+-- A name is the key's (as on_key gets it) after any of ctrl+, shift+,
+-- alt+ and super+, in any order and case; letters match either case. The
+-- modifiers must be exactly those. A function that returns false lets the
+-- key go on.
+function ui.keys(map)
+  local wanted = {}
+  for name, action in pairs(map) do
+    local mods, key = { ctrl = false, shift = false, alt = false, super = false }, name
+    while true do
+      local mod, rest = key:match("^(%a+)%+(.+)$")
+      if not mod or mods[mod:lower()] == nil then break end
+      mods[mod:lower()], key = true, rest
+    end
+    local id = (mods.ctrl and "c" or "") .. (mods.shift and "s" or "") .. (mods.alt and "a" or "")
+      .. (mods.super and "w" or "") .. "+" .. (#key == 1 and key:lower() or key)
+    wanted[id] = action
+  end
+  return function(key, mods)
+    local id = (mods.ctrl and "c" or "") .. (mods.shift and "s" or "") .. (mods.alt and "a" or "")
+      .. (mods.super and "w" or "") .. "+" .. (#key == 1 and key:lower() or key)
+    local action = wanted[id]
+    if not action then return false end
+    return action(key, mods) ~= false
+  end
 end
 
 return ui
