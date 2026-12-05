@@ -267,6 +267,7 @@ typedef struct {
     /* caliv.conf's [style], which the built-in `style` turns into the look. */
     bool glass;      /* Frosted glass where only the wallpaper is behind. */
     float tint;      /* The glass's tint, 0 clear to 1 solid. */
+    float blur;      /* How blurred the wallpaper behind the glass is, 0 to 1. */
     float opacity;   /* Solid surfaces' (panels, cards, the launcher). */
     float roundness; /* Corner rounding, 0 square to 2 twice as round. */
     uint32_t danger; /* Buttons that destroy something. */
@@ -547,6 +548,9 @@ void gallery_stop(void);
 int gallery_fd(void);
 void gallery_dispatch(bool readable);
 void gallery_decode(const char *path);
+/* [style] blur, 0 to 1, for the frosted glass; true when a backdrop
+   already shown was blurred again (its image changed under its name). */
+bool gallery_blur(float amount);
 void gallery_lua(struct lua_State *L);
 
 /* anim.c */
@@ -629,6 +633,7 @@ bool render_image_size(const char *path, int *width, int *height);
 /* An image from pixels (premultiplied RGBA, copied) that Image draws by
    its name, which starts with "memory:"; putting a name again replaces it. */
 bool render_image_put(const char *name, const unsigned char *pixels, int width, int height);
+bool render_image_known(const char *name);
 void render_image_drop(const char *name);
 
 /* Drop textures that haven't been drawn for a while. */

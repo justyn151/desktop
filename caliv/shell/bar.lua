@@ -1,4 +1,5 @@
--- The bar: a floating island along the top, in the spirit of Material 3.
+-- The bar: a floating island along the top, or three capsules, in the
+-- spirit of Material 3.
 -- Save this file and caliv redraws it; every colour follows the wallpaper.
 --
 --   left    the workspaces
@@ -14,6 +15,7 @@
 local conf = require "conf"
 local height = conf.get("bar", "height", 34)                         -- The bar's own height.
 local workspace_numbers = conf.get("bar", "workspace_numbers", false) -- Each workspace's number in its dot, or plain dots.
+local capsules = conf.get("bar", "layout", "island") == "capsules"   -- One island, or a capsule per group.
 local time_format = (conf.get("bar", "hours", 24) == 12 and "%-I:%M" or "%H:%M")
   .. (conf.get("bar", "seconds", false) and ":%S" or "")
   .. (conf.get("bar", "hours", 24) == 12 and " %p" or "")
@@ -23,7 +25,7 @@ local margin = 6    -- Around it; the bottom one leaves room for its shadow.
 
 -- Colours, as Material 3 builds them from a few roles.
 local tone = style.tone
--- The island is frosted glass over the wallpaper, or solid: caliv.conf's
+-- The island (or each capsule) is frosted glass over the wallpaper, or solid: caliv.conf's
 -- [style] glass and tint.
 local surface = style.surface
 local container = style.container
@@ -158,7 +160,7 @@ end
 local workspaces = Row {
   id = "workspaces",
   height = 26, radius = style.round(13), padding = { 0, 6 },
-  background = container,
+  background = not capsules and container or nil, -- A capsule is the surface itself.
   on_scroll = function(steps) step_workspace(steps) end,
   workspace_dots,
 }
@@ -169,8 +171,8 @@ local clock_chip = chip {
   id = "clock",
   padding = { 0, 14 },
   gap = 8,
-  background = container,
-  hovered = { background = tone(0.16) },
+  background = not capsules and container or nil,
+  hovered = not capsules and { background = tone(0.16) } or nil,
   on_click = closing(function() show_date.value = not show_date.value end),
   Text { function() return clock.format(time_format) end, font = font .. ":bold", size = 14, color = on_surface },
   function()
@@ -287,30 +289,54 @@ local status = Row {
   id = "status",
   on_hover = leave_status,
   height = 30, radius = style.round(15), padding = { 0, 2 }, gap = 0,
-  background = container,
+  background = not capsules and container or nil,
   notifications_chip, bluetooth_chip, network_chip, volume_chip, battery_chip,
 }
 
-return Layer {
+-- The island's surface, edge and shadow, sliding down into place when
+-- caliv starts: around the whole bar, or around one group as a capsule.
+local function surface_box(t)
+  t.radius = style.round(height / 2)
+  t.background = style.glass and clear or surface
+  t.border, t.border_color = style.glass and 0 or 1, style.outline
+  t.shadow = style.shadow
+  t.enter = { translate_y = -(height + margin), opacity = 0 }
+  t.animate = { translate_y = spring { stiffness = 260, damping = 24 }, opacity = soft }
+  local frost = style.frost(height / 2)
+  if frost then table.insert(t, 1, frost) end
+  return Box(t)
+end
+
+local function capsule(id, content, place)
+  return surface_box { id = id, self = place, height = height, Row { padding = { 0, 4 }, content } }
+end
+
+local layer = {
   anchor = "top",
   height = height + 2 * margin,
   exclusive = height + margin + 2,
   padding = { margin, margin + 2, margin, margin + 2 },
+}
 
-  -- The island, sliding down into place when caliv starts.
-  Box {
+if capsules then
+  -- Three capsules with the wallpaper between them: the workspaces on the
+  -- left, the clock in the centre, the status on the right.
+  layer[1] = Row {
+    self = "stretch",
+    on_click = function() hide_panels() end, -- Between and around the capsules too.
+    cursor = "default",
+    capsule("left", workspaces),
+    Spacer {},
+    capsule("right", status),
+  }
+  -- The clock, centred on the screen whatever the sides hold.
+  layer[2] = capsule("centre", clock_chip, "center")
+else
+  layer[1] = surface_box {
     id = "island",
     self = "stretch",
     on_click = function() hide_panels() end, -- Between and around the chips too.
     cursor = "default",
-    radius = style.round(height / 2),
-    background = style.glass and clear or surface,
-    border = style.glass and 0 or 1, border_color = style.outline,
-    shadow = style.shadow,
-    enter = { translate_y = -(height + margin), opacity = 0 },
-    animate = { translate_y = spring { stiffness = 260, damping = 24 }, opacity = soft },
-
-    style.frost(height / 2),
     Row {
       self = "stretch",
       padding = { 0, 4 },
@@ -321,5 +347,7 @@ return Layer {
     },
     -- The clock, centred on the island whatever the sides hold.
     clock_chip,
-  },
-}
+  }
+end
+
+return Layer(layer)

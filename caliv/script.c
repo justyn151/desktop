@@ -772,6 +772,8 @@ static int theme_index(lua_State *L)
         lua_pushboolean(L, theme->glass);
     else if (strcmp(key, "tint") == 0)
         lua_pushnumber(L, theme->tint);
+    else if (strcmp(key, "blur") == 0)
+        lua_pushnumber(L, theme->blur);
     else if (strcmp(key, "opacity") == 0)
         lua_pushnumber(L, theme->opacity);
     else if (strcmp(key, "roundness") == 0)

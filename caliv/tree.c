@@ -182,7 +182,10 @@ static void measure(Node *node, double scale)
         break;
     case NODE_IMAGE: {
         int w = 0, h = 0;
-        if (render_image_size(node->image, &w, &h) && w > 0 && h > 0) {
+        /* fit = "screen" shows the part of the screen behind it, whatever
+           its size: it has none of its own, so it can stretch over a
+           surface without making it bigger. */
+        if (node->fit != FIT_SCREEN && render_image_size(node->image, &w, &h) && w > 0 && h > 0) {
             content_w = (float)w, content_h = (float)h;
             if (node->width >= 0 && node->height < 0)
                 content_h = node->width * h / w;

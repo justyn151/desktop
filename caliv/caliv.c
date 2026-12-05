@@ -164,7 +164,7 @@ static struct {
     } fonts;
     struct look {
         bool glass;
-        float tint, opacity, roundness;
+        float tint, blur, opacity, roundness;
         uint32_t danger;
     } look;
     uint64_t sections; /* A hash of caliv.conf's other sections: the components' own. */
@@ -173,7 +173,7 @@ static struct {
 
 #define DEFAULT_SANS "Nunito,Rounded Mplus 1c,NanumGothic,Noto Sans CJK JP,Noto Sans"
 #define DEFAULT_MONO "JetBrains Mono,monospace"
-#define DEFAULT_LOOK ((struct look){.glass = true, .tint = 0.32f, .opacity = 0.97f, .roundness = 1, .danger = 0xd93a3f})
+#define DEFAULT_LOOK ((struct look){.glass = true, .tint = 0.32f, .blur = 0.35f, .opacity = 0.97f, .roundness = 1, .danger = 0xd93a3f})
 
 static const DeskPalette fallback_palette = {{
     0x1e1e2e, 0xcdd6f4, 0x89b4fa, 0xf9e2af, 0x6c7086, 0x45475a, 0xcdd6f4, 0x89b4fa, 0x313244, 0xf38ba8,
@@ -199,6 +199,7 @@ static void theme_load(void)
     }
     caliv.theme.glass = caliv.look.glass;
     caliv.theme.tint = caliv.look.tint;
+    caliv.theme.blur = caliv.look.blur;
     caliv.theme.opacity = caliv.look.opacity;
     caliv.theme.roundness = caliv.look.roundness;
     caliv.theme.danger = caliv.look.danger;
@@ -215,7 +216,7 @@ static Color role_color(int role)
 }
 
 /* caliv.conf, beside the components: [animation] speed and enabled,
-   [font] sans and mono, [style] glass, tint, opacity, roundness, danger.
+   [font] sans and mono, [style] glass, tint, blur, opacity, roundness, danger.
    Any other section, such as [bar], is the components' own (lib/conf.lua
    reads it): caliv only notices that it changed. */
 struct config {
@@ -278,10 +279,13 @@ static void config_line(void *data, const char *section, const char *key, const 
         if (!desk_parse_bool(value, &config->look.glass))
             fprintf(stderr, "caliv: caliv.conf:%d: glass is true or false\n", line);
     } else if (strcmp(section, "style") == 0 &&
-               (strcmp(key, "tint") == 0 || strcmp(key, "opacity") == 0 || strcmp(key, "roundness") == 0)) {
+               (strcmp(key, "tint") == 0 || strcmp(key, "blur") == 0 || strcmp(key, "opacity") == 0 ||
+                strcmp(key, "roundness") == 0)) {
         bool round = strcmp(key, "roundness") == 0;
-        float *field = round ? &config->look.roundness
-                       : strcmp(key, "tint") == 0 ? &config->look.tint : &config->look.opacity;
+        float *field = round                        ? &config->look.roundness
+                       : strcmp(key, "tint") == 0 ? &config->look.tint
+                       : strcmp(key, "blur") == 0 ? &config->look.blur
+                                                  : &config->look.opacity;
         if (!config_fraction(value, 0, round ? 2 : 1, field))
             fprintf(stderr, "caliv: caliv.conf:%d: %s is a number from 0 to %d\n", line, key, round ? 2 : 1);
     } else if (strcmp(section, "style") == 0 && strcmp(key, "danger") == 0) {
@@ -312,11 +316,13 @@ static void config_load(void)
     anim_settings(config.speed, config.enabled);
     bool changed = memcmp(&config.fonts, &caliv.fonts, sizeof config.fonts) != 0 ||
                    config.look.glass != caliv.look.glass || config.look.tint != caliv.look.tint ||
-                   config.look.opacity != caliv.look.opacity || config.look.roundness != caliv.look.roundness ||
+                   config.look.blur != caliv.look.blur || config.look.opacity != caliv.look.opacity || config.look.roundness != caliv.look.roundness ||
                    config.look.danger != caliv.look.danger || config.sections != caliv.sections;
     caliv.fonts = config.fonts;
     caliv.look = config.look;
     caliv.sections = config.sections;
+    if (gallery_blur(caliv.look.blur))
+        services_changed(WATCH_WALLPAPER); /* The glass's backdrop, blurred again under its name. */
     if (changed && caliv.theme.count)
         palette_changed(); /* What reads theme builds again with the new fonts and look. */
 }

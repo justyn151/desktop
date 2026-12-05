@@ -116,6 +116,8 @@ too.
   glass = true
   # The glass's tint, 0 clear to 1 solid.
   tint = 0.32
+  # How blurred the wallpaper behind the glass is, 0 to 1.
+  blur = 0.35
   # Solid surfaces: panels, cards, the launcher, the OSD.
   opacity = 0.97
   # Corner rounding, 0 square to 2 twice as round.
@@ -124,6 +126,9 @@ too.
   danger = #d93a3f
 
   [bar]
+  # island (one across the top) or capsules (the workspaces, the clock and
+  # the status apart, the wallpaper between them).
+  layout = island
   # Each workspace's number in its dot.
   workspace_numbers = false
   # The bar's height: 30, 34 or 40 in Settings.
@@ -182,10 +187,10 @@ return Window {
 caliv ships one app so far, **Settings** (`caliv app settings`, or
 "Settings" in the launcher), a page for each part of the desktop:
 
-- **Appearance:** frosted glass, its tint, panel opacity, corners, the
-  fonts, animations and their speed (`caliv.conf`).
-- **Bar:** workspace numbers, the height, the clock's hours and seconds
-  (`caliv.conf`'s `[bar]`).
+- **Appearance:** frosted glass, its tint and blur, panel opacity, corners,
+  the fonts, animations and their speed (`caliv.conf`).
+- **Bar:** an island or capsules, workspace numbers, the height, the clock's
+  hours and seconds (`caliv.conf`'s `[bar]`).
 - **Notifications:** do not disturb, how long cards stay, how many show at
   once, how much the history keeps (`[notifications]`).
 - **Wallpaper:** the picker, how the wallpaper meets the screen, the
@@ -286,7 +291,7 @@ dropped with their text kept), `link_color` (default `theme.accent`), and
 `on_link(url)` for a click on a link (the pointer shows a hand over one).
 `Icon`: `icon`, `font` (default
 `theme.icon_font`), `size`, `color`. `Image`: `path` (or the first entry),
-`fit`: `contain` (default), `cover`, `fill`, `center` (the image's own pixels, one to one with the output's, centered), or `screen` (the image covers the whole output, and the widget shows the part of it that's behind it: frosted glass with `wallpaper.soft`). `previous`, `map` and `progress` (0 to 1, animatable) draw a transition from `previous` to it while `progress` is below 1, for `cover` and `fill`: `map` is `wallpaper.map`'s kind of image, its edges sketched first, then the image spreading in by the reveal times. `Arc`: `from` and `to`
+`fit`: `contain` (default), `cover`, `fill`, `center` (the image's own pixels, one to one with the output's, centered), or `screen` (the image covers the whole output, and the widget shows the part of it that's behind it: frosted glass with `wallpaper.soft`; it has no size of its own, so give it one or `self = "stretch"`). `previous`, `map` and `progress` (0 to 1, animatable) draw a transition from `previous` to it while `progress` is below 1, for `cover` and `fill`: `map` is `wallpaper.map`'s kind of image, its edges sketched first, then the image spreading in by the reveal times. `Arc`: `from` and `to`
 (fractions of the turn, so `to = 0.25` is a quarter), `thickness` (4),
 `color` (`theme.accent`), `track` (a color drawn under the whole ring, or
 nil); its size is its `width` and `height`.
@@ -397,7 +402,7 @@ Read in a binding, these build the component again when they change.
 | `notifications.set_dnd(b)`, `.toggle_dnd()`, `.hold(b)`, `.set_viewing(b)` | Do not disturb; hold the cards' timers while the pointer is on them (letting go gives each what it had left and a second); the history is on screen (it's all read, and so is what comes meanwhile) |
 | `notifications.setup { timeout, max_visible, history }` | Seconds a card stays (4; low urgency 60%, critical until dismissed), cards at once (4), history entries kept (100) |
 | `notifications.open_link(url)` | Open an http, https or mailto link with `xdg-open` |
-| `wallpaper.soft` | The wallpaper small and very blurred, for frosted glass: `Image { wallpaper.soft, fit = "screen" }` under a translucent tint, as the bar does (`frost` at the top of bar.lua) |
+| `wallpaper.soft` | The wallpaper small and blurred as `[style] blur` says, for frosted glass: `Image { wallpaper.soft, fit = "screen" }` under a translucent tint, as the bar does (`frost` at the top of bar.lua) |
 | `wallpaper.map` | For `Image`'s transition into `wallpaper.image`: the new wallpaper's edges, when each pixel is revealed (its subject first, then outward in blots shaped by noise) and its subject. The subject comes from `rembg` (or `CALIV_REMBG`) when it's installed: its cut-out is made in the background the first time a wallpaper is set and kept beside the thumbnails, so it counts from the next time; without one the reveal spreads from the middle |
 | `wallpaper.image` | The wallpaper decoded (on a worker thread, so a change never holds the surfaces), for `Image`; `nil` until it's ready and in `solid` mode |
 | `wallpaper.list()` | The wallpapers in wall.conf's `[browser] directories` (recursive unless `recursive = false`), by name: `{ path, name, hue, neutral }`. `hue` (degrees, in 30° steps) is the colour most of the picture shares, `neutral` when it has little colour; both come as the worker gets to each one, once, then from the cache |
@@ -428,7 +433,7 @@ handlers and timers.
 |---|---|
 | `theme.background`, `.foreground`, `.accent`, `.highlight`, `.muted`, `.selection_background`, `.selection_foreground`, `.border_active`, `.border_inactive`, `.urgent` | The palette, as colors |
 | `theme.sans`, `theme.font`, `theme.font_size`, `theme.icon_font` | The interface font and the monospace one (both from `caliv.conf`'s `[font]`), 14, `Symbols Nerd Font Mono` |
-| `theme.glass`, `.tint`, `.opacity`, `.roundness`, `.danger` | `caliv.conf`'s `[style]`, as `style` reads them |
+| `theme.glass`, `.tint`, `.blur`, `.opacity`, `.roundness`, `.danger` | `caliv.conf`'s `[style]`, as `style` reads them |
 | `style` | The shared look, made from the palette and `[style]` before the component runs (`lib/style.lua`): `style.font`, `.mono`, `.tone(t)`; the colours `.surface`, `.window` (an app window's, solid), `.container`, `.container_high`, `.on_surface`, `.on_variant`, `.outline`, `.primary`, `.on_primary`, `.danger`, `.on_danger`, `.clear`, `.scrim`, `.glass_tint`; `.glass`; `.shadow` (on the screen) and `.shadow_high` (floating); the motion `.quick`, `.slide`, `.soft`; `.round(r)`, a radius by `roundness`; `.button(kind)`, `{ background, hovered, text }` for `"filled"`, `"tonal"`, `"danger"` or `"text"`; `.frost(radius)`, frosted glass to put first in a surface's Box that only the wallpaper is behind |
 | `caliv.alpha(color, a)` | The color with its alpha multiplied by `a` |
 | `caliv.mix(a, b, t)` | Between two colors: `t` = 0 is `a`, 1 is `b` |

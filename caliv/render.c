@@ -709,6 +709,11 @@ bool render_image_put(const char *name, const unsigned char *pixels, int width, 
     return true;
 }
 
+bool render_image_known(const char *name)
+{
+    return memory_find(name) != NULL;
+}
+
 void render_image_drop(const char *name)
 {
     struct memory_image *image = memory_find(name);

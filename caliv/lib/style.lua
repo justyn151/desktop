@@ -89,7 +89,6 @@ function style.frost(radius)
       local from = frost_from.value
       return Image {
         image, id = image, fit = "screen", self = "stretch", radius = radius,
-        width = 0, height = 0, -- Stretched to the surface; its own size would set the surface's.
         previous = from, map = from and wallpaper.map or nil,
         enter = from and { progress = 0 } or { opacity = 0 },
         animate = from and { progress = ease { duration = 2.6, curve = "in-out" } } or { opacity = style.soft },

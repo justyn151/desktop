@@ -719,12 +719,11 @@ static void work(struct job *job)
             job->width = (int)image.width;
             job->height = (int)image.height;
             make_map(job, &image);
-            /* Frosted glass: small and very blurred, stretched by the GPU. */
+            /* Frosted glass: small, stretched by the GPU. The main thread
+               blurs it, as [style] blur says, and again when that changes. */
             job->soft_w = 256 < (int)image.width ? 256 : (int)image.width;
             job->soft_h = (int)fmax(1, round((double)job->soft_w * image.height / image.width));
             job->soft = shrink(image.pixels, (int)image.width, (int)image.height, job->soft_w, job->soft_h);
-            if (job->soft)
-                blur(job->soft, job->soft_w, job->soft_h, 2, 2);
         }
         return;
     }
@@ -852,6 +851,65 @@ static void evict(void)
     }
 }
 
+/* The frosted glass's backdrops before their blur: the newest two, the
+   wallpaper and the one it fades from, so a new [style] blur redoes them. */
+static struct soft {
+    char name[80];
+    unsigned char *pixels;
+    int width, height;
+} softs[2];
+static float soft_blur = 0.35f;
+
+/* [style] blur, 0 to 1, as the box blur's radius in the backdrop's pixels:
+   three passes of radius r spread as a Gaussian of sigma sqrt(r * r + r).
+   0 leaves only what the GPU's stretch smooths; 1 spreads each colour
+   over about a twentieth of the screen's width. */
+static int soft_radius(int width)
+{
+    double sigma = 8 * soft_blur * width / 256.0;
+    return (int)round(sqrt(sigma * sigma + 0.25) - 0.5);
+}
+
+static bool soft_put(const struct soft *soft)
+{
+    size_t bytes = (size_t)soft->width * (size_t)soft->height * 4;
+    unsigned char *pixels = malloc(bytes);
+    if (!pixels)
+        return false;
+    memcpy(pixels, soft->pixels, bytes);
+    int radius = soft_radius(soft->width);
+    if (radius > 0)
+        blur(pixels, soft->width, soft->height, radius, 3);
+    bool put = render_image_put(soft->name, pixels, soft->width, soft->height);
+    free(pixels);
+    return put;
+}
+
+/* The job's backdrop, kept unblurred and put blurred under the name. */
+static bool soft_keep(const char *name, struct job *job)
+{
+    struct soft *oldest = &softs[1];
+    free(oldest->pixels);
+    softs[1] = softs[0];
+    softs[0] = (struct soft){.pixels = job->soft, .width = job->soft_w, .height = job->soft_h};
+    snprintf(softs[0].name, sizeof softs[0].name, "%s", name);
+    job->soft = NULL; /* Kept here now. */
+    return soft_put(&softs[0]);
+}
+
+bool gallery_blur(float amount)
+{
+    if (amount == soft_blur)
+        return false;
+    soft_blur = amount;
+    bool redone = false;
+    for (size_t i = 0; i < sizeof softs / sizeof *softs; ++i) {
+        if (softs[i].pixels && render_image_known(softs[i].name))
+            redone |= soft_put(&softs[i]);
+    }
+    return redone;
+}
+
 void gallery_dispatch(bool readable)
 {
     if (!readable || g.pipe[0] < 0)
@@ -881,7 +939,7 @@ void gallery_dispatch(bool readable)
             }
             if (name[0] && job->soft) {
                 snprintf(soft, sizeof soft, "%s/soft", name);
-                if (!render_image_put(soft, job->soft, job->soft_w, job->soft_h))
+                if (!soft_keep(soft, job))
                     soft[0] = '\0';
             }
             if (g.full_ready)
@@ -981,6 +1039,10 @@ void gallery_stop(void)
         close(g.pipe[0]);
         close(g.pipe[1]);
         g.started = false;
+    }
+    for (size_t i = 0; i < sizeof softs / sizeof *softs; ++i) {
+        free(softs[i].pixels);
+        softs[i] = (struct soft){0};
     }
     jobs_free(g.urgent);
     jobs_free(g.thumbs);

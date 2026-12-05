@@ -48,9 +48,9 @@ local icons = {
   -- Material Design icons from the Nerd Font (nf-md-*).
   appearance = "\u{f03d8}", bar = "\u{f06fc}", notifications = "\u{f009c}", wallpaper = "\u{f0e09}",
   windows = "\u{f05b2}", screenshots = "\u{f0e51}", devices = "\u{f0121}", about = "\u{f02fd}",
-  glass = "\u{f00b5}", tint = "\u{f0266}", opacity = "\u{f05cc}", corners = "\u{f0607}",
+  glass = "\u{f00b5}", blur = "\u{f00b8}", tint = "\u{f0266}", opacity = "\u{f05cc}", corners = "\u{f0607}",
   font = "\u{f06d6}", mono = "\u{f0169}", motion = "\u{f093a}", speed = "\u{f04c5}",
-  numbers = "\u{f03a0}", height = "\u{f084e}", clock = "\u{f0150}", seconds = "\u{f0e97}",
+  shape = "\u{f0570}", numbers = "\u{f03a0}", height = "\u{f084e}", clock = "\u{f0150}", seconds = "\u{f0e97}",
   dnd = "\u{f00a0}", timer = "\u{f051b}", stack = "\u{f09fe}", history = "\u{f02da}",
   image = "\u{f02e9}", fit = "\u{f0a24}", colour = "\u{f0266}", folder = "\u{f0770}", subfolders = "\u{f107f}",
   gaps = "\u{f00c7}", inner = "\u{f0bcc}", outer = "\u{f00ce}", smart = "\u{f05af}",
@@ -182,6 +182,11 @@ local function appearance()
                        if not theme.glass then return percent(v) .. ", used when frosted glass is on" end
                        return percent(v) .. (v < 0.2 and ", very clear" or v > 0.7 and ", nearly solid" or "")
                      end },
+      style_slider { id = "blur", title = "Glass blur", icon = icons.blur, low = 0, high = 1,
+                     describe = function(v)
+                       if not theme.glass then return percent(v) .. ", used when frosted glass is on" end
+                       return percent(v) .. (v < 0.1 and ", nearly sharp" or v > 0.75 and ", only colour shows" or "")
+                     end },
       style_slider { id = "opacity", title = "Panel opacity", icon = icons.opacity, low = 0.5, high = 1,
                      describe = function(v) return percent(v) .. " for panels, cards, the launcher and the OSD" end },
       style_slider { id = "roundness", title = "Corners", icon = icons.corners, low = 0, high = 2, step = 0.05,
@@ -213,6 +218,15 @@ end
 local function bar()
   return {
     ui.section { "Layout",
+      choice_row { id = "shape", title = "Shape", icon = icons.shape,
+                   subtitle = function()
+                     return get("caliv", "bar", "layout", "island") == "capsules"
+                       and "The workspaces, the clock and the status apart, the wallpaper between them"
+                       or "One island across the top"
+                   end,
+                   options = { { "island", "Island" }, { "capsules", "Capsules" } },
+                   value = function() return get("caliv", "bar", "layout", "island") end,
+                   set = function(v) set("caliv", "bar", "layout", v) end },
       switch_row { id = "numbers", title = "Workspace numbers", icon = icons.numbers,
                    subtitle = function(on) return on and "Each workspace's number in its dot" or "Plain dots" end,
                    on = function() return get("caliv", "bar", "workspace_numbers", false) end,
