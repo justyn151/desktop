@@ -21,6 +21,7 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #define THUMB_W 1280      /* Thumbnails fit this box, keeping their shape. */
@@ -31,7 +32,7 @@
 #define DEPTH_MAX 12
 #define FULL_BYTES (256u << 20)
 
-enum job_kind { JOB_THUMB, JOB_INDEX, JOB_FULL };
+enum job_kind { JOB_THUMB, JOB_INDEX, JOB_FULL, JOB_MASK };
 
 struct job {
     struct job *next;
@@ -39,8 +40,8 @@ struct job {
     char *path;
     uint64_t key;
     /* Results */
-    unsigned char *pixels, *soft;
-    int width, height, soft_w, soft_h;
+    unsigned char *pixels, *soft, *map;
+    int width, height, soft_w, soft_h, map_w, map_h;
     int hue; /* HUE_* or degrees. */
     char error[160];
 };
@@ -74,7 +75,8 @@ static struct {
     bool quit;
     int pipe[2];
     unsigned full_serial;
-    void (*full_ready)(const char *path, const char *image, int width, int height, const char *error);
+    void (*full_ready)(const char *path, const char *image, const char *map, const char *error);
+    char *rembg; /* The background remover, when installed. */
 } g = {.lock = PTHREAD_MUTEX_INITIALIZER, .wake = PTHREAD_COND_INITIALIZER, .pipe = {-1, -1}};
 
 /* Paths and keys */
@@ -298,6 +300,7 @@ static void jobs_free(struct job *job)
         free(job->path);
         free(job->pixels);
         free(job->soft);
+        free(job->map);
         free(job);
         job = next;
     }
@@ -507,14 +510,215 @@ static bool load(const char *path, DeskImage *image, size_t max, char *error, si
     return ok;
 }
 
+/* The transition's map */
+
+#define MAP_W 960
+
+static float hash2(int x, int y, int seed)
+{
+    uint32_t h = (uint32_t)x * 374761393u + (uint32_t)y * 668265263u + (uint32_t)seed * 2246822519u;
+    h = (h ^ (h >> 13)) * 1274126177u;
+    return (float)((h ^ (h >> 16)) & 0xffffff) / (float)0xffffff;
+}
+
+static float value_noise(float x, float y, int seed)
+{
+    int ix = (int)floorf(x), iy = (int)floorf(y);
+    float fx = x - (float)ix, fy = y - (float)iy;
+    fx = fx * fx * (3 - 2 * fx), fy = fy * fy * (3 - 2 * fy);
+    float a = hash2(ix, iy, seed), b = hash2(ix + 1, iy, seed), c = hash2(ix, iy + 1, seed), d = hash2(ix + 1, iy + 1, seed);
+    return a + (b - a) * fx + (c - a) * fy + (a - b - c + d) * fx * fy;
+}
+
+static float fbm(float x, float y, int seed)
+{
+    float sum = 0, amplitude = 0.5f, total = 0;
+    for (int octave = 0; octave < 5; ++octave) {
+        sum += value_noise(x, y, seed + octave * 17) * amplitude;
+        total += amplitude;
+        x *= 2.03f, y *= 2.03f, amplitude *= 0.5f;
+    }
+    return sum / total;
+}
+
+/* Chamfer distance from the seeds (dist 0), in two passes. */
+static void distance(float *d, int w, int h)
+{
+    const float a = 1.0f, b = 1.4142f;
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            float *p = &d[(size_t)y * w + x];
+            if (x > 0) *p = fminf(*p, p[-1] + a);
+            if (y > 0) {
+                *p = fminf(*p, p[-w] + a);
+                if (x > 0) *p = fminf(*p, p[-w - 1] + b);
+                if (x < w - 1) *p = fminf(*p, p[-w + 1] + b);
+            }
+        }
+    for (int y = h - 1; y >= 0; --y)
+        for (int x = w - 1; x >= 0; --x) {
+            float *p = &d[(size_t)y * w + x];
+            if (x < w - 1) *p = fminf(*p, p[1] + a);
+            if (y < h - 1) {
+                *p = fminf(*p, p[w] + a);
+                if (x < w - 1) *p = fminf(*p, p[w + 1] + b);
+                if (x > 0) *p = fminf(*p, p[w - 1] + b);
+            }
+        }
+}
+
+static void mask_path(char *out, size_t size, uint64_t key)
+{
+    snprintf(out, size, "%s/%016llx.mask.png", g.cache_dir ? g.cache_dir : "/nonexistent", (unsigned long long)key);
+}
+
+/* RGBA: r the edges, g when each pixel is revealed (0 to 0.95; the subject
+   first, then outward in noisy blots), b the subject. */
+static void make_map(struct job *job, const DeskImage *image)
+{
+    int w = MAP_W < (int)image->width ? MAP_W : (int)image->width;
+    int h = (int)fmax(1, round((double)w * image->height / image->width));
+    unsigned char *small = shrink(image->pixels, (int)image->width, (int)image->height, w, h);
+    float *lum = malloc((size_t)w * h * sizeof *lum), *dist = malloc((size_t)w * h * sizeof *dist);
+    float *mask = calloc((size_t)w * h, sizeof *mask);
+    unsigned char *map = malloc((size_t)w * h * 4);
+    if (!small || !lum || !dist || !mask || !map)
+        goto done;
+    for (size_t i = 0; i < (size_t)w * h; ++i)
+        lum[i] = (0.2126f * small[i * 4] + 0.7152f * small[i * 4 + 1] + 0.0722f * small[i * 4 + 2]) / 255.0f;
+    /* The subject, from the background remover's cut-out when there is one. */
+    bool subject = false;
+    char path[PATH_MAX], error[160];
+    mask_path(path, sizeof path, job->key);
+    DeskImage cut = {0};
+    if (load(path, &cut, FULL_BYTES, error, sizeof error)) {
+        unsigned char *scaled = shrink(cut.pixels, (int)cut.width, (int)cut.height, w, h);
+        double covered = 0;
+        for (size_t i = 0; scaled && i < (size_t)w * h; ++i) {
+            mask[i] = scaled[i * 4 + 3] / 255.0f;
+            covered += mask[i];
+        }
+        /* A cut-out of everything or nothing isn't a subject. */
+        subject = scaled && covered > 0.01 * w * h && covered < 0.9 * w * h;
+        free(scaled);
+        free(cut.pixels);
+        if (!subject)
+            memset(mask, 0, (size_t)w * h * sizeof *mask);
+    }
+    /* Edges: Sobel on the luminance, scaled by a high percentile. */
+    float *edge = dist; /* Borrowed until the distance needs it. */
+    float peak = 0;
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            int x0 = x > 0 ? x - 1 : x, x1 = x < w - 1 ? x + 1 : x, y0 = y > 0 ? y - 1 : y, y1 = y < h - 1 ? y + 1 : y;
+#define L(xx, yy) lum[(size_t)(yy) * w + (xx)]
+            float gx = L(x1, y0) + 2 * L(x1, y) + L(x1, y1) - L(x0, y0) - 2 * L(x0, y) - L(x0, y1);
+            float gy = L(x0, y1) + 2 * L(x, y1) + L(x1, y1) - L(x0, y0) - 2 * L(x, y0) - L(x1, y0);
+#undef L
+            float m = sqrtf(gx * gx + gy * gy);
+            edge[(size_t)y * w + x] = m;
+            peak = fmaxf(peak, m);
+        }
+    int histogram[256] = {0};
+    for (size_t i = 0; i < (size_t)w * h; ++i)
+        histogram[peak > 0 ? (int)(edge[i] / peak * 255) : 0]++;
+    size_t seen = 0, at = 255;
+    for (int i = 255; i >= 0; --i) {
+        seen += (size_t)histogram[i];
+        if (seen >= (size_t)w * h / 12) { /* The strongest twelfth are lines. */
+            at = (size_t)i;
+            break;
+        }
+    }
+    float threshold = peak * (float)at / 255.0f;
+    for (size_t i = 0; i < (size_t)w * h; ++i) {
+        float e = threshold > 0 ? (edge[i] - threshold * 0.6f) / (threshold * 1.2f) : 0;
+        e = fmaxf(0, fminf(1, e));
+        map[i * 4] = (unsigned char)(e * e * (3 - 2 * e) * 255);
+        map[i * 4 + 2] = (unsigned char)(mask[i] * 255);
+        map[i * 4 + 3] = 255;
+    }
+    /* Reveal times: the distance from the subject (or the middle), bent by
+       noise so the front advances in blots. */
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            size_t i = (size_t)y * w + x;
+            bool seed = subject ? mask[i] > 0.5f
+                                : hypotf((float)(x - w / 2) / (float)w, (float)(y - h / 2) / (float)w) < 0.04f;
+            dist[i] = seed ? 0 : 1e9f;
+        }
+    distance(dist, w, h);
+    int seed = (int)(job->key & 0xffff);
+    float lo = 1e9f, hi = -1e9f;
+    float scale = 4.0f / (float)w;
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            size_t i = (size_t)y * w + x;
+            float n = fbm((float)x * scale, (float)y * scale, seed);
+            float n2 = fbm((float)x * scale * 4, (float)y * scale * 4, seed + 101);
+            float n3 = fbm((float)x * scale * 14, (float)y * scale * 14, seed + 202);
+            float v = dist[i] / (float)w + 0.5f * (n - 0.5f) + 0.16f * (n2 - 0.5f) + 0.035f * (n3 - 0.5f);
+            dist[i] = v;
+            if (mask[i] <= 0.5f) {
+                lo = fminf(lo, v);
+                hi = fmaxf(hi, v);
+            }
+        }
+    for (size_t i = 0; i < (size_t)w * h; ++i) {
+        float t = mask[i] > 0.5f ? 0.02f + 0.08f * hash2((int)(i % (size_t)w) / 24, (int)(i / (size_t)w) / 24, seed)
+                                 : 0.12f + 0.83f * (hi > lo ? (dist[i] - lo) / (hi - lo) : 0.5f);
+        map[i * 4 + 1] = (unsigned char)(fmaxf(0, fminf(0.95f, t)) * 255);
+    }
+    job->map = map;
+    job->map_w = w;
+    job->map_h = h;
+    map = NULL;
+done:
+    free(small);
+    free(lum);
+    free(dist);
+    free(mask);
+    free(map);
+}
+
+/* The cut-out, from the background remover, for the next time. */
+static void make_mask(struct job *job)
+{
+    char path[PATH_MAX];
+    mask_path(path, sizeof path, job->key);
+    if (!g.rembg || access(path, F_OK) == 0 || !g.cache_dir || desk_mkdirs(g.cache_dir, 0700) != 0)
+        return;
+    pid_t pid = fork();
+    if (pid == 0) {
+        int null = open("/dev/null", O_RDWR | O_CLOEXEC);
+        if (null >= 0) {
+            dup2(null, STDIN_FILENO);
+            dup2(null, STDOUT_FILENO);
+            dup2(null, STDERR_FILENO);
+        }
+        execl(g.rembg, "rembg", "i", job->path, path, (char *)NULL);
+        _exit(127);
+    }
+    if (pid > 0)
+        waitpid(pid, NULL, 0);
+}
+
 static void work(struct job *job)
 {
     DeskImage image = {0};
+    if (job->kind == JOB_MASK) {
+        make_mask(job);
+        return;
+    }
     if (job->kind == JOB_FULL) {
+        struct stat st;
+        if (stat(job->path, &st) == 0)
+            job->key = file_key(job->path, &st);
         if (load(job->path, &image, FULL_BYTES, job->error, sizeof job->error)) {
             job->pixels = image.pixels;
             job->width = (int)image.width;
             job->height = (int)image.height;
+            make_map(job, &image);
         }
         return;
     }
@@ -655,16 +859,35 @@ void gallery_dispatch(bool readable)
     pthread_mutex_unlock(&g.lock);
     bool changed = false;
     for (struct job *job = done; job; job = job->next) {
+        if (job->kind == JOB_MASK)
+            continue;
         if (job->kind == JOB_FULL) {
-            char name[64] = "";
+            char name[64] = "", map[80] = "";
             if (job->pixels) {
                 snprintf(name, sizeof name, "memory:wallpaper/%u", ++g.full_serial);
                 if (!render_image_put(name, job->pixels, job->width, job->height))
                     name[0] = '\0';
             }
+            if (name[0] && job->map) {
+                snprintf(map, sizeof map, "%s/map", name);
+                if (!render_image_put(map, job->map, job->map_w, job->map_h))
+                    map[0] = '\0';
+            }
             if (g.full_ready)
-                g.full_ready(job->path, name[0] ? name : NULL, job->width, job->height,
+                g.full_ready(job->path, name[0] ? name : NULL, map[0] ? map : NULL,
                              name[0] ? NULL : job->error[0] ? job->error : "out of memory");
+            /* The subject, for next time, when a background remover is installed. */
+            char mask[PATH_MAX];
+            mask_path(mask, sizeof mask, job->key);
+            if (name[0] && g.rembg && access(mask, F_OK) != 0) {
+                struct job *cut = job_new(JOB_MASK, job->path, job->key);
+                if (cut) {
+                    pthread_mutex_lock(&g.lock);
+                    queue_push(&g.index, cut);
+                    pthread_cond_signal(&g.wake);
+                    pthread_mutex_unlock(&g.lock);
+                }
+            }
             continue;
         }
         struct entry *entry = find_key(job->key);
@@ -703,9 +926,33 @@ int gallery_fd(void)
     return g.pipe[0];
 }
 
-void gallery_start(void (*full_ready)(const char *, const char *, int, int, const char *))
+/* rembg on PATH, or CALIV_REMBG. */
+static char *find_rembg(void)
+{
+    const char *override = getenv("CALIV_REMBG");
+    if (override && override[0] == '/' && access(override, X_OK) == 0)
+        return strdup(override);
+    const char *path = getenv("PATH");
+    char *copy = path ? strdup(path) : NULL;
+    char *found = NULL;
+    for (char *save = NULL, *dir = copy ? strtok_r(copy, ":", &save) : NULL; dir && !found;
+         dir = strtok_r(NULL, ":", &save)) {
+        char *candidate;
+        if (asprintf(&candidate, "%s/rembg", dir) < 0)
+            break;
+        if (access(candidate, X_OK) == 0)
+            found = candidate;
+        else
+            free(candidate);
+    }
+    free(copy);
+    return found;
+}
+
+void gallery_start(void (*full_ready)(const char *, const char *, const char *, const char *))
 {
     g.full_ready = full_ready;
+    g.rembg = find_rembg();
     g.cache_dir = cache_dir();
     if (g.cache_dir)
         hues_load();
@@ -735,6 +982,8 @@ void gallery_stop(void)
     g.hue_count = g.hue_capacity = 0;
     free(g.cache_dir);
     g.cache_dir = NULL;
+    free(g.rembg);
+    g.rembg = NULL;
 }
 
 /* Decode the wallpaper itself; full_ready gets it. */

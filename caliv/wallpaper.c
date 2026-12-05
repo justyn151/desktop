@@ -45,7 +45,7 @@ static struct {
     char *socket_path;
     double retry_at;
     /* The decoded wallpaper, and the one before it (for the fade), as images. */
-    char *image, *previous;
+    char *image, *previous, *map;
     char *decoding; /* The path the worker decodes. */
 } w = {.lock = -1, .listener = -1};
 
@@ -61,9 +61,8 @@ static void decode(void)
     gallery_decode(w.path);
 }
 
-static void decoded(const char *path, const char *image, int width, int height, const char *error)
+static void decoded(const char *path, const char *image, const char *map, const char *error)
 {
-    (void)width, (void)height;
     bool current = w.decoding && strcmp(path, w.decoding) == 0;
     if (!image) {
         fprintf(stderr, "caliv: the wallpaper %s: %s\n", path, error ? error : "can't decode it");
@@ -75,6 +74,8 @@ static void decoded(const char *path, const char *image, int width, int height, 
     }
     if (!current) { /* Superseded while it decoded. */
         render_image_drop(image);
+        if (map)
+            render_image_drop(map);
         return;
     }
     free(w.decoding);
@@ -83,8 +84,13 @@ static void decoded(const char *path, const char *image, int width, int height, 
         render_image_drop(w.previous);
         free(w.previous);
     }
+    if (w.map) { /* Only the newest one's transition plays. */
+        render_image_drop(w.map);
+        free(w.map);
+    }
     w.previous = w.image;
     w.image = strdup(image);
+    w.map = map ? strdup(map) : NULL;
     services_changed(WATCH_WALLPAPER);
 }
 
@@ -481,6 +487,8 @@ void wallpaper_stop(void)
     free(w.socket_path);
     free(w.image);
     free(w.previous);
+    free(w.map);
+    w.map = NULL;
     free(w.decoding);
     w.path = w.socket_path = w.image = w.previous = w.decoding = NULL;
 }
@@ -544,13 +552,18 @@ static int wallpaper_index(lua_State *L)
         lua_pushstring(L, w.background);
     } else if (strcmp(key, "owned") == 0) {
         lua_pushboolean(L, w.owned);
+    } else if (strcmp(key, "map") == 0) {
+        if (w.map && w.image && strcmp(w.mode, "solid") != 0)
+            lua_pushstring(L, w.map);
+        else
+            lua_pushnil(L);
     } else if (strcmp(key, "image") == 0) {
         if (w.image && strcmp(w.mode, "solid") != 0)
             lua_pushstring(L, w.image);
         else
             lua_pushnil(L);
     } else {
-        return luaL_error(L, "wallpaper has path, image, mode, background and owned, not %s", key);
+        return luaL_error(L, "wallpaper has path, image, map, mode, background and owned, not %s", key);
     }
     return 1;
 }

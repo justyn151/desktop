@@ -76,6 +76,7 @@ void node_defaults(Node *node, enum node_kind kind)
     node->opacity = 1;
     node->scale = 1;
     node->reveal = 1;
+    node->progress = 1;
     node->reveal_x = node->reveal_y = 0.5f;
     node->origin_x = node->origin_y = 0.5f;
     node->perspective = 1000;
@@ -366,6 +367,7 @@ void node_prop_get(const Node *node, int prop, float v[4])
     case PROP_REVEAL: v[0] = node->reveal; break;
     case PROP_FROM: v[0] = node->arc_from; break;
     case PROP_TO: v[0] = node->arc_to; break;
+    case PROP_PROGRESS: v[0] = node->progress; break;
     }
 }
 
@@ -393,6 +395,7 @@ void node_prop_write(Node *node, int prop, const float v[4])
     case PROP_REVEAL: node->reveal = fmaxf(0, fminf(1, v[0])); break;
     case PROP_FROM: node->arc_from = v[0]; break;
     case PROP_TO: node->arc_to = v[0]; break;
+    case PROP_PROGRESS: node->progress = fmaxf(0, fminf(1, v[0])); break;
     }
 }
 

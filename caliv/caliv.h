@@ -74,6 +74,7 @@ enum prop {
     PROP_REVEAL,
     PROP_FROM, /* An Arc's ends, in turns. */
     PROP_TO,
+    PROP_PROGRESS, /* An Image's transition from previous, 0 to 1. */
     PROP_COUNT,
 };
 
@@ -183,6 +184,10 @@ struct Node {
 
     const char *image;       /* Image: a path, with ~ expanded. */
     enum fit fit;
+    /* Image: the transition from previous, drawn by the map (edges, reveal
+       times, the subject) while progress is below 1. */
+    const char *previous, *map;
+    float progress;
 
     /* Input: text is what's typed, from the surface's field state. */
     const char *placeholder;
@@ -517,8 +522,7 @@ void wallpaper_dispatch(bool readable, double now);
 void wallpaper_lua(struct lua_State *L);
 
 /* gallery.c: the wallpapers for the picker, and decoding on a worker. */
-void gallery_start(void (*full_ready)(const char *path, const char *image, int width, int height,
-                                      const char *error));
+void gallery_start(void (*full_ready)(const char *path, const char *image, const char *map, const char *error));
 void gallery_stop(void);
 int gallery_fd(void);
 void gallery_dispatch(bool readable);

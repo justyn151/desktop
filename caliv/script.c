@@ -42,7 +42,7 @@ double now_seconds(void)
 const char *const prop_names[PROP_COUNT] = {
     "width", "height", "opacity", "translate_x", "translate_y", "scale",
     "rotation", "radius", "border", "background", "color", "border_color",
-    "skew_x", "skew_y", "tilt", "reveal", "from", "to",
+    "skew_x", "skew_y", "tilt", "reveal", "from", "to", "progress",
 };
 
 /* caliv.keep */
@@ -1368,7 +1368,7 @@ static const char *const common_keys[] = {
 static const char *const text_keys[] = {"text", "font",      "size",       "color",   "bold", "italic", "markup",
                                         "wrap", "max_lines", "link_color", "on_link", NULL};
 static const char *const icon_keys[] = {"icon", "font", "size", "color", NULL};
-static const char *const image_keys[] = {"path", "fit", NULL};
+static const char *const image_keys[] = {"path", "fit", "previous", "map", "progress", NULL};
 static const char *const input_keys[] = {"value", "placeholder", "font", "size", "color", "placeholder_color",
                                          "selection_color", "cursor_color", "on_change", "on_submit", "focus",
                                          "secret", NULL};
@@ -1992,6 +1992,15 @@ static Node *read_node(Script *script, int t, uint64_t parent_key, int index)
         static const char *const fit_names[] = {"contain", "cover", "fill", "center"};
         static const int fit_values[] = {FIT_CONTAIN, FIT_COVER, FIT_FILL, FIT_CENTER};
         node->fit = choice_field(script, t, "fit", fit_names, fit_values, 4, FIT_CONTAIN);
+        lua_getfield(script->L, t, "previous");
+        if (lua_type(script->L, -1) == LUA_TSTRING)
+            node->previous = tree_strdup(script->tree, lua_tostring(script->L, -1));
+        lua_pop(script->L, 1);
+        lua_getfield(script->L, t, "map");
+        if (lua_type(script->L, -1) == LUA_TSTRING)
+            node->map = tree_strdup(script->tree, lua_tostring(script->L, -1));
+        lua_pop(script->L, 1);
+        node->progress = number_field(script, t, "progress", 1, 0, 1);
     } else if (kind == NODE_INPUT) {
         read_input(script, t, node);
     } else if (kind == NODE_ARC) {

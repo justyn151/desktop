@@ -70,7 +70,8 @@ static struct {
     GLuint program, quad;
     GLint a_corner;
     GLint u_box, u_view, u_uv, u_rect, u_radius, u_fill, u_fill2, u_dir, u_gradient, u_border, u_border_color,
-        u_mode, u_texture, u_opacity, u_mx, u_my, u_mw, u_clips, u_view_f;
+        u_mode, u_texture, u_opacity, u_mx, u_my, u_mw, u_clips, u_view_f, u_old, u_map, u_new_uv, u_old_uv,
+        u_progress;
     GLint u_clip_inv[2], u_clip_rect[2], u_clip_radius[2], u_clip_circle[2];
     int view_width, view_height;
 
@@ -233,6 +234,14 @@ static const char fragment_source[] =
     "uniform vec2 u_view_f;\n"
     "uniform sampler2D u_texture;\n"
     "uniform float u_opacity;\n"
+    /* Mode 5, an image's transition: the old image, the map (r: edges,
+       g: when each pixel is revealed, b: the subject), where each image's
+       texture coordinates span, and the progress. */
+    "uniform sampler2D u_old;\n"
+    "uniform sampler2D u_map;\n"
+    "uniform vec4 u_new_uv;\n"
+    "uniform vec4 u_old_uv;\n"
+    "uniform float u_progress;\n"
     "float rounded(vec2 at, vec4 rect, vec4 radius) {\n"
     "    vec2 hs = rect.zw * 0.5;\n"
     "    vec2 p = at - (rect.xy + hs);\n"
@@ -251,7 +260,10 @@ static const char fragment_source[] =
     "    if (u_clip_circle[i].z >= 0.0)\n"
     "        cover *= clamp(0.5 - (length(at - u_clip_circle[i].xy) - u_clip_circle[i].z), 0.0, 1.0);\n"
     "    return cover;\n"
-    "}\n"
+    "}\n";
+
+/* The rest, apart for C's string length limit. */
+static const char fragment_main[] =
     "void main() {\n"
     "    vec2 hs = u_rect.zw * 0.5;\n"
     "    vec2 p = v_pos - (u_rect.xy + hs);\n"
@@ -274,6 +286,27 @@ static const char fragment_source[] =
     "        color = u_fill * texture2D(u_texture, v_uv).a;\n"
     "    } else if (u_mode < 2.5) {\n"
     "        color = texture2D(u_texture, v_uv) * cover;\n"
+    "    } else if (u_mode > 4.5) {\n"
+    /* Three phases over one progress: the new image's lines sketched over
+       the old one, staggered by their reveal time; then the new image
+       spreads in by reveal time, the subject first, with a dark inked rim
+       along the moving edge. */
+    "        vec2 f = (v_uv - u_new_uv.xy) / max(u_new_uv.zw - u_new_uv.xy, vec2(1e-6));\n"
+    "        vec4 nw = texture2D(u_texture, v_uv);\n"
+    "        vec4 od = texture2D(u_old, mix(u_old_uv.xy, u_old_uv.zw, f));\n"
+    "        vec4 m = texture2D(u_map, v_uv);\n"
+    "        float P = u_progress, t = m.g;\n"
+    "        float sketch = smoothstep(0.0, 0.22, P - t * 0.3);\n"
+    "        float r = (P - 0.28) / 0.72;\n"
+    "        float w = 0.012;\n"
+    "        float reveal = smoothstep(t - w, t + w, r);\n"
+    "        float rim = exp(-pow((r - t) / (w * 1.6), 2.0)) * (1.0 - smoothstep(0.9, 1.0, P)) * step(0.0, r);\n"
+    "        float dim = 0.3 * smoothstep(0.0, 0.3, P);\n"
+    "        vec4 base = mix(od * (1.0 - dim), nw, reveal);\n"
+    "        float line = m.r * sketch * (1.0 - reveal);\n"
+    "        base.rgb = mix(base.rgb, mix(nw.rgb, vec3(base.a), 0.5), line * 0.9);\n"
+    "        base.rgb *= 1.0 - rim * 0.7;\n"
+    "        color = base * cover;\n"
     "    } else if (u_mode > 3.5) {\n"
     /* An arc: u_radius is from and to (turns from the top, clockwise) and
        the thickness; round caps. */
@@ -309,10 +342,11 @@ static const char fragment_source[] =
     "    gl_FragColor = color * u_opacity;\n"
     "}\n";
 
-static GLuint shader(GLenum type, const char *source)
+static GLuint shader(GLenum type, const char *source, const char *more)
 {
     GLuint id = glCreateShader(type);
-    glShaderSource(id, 1, &source, NULL);
+    const char *sources[2] = {source, more};
+    glShaderSource(id, more ? 2 : 1, sources, NULL);
     glCompileShader(id);
     GLint ok = 0;
     glGetShaderiv(id, GL_COMPILE_STATUS, &ok);
@@ -330,8 +364,8 @@ static bool gl_ready(void)
 {
     if (gl.ready)
         return true;
-    GLuint vertex = shader(GL_VERTEX_SHADER, vertex_source);
-    GLuint fragment = shader(GL_FRAGMENT_SHADER, fragment_source);
+    GLuint vertex = shader(GL_VERTEX_SHADER, vertex_source, NULL);
+    GLuint fragment = shader(GL_FRAGMENT_SHADER, fragment_source, fragment_main);
     if (!vertex || !fragment)
         return false;
     gl.program = glCreateProgram();
@@ -361,6 +395,11 @@ static bool gl_ready(void)
     UNIFORM(u_border_color);
     UNIFORM(u_mode);
     UNIFORM(u_texture);
+    UNIFORM(u_old);
+    UNIFORM(u_map);
+    UNIFORM(u_new_uv);
+    UNIFORM(u_old_uv);
+    UNIFORM(u_progress);
     UNIFORM(u_opacity);
     UNIFORM(u_mx);
     UNIFORM(u_my);
@@ -1127,6 +1166,60 @@ static void draw_scrollbar(const Node *node, Rect r, double scale, float opacity
     fill_rect(bar, node->scrollbar, 2, scale, opacity);
 }
 
+/* Where an image's texture is sampled to fit r, as fit says; and the box
+   it's drawn in. */
+static void fit_uv(enum fit fit, float iw, float ih, Rect r, Rect *box, float uv[4])
+{
+    *box = r;
+    uv[0] = uv[1] = 0, uv[2] = uv[3] = 1;
+    if (fit == FIT_CONTAIN) {
+        float s = fminf(r.w / iw, r.h / ih);
+        box->w = (float)round(iw * s), box->h = (float)round(ih * s);
+        box->x = (float)round(r.x + (r.w - box->w) / 2), box->y = (float)round(r.y + (r.h - box->h) / 2);
+    } else if (fit == FIT_COVER) {
+        float s = fmaxf(r.w / iw, r.h / ih);
+        float cut_x = (1 - r.w / (iw * s)) / 2, cut_y = (1 - r.h / (ih * s)) / 2;
+        uv[0] = cut_x, uv[1] = cut_y, uv[2] = 1 - cut_x, uv[3] = 1 - cut_y;
+    } else if (fit == FIT_CENTER) {
+        box->w = iw, box->h = ih;
+        box->x = (float)round(r.x + (r.w - iw) / 2), box->y = (float)round(r.y + (r.h - ih) / 2);
+    }
+}
+
+/* The transition, for images that fill r (cover or fill). False when it
+   can't be drawn: the plain image is drawn instead. */
+static bool draw_transition(const Node *node, struct image_entry *entry, GLuint texture, Rect r, double scale,
+                            float opacity)
+{
+    if (!node->previous || !node->map || node->progress >= 1 || (node->fit != FIT_COVER && node->fit != FIT_FILL))
+        return false;
+    struct image_entry *old = image_get(node->previous), *map = image_get(node->map);
+    if (!old || old->failed || !map || map->failed)
+        return false;
+    GLuint old_texture = image_texture(old), map_texture = image_texture(map);
+    if (!old_texture || !map_texture)
+        return false;
+    Rect box;
+    float uv[4], old_uv[4];
+    fit_uv(node->fit, (float)entry->width, (float)entry->height, r, &box, uv);
+    fit_uv(node->fit, (float)old->width, (float)old->height, r, &box, old_uv);
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, old_texture);
+    glActiveTexture(GL_TEXTURE2);
+    glBindTexture(GL_TEXTURE_2D, map_texture);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, texture);
+    glUniform1f(gl.u_mode, 5);
+    glUniform4f(gl.u_new_uv, uv[0], uv[1], uv[2], uv[3]);
+    glUniform4f(gl.u_old_uv, old_uv[0], old_uv[1], old_uv[2], old_uv[3]);
+    glUniform1f(gl.u_progress, node->progress);
+    glUniform4f(gl.u_radius, (float)(node->radius[0] * scale), (float)(node->radius[1] * scale),
+                (float)(node->radius[2] * scale), (float)(node->radius[3] * scale));
+    glUniform1f(gl.u_opacity, opacity);
+    quad(r, r, uv);
+    return true;
+}
+
 static void draw_image(const Node *node, Rect r, double scale, float opacity)
 {
     struct image_entry *entry = image_get(node->image);
@@ -1134,6 +1227,8 @@ static void draw_image(const Node *node, Rect r, double scale, float opacity)
         return;
     GLuint texture = image_texture(entry);
     if (!texture)
+        return;
+    if (draw_transition(node, entry, texture, r, scale, opacity))
         return;
     float iw = (float)entry->width, ih = (float)entry->height;
     Rect box = r;
@@ -1330,6 +1425,8 @@ static void draw_tree(int width, int height, double scale, const Node *root, boo
     glUniform2f(gl.u_view_f, (float)width, (float)height);
     glUniform1f(gl.u_clips, 0);
     glUniform1i(gl.u_texture, 0);
+    glUniform1i(gl.u_old, 1);
+    glUniform1i(gl.u_map, 2);
     glActiveTexture(GL_TEXTURE0);
     glBindBuffer(GL_ARRAY_BUFFER, gl.quad);
     glEnableVertexAttribArray((GLuint)gl.a_corner);

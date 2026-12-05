@@ -63,7 +63,7 @@ static int channels(int prop)
 /* How close is done. */
 static float epsilon(int prop)
 {
-    return prop == PROP_OPACITY || prop == PROP_SCALE || (channels(prop) == 4 && prop != PROP_RADIUS) ? 0.002f : 0.05f;
+    return prop == PROP_OPACITY || prop == PROP_SCALE || prop == PROP_PROGRESS || (channels(prop) == 4 && prop != PROP_RADIUS) ? 0.002f : 0.05f;
 }
 
 static bool same(const float a[4], const float b[4], int n)
