@@ -238,7 +238,55 @@ Progress and deviations (2026-12-05):
 Moved from 2.0 (asked 2026-12-05): the settings for 0.8's shared look want a real window, and cal wants the same toolkit, so caliv learns to make app windows before 1.0. What 2.0 describes below as the runtime comes here; porting the existing C apps to it stays in 2.0.
 
 - A `Window` root beside `Layer`: xdg_toplevel, title, `app_id`, resizing, dialogs; one process per app (`caliv app NAME`), the same binary as the shell.
-- Partial rebuilds: sub-components with their own state rebuild only their subtree. Designed first; the biggest change to the runtime.
+- Partial rebuilds: sub-components with their own state rebuild only their subtree. Designed first; the biggest change to the runtime. The design is below, for review.
+
+### Partial rebuilds: the design (2026-12-05, for review)
+
+**How it works today.** Any state a binding read, or any service it watches (clock, audio, wallpaper, …), marks the whole component dirty. The next build runs every binding again into a fresh tree. Animations and widget state (fields, scroll) carry over by each widget's key, and handlers are kept per surface by key. Hover and press also rebuild the surface, because `hovered = { ... }` and `pressed = { ... }` are applied while building. Layout and drawing are always the whole surface.
+
+**What it costs (measured, headless, five runs of each).** One full build:
+
+| Component | Widgets | Build |
+|---|---|---|
+| Settings, on hover or each motion of a slider drag | 134 | 0.4 to 0.9 ms |
+| The bar | 44 | about 0.2 ms |
+| The launcher, first build | 147 | 2.7 to 5 ms |
+| Everything else | | under 0.4 ms |
+
+A frame at 60 Hz has 16 ms, so a full build is a few percent of one at today's sizes. That rules out the general version (every function tracked, every change spliced in): it is the most bookkeeping for the least gain. Full builds stop being cheap in three places:
+- **Hover and press:** most builds in practice, for what is only a style swap.
+- **Long lists:** the files app, view's thumbnails, the launcher, the history. A change anywhere builds every row.
+- **Per-motion changes:** a slider drag sets a state on every pointer motion and rebuilds everything each time.
+
+**The plan, in this order.**
+
+1. **Hover and press without Lua.** `read_style` keeps both variants of each widget: its own values, and the `hovered` and `pressed` values when they're plain values, not functions. The pointer code switches between them in C, and the animation store eases to them as it does now. A style table with a function in it keeps today's path, so that surface rebuilds on hover. Moving the pointer over buttons, rows and chips then runs no Lua.
+2. **Scopes.** Each function child (`function() return ... end` among the children) becomes a scope. While it runs, it records:
+   - what it read: states, the services it watches, `theme`;
+   - the subtree it made.
+
+   A property binding (`width = function() ... end`) belongs to the scope around its widget, and anything outside every scope belongs to the root scope.
+
+   A change marks dirty only the scopes that read it. The next build walks the last tree:
+   - **A clean scope:** its subtree is copied (`tree_copy`, with keys unchanged so animations and widget state carry over), and its handlers are copied by key from the last handler table. No Lua runs.
+   - **A dirty scope:** it runs as now, and the scopes inside it are made new.
+   - **The root scope dirty:** this is today's full build. A new file, the theme or a failed build all go this way.
+
+   Each surface of an `output = "all"` component keeps its own scopes.
+3. **`List`, virtualised, inside a `Scroll`.** Proposed usage: `List { items = ..., key = function(item) ... end, row = function(item, i) ... end, row_height = 40 }`.
+   - Only the rows in view, plus a screen's margin, are built.
+   - Each row is a scope keyed by its item's key. Scrolling builds only the rows that come into view, and a change to one item rebuilds only its row.
+   - A fixed `row_height` comes first, since the launcher, files and history all use one. Variable heights come later: measure the rows that have been built and estimate the rest.
+
+**The one behaviour change, and its check.** Today a callback can change a plain Lua variable along with an unrelated state, and the full rebuild picks the variable up as a side effect. With scopes, a scope that didn't read that state keeps its old subtree. The rule becomes: a binding is redone when a state or service it read changes. To catch places that relied on the old behaviour, `CALIV_CHECK=1` builds both ways and names any scope whose tree differs. The shipped components and Settings must pass it before scopes become the default.
+
+**Done when:**
+- Hovering a row in Settings runs no Lua.
+- A 5,000-row `List` scrolls at 60 Hz, with build and layout under 2 ms a frame.
+- Dragging a slider in Settings rebuilds only its row.
+- `CALIV_CHECK=1` finds nothing in any shipped component or app.
+
+**Not part of this.** Drawing only what changed (damage tracking): every frame still draws the whole surface. That's a separate item, to start with measuring GPU time per frame on real hardware.
 - Popups and menus as xdg_popup on windows, shortcuts, and scrolling containers with virtualised lists.
 - Shared widget modules (buttons, switches, sliders, lists, dialogs) that the shell's components and the apps both `require`, reading 0.8's style. This settles the `require` question below.
 - The desk bindings the settings window needs (`config`, the palette, fonts).
