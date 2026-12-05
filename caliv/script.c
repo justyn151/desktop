@@ -1195,6 +1195,10 @@ static void open_environment(Script *script)
     set_function(L, "on_change", caliv_on_change);
     set_function(L, "on_message", caliv_on_message);
     set_function(L, "send", caliv_send);
+    if (caliv_config_directory) {
+        lua_pushstring(L, caliv_config_directory);
+        lua_setfield(L, -2, "directory");
+    }
     lua_pushliteral(L, CALIV_VERSION);
     lua_setfield(L, -2, "version");
     lua_setglobal(L, "caliv");

@@ -21,6 +21,7 @@ style = {
   -- Colours, in Material 3's roles.
   tone = tone,                          -- The background toward the foreground, 0 to 1.
   surface = caliv.alpha(tone(0.05), theme.opacity),
+  window = tone(0.05),                  -- An app window's background: always solid.
   container = tone(0.10),               -- A chip or a row on a surface.
   container_high = tone(0.14),          -- A button on a container.
   on_surface = fg,

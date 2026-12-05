@@ -20,6 +20,8 @@
 extern bool caliv_app;
 /* Where shared modules can be overridden: DIRECTORY/lib, NULL when unknown. */
 extern const char *caliv_lib_directory;
+/* The components' directory, where caliv.conf is: caliv.directory in Lua. */
+extern const char *caliv_config_directory;
 
 #define CALIV_VERSION "0.7.0"
 

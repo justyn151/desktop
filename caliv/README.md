@@ -160,6 +160,12 @@ return Window {
 }
 ```
 
+caliv ships one app so far, **Settings** (`caliv app settings`, or
+"Settings" in the launcher): frosted glass, the glass's tint, panel
+opacity, corners, animations and their speed, and a way to the wallpaper
+picker. It writes `caliv.conf` as you change things, keeping your comments
+and whatever it doesn't show, so the shell and every app restyle at once.
+
 Closing the window ends the app. An app follows its own file and
 `caliv.conf`, so the shell's look changes reach it too. It holds none of
 what only the shell may: the notification server, the wallpaper and wall's
@@ -388,7 +394,7 @@ handlers and timers.
 | `theme.background`, `.foreground`, `.accent`, `.highlight`, `.muted`, `.selection_background`, `.selection_foreground`, `.border_active`, `.border_inactive`, `.urgent` | The palette, as colors |
 | `theme.sans`, `theme.font`, `theme.font_size`, `theme.icon_font` | The interface font and the monospace one (both from `caliv.conf`'s `[font]`), 14, `Symbols Nerd Font Mono` |
 | `theme.glass`, `.tint`, `.opacity`, `.roundness`, `.danger` | `caliv.conf`'s `[style]`, as `style` reads them |
-| `style` | The shared look, made from the palette and `[style]` before the component runs (`lib/style.lua`): `style.font`, `.mono`, `.tone(t)`; the colours `.surface`, `.container`, `.container_high`, `.on_surface`, `.on_variant`, `.outline`, `.primary`, `.on_primary`, `.danger`, `.on_danger`, `.clear`, `.scrim`, `.glass_tint`; `.glass`; `.shadow` (on the screen) and `.shadow_high` (floating); the motion `.quick`, `.slide`, `.soft`; `.round(r)`, a radius by `roundness`; `.button(kind)`, `{ background, hovered, text }` for `"filled"`, `"tonal"`, `"danger"` or `"text"`; `.frost(radius)`, frosted glass to put first in a surface's Box that only the wallpaper is behind |
+| `style` | The shared look, made from the palette and `[style]` before the component runs (`lib/style.lua`): `style.font`, `.mono`, `.tone(t)`; the colours `.surface`, `.window` (an app window's, solid), `.container`, `.container_high`, `.on_surface`, `.on_variant`, `.outline`, `.primary`, `.on_primary`, `.danger`, `.on_danger`, `.clear`, `.scrim`, `.glass_tint`; `.glass`; `.shadow` (on the screen) and `.shadow_high` (floating); the motion `.quick`, `.slide`, `.soft`; `.round(r)`, a radius by `roundness`; `.button(kind)`, `{ background, hovered, text }` for `"filled"`, `"tonal"`, `"danger"` or `"text"`; `.frost(radius)`, frosted glass to put first in a surface's Box that only the wallpaper is behind |
 | `caliv.alpha(color, a)` | The color with its alpha multiplied by `a` |
 | `caliv.mix(a, b, t)` | Between two colors: `t` = 0 is `a`, 1 is `b` |
 | `caliv.log(...)`, `print(...)` | A line on stderr with the file and line |

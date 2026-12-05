@@ -180,6 +180,7 @@ static const DeskPalette fallback_palette = {{
 
 bool caliv_app;
 const char *caliv_lib_directory;
+const char *caliv_config_directory;
 
 static void theme_load(void)
 {
@@ -2358,6 +2359,7 @@ static int run(const char *directory, const char *app)
             fprintf(stderr, "caliv: %s\n", problem);
     }
     caliv.directory = strdup(directory);
+    caliv_config_directory = caliv.directory;
     if (asprintf(&caliv.lib_directory, "%s/lib", directory) >= 0)
         caliv_lib_directory = caliv.lib_directory;
     if (caliv_app && (asprintf(&caliv.app_file, "%s.lua", app) < 0 ||

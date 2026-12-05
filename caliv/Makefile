@@ -99,8 +99,9 @@ clean:
 
 install: caliv
 	install -Dm755 caliv "$(DESTDIR)$(BINDIR)/caliv"
+	install -Dm644 caliv-settings.desktop "$(DESTDIR)$(PREFIX)/share/applications/caliv-settings.desktop"
 
 uninstall:
-	rm -f "$(DESTDIR)$(BINDIR)/caliv"
+	rm -f "$(DESTDIR)$(BINDIR)/caliv" "$(DESTDIR)$(PREFIX)/share/applications/caliv-settings.desktop"
 
 .PHONY: all clean install uninstall

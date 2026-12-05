@@ -148,13 +148,14 @@ function ui.row(t)
 end
 
 -- A heading over a card holding rows.
+-- The rows can be functions (bindings), as anywhere else.
 function ui.section(t)
-  local rows = {}
-  for i = 2, #t do rows[#rows + 1] = t[i] end
+  local card = { gap = 2, padding = 6, radius = style.round(22), background = style.container, align = "stretch" }
+  for i = 2, #t do card[#card + 1] = t[i] end
   return Column {
     id = t.id, gap = 8, align = "stretch",
     Row { padding = { 0, 6 }, ui.text(t[1], { size = 13, weight = "semibold", color = style.primary }) },
-    Column { gap = 2, padding = 6, radius = style.round(22), background = style.container, align = "stretch", rows },
+    Column(card),
   }
 end
 
