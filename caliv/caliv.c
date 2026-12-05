@@ -155,11 +155,17 @@ static struct {
     struct fonts {
         char sans[256], mono[256];
     } fonts;
+    struct look {
+        bool glass;
+        float tint, opacity, roundness;
+        uint32_t danger;
+    } look;
     bool running;
 } caliv;
 
 #define DEFAULT_SANS "Nunito,Rounded Mplus 1c,NanumGothic,Noto Sans CJK JP,Noto Sans"
 #define DEFAULT_MONO "JetBrains Mono,monospace"
+#define DEFAULT_LOOK ((struct look){.glass = true, .tint = 0.32f, .opacity = 0.97f, .roundness = 1, .danger = 0xd93a3f})
 
 static const DeskPalette fallback_palette = {{
     0x1e1e2e, 0xcdd6f4, 0x89b4fa, 0xf9e2af, 0x6c7086, 0x45475a, 0xcdd6f4, 0x89b4fa, 0x313244, 0xf38ba8,
@@ -175,8 +181,15 @@ static void theme_load(void)
         caliv.theme.rgb[i] = palette.rgb[i];
         caliv.theme.names[i] = desk_role_name((enum desk_role)i);
     }
-    if (!caliv.fonts.sans[0]) /* --snapshot reads no caliv.conf. */
+    if (!caliv.fonts.sans[0]) { /* --snapshot reads no caliv.conf. */
         caliv.fonts = (struct fonts){DEFAULT_SANS, DEFAULT_MONO};
+        caliv.look = DEFAULT_LOOK;
+    }
+    caliv.theme.glass = caliv.look.glass;
+    caliv.theme.tint = caliv.look.tint;
+    caliv.theme.opacity = caliv.look.opacity;
+    caliv.theme.roundness = caliv.look.roundness;
+    caliv.theme.danger = caliv.look.danger;
     caliv.theme.font = caliv.fonts.mono;
     caliv.theme.sans = caliv.fonts.sans;
     caliv.theme.font_size = 14;
@@ -190,12 +203,23 @@ static Color role_color(int role)
 }
 
 /* caliv.conf, beside the components: [animation] speed and enabled,
-   [font] sans and mono. */
+   [font] sans and mono, [style] glass, tint, opacity, roundness, danger. */
 struct config {
     double speed;
     bool enabled;
     struct fonts fonts;
+    struct look look;
 };
+
+static bool config_fraction(const char *value, float low, float high, float *out)
+{
+    char *end;
+    double v = strtod(value, &end);
+    if (end == value || *end || !(v >= low && v <= high))
+        return false;
+    *out = (float)v;
+    return true;
+}
 
 static void config_line(void *data, const char *section, const char *key, const char *value, int line)
 {
@@ -220,6 +244,23 @@ static void config_line(void *data, const char *section, const char *key, const 
             fprintf(stderr, "caliv: caliv.conf:%d: %s is font families, as \"Inter, Noto Sans\"\n", line, key);
         else
             snprintf(field, sizeof config->fonts.sans, "%s", value);
+    } else if (strcmp(section, "style") == 0 && strcmp(key, "glass") == 0) {
+        if (!desk_parse_bool(value, &config->look.glass))
+            fprintf(stderr, "caliv: caliv.conf:%d: glass is true or false\n", line);
+    } else if (strcmp(section, "style") == 0 &&
+               (strcmp(key, "tint") == 0 || strcmp(key, "opacity") == 0 || strcmp(key, "roundness") == 0)) {
+        bool round = strcmp(key, "roundness") == 0;
+        float *field = round ? &config->look.roundness
+                       : strcmp(key, "tint") == 0 ? &config->look.tint : &config->look.opacity;
+        if (!config_fraction(value, 0, round ? 2 : 1, field))
+            fprintf(stderr, "caliv: caliv.conf:%d: %s is a number from 0 to %d\n", line, key, round ? 2 : 1);
+    } else if (strcmp(section, "style") == 0 && strcmp(key, "danger") == 0) {
+        unsigned rgb;
+        char tail;
+        if (sscanf(value, "#%6x%c", &rgb, &tail) != 1 || strlen(value) != 7)
+            fprintf(stderr, "caliv: caliv.conf:%d: danger is a colour, as #d93a3f\n", line);
+        else
+            config->look.danger = rgb;
     } else {
         fprintf(stderr, "caliv: caliv.conf:%d: unknown setting [%s] %s\n", line, section, key);
     }
@@ -229,7 +270,7 @@ static void palette_changed(void);
 
 static void config_load(void)
 {
-    struct config config = {.speed = 1, .enabled = true, .fonts = {DEFAULT_SANS, DEFAULT_MONO}};
+    struct config config = {.speed = 1, .enabled = true, .fonts = {DEFAULT_SANS, DEFAULT_MONO}, .look = DEFAULT_LOOK};
     char *path = NULL;
     if (asprintf(&path, "%s/caliv.conf", caliv.directory) >= 0) {
         int error = desk_ini_load(path, config_line, &config);
@@ -238,10 +279,14 @@ static void config_load(void)
         free(path);
     }
     anim_settings(config.speed, config.enabled);
-    bool fonts_changed = memcmp(&config.fonts, &caliv.fonts, sizeof config.fonts) != 0;
+    bool changed = memcmp(&config.fonts, &caliv.fonts, sizeof config.fonts) != 0 ||
+                   config.look.glass != caliv.look.glass || config.look.tint != caliv.look.tint ||
+                   config.look.opacity != caliv.look.opacity || config.look.roundness != caliv.look.roundness ||
+                   config.look.danger != caliv.look.danger;
     caliv.fonts = config.fonts;
-    if (fonts_changed && caliv.theme.count)
-        palette_changed(); /* What reads theme builds again with the new fonts. */
+    caliv.look = config.look;
+    if (changed && caliv.theme.count)
+        palette_changed(); /* What reads theme builds again with the new fonts and look. */
 }
 
 /* Surfaces */

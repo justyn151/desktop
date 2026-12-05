@@ -107,7 +107,17 @@ too.
   [font]
   sans = Nunito, Rounded Mplus 1c, NanumGothic, Noto Sans CJK JP, Noto Sans   # theme.sans
   mono = JetBrains Mono, monospace                                             # theme.font
+
+  [style]
+  glass = true      # frosted glass where only the wallpaper is behind (the bar)
+  tint = 0.32       # the glass's tint, 0 clear to 1 solid
+  opacity = 0.97    # solid surfaces: panels, cards, the launcher, the OSD
+  roundness = 1     # corner rounding, 0 square to 2 twice as round
+  danger = #d93a3f  # buttons that destroy something
   ```
+
+  `[style]` is the look every shipped component shares, through `style`
+  (below); saving it redraws them all.
 
   Each is a list of font families, the first one installed winning.
   Characters it lacks (Japanese, Korean, Chinese, emoji, …) come from
@@ -344,10 +354,12 @@ handlers and timers.
 |---|---|
 | `theme.background`, `.foreground`, `.accent`, `.highlight`, `.muted`, `.selection_background`, `.selection_foreground`, `.border_active`, `.border_inactive`, `.urgent` | The palette, as colors |
 | `theme.sans`, `theme.font`, `theme.font_size`, `theme.icon_font` | The interface font and the monospace one (both from `caliv.conf`'s `[font]`), 14, `Symbols Nerd Font Mono` |
+| `theme.glass`, `.tint`, `.opacity`, `.roundness`, `.danger` | `caliv.conf`'s `[style]`, as `style` reads them |
+| `style` | The shared look, made from the palette and `[style]` before the component runs (`lib/style.lua`): `style.font`, `.mono`, `.tone(t)`; the colours `.surface`, `.container`, `.container_high`, `.on_surface`, `.on_variant`, `.outline`, `.primary`, `.on_primary`, `.danger`, `.on_danger`, `.clear`, `.scrim`, `.glass_tint`; `.glass`; `.shadow` (on the screen) and `.shadow_high` (floating); the motion `.quick`, `.slide`, `.soft`; `.round(r)`, a radius by `roundness`; `.button(kind)`, `{ background, hovered, text }` for `"filled"`, `"tonal"`, `"danger"` or `"text"`; `.frost(radius)`, frosted glass to put first in a surface's Box that only the wallpaper is behind |
 | `caliv.alpha(color, a)` | The color with its alpha multiplied by `a` |
 | `caliv.mix(a, b, t)` | Between two colors: `t` = 0 is `a`, 1 is `b` |
 | `caliv.log(...)`, `print(...)` | A line on stderr with the file and line |
-| `caliv.version` | `"0.4.0"` |
+| `caliv.version` | `"0.7.0"` |
 
 Lua's standard libraries are all there (`os.date`, `string`, `io`, …). Each
 component runs in its own Lua state, which stays alive while it's loaded, so

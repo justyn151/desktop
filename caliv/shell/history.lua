@@ -9,7 +9,7 @@
 -- clears the lot. A click outside or Escape closes it; once clicked it
 -- takes keys: Escape closes, D toggles do not disturb, Delete clears.
 
-local font = theme.sans -- caliv.conf's [font] sans
+local font = style.font
 local width = 400       -- The card.
 local pad = 16
 local inner = width - 2 * pad
@@ -17,18 +17,18 @@ local icon_size = 36
 local entry_pad = 12
 local text_width = inner - 2 * entry_pad - icon_size - 12
 
-local function tone(level) return caliv.mix(theme.background, theme.foreground, level) end
-local surface = caliv.alpha(tone(0.05), 0.98)
-local container = tone(0.10)
-local container_high = tone(0.14)
-local on_surface = theme.foreground
-local on_variant = caliv.alpha(theme.foreground, 0.62)
-local primary = theme.accent
-local on_primary = theme.background
+local tone = style.tone
+local surface = style.surface
+local container = style.container
+local container_high = style.container_high
+local on_surface = style.on_surface
+local on_variant = style.on_variant
+local primary = style.primary
+local on_primary = style.on_primary
 local layer_hover = caliv.alpha(theme.foreground, 0.07)
 
-local quick = spring { stiffness = 420, damping = 34 }
-local soft = ease { duration = 0.16 }
+local quick = style.quick
+local soft = style.soft
 
 local icons = {
   bell = "\u{f009a}", bell_off = "\u{f009b}", bell_check = "\u{f11e5}", close = "\u{f0156}",
@@ -87,20 +87,20 @@ end
 
 local function picture(n, size)
   if preview(n) then
-    return Box { width = size, height = size, radius = size * 0.28, background = caliv.alpha(primary, 0.16),
+    return Box { width = size, height = size, radius = style.round(size * 0.28), background = caliv.alpha(primary, 0.16),
                  Icon { icons.camera, size = size * 0.5, color = primary } }
   end
   local file = n.image or (n.icon and apps.icon(n.icon)) or (n.desktop and apps.icon(n.desktop))
   if file then
     return Box {
-      width = size, height = size, radius = size * 0.28, clip = true,
+      width = size, height = size, radius = style.round(size * 0.28), clip = true,
       Image { file, width = size, height = size, fit = n.image and "cover" or "contain" },
     }
   end
   local glyph = n.icon and glyph_for(n.icon)
   local tint = n.urgency == "critical" and theme.urgent or primary
   return Box {
-    width = size, height = size, radius = size * 0.28, background = caliv.alpha(tint, 0.16),
+    width = size, height = size, radius = style.round(size * 0.28), background = caliv.alpha(tint, 0.16),
     glyph and Icon { glyph, size = size * 0.5, color = tint }
       or label(((n.app ~= "" and n.app or n.summary):sub(1, 1)):upper(), size * 0.42, tint, "bold"),
   }
@@ -108,7 +108,7 @@ end
 
 local function icon_button(id, icon, click, on)
   return Box {
-    id = id, width = 36, height = 36, radius = 18,
+    id = id, width = 36, height = 36, radius = style.round(18),
     background = on and primary or container,
     hovered = { background = on and caliv.mix(primary, on_surface, 0.12) or container_high },
     pressed = { scale = 0.92 },
@@ -122,22 +122,21 @@ local function entry(n)
   local actions = {}
   if n.open then
     for _, a in ipairs(n.actions) do
-      local danger = a.key == "delete" -- Red: it destroys something.
-      local fill = danger and "#d93a3f" or container_high
+      local kind = style.button(a.key == "delete" and "danger" or "tonal") -- Red: it destroys something.
       actions[#actions + 1] = Box {
-        id = "a" .. n.id .. a.key, grow = 1, height = 32, radius = 16, padding = { 0, 12 },
-        background = fill,
-        hovered = { background = caliv.mix(fill, danger and "#000000" or on_surface, 0.1) }, pressed = { scale = 0.97 },
+        id = "a" .. n.id .. a.key, grow = 1, height = 32, radius = style.round(16), padding = { 0, 12 },
+        background = kind.background,
+        hovered = { background = kind.hovered }, pressed = { scale = 0.97 },
         animate = { background = soft, scale = quick },
         on_click = function() notifications.invoke(n.id, a.key) end,
-        label(a.label, 13, danger and "#ffffff" or on_surface, "semibold"),
+        label(a.label, 13, kind.text, "semibold"),
       }
     end
   end
   local runs = n.open and n.default
   return Column {
     id = "h" .. n.id,
-    padding = entry_pad, gap = 10, radius = 20,
+    padding = entry_pad, gap = 10, radius = style.round(20),
     background = container,
     hovered = { background = caliv.mix(container, on_surface, 0.04) },
     cursor = runs and "pointer" or "default",
@@ -155,14 +154,14 @@ local function entry(n)
         gap = 2, grow = 1,
         Row {
           gap = 6, height = 20,
-          n.unread and Box { width = 7, height = 7, radius = 3.5, background = primary } or false,
+          n.unread and Box { width = 7, height = 7, radius = style.round(3.5), background = primary } or false,
           label(n.app ~= "" and n.app or "Notification", 12,
                 n.urgency == "critical" and theme.urgent or on_variant, "semibold"),
           label("\u{00b7}", 12, on_variant),
           label(when(n.time), 12, on_variant),
           Spacer {},
           Box {
-            id = "x" .. n.id, width = 24, height = 24, radius = 12,
+            id = "x" .. n.id, width = 24, height = 24, radius = style.round(12),
             hovered = { background = layer_hover }, pressed = { scale = 0.9 },
             animate = { background = soft, scale = quick },
             on_click = function() notifications.dismiss(n.id) end,
@@ -181,7 +180,7 @@ local function entry(n)
       },
     },
     preview(n) and Box {
-      width = inner - 2 * entry_pad, height = math.floor((inner - 2 * entry_pad) * 9 / 16), radius = 12,
+      width = inner - 2 * entry_pad, height = math.floor((inner - 2 * entry_pad) * 9 / 16), radius = style.round(12),
       clip = true, background = container_high,
       Image { preview(n), width = inner - 2 * entry_pad, height = math.floor((inner - 2 * entry_pad) * 9 / 16),
               fit = "cover" },
@@ -243,10 +242,10 @@ return Layer {
     cursor = "default",
     Column {
       id = "card",
-      width = width, padding = pad, gap = 12, radius = 28,
+      width = width, padding = pad, gap = 12, radius = style.round(28),
       background = surface,
-      border = 1, border_color = caliv.alpha(on_surface, 0.07),
-      shadow = { y = 10, blur = 36, color = "#00000066" },
+      border = 1, border_color = style.outline,
+      shadow = style.shadow_high,
       clip = true,
       on_click = function() end,
       origin_x = 1, origin_y = 0,

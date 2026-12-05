@@ -7,7 +7,7 @@
 -- again. A click outside closes the panel; once it has been
 -- clicked it takes keys, and Escape closes it.
 
-local font = theme.sans -- caliv.conf's [font] sans
+local font = style.font
 local width = 380       -- The card.
 local pad = 16
 local inner = width - 2 * pad
@@ -15,19 +15,19 @@ local badge = 40
 local row_pad = 10
 local text_width = inner - 2 * row_pad - badge - 12 - 12 - 32 -- Beside the badge and the arrow.
 
-local function tone(level) return caliv.mix(theme.background, theme.foreground, level) end
-local surface = caliv.alpha(tone(0.05), 0.98)
-local container = tone(0.10)
-local container_high = tone(0.14)
-local on_surface = theme.foreground
-local on_variant = caliv.alpha(theme.foreground, 0.62)
-local primary = theme.accent
-local on_primary = theme.background
+local tone = style.tone
+local surface = style.surface
+local container = style.container
+local container_high = style.container_high
+local on_surface = style.on_surface
+local on_variant = style.on_variant
+local primary = style.primary
+local on_primary = style.on_primary
 local layer_hover = caliv.alpha(theme.foreground, 0.07)
-local clear = caliv.alpha(theme.foreground, 0)
+local clear = style.clear
 
-local quick = spring { stiffness = 420, damping = 34 }
-local soft = ease { duration = 0.16 }
+local quick = style.quick
+local soft = style.soft
 
 local icons = {
   wifi = { "\u{f092f}", "\u{f091f}", "\u{f0922}", "\u{f0925}", "\u{f0928}" },
@@ -93,7 +93,7 @@ end
 
 local function button(text, click, filled, id)
   return Box {
-    id = id, height = 32, padding = { 0, 14 }, radius = 16,
+    id = id, height = 32, padding = { 0, 14 }, radius = style.round(16),
     background = filled and primary or container_high,
     hovered = { background = filled and caliv.mix(primary, on_surface, 0.12) or caliv.mix(container_high, on_surface, 0.06) },
     pressed = { scale = 0.95 },
@@ -105,13 +105,13 @@ end
 
 local function switch(on, click)
   return Box {
-    id = "switch", width = 52, height = 30, radius = 15, cursor = "pointer",
+    id = "switch", width = 52, height = 30, radius = style.round(15), cursor = "pointer",
     background = on and primary or container_high,
     border = on and 0 or 2, border_color = caliv.alpha(on_surface, 0.3),
     animate = { background = soft },
     on_click = click,
     Box {
-      width = on and 22 or 16, height = on and 22 or 16, radius = 11,
+      width = on and 22 or 16, height = on and 22 or 16, radius = style.round(11),
       background = on and on_primary or on_variant,
       translate_x = on and 11 or -11,
       animate = { translate_x = quick, width = quick, height = quick, background = soft },
@@ -174,7 +174,7 @@ local function action(id, icon, text, click, kind)
   local tint = kind == "danger" and theme.urgent or kind == "main" and on_primary or on_surface
   local fill = kind == "danger" and caliv.alpha(theme.urgent, 0.12) or kind == "main" and primary or container_high
   return Row {
-    id = id, grow = 1, height = 38, radius = 19, gap = 8, justify = "center",
+    id = id, grow = 1, height = 38, radius = style.round(19), gap = 8, justify = "center",
     background = fill,
     hovered = { background = caliv.mix(fill, on_surface, 0.08) },
     pressed = { scale = 0.97 },
@@ -190,7 +190,7 @@ local function password_part(n)
     id = "password" .. n.ssid, gap = 8, padding = { 2, row_pad, 10, row_pad },
     enter = { opacity = 0 }, exit = { opacity = 0 },
     Row {
-      height = 40, radius = 20, padding = { 0, 6, 0, 14 }, gap = 6, background = container_high,
+      height = 40, radius = style.round(20), padding = { 0, 6, 0, 14 }, gap = 6, background = container_high,
       Input {
         id = "field" .. n.ssid, grow = 1, size = 14, font = font,
         value = function() return password.value end,
@@ -201,7 +201,7 @@ local function password_part(n)
         on_submit = function() submit(n) end,
       },
       Box {
-        id = "eye", width = 30, height = 30, radius = 15,
+        id = "eye", width = 30, height = 30, radius = style.round(15),
         hovered = { background = layer_hover }, animate = { background = soft },
         on_click = function() reveal_password.value = not reveal_password.value end,
         Icon { reveal_password.value and icons.eye_off or icons.eye, size = 16, color = on_variant },
@@ -240,7 +240,7 @@ local function network_row(n)
   local failed = network.attempt and network.attempt.state == "failed" and network.attempt.ssid == n.ssid
   return Column {
     id = "network" .. n.ssid,
-    radius = 22, clip = true,
+    radius = style.round(22), clip = true,
     background = opened and container or n.connected and caliv.alpha(primary, 0.10) or clear,
     animate = { background = soft, height = spring { stiffness = 380, damping = 34 } },
     Row {
@@ -251,7 +251,7 @@ local function network_row(n)
         if n.saved or n.connected or asks then toggle(n.ssid) else join(n) end
       end,
       Box {
-        width = badge, height = badge, radius = badge / 2,
+        width = badge, height = badge, radius = style.round(badge / 2),
         background = n.connected and primary or container_high,
         animate = { background = soft },
         Icon { signal_icon(n), size = 20, color = n.connected and on_primary or on_surface },
@@ -304,7 +304,7 @@ local function header()
       here and label(here, 12, on_variant) or false,
     },
     w.enabled and Box {
-      id = "rescan", width = 32, height = 32, radius = 16,
+      id = "rescan", width = 32, height = 32, radius = style.round(16),
       hovered = { background = layer_hover }, animate = { background = soft },
       on_click = function() act(network.scan()) end,
       Icon { icons.refresh, size = 18, color = on_variant },
@@ -344,10 +344,10 @@ return Layer {
     cursor = "default",
     Column {
       id = "card",
-      width = width, padding = pad, gap = 12, radius = 28,
+      width = width, padding = pad, gap = 12, radius = style.round(28),
       background = surface,
-      border = 1, border_color = caliv.alpha(on_surface, 0.07),
-      shadow = { y = 10, blur = 36, color = "#00000066" },
+      border = 1, border_color = style.outline,
+      shadow = style.shadow_high,
       clip = true,
       on_click = function() end,
       -- Grows out of the bar's corner, and shrinks back into it on closing.

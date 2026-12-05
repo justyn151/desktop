@@ -39,7 +39,7 @@ caliv: $(OBJECTS)
 
 SHELL_FILES = $(sort $(wildcard shell/*.lua))
 
-$(BUILD)/%.o: %.c caliv.h $(HEADERS) $(DESK)/desk.h $(BUILD)/default-shell.h
+$(BUILD)/%.o: %.c caliv.h $(HEADERS) $(DESK)/desk.h $(BUILD)/default-shell.h $(BUILD)/style-lua.h
 	$(CC) $(CPPFLAGS) $(PKG_CFLAGS) $(CFLAGS) $(CALIV_CFLAGS) -c -o $@ $<
 
 $(BUILD)/desk.o: $(DESK)/desk.c $(DESK)/desk.h $(HEADERS) | $(BUILD)
@@ -50,6 +50,11 @@ $(BUILD)/%-protocol.o: $(BUILD)/%-protocol.c
 
 $(BUILD):
 	mkdir -p $@
+
+# The built-in style every component starts with, embedded as bytes.
+$(BUILD)/style-lua.h: lib/style.lua | $(BUILD)
+	LC_ALL=C od -An -v -tu1 $< | awk '{ for (i = 1; i <= NF; ++i) printf "%s,", $$i } END { print "" }' > "$@.tmp"
+	mv -f "$@.tmp" "$@"
 
 # The shipped components, embedded as bytes: { "name.lua", (const unsigned
 # char[]){ ... }, size }, written to the components directory once each.

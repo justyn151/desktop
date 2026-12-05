@@ -252,6 +252,12 @@ typedef struct {
     const char *sans;  /* The interface's: theme.sans. */
     float font_size;
     const char *icon_font;
+    /* caliv.conf's [style], which the built-in `style` turns into the look. */
+    bool glass;      /* Frosted glass where only the wallpaper is behind. */
+    float tint;      /* The glass's tint, 0 clear to 1 solid. */
+    float opacity;   /* Solid surfaces' (panels, cards, the launcher). */
+    float roundness; /* Corner rounding, 0 square to 2 twice as round. */
+    uint32_t danger; /* Buttons that destroy something. */
 } Theme;
 
 /* tree.c */

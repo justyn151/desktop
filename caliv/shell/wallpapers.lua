@@ -9,22 +9,22 @@
 --   Up, Down                   colour        Home, End                    first, last
 --   Escape                     clear the search, then close
 
-local font = theme.sans -- caliv.conf's [font] sans
+local font = style.font
 local card_w, card_h = 760, 428 -- The selected one.
 local strip_w, strip_h = 54, 380
 local gap = 10
 local side = 6                  -- Strips shown on each side.
 local lean = 34                 -- Degrees the strips turn away.
 
-local function tone(level) return caliv.mix(theme.background, theme.foreground, level) end
-local surface = caliv.alpha(tone(0.05), 0.9)
-local container = tone(0.12)
-local on_surface = theme.foreground
-local on_variant = caliv.alpha(theme.foreground, 0.65)
-local primary = theme.accent
+local tone = style.tone
+local surface = style.surface
+local container = style.container
+local on_surface = style.on_surface
+local on_variant = style.on_variant
+local primary = style.primary
 
 local slide = spring { stiffness = 260, damping = 28 }
-local soft = ease { duration = 0.18 }
+local soft = style.soft
 
 local icons = { search = "\u{f0349}", close = "\u{f0156}", check = "\u{f012c}", image = "\u{f02e9}" }
 
@@ -157,7 +157,7 @@ local function item(w, offset, index)
     id = w.path,
     width = chosen and card_w or strip_w,
     height = chosen and card_h or strip_h - distance * 10,
-    radius = chosen and 26 or 16,
+    radius = style.round(chosen and 26 or 16),
     clip = true,
     background = container,
     tilt = chosen and 0 or (offset < 0 and lean or -lean),
@@ -183,7 +183,7 @@ local function item(w, offset, index)
     chosen and current and Column {
       self = "stretch", padding = 14, align = "start", justify = "start",
       Row {
-        height = 30, radius = 15, padding = { 0, 12 }, gap = 6,
+        height = 30, radius = style.round(15), padding = { 0, 12 }, gap = 6,
         background = caliv.alpha("#000000", 0.55),
         enter = { opacity = 0 },
         Icon { icons.check, size = 15, color = "#ffffff" },
@@ -225,13 +225,13 @@ end
 local function dot(d)
   local on = colour.value == d[1]
   return Box {
-    id = "dot-" .. d[1], width = 26, height = 26, radius = 13,
+    id = "dot-" .. d[1], width = 26, height = 26, radius = style.round(13),
     border = on and 2 or 0, border_color = on_surface,
     hovered = { scale = 1.12 }, pressed = { scale = 0.92 },
     animate = { scale = slide, border = soft },
     cursor = "pointer",
     on_click = function() refilter(function() colour.value = (not on) and d[1] or nil end) end,
-    Box { width = 18, height = 18, radius = 9, background = d[2] },
+    Box { width = 18, height = 18, radius = style.round(9), background = d[2] },
   }
 end
 
@@ -239,9 +239,9 @@ local function controls()
   local row = {}
   for _, d in ipairs(dots) do row[#row + 1] = dot(d) end
   return Row {
-    id = "controls", gap = 16, height = 48, padding = { 0, 8, 0, 18 }, radius = 24,
+    id = "controls", gap = 16, height = 48, padding = { 0, 8, 0, 18 }, radius = style.round(24),
     background = surface,
-    border = 1, border_color = caliv.alpha(on_surface, 0.08),
+    border = 1, border_color = style.outline,
     on_click = function() end,
     Icon { icons.search, size = 18, color = on_variant },
     Input {

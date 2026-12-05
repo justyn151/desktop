@@ -7,19 +7,19 @@
 --   Tab                                put the selected name in the search
 --   Ctrl+U                             clear the search
 
-local font = theme.sans -- caliv.conf's [font] sans
+local font = style.font
 local rows = 7          -- How many results show before it scrolls.
 local row_height = 56
 
-local function tone(level) return caliv.mix(theme.background, theme.foreground, level) end
-local surface = caliv.alpha(tone(0.05), 0.98)
-local container = tone(0.10)
-local on_surface = theme.foreground
-local on_variant = caliv.alpha(theme.foreground, 0.62)
-local primary = theme.accent
+local tone = style.tone
+local surface = style.surface
+local container = style.container
+local on_surface = style.on_surface
+local on_variant = style.on_variant
+local primary = style.primary
 local selected_bg = caliv.alpha(theme.accent, 0.16)
 local layer_hover = caliv.alpha(theme.foreground, 0.06)
-local clear = caliv.alpha(theme.foreground, 0)
+local clear = style.clear
 
 local icons = { search = "\u{f0349}", close = "\u{f0156}", console = "\u{f018d}", enter = "\u{f0311}" }
 
@@ -91,7 +91,7 @@ local function icon(result)
   end
   local letter = result.command and icons.console or (result.name:match("[%w]") or "?"):upper()
   return Box {
-    width = 36, height = 36, radius = 12,
+    width = 36, height = 36, radius = style.round(12),
     background = caliv.alpha(primary, 0.18),
     result.command and Icon { letter, size = 18, color = primary }
       or Text { letter, font = font .. ":bold", size = 16, color = primary },
@@ -109,7 +109,7 @@ local function row(result, index)
   local sub = subtitle(result)
   return Row {
     id = "r" .. result.id,
-    height = row_height, radius = 18, padding = { 0, 12 }, gap = 14,
+    height = row_height, radius = style.round(18), padding = { 0, 12 }, gap = 14,
     background = chosen and selected_bg or clear,
     hovered = not chosen and { background = layer_hover } or nil,
     animate = { background = ease { duration = 0.14 } },
@@ -151,7 +151,7 @@ end
 
 local function key_cap(label)
   return Box {
-    height = 20, padding = { 0, 6 }, radius = 6, background = container,
+    height = 20, padding = { 0, 6 }, radius = style.round(6), background = container,
     Text { label, font = font .. ":semibold", size = 11, color = on_variant },
   }
 end
@@ -199,10 +199,10 @@ return Layer {
       id = "card",
       on_click = function() end, -- Clicks on the card stay on it.
       cursor = "default",
-      width = 640, padding = 12, gap = 8, radius = 28,
+      width = 640, padding = 12, gap = 8, radius = style.round(28),
       background = surface,
-      border = 1, border_color = caliv.alpha(on_surface, 0.07),
-      shadow = { y = 14, blur = 44, color = "#00000070" },
+      border = 1, border_color = style.outline,
+      shadow = style.shadow_high,
       clip = true,
       -- Grows from its top edge on opening, and shrinks back on closing.
       origin_y = 0,
@@ -218,7 +218,7 @@ return Layer {
       -- The search field.
       Row {
         id = "field",
-        height = 52, radius = 26, padding = { 0, 18 }, gap = 12,
+        height = 52, radius = style.round(26), padding = { 0, 18 }, gap = 12,
         background = container,
         Icon { icons.search, size = 20, color = on_variant },
         Input {
@@ -234,7 +234,7 @@ return Layer {
         function()
           if query.value == "" then return nil end
           return Box {
-            id = "clear", width = 28, height = 28, radius = 14,
+            id = "clear", width = 28, height = 28, radius = style.round(14),
             hovered = { background = layer_hover },
             enter = { opacity = 0, scale = 0.6 },
             animate = { scale = spring { stiffness = 500, damping = 28 } },

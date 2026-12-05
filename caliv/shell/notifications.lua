@@ -13,26 +13,26 @@ local max_visible = 4   -- Cards on screen; more wait for a place, critical ones
 local history = 100     -- Kept in the history panel.
 notifications.setup { timeout = timeout, max_visible = max_visible, history = history }
 
-local font = theme.sans -- caliv.conf's [font] sans
+local font = style.font
 local width = 380       -- A card.
 local margin = 6        -- From the screen's edge, and below the bar.
 local pad = 14
 local icon_size = 44
 local text_width = width - 2 * pad - icon_size - 12
 
-local function tone(level) return caliv.mix(theme.background, theme.foreground, level) end
-local surface = caliv.alpha(tone(0.05), 0.97)
-local container = tone(0.10)
-local container_high = tone(0.14)
-local on_surface = theme.foreground
-local on_variant = caliv.alpha(theme.foreground, 0.62)
-local primary = theme.accent
-local on_primary = theme.background
+local tone = style.tone
+local surface = style.surface
+local container = style.container
+local container_high = style.container_high
+local on_surface = style.on_surface
+local on_variant = style.on_variant
+local primary = style.primary
+local on_primary = style.on_primary
 local layer_hover = caliv.alpha(theme.foreground, 0.08)
 
-local quick = spring { stiffness = 420, damping = 34 }
+local quick = style.quick
 local slide = spring { stiffness = 300, damping = 28 }
-local soft = ease { duration = 0.16 }
+local soft = style.soft
 
 local icons = {
   bell = "\u{f009a}", close = "\u{f0156}", info = "\u{f02fc}", warning = "\u{f0026}", error = "\u{f0159}",
@@ -81,20 +81,20 @@ end
 -- the app's first letter, in a rounded square.
 local function picture(n, size, critical)
   if preview(n) then
-    return Box { width = size, height = size, radius = size * 0.28, background = caliv.alpha(primary, 0.16),
+    return Box { width = size, height = size, radius = style.round(size * 0.28), background = caliv.alpha(primary, 0.16),
                  Icon { icons.camera, size = size * 0.5, color = primary } }
   end
   local file = n.image or (n.icon and apps.icon(n.icon)) or (n.desktop and apps.icon(n.desktop))
   if file then
     return Box {
-      width = size, height = size, radius = size * 0.28, clip = true,
+      width = size, height = size, radius = style.round(size * 0.28), clip = true,
       Image { file, width = size, height = size, fit = n.image and "cover" or "contain" },
     }
   end
   local glyph = n.icon and glyph_for(n.icon)
   local tint = critical and theme.urgent or primary
   return Box {
-    width = size, height = size, radius = size * 0.28,
+    width = size, height = size, radius = style.round(size * 0.28),
     background = caliv.alpha(tint, 0.16),
     glyph and Icon { glyph, size = size * 0.5, color = tint }
       or label(((n.app ~= "" and n.app or n.summary):sub(1, 1)):upper(), size * 0.42, tint, "bold"),
@@ -103,7 +103,7 @@ end
 
 local function close_button(id, click)
   return Box {
-    id = id, width = 24, height = 24, radius = 12,
+    id = id, width = 24, height = 24, radius = style.round(12),
     hovered = { background = layer_hover }, pressed = { scale = 0.9 },
     animate = { background = soft, scale = quick },
     on_click = click,
@@ -113,15 +113,14 @@ end
 
 -- A button that destroys something (its key is "delete") is red.
 local function action_button(n, a)
-  local danger = a.key == "delete"
-  local fill = danger and "#d93a3f" or container_high
+  local kind = style.button(a.key == "delete" and "danger" or "tonal")
   return Box {
-    id = "a" .. n.id .. a.key, grow = 1, height = 34, radius = 17, padding = { 0, 12 },
-    background = fill,
-    hovered = { background = caliv.mix(fill, danger and "#000000" or on_surface, 0.1) }, pressed = { scale = 0.97 },
+    id = "a" .. n.id .. a.key, grow = 1, height = 34, radius = style.round(17), padding = { 0, 12 },
+    background = kind.background,
+    hovered = { background = kind.hovered }, pressed = { scale = 0.97 },
     animate = { background = soft, scale = quick },
     on_click = function() notifications.invoke(n.id, a.key) end,
-    label(a.label, 13, danger and "#ffffff" or on_surface, "semibold"),
+    label(a.label, 13, kind.text, "semibold"),
   }
 end
 
@@ -131,11 +130,11 @@ local function card(n)
   for _, a in ipairs(n.actions) do actions[#actions + 1] = action_button(n, a) end
   return Column {
     id = "n" .. n.id,
-    width = width, padding = pad, gap = 12, radius = 24,
+    width = width, padding = pad, gap = 12, radius = style.round(24),
     background = surface,
     border = critical and 1.5 or 1,
     border_color = critical and caliv.alpha(theme.urgent, 0.7) or caliv.alpha(on_surface, 0.07),
-    shadow = { y = 6, blur = 24, color = "#00000055" },
+    shadow = style.shadow_high,
     clip = true,
     hovered = { background = caliv.mix(surface, on_surface, 0.03) },
     cursor = n.default and "pointer" or "default",
@@ -174,7 +173,7 @@ local function card(n)
       },
     },
     preview(n) and Box {
-      width = width - 2 * pad, height = math.floor((width - 2 * pad) * 9 / 16), radius = 14, clip = true,
+      width = width - 2 * pad, height = math.floor((width - 2 * pad) * 9 / 16), radius = style.round(14), clip = true,
       background = container,
       Image { preview(n), width = width - 2 * pad, height = math.floor((width - 2 * pad) * 9 / 16), fit = "cover" },
     } or false,

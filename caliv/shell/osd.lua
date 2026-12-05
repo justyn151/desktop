@@ -2,15 +2,15 @@
 -- the microphone or the brightness changes, from the keys, the bar, the
 -- mixer or anything else. It slips away after a moment.
 
-local font = theme.sans -- caliv.conf's [font] sans
+local font = style.font
 local seconds = 1.5 -- How long it stays after the last change.
 
-local function tone(level) return caliv.mix(theme.background, theme.foreground, level) end
-local surface = caliv.alpha(tone(0.06), 0.96)
-local on_surface = theme.foreground
-local on_variant = caliv.alpha(theme.foreground, 0.62)
-local primary = theme.accent
-local on_primary = theme.background
+local tone = style.tone
+local surface = style.surface
+local on_surface = style.on_surface
+local on_variant = style.on_variant
+local primary = style.primary
+local on_primary = style.on_primary
 local track = caliv.alpha(theme.foreground, 0.12)
 
 local icons = {
@@ -77,10 +77,10 @@ return Layer {
     id = "pill",
     width = width, height = height,
     padding = { 0, 16, 0, 8 }, gap = 12,
-    radius = height / 2,
+    radius = style.round(height / 2),
     background = surface,
-    border = 1, border_color = caliv.alpha(on_surface, 0.06),
-    shadow = { y = 4, blur = 18, color = "#00000060" },
+    border = 1, border_color = style.outline,
+    shadow = style.shadow_high,
     enter = { opacity = 0, translate_y = 20, scale = 0.94 },
     exit = { opacity = 0, translate_y = 14, scale = 0.96 },
     animate = {
@@ -92,7 +92,7 @@ return Layer {
     -- The icon, in a circle of the primary color (dimmed when off).
     Box {
       id = "badge",
-      width = 36, height = 36, radius = 18,
+      width = 36, height = 36, radius = style.round(18),
       background = function() return muted.value and track or primary end,
       animate = { background = ease { duration = 0.18 } },
       Icon {
@@ -113,11 +113,11 @@ return Layer {
         -- The level: a track with a fill that springs to the new value.
         Box {
           id = "track",
-          width = bar_width, height = 6, radius = 3, background = track,
+          width = bar_width, height = 6, radius = style.round(3), background = track,
           align = "start",
           Box {
             id = "fill",
-            width = math.max(6, bar_width * math.min(level.value, 100) / 100), height = 6, radius = 3,
+            width = math.max(6, bar_width * math.min(level.value, 100) / 100), height = 6, radius = style.round(3),
             background = muted.value and on_variant or primary,
             animate = { width = spring { stiffness = 420, damping = 34 }, background = ease { duration = 0.18 } },
           },

@@ -768,6 +768,17 @@ static int theme_index(lua_State *L)
         lua_pushnumber(L, theme->font_size);
     else if (strcmp(key, "icon_font") == 0)
         lua_pushstring(L, theme->icon_font);
+    else if (strcmp(key, "glass") == 0)
+        lua_pushboolean(L, theme->glass);
+    else if (strcmp(key, "tint") == 0)
+        lua_pushnumber(L, theme->tint);
+    else if (strcmp(key, "opacity") == 0)
+        lua_pushnumber(L, theme->opacity);
+    else if (strcmp(key, "roundness") == 0)
+        lua_pushnumber(L, theme->roundness);
+    else if (strcmp(key, "danger") == 0)
+        push_color(L, (Color){(theme->danger >> 16 & 0xff) / 255.0f, (theme->danger >> 8 & 0xff) / 255.0f,
+                              (theme->danger & 0xff) / 255.0f, 1});
     else
         return luaL_error(L, "the theme has no \"%s\"", key);
     return 1;
@@ -2168,6 +2179,13 @@ static int load_protected(lua_State *L)
 {
     Script *script = script_of(L);
     open_environment(script);
+    /* The shared look, `style`, before the component's own code. */
+    static const char style_source[] = {
+#include "style-lua.h"
+    };
+    if (luaL_loadbufferx(L, style_source, sizeof style_source, "=style.lua", "t") != LUA_OK)
+        return lua_error(L);
+    lua_call(L, 0, 0);
     lua_call(L, 0, 1);
     if (lua_type(L, -1) != LUA_TTABLE)
         return luaL_error(L, "the file must return a Layer { ... }, not %s", luaL_typename(L, -1));

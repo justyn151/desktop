@@ -10,22 +10,23 @@
 -- panel, right-click for the quick switch (do not disturb, Bluetooth, Wi-Fi,
 -- mute); scroll the volume to change it. Hover them for more.
 
-local font = theme.sans -- caliv.conf's [font] sans
+local font = style.font
 local height = 34   -- The island's own height.
 local margin = 6    -- Around it; the bottom one leaves room for its shadow.
 local workspace_numbers = false -- Each workspace's number in its dot, or plain dots.
 
 -- Colours, as Material 3 builds them from a few roles.
-local function tone(level) return caliv.mix(theme.background, theme.foreground, level) end
-local frost = true  -- The island is frosted glass over the wallpaper; false for a plain surface.
-local surface = caliv.alpha(tone(0.04), frost and 0.32 or 0.94)
-local container = tone(0.10)
-local on_surface = theme.foreground
-local on_variant = caliv.alpha(theme.foreground, 0.62)
-local primary = theme.accent
-local on_primary = theme.background
+local tone = style.tone
+-- The island is frosted glass over the wallpaper, or solid: caliv.conf's
+-- [style] glass and tint.
+local surface = style.surface
+local container = style.container
+local on_surface = style.on_surface
+local on_variant = style.on_variant
+local primary = style.primary
+local on_primary = style.on_primary
 local layer_hover = caliv.alpha(theme.foreground, 0.09)
-local clear = caliv.alpha(theme.foreground, 0)
+local clear = style.clear
 
 -- Material Design icons from the Nerd Font.
 local icons = {
@@ -40,8 +41,8 @@ local icons = {
   bell = "\u{f009a}", bell_off = "\u{f009b}",
 }
 
-local quick = spring { stiffness = 420, damping = 34 }
-local soft = ease { duration = 0.18 }
+local quick = style.quick
+local soft = style.soft
 
 local function label(text, extra)
   local t = { text, font = font .. ":semibold", size = 13, color = on_surface }
@@ -54,7 +55,7 @@ end
 local function chip(t)
   t.height = t.height or 26
   t.padding = t.padding or { 0, 9 }
-  t.radius = 13
+  t.radius = style.round(13)
   t.gap = t.gap or 6
   t.background = t.background or clear
   t.hovered = t.hovered or { background = layer_hover }
@@ -116,7 +117,7 @@ local function workspace_dots()
         end),
         workspace_numbers and Box {
           id = "dot" .. w.index,
-          width = w.active and 30 or 18, height = 18, radius = 9,
+          width = w.active and 30 or 18, height = 18, radius = style.round(9),
           background = w.active and primary or w.urgent and theme.urgent
             or w.occupied and caliv.alpha(on_surface, 0.16) or clear,
           hovered = not w.active and { background = caliv.alpha(on_surface, 0.24) } or nil,
@@ -126,7 +127,7 @@ local function workspace_dots()
                    or w.occupied and on_surface or caliv.alpha(on_surface, 0.4) },
         } or Box {
           id = "dot" .. w.index,
-          width = w.active and 22 or 8, height = 8, radius = 4,
+          width = w.active and 22 or 8, height = 8, radius = style.round(4),
           background = colour,
           hovered = not w.active and { background = caliv.alpha(on_surface, 0.8) } or nil,
           animate = { width = spring { stiffness = 380, damping = 28 }, background = soft },
@@ -150,7 +151,7 @@ end
 
 local workspaces = Row {
   id = "workspaces",
-  height = 26, radius = 13, padding = { 0, 6 },
+  height = 26, radius = style.round(13), padding = { 0, 6 },
   background = container,
   on_scroll = function(steps) step_workspace(steps) end,
   workspace_dots,
@@ -188,7 +189,7 @@ local function notifications_chip()
       -- A dot while there's something unread.
       unread > 0 and not notifications.dnd and Box {
         id = "badge",
-        width = 7, height = 7, radius = 3.5, background = primary,
+        width = 7, height = 7, radius = style.round(3.5), background = primary,
         translate_x = 6, translate_y = -6,
         enter = { scale = 0 },
         animate = { scale = spring { stiffness = 500, damping = 22 } },
@@ -279,44 +280,10 @@ end
 local status = Row {
   id = "status",
   on_hover = leave_status,
-  height = 30, radius = 15, padding = { 0, 2 }, gap = 0,
+  height = 30, radius = style.round(15), padding = { 0, 2 }, gap = 0,
   background = container,
   notifications_chip, bluetooth_chip, network_chip, volume_chip, battery_chip,
 }
-
--- Frosted glass: the wallpaper behind the bar, blurred, under the tint. It
--- follows the wallpaper's transition. Windows never go under the bar, so
--- what's behind it is the wallpaper.
-local glass_from = state(nil)
-local glass_done
-caliv.on_change(function() return wallpaper.soft or "" end, function(_, before)
-  glass_from.value = before ~= "" and before or nil
-  if glass_done then glass_done:stop() end
-  glass_done = caliv.after(2.7, function() glass_from.value = nil end)
-end)
-
-local function glass(radius)
-  return function()
-    local image = frost and wallpaper.soft
-    if not image then return nil end
-    local from = glass_from.value
-    return Image {
-      image, id = image, fit = "screen", self = "stretch", radius = radius,
-      width = 0, height = 0, -- Stretched to the capsule; its own size would set the capsule's.
-      previous = from, map = from and wallpaper.map or nil,
-      enter = from and { progress = 0 } or { opacity = 0 },
-      animate = from and { progress = ease { duration = 2.6, curve = "in-out" } } or { opacity = soft },
-    }
-  end
-end
-
--- The tint over the glass, with the edge.
-local function tint(radius)
-  return frost and Box {
-    self = "stretch", radius = radius, background = surface,
-    border = 1, border_color = caliv.alpha(on_surface, 0.08),
-  } or nil
-end
 
 return Layer {
   anchor = "top",
@@ -330,15 +297,14 @@ return Layer {
     self = "stretch",
     on_click = function() hide_panels() end, -- Between and around the chips too.
     cursor = "default",
-    radius = height / 2,
-    background = frost and clear or surface,
-    border = frost and 0 or 1, border_color = caliv.alpha(on_surface, 0.06),
-    shadow = { y = 2, blur = 10, color = "#00000050" },
+    radius = style.round(height / 2),
+    background = style.glass and clear or surface,
+    border = style.glass and 0 or 1, border_color = style.outline,
+    shadow = style.shadow,
     enter = { translate_y = -(height + margin), opacity = 0 },
     animate = { translate_y = spring { stiffness = 260, damping = 24 }, opacity = soft },
 
-    glass(height / 2),
-    tint(height / 2),
+    style.frost(height / 2),
     Row {
       self = "stretch",
       padding = { 0, 4 },

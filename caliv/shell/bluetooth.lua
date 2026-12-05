@@ -11,7 +11,7 @@
 -- closed. A click outside closes the panel; once it has been clicked it
 -- takes keys, and Escape closes it.
 
-local font = theme.sans -- caliv.conf's [font] sans
+local font = style.font
 local width = 380       -- The card.
 local pad = 16
 local inner = width - 2 * pad
@@ -19,19 +19,19 @@ local badge = 40
 local row_pad = 10
 local text_width = inner - 2 * row_pad - badge - 12 - 12 - 32 -- Beside the badge and the arrow.
 
-local function tone(level) return caliv.mix(theme.background, theme.foreground, level) end
-local surface = caliv.alpha(tone(0.05), 0.98)
-local container = tone(0.10)
-local container_high = tone(0.14)
-local on_surface = theme.foreground
-local on_variant = caliv.alpha(theme.foreground, 0.62)
-local primary = theme.accent
-local on_primary = theme.background
+local tone = style.tone
+local surface = style.surface
+local container = style.container
+local container_high = style.container_high
+local on_surface = style.on_surface
+local on_variant = style.on_variant
+local primary = style.primary
+local on_primary = style.on_primary
 local layer_hover = caliv.alpha(theme.foreground, 0.07)
-local clear = caliv.alpha(theme.foreground, 0)
+local clear = style.clear
 
-local quick = spring { stiffness = 420, damping = 34 }
-local soft = ease { duration = 0.16 }
+local quick = style.quick
+local soft = style.soft
 
 local icons = {
   bluetooth = "\u{f00af}", connected = "\u{f00b1}", off = "\u{f00b2}",
@@ -106,7 +106,7 @@ end
 -- A pill button: filled for the main action, tonal for the rest.
 local function button(text, click, filled, id)
   return Box {
-    id = id, height = 32, padding = { 0, 14 }, radius = 16,
+    id = id, height = 32, padding = { 0, 14 }, radius = style.round(16),
     background = filled and primary or container_high,
     hovered = { background = filled and caliv.mix(primary, on_surface, 0.12) or caliv.mix(container_high, on_surface, 0.06) },
     pressed = { scale = 0.95 },
@@ -119,13 +119,13 @@ end
 -- The on/off switch.
 local function switch(on, click)
   return Box {
-    id = "switch", width = 52, height = 30, radius = 15, cursor = "pointer",
+    id = "switch", width = 52, height = 30, radius = style.round(15), cursor = "pointer",
     background = on and primary or container_high,
     border = on and 0 or 2, border_color = caliv.alpha(on_surface, 0.3),
     animate = { background = soft },
     on_click = click,
     Box {
-      width = on and 22 or 16, height = on and 22 or 16, radius = 11,
+      width = on and 22 or 16, height = on and 22 or 16, radius = style.round(11),
       background = on and on_primary or on_variant,
       translate_x = on and 11 or -11,
       animate = { translate_x = quick, width = quick, height = quick, background = soft },
@@ -180,7 +180,7 @@ local function prompt_card(p)
       gap = 8,
       label(body, 12, on_variant),
       Row {
-        height = 40, radius = 20, padding = { 0, 14 }, background = surface,
+        height = 40, radius = style.round(20), padding = { 0, 14 }, background = surface,
         Input {
           id = "code", grow = 1, size = 15, font = font,
           value = function() return answer.value end,
@@ -193,7 +193,7 @@ local function prompt_card(p)
     }
   end
   return Column {
-    id = "prompt", padding = 16, gap = 10, radius = 22,
+    id = "prompt", padding = 16, gap = 10, radius = style.round(22),
     background = caliv.alpha(primary, 0.14),
     enter = { opacity = 0, translate_y = -8 },
     Row { gap = 10, Icon { icons.key, size = 18, color = primary }, label(title, 15, on_surface, "bold") },
@@ -205,7 +205,7 @@ local function prompt_card(p)
         for i = 1, #p.code do
           local typed = p.kind == "display" and i <= (p.entered or 0)
           digits[i] = Box {
-            width = 34, height = 42, radius = 10, background = typed and primary or surface,
+            width = 34, height = 42, radius = style.round(10), background = typed and primary or surface,
             label(p.code:sub(i, i), 22, typed and on_primary or on_surface, "bold"),
           }
         end
@@ -231,7 +231,7 @@ local function action(id, icon, text, click, kind)
   local danger = kind == "danger"
   local tint = danger and theme.urgent or on_surface
   return Row {
-    id = id, grow = 1, height = 38, radius = 19, gap = 8, justify = "center",
+    id = id, grow = 1, height = 38, radius = style.round(19), gap = 8, justify = "center",
     background = danger and caliv.alpha(theme.urgent, 0.12) or container_high,
     hovered = { background = danger and caliv.alpha(theme.urgent, 0.2) or caliv.mix(container_high, on_surface, 0.07) },
     pressed = { scale = 0.97 },
@@ -265,7 +265,7 @@ local function device_row(d)
   end
   return Column {
     id = "device" .. d.id,
-    radius = 22, clip = true,
+    radius = style.round(22), clip = true,
     background = opened and container or d.connected and caliv.alpha(primary, 0.10) or clear,
     animate = { background = soft, height = spring { stiffness = 380, damping = 34 } },
     Row {
@@ -273,7 +273,7 @@ local function device_row(d)
       hovered = { background = layer_hover }, animate = { background = soft },
       on_click = click,
       Box {
-        width = badge, height = badge, radius = badge / 2,
+        width = badge, height = badge, radius = style.round(badge / 2),
         background = d.connected and primary or container_high,
         animate = { background = soft },
         Icon { kind_icon(d.icon), size = 20, color = d.connected and on_primary or on_surface },
@@ -308,7 +308,7 @@ local function lists()
           rotation = turns.value * 360, animate = { rotation = ease { duration = 1, curve = "linear" } } },
     label("Searching", 12, on_variant),
   } or Box {
-    id = "search", height = 26, padding = { 0, 10 }, radius = 13, background = container,
+    id = "search", height = 26, padding = { 0, 10 }, radius = style.round(13), background = container,
     hovered = { background = container_high }, animate = { background = soft },
     on_click = function() act(bluetooth.scan(true)) end,
     Row { gap = 5, Icon { icons.search, size = 13, color = on_variant }, label("Search", 12, on_variant, "semibold") },
@@ -387,10 +387,10 @@ return Layer {
     cursor = "default",
     Column {
       id = "card",
-      width = width, padding = pad, gap = 12, radius = 28,
+      width = width, padding = pad, gap = 12, radius = style.round(28),
       background = surface,
-      border = 1, border_color = caliv.alpha(on_surface, 0.07),
-      shadow = { y = 10, blur = 36, color = "#00000066" },
+      border = 1, border_color = style.outline,
+      shadow = style.shadow_high,
       clip = true,
       on_click = function() end, -- Clicks on the card stay on it.
       -- Grows out of the bar's corner, and shrinks back into it on closing.

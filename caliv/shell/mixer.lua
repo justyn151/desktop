@@ -11,7 +11,7 @@
 -- once it has been clicked it takes keys: Escape closes, 1 to 4 or Tab pick
 -- the tab, Left and Right change the default output's level, M mutes it.
 
-local font = theme.sans -- caliv.conf's [font] sans
+local font = style.font
 local width = 400       -- The card.
 local pad = 16
 local inner = width - 2 * pad
@@ -21,20 +21,20 @@ local row_pad = 10
 local slider_width = inner - 2 * row_pad - badge - 12 - 12 - percent_width
 local column_width = slider_width + 12 + percent_width -- Beside the badge.
 
-local function tone(level) return caliv.mix(theme.background, theme.foreground, level) end
-local surface = caliv.alpha(tone(0.05), 0.98)
-local container = tone(0.10)
-local container_high = tone(0.14)
-local on_surface = theme.foreground
-local on_variant = caliv.alpha(theme.foreground, 0.62)
-local primary = theme.accent
-local on_primary = theme.background
+local tone = style.tone
+local surface = style.surface
+local container = style.container
+local container_high = style.container_high
+local on_surface = style.on_surface
+local on_variant = style.on_variant
+local primary = style.primary
+local on_primary = style.on_primary
 local track = caliv.alpha(theme.foreground, 0.12)
 local layer_hover = caliv.alpha(theme.foreground, 0.07)
-local clear = caliv.alpha(theme.foreground, 0)
+local clear = style.clear
 
-local quick = spring { stiffness = 420, damping = 34 }
-local soft = ease { duration = 0.16 }
+local quick = style.quick
+local soft = style.soft
 
 local icons = {
   speaker = "\u{f04c3}", headphones = "\u{f02cb}", headset = "\u{f02ce}", hdmi = "\u{f0502}",
@@ -95,17 +95,17 @@ local function slider(id, value, muted, set, meter)
       on_scroll = function(down) set(math.max(0, math.min(1, value - down * 0.05))) end,
       -- What's playing (or being heard) now: a thin line under the track.
       meter and Box {
-        width = slider_width, height = 2, radius = 1, align = "start", translate_y = 7,
+        width = slider_width, height = 2, radius = style.round(1), align = "start", translate_y = 7,
         background = caliv.alpha(theme.highlight, 0.18),
-        Box { width = math.max(2, slider_width * meter), height = 2, radius = 1, background = theme.highlight },
+        Box { width = math.max(2, slider_width * meter), height = 2, radius = style.round(1), background = theme.highlight },
       } or nil,
       Box {
-        width = slider_width, height = 6, radius = 3, background = track, align = "start",
-        Box { width = math.max(6, slider_width * frac), height = 6, radius = 3, background = fill,
+        width = slider_width, height = 6, radius = style.round(3), background = track, align = "start",
+        Box { width = math.max(6, slider_width * frac), height = 6, radius = style.round(3), background = fill,
               animate = { width = quick, background = soft } },
       },
       Box {
-        width = 16, height = 16, radius = 8, background = fill,
+        width = 16, height = 16, radius = style.round(8), background = fill,
         border = 3, border_color = surface,
         translate_x = slider_width * frac - slider_width / 2,
         hovered = { scale = 1.15 },
@@ -124,7 +124,7 @@ end
 -- A round badge with an icon: the primary colour when on, a click toggles.
 local function badge_button(icon, on, click, image)
   return Box {
-    width = badge, height = badge, radius = badge / 2,
+    width = badge, height = badge, radius = style.round(badge / 2),
     background = on and primary or container_high,
     hovered = { scale = 1.06 }, pressed = { scale = 0.94 },
     animate = { background = soft, scale = quick },
@@ -136,7 +136,7 @@ end
 
 local function row(t)
   t.padding = t.padding or { 10, row_pad }
-  t.radius = 20
+  t.radius = style.round(20)
   t.gap = 12
   t.background = t.background or clear
   t.animate = { background = soft }
@@ -171,7 +171,7 @@ local function device_row(kind, d)
         clipped(d.name, d.default and (name_width - 64) or name_width, 14,
                 on_surface, "semibold"),
         d.default and Box {
-          height = 18, padding = { 0, 7 }, radius = 9, background = caliv.alpha(primary, 0.18),
+          height = 18, padding = { 0, 7 }, radius = style.round(9), background = caliv.alpha(primary, 0.18),
           label("Default", 11, primary, "semibold"),
         } or nil,
       },
@@ -212,7 +212,7 @@ local function stream_row(s)
     for _, o in ipairs(audio.outputs()) do
       local here = o.id == s.output
       list[#list + 1] = Row {
-        id = "to" .. o.id, height = 32, padding = { 0, 12 }, gap = 8, radius = 16,
+        id = "to" .. o.id, height = 32, padding = { 0, 12 }, gap = 8, radius = style.round(16),
         background = here and caliv.alpha(primary, 0.16) or container,
         hovered = not here and { background = container_high } or nil,
         animate = { background = soft },
@@ -236,7 +236,7 @@ local function stream_row(s)
           clipped(s.app, column_width - 150, 14, on_surface, "semibold"),
           Spacer {},
           Row {
-            height = 22, padding = { 0, 8 }, gap = 4, radius = 11, background = container,
+            height = 22, padding = { 0, 8 }, gap = 4, radius = style.round(11), background = container,
             hovered = { background = container_high }, animate = { background = soft },
             on_click = function() toggle("s" .. s.id) end,
             clipped(s.output and output_name(s.output) or "Nowhere", 100, 11, on_variant, "semibold"),
@@ -280,7 +280,7 @@ local function card_row(card)
       if p.available or p.name == card.profile then
         local here = p.name == card.profile
         list[#list + 1] = Row {
-          id = "p" .. p.name, height = 32, padding = { 0, 12 }, gap = 8, radius = 16,
+          id = "p" .. p.name, height = 32, padding = { 0, 12 }, gap = 8, radius = style.round(16),
           background = here and caliv.alpha(primary, 0.16) or container,
           hovered = not here and { background = container_high } or nil,
           animate = { background = soft },
@@ -327,7 +327,7 @@ local function tab_bar()
   for i, t in ipairs(tabs) do
     local on = tab.value == t.id
     items[i] = Row {
-      id = "tab" .. t.id, grow = 1, height = 34, radius = 17, gap = 6, justify = "center",
+      id = "tab" .. t.id, grow = 1, height = 34, radius = style.round(17), gap = 6, justify = "center",
       background = on and primary or clear,
       hovered = not on and { background = layer_hover } or nil,
       animate = { background = soft },
@@ -336,7 +336,7 @@ local function tab_bar()
       label(t.label, 12, on and on_primary or on_variant, "semibold"),
     }
   end
-  return Row { radius = 21, padding = 4, gap = 2, background = container, items }
+  return Row { radius = style.round(21), padding = 4, gap = 2, background = container, items }
 end
 
 local function body()
@@ -397,10 +397,10 @@ return Layer {
     cursor = "default",
     Column {
       id = "card",
-      width = width, padding = pad, gap = 14, radius = 28,
+      width = width, padding = pad, gap = 14, radius = style.round(28),
       background = surface,
-      border = 1, border_color = caliv.alpha(on_surface, 0.07),
-      shadow = { y = 10, blur = 36, color = "#00000066" },
+      border = 1, border_color = style.outline,
+      shadow = style.shadow_high,
       clip = true,
       on_click = function() end, -- Clicks on the card stay on it.
       -- Grows out of the bar's corner, and shrinks back into it on closing.
