@@ -52,6 +52,7 @@ enum fit {
     FIT_COVER,   /* Filled, cut to the box. */
     FIT_FILL,    /* Stretched. */
     FIT_CENTER,  /* At its own size in the output's pixels, centered. */
+    FIT_SCREEN,  /* Covering the whole output; the widget shows the part behind it. */
 };
 
 /* What can animate, and the names components use for them. */
@@ -522,7 +523,8 @@ void wallpaper_dispatch(bool readable, double now);
 void wallpaper_lua(struct lua_State *L);
 
 /* gallery.c: the wallpapers for the picker, and decoding on a worker. */
-void gallery_start(void (*full_ready)(const char *path, const char *image, const char *map, const char *error));
+void gallery_start(void (*full_ready)(const char *path, const char *image, const char *map, const char *soft,
+                                      const char *error));
 void gallery_stop(void);
 int gallery_fd(void);
 void gallery_dispatch(bool readable);
@@ -581,6 +583,9 @@ void render_target_close(RenderTarget *target);
    height buffer pixels first). outline draws the urgent color around the
    edge, for a component whose last reload failed. The caller presents the
    window, then calls render_swap. */
+/* Where the next surface drawn sits on its output, and the output's size,
+   in logical pixels; a width of 0 when unknown. */
+void render_set_screen(double x, double y, double width, double height);
 void render_draw(RenderTarget *target, int width, int height, double scale, const Node *root, bool outline,
                  Color outline_color);
 bool render_swap(RenderTarget *target);

@@ -23,9 +23,10 @@ LAYER_XML = $(WLR_PROTOCOLS_DIR)/unstable/wlr-layer-shell-unstable-v1.xml
 CURSOR_SHAPE_XML = $(P)/staging/cursor-shape/cursor-shape-v1.xml
 TABLET_XML = $(P)/stable/tablet/tablet-v2.xml
 DWL_IPC_XML = protocols/dwl-ipc-unstable-v2.xml
+XDG_OUTPUT_XML = $(P)/unstable/xdg-output/xdg-output-unstable-v1.xml
 
 NAMES = xdg-shell viewporter fractional-scale-v1 wlr-layer-shell-unstable-v1 cursor-shape-v1 tablet-v2 \
-	dwl-ipc-unstable-v2
+	dwl-ipc-unstable-v2 xdg-output-unstable-v1
 HEADERS = $(NAMES:%=$(BUILD)/%-client-protocol.h)
 PROTOCOLS = $(NAMES:%=$(BUILD)/%-protocol.c)
 SOURCES = caliv.c tree.c script.c anim.c render.c rich.c compositor.c audio.c battery.c status.c apps.c widgets.c ipc.c notifications.c wallpaper.c gallery.c
@@ -67,6 +68,7 @@ $(BUILD)/wlr-layer-shell-unstable-v1-client-protocol.h $(BUILD)/wlr-layer-shell-
 $(BUILD)/cursor-shape-v1-client-protocol.h $(BUILD)/cursor-shape-v1-protocol.c: $(CURSOR_SHAPE_XML)
 $(BUILD)/tablet-v2-client-protocol.h $(BUILD)/tablet-v2-protocol.c: $(TABLET_XML)
 $(BUILD)/dwl-ipc-unstable-v2-client-protocol.h $(BUILD)/dwl-ipc-unstable-v2-protocol.c: $(DWL_IPC_XML)
+$(BUILD)/xdg-output-unstable-v1-client-protocol.h $(BUILD)/xdg-output-unstable-v1-protocol.c: $(XDG_OUTPUT_XML)
 
 $(HEADERS): | $(BUILD)
 	$(WAYLAND_SCANNER) client-header $< $@

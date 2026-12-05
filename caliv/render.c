@@ -1168,10 +1168,31 @@ static void draw_scrollbar(const Node *node, Rect r, double scale, float opacity
 
 /* Where an image's texture is sampled to fit r, as fit says; and the box
    it's drawn in. */
-static void fit_uv(enum fit fit, float iw, float ih, Rect r, Rect *box, float uv[4])
+static struct {
+    double x, y, width, height;
+} screen;
+
+void render_set_screen(double x, double y, double width, double height)
+{
+    screen.x = x, screen.y = y, screen.width = width, screen.height = height;
+}
+
+static void fit_uv(enum fit fit, float iw, float ih, Rect r, double scale, Rect *box, float uv[4])
 {
     *box = r;
     uv[0] = uv[1] = 0, uv[2] = uv[3] = 1;
+    if (fit == FIT_SCREEN && screen.width > 0 && screen.height > 0) {
+        /* The image covers the output; r shows what's behind it. */
+        double s = fmax(screen.width / iw, screen.height / ih);
+        double dw = iw * s, dh = ih * s;
+        double ox = (screen.width - dw) / 2, oy = (screen.height - dh) / 2;
+        double lx = screen.x + r.x / scale, ly = screen.y + r.y / scale;
+        uv[0] = (float)((lx - ox) / dw), uv[1] = (float)((ly - oy) / dh);
+        uv[2] = (float)((lx + r.w / scale - ox) / dw), uv[3] = (float)((ly + r.h / scale - oy) / dh);
+        return;
+    }
+    if (fit == FIT_SCREEN)
+        fit = FIT_COVER;
     if (fit == FIT_CONTAIN) {
         float s = fminf(r.w / iw, r.h / ih);
         box->w = (float)round(iw * s), box->h = (float)round(ih * s);
@@ -1191,7 +1212,8 @@ static void fit_uv(enum fit fit, float iw, float ih, Rect r, Rect *box, float uv
 static bool draw_transition(const Node *node, struct image_entry *entry, GLuint texture, Rect r, double scale,
                             float opacity)
 {
-    if (!node->previous || !node->map || node->progress >= 1 || (node->fit != FIT_COVER && node->fit != FIT_FILL))
+    if (!node->previous || !node->map || node->progress >= 1 ||
+        (node->fit != FIT_COVER && node->fit != FIT_FILL && node->fit != FIT_SCREEN))
         return false;
     struct image_entry *old = image_get(node->previous), *map = image_get(node->map);
     if (!old || old->failed || !map || map->failed)
@@ -1201,8 +1223,8 @@ static bool draw_transition(const Node *node, struct image_entry *entry, GLuint 
         return false;
     Rect box;
     float uv[4], old_uv[4];
-    fit_uv(node->fit, (float)entry->width, (float)entry->height, r, &box, uv);
-    fit_uv(node->fit, (float)old->width, (float)old->height, r, &box, old_uv);
+    fit_uv(node->fit, (float)entry->width, (float)entry->height, r, scale, &box, uv);
+    fit_uv(node->fit, (float)old->width, (float)old->height, r, scale, &box, old_uv);
     glActiveTexture(GL_TEXTURE1);
     glBindTexture(GL_TEXTURE_2D, old_texture);
     glActiveTexture(GL_TEXTURE2);
@@ -1230,21 +1252,9 @@ static void draw_image(const Node *node, Rect r, double scale, float opacity)
         return;
     if (draw_transition(node, entry, texture, r, scale, opacity))
         return;
-    float iw = (float)entry->width, ih = (float)entry->height;
-    Rect box = r;
-    float uv[4] = {0, 0, 1, 1};
-    if (node->fit == FIT_CONTAIN) {
-        float s = fminf(r.w / iw, r.h / ih);
-        box.w = (float)round(iw * s), box.h = (float)round(ih * s);
-        box.x = (float)round(r.x + (r.w - box.w) / 2), box.y = (float)round(r.y + (r.h - box.h) / 2);
-    } else if (node->fit == FIT_COVER) {
-        float s = fmaxf(r.w / iw, r.h / ih);
-        float cut_x = (1 - r.w / (iw * s)) / 2, cut_y = (1 - r.h / (ih * s)) / 2;
-        uv[0] = cut_x, uv[1] = cut_y, uv[2] = 1 - cut_x, uv[3] = 1 - cut_y;
-    } else if (node->fit == FIT_CENTER) {
-        box.w = iw, box.h = ih;
-        box.x = (float)round(r.x + (r.w - iw) / 2), box.y = (float)round(r.y + (r.h - ih) / 2);
-    }
+    Rect box;
+    float uv[4];
+    fit_uv(node->fit, (float)entry->width, (float)entry->height, r, scale, &box, uv);
     glBindTexture(GL_TEXTURE_2D, texture);
     glUniform1f(gl.u_mode, 2);
     glUniform4f(gl.u_radius, (float)(node->radius[0] * scale), (float)(node->radius[1] * scale),

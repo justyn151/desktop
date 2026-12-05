@@ -16,7 +16,8 @@ local workspace_numbers = false -- Each workspace's number in its dot, or plain 
 
 -- Colours, as Material 3 builds them from a few roles.
 local function tone(level) return caliv.mix(theme.background, theme.foreground, level) end
-local surface = caliv.alpha(tone(0.04), 0.94)
+local frost = true  -- The island is frosted glass over the wallpaper; false for a plain surface.
+local surface = caliv.alpha(tone(0.04), frost and 0.55 or 0.94)
 local container = tone(0.10)
 local on_surface = theme.foreground
 local on_variant = caliv.alpha(theme.foreground, 0.62)
@@ -278,6 +279,39 @@ local status = Row {
   notifications_chip, bluetooth_chip, network_chip, volume_chip, battery_chip,
 }
 
+-- Frosted glass: the wallpaper behind the bar, blurred, under the tint. It
+-- follows the wallpaper's transition. Windows never go under the bar, so
+-- what's behind it is the wallpaper.
+local glass_from = state(nil)
+local glass_done
+caliv.on_change(function() return wallpaper.soft or "" end, function(_, before)
+  glass_from.value = before ~= "" and before or nil
+  if glass_done then glass_done:stop() end
+  glass_done = caliv.after(2.7, function() glass_from.value = nil end)
+end)
+
+local function glass(radius)
+  return function()
+    local image = frost and wallpaper.soft
+    if not image then return nil end
+    local from = glass_from.value
+    return Image {
+      image, id = image, fit = "screen", self = "stretch", radius = radius,
+      previous = from, map = from and wallpaper.map or nil,
+      enter = from and { progress = 0 } or { opacity = 0 },
+      animate = from and { progress = ease { duration = 2.6, curve = "in-out" } } or { opacity = soft },
+    }
+  end
+end
+
+-- The tint over the glass, with the edge.
+local function tint(radius)
+  return frost and Box {
+    self = "stretch", radius = radius, background = surface,
+    border = 1, border_color = caliv.alpha(on_surface, 0.08),
+  } or nil
+end
+
 return Layer {
   anchor = "top",
   height = height + 2 * margin,
@@ -291,12 +325,14 @@ return Layer {
     on_click = function() hide_panels() end, -- Between and around the chips too.
     cursor = "default",
     radius = height / 2,
-    background = surface,
-    border = 1, border_color = caliv.alpha(on_surface, 0.06),
+    background = frost and clear or surface,
+    border = frost and 0 or 1, border_color = caliv.alpha(on_surface, 0.06),
     shadow = { y = 2, blur = 10, color = "#00000050" },
     enter = { translate_y = -(height + margin), opacity = 0 },
     animate = { translate_y = spring { stiffness = 260, damping = 24 }, opacity = soft },
 
+    glass(height / 2),
+    tint(height / 2),
     Row {
       self = "stretch",
       padding = { 0, 4 },

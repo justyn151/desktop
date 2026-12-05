@@ -221,7 +221,8 @@ Progress and deviations (2026-12-05):
 - Deviation: the screen behind the picker isn't blurred (a layer surface can't read the windows under it); the selected wallpaper, blurred, stands in for it.
 - Done: the transition. The worker makes a map with each new wallpaper (Sobel edges, the subject from `rembg`'s cut-out when it's installed, and reveal times from the distance to the subject, or the middle, bent by three octaves of noise); a fifth shader mode draws the three phases from one `progress`, which `wallpaper.lua` animates over 2.6 s. Other modes, and changes before the map is ready, fade.
 - Deviation: rembg isn't installed, and runs as a background job the first time a wallpaper is set, so the subject counts from the second time. `[animation] enabled = false` cuts straight to the new one, as for every animation.
-- Next: the frosted bar.
+- Done: the frosted bar. xdg-output gives each output's logical size, and each surface's place on it comes from its anchors and margins; `Image`'s `fit = "screen"` covers the output and shows the part behind the widget. The worker makes a small, very blurred copy of each wallpaper (`wallpaper.soft`), and the bar draws it under a translucent tint with the same transition as the wallpaper (`frost = true` at the top of bar.lua).
+- Next: the hand checks on the real session, then the release.
 
 ## 0.8: Polish
 

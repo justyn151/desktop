@@ -75,7 +75,7 @@ static struct {
     bool quit;
     int pipe[2];
     unsigned full_serial;
-    void (*full_ready)(const char *path, const char *image, const char *map, const char *error);
+    void (*full_ready)(const char *path, const char *image, const char *map, const char *soft, const char *error);
     char *rembg; /* The background remover, when installed. */
 } g = {.lock = PTHREAD_MUTEX_INITIALIZER, .wake = PTHREAD_COND_INITIALIZER, .pipe = {-1, -1}};
 
@@ -719,6 +719,12 @@ static void work(struct job *job)
             job->width = (int)image.width;
             job->height = (int)image.height;
             make_map(job, &image);
+            /* Frosted glass: small and very blurred, stretched by the GPU. */
+            job->soft_w = 256 < (int)image.width ? 256 : (int)image.width;
+            job->soft_h = (int)fmax(1, round((double)job->soft_w * image.height / image.width));
+            job->soft = shrink(image.pixels, (int)image.width, (int)image.height, job->soft_w, job->soft_h);
+            if (job->soft)
+                blur(job->soft, job->soft_w, job->soft_h, 4, 3);
         }
         return;
     }
@@ -862,7 +868,7 @@ void gallery_dispatch(bool readable)
         if (job->kind == JOB_MASK)
             continue;
         if (job->kind == JOB_FULL) {
-            char name[64] = "", map[80] = "";
+            char name[64] = "", map[80] = "", soft[80] = "";
             if (job->pixels) {
                 snprintf(name, sizeof name, "memory:wallpaper/%u", ++g.full_serial);
                 if (!render_image_put(name, job->pixels, job->width, job->height))
@@ -873,8 +879,13 @@ void gallery_dispatch(bool readable)
                 if (!render_image_put(map, job->map, job->map_w, job->map_h))
                     map[0] = '\0';
             }
+            if (name[0] && job->soft) {
+                snprintf(soft, sizeof soft, "%s/soft", name);
+                if (!render_image_put(soft, job->soft, job->soft_w, job->soft_h))
+                    soft[0] = '\0';
+            }
             if (g.full_ready)
-                g.full_ready(job->path, name[0] ? name : NULL, map[0] ? map : NULL,
+                g.full_ready(job->path, name[0] ? name : NULL, map[0] ? map : NULL, soft[0] ? soft : NULL,
                              name[0] ? NULL : job->error[0] ? job->error : "out of memory");
             /* The subject, for next time, when a background remover is installed. */
             char mask[PATH_MAX];
@@ -949,7 +960,7 @@ static char *find_rembg(void)
     return found;
 }
 
-void gallery_start(void (*full_ready)(const char *, const char *, const char *, const char *))
+void gallery_start(void (*full_ready)(const char *, const char *, const char *, const char *, const char *))
 {
     g.full_ready = full_ready;
     g.rembg = find_rembg();

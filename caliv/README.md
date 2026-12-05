@@ -200,7 +200,7 @@ dropped with their text kept), `link_color` (default `theme.accent`), and
 `on_link(url)` for a click on a link (the pointer shows a hand over one).
 `Icon`: `icon`, `font` (default
 `theme.icon_font`), `size`, `color`. `Image`: `path` (or the first entry),
-`fit`: `contain` (default), `cover`, `fill`, or `center` (the image's own pixels, one to one with the output's, centered). `previous`, `map` and `progress` (0 to 1, animatable) draw a transition from `previous` to it while `progress` is below 1, for `cover` and `fill`: `map` is `wallpaper.map`'s kind of image, its edges sketched first, then the image spreading in by the reveal times. `Arc`: `from` and `to`
+`fit`: `contain` (default), `cover`, `fill`, `center` (the image's own pixels, one to one with the output's, centered), or `screen` (the image covers the whole output, and the widget shows the part of it that's behind it: frosted glass with `wallpaper.soft`). `previous`, `map` and `progress` (0 to 1, animatable) draw a transition from `previous` to it while `progress` is below 1, for `cover` and `fill`: `map` is `wallpaper.map`'s kind of image, its edges sketched first, then the image spreading in by the reveal times. `Arc`: `from` and `to`
 (fractions of the turn, so `to = 0.25` is a quarter), `thickness` (4),
 `color` (`theme.accent`), `track` (a color drawn under the whole ring, or
 nil); its size is its `width` and `height`.
@@ -311,6 +311,7 @@ Read in a binding, these build the component again when they change.
 | `notifications.set_dnd(b)`, `.toggle_dnd()`, `.hold(b)`, `.set_viewing(b)` | Do not disturb; hold the cards' timers while the pointer is on them (letting go gives each what it had left and a second); the history is on screen (it's all read, and so is what comes meanwhile) |
 | `notifications.setup { timeout, max_visible, history }` | Seconds a card stays (6; low urgency 60%, critical until dismissed), cards at once (4), history entries kept (100) |
 | `notifications.open_link(url)` | Open an http, https or mailto link with `xdg-open` |
+| `wallpaper.soft` | The wallpaper small and very blurred, for frosted glass: `Image { wallpaper.soft, fit = "screen" }` under a translucent tint, as the bar does (`frost` at the top of bar.lua) |
 | `wallpaper.map` | For `Image`'s transition into `wallpaper.image`: the new wallpaper's edges, when each pixel is revealed (its subject first, then outward in blots shaped by noise) and its subject. The subject comes from `rembg` (or `CALIV_REMBG`) when it's installed: its cut-out is made in the background the first time a wallpaper is set and kept beside the thumbnails, so it counts from the next time; without one the reveal spreads from the middle |
 | `wallpaper.image` | The wallpaper decoded (on a worker thread, so a change never holds the surfaces), for `Image`; `nil` until it's ready and in `solid` mode |
 | `wallpaper.list()` | The wallpapers in wall.conf's `[browser] directories` (recursive unless `recursive = false`), by name: `{ path, name, hue, neutral }`. `hue` (degrees, in 30° steps) is the colour most of the picture shares, `neutral` when it has little colour; both come as the worker gets to each one, once, then from the cache |
@@ -629,6 +630,8 @@ name and a dot by colour; a click on a strip selects it and one on the
 card applies it; the backdrop is the selected one blurred. The transition,
 held at fixed progress: lines first over the darkened old wallpaper, then
 the new one spreading from the middle in ragged blots with an inked rim.
+The bar, the shipped island and three capsules alike, frosted over two
+wallpapers.
 
 0.7, by hand:
 
@@ -643,5 +646,7 @@ the new one spreading from the middle in ragged blots with an inked rim.
 - [ ] Changing between two `fill` wallpapers plays the transition smoothly
       on the iGPU: the new one's lines over the old, then ink spreading out
       from the middle, about 2.6 s; other modes fade
+- [ ] The bar is frosted glass: the wallpaper behind it blurred under the
+      tint, lined up with the wallpaper, and it changes with the transition
 - [ ] Every mode from `wall --set FILE --mode M` looks as wall drew it
 - [ ] An external output gets the wallpaper at its own size and scale

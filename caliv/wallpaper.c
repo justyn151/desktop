@@ -46,6 +46,7 @@ static struct {
     double retry_at;
     /* The decoded wallpaper, and the one before it (for the fade), as images. */
     char *image, *previous, *map;
+    char *soft, *previous_soft; /* Very blurred, for frosted glass. */
     char *decoding; /* The path the worker decodes. */
 } w = {.lock = -1, .listener = -1};
 
@@ -61,7 +62,7 @@ static void decode(void)
     gallery_decode(w.path);
 }
 
-static void decoded(const char *path, const char *image, const char *map, const char *error)
+static void decoded(const char *path, const char *image, const char *map, const char *soft, const char *error)
 {
     bool current = w.decoding && strcmp(path, w.decoding) == 0;
     if (!image) {
@@ -76,6 +77,8 @@ static void decoded(const char *path, const char *image, const char *map, const 
         render_image_drop(image);
         if (map)
             render_image_drop(map);
+        if (soft)
+            render_image_drop(soft);
         return;
     }
     free(w.decoding);
@@ -88,6 +91,12 @@ static void decoded(const char *path, const char *image, const char *map, const 
         render_image_drop(w.map);
         free(w.map);
     }
+    if (w.previous_soft) {
+        render_image_drop(w.previous_soft);
+        free(w.previous_soft);
+    }
+    w.previous_soft = w.soft;
+    w.soft = soft ? strdup(soft) : NULL;
     w.previous = w.image;
     w.image = strdup(image);
     w.map = map ? strdup(map) : NULL;
@@ -488,7 +497,9 @@ void wallpaper_stop(void)
     free(w.image);
     free(w.previous);
     free(w.map);
-    w.map = NULL;
+    free(w.soft);
+    free(w.previous_soft);
+    w.map = w.soft = w.previous_soft = NULL;
     free(w.decoding);
     w.path = w.socket_path = w.image = w.previous = w.decoding = NULL;
 }
@@ -552,6 +563,11 @@ static int wallpaper_index(lua_State *L)
         lua_pushstring(L, w.background);
     } else if (strcmp(key, "owned") == 0) {
         lua_pushboolean(L, w.owned);
+    } else if (strcmp(key, "soft") == 0) {
+        if (w.soft && strcmp(w.mode, "solid") != 0)
+            lua_pushstring(L, w.soft);
+        else
+            lua_pushnil(L);
     } else if (strcmp(key, "map") == 0) {
         if (w.map && w.image && strcmp(w.mode, "solid") != 0)
             lua_pushstring(L, w.map);
@@ -563,7 +579,7 @@ static int wallpaper_index(lua_State *L)
         else
             lua_pushnil(L);
     } else {
-        return luaL_error(L, "wallpaper has path, image, map, mode, background and owned, not %s", key);
+        return luaL_error(L, "wallpaper has path, image, soft, map, mode, background and owned, not %s", key);
     }
     return 1;
 }

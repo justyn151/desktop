@@ -24,6 +24,7 @@
 #include "cursor-shape-v1-client-protocol.h"
 #include "desk.h"
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
+#include "xdg-output-unstable-v1-client-protocol.h"
 
 /* Touchpad scrolling: this many logical pixels are one step. */
 #define SCROLL_STEP 40.0
@@ -49,6 +50,8 @@ struct output {
     uint32_t global;
     char *name;
     bool ready; /* Its first done event has come: surfaces may go on it. */
+    struct zxdg_output_v1 *xdg;
+    int logical_width, logical_height; /* 0 until xdg-output says. */
 };
 
 struct component;
@@ -99,6 +102,7 @@ static struct {
     struct wl_registry *registry;
     DeskGlobals globals;
     struct zwlr_layer_shell_v1 *layer_shell;
+    struct zxdg_output_manager_v1 *xdg_output_manager;
     struct wl_list outputs;
     struct wl_list components;
     struct component errors; /* The panel listing failed components. */
@@ -315,6 +319,36 @@ static bool surface_layout(struct surface *surface)
     return moving;
 }
 
+/* Where the surface sits on its output, for images placed on the screen
+   (fit = "screen"): from its anchors, margins and size. */
+static void surface_place(struct surface *surface)
+{
+    const struct output *output = surface->output;
+    if (!output) { /* The compositor's choice: the first output that has a size. */
+        struct output *any;
+        wl_list_for_each(any, &caliv.outputs, link) {
+            if (any->logical_width > 0) {
+                output = any;
+                break;
+            }
+        }
+    }
+    if (!output || output->logical_width <= 0) {
+        render_set_screen(0, 0, 0, 0);
+        return;
+    }
+    const Tree *tree = surface_tree(surface);
+    uint32_t anchor = tree->layer.anchor;
+    const int *margin = tree->layer.margin;
+    int ow = output->logical_width, oh = output->logical_height;
+    int w = surface->window.width, h = surface->window.height;
+    bool left = anchor & ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT, right = anchor & ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT;
+    bool top = anchor & ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP, bottom = anchor & ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM;
+    double x = left ? margin[3] : right ? ow - w - margin[1] : (ow - w) / 2.0;
+    double y = top ? margin[0] : bottom ? oh - h - margin[2] : (oh - h) / 2.0;
+    render_set_screen(x, y, ow, oh);
+}
+
 /* Build the surface's own tree from the script, for its output and with
    the pointer's hover. A failure keeps the tree it has. */
 static bool surface_build(struct surface *surface)
@@ -452,6 +486,7 @@ static void surface_draw(void *data, DeskWindow *window)
         root->opacity *= (float)(left >= ERRORS_FADE ? 1 : left <= 0 ? 0 : left / ERRORS_FADE);
         moving |= left > 0;
     }
+    surface_place(surface);
     render_draw(surface->target, width, height, scale, root, component->error != NULL, role_color(DESK_URGENT));
     desk_window_present(window);
     if (!render_swap(surface->target))
@@ -1723,6 +1758,62 @@ static void output_description(void *data, struct wl_output *wl_output, const ch
     (void)data, (void)wl_output, (void)description;
 }
 
+static void xdg_output_position(void *data, struct zxdg_output_v1 *xdg, int32_t x, int32_t y)
+{
+    (void)data, (void)xdg, (void)x, (void)y;
+}
+
+static void xdg_output_size(void *data, struct zxdg_output_v1 *xdg, int32_t width, int32_t height)
+{
+    (void)xdg;
+    struct output *output = data;
+    if (width == output->logical_width && height == output->logical_height)
+        return;
+    output->logical_width = width;
+    output->logical_height = height;
+    /* Images placed on the screen move with it. */
+    struct component *component;
+    wl_list_for_each(component, &caliv.components, link) {
+        struct surface *surface;
+        wl_list_for_each(surface, &component->surfaces, link) {
+            if (surface->output == output)
+                desk_window_redraw(&surface->window);
+        }
+    }
+}
+
+static void xdg_output_done(void *data, struct zxdg_output_v1 *xdg)
+{
+    (void)data, (void)xdg;
+}
+
+static void xdg_output_name(void *data, struct zxdg_output_v1 *xdg, const char *name)
+{
+    (void)data, (void)xdg, (void)name;
+}
+
+static void xdg_output_description(void *data, struct zxdg_output_v1 *xdg, const char *description)
+{
+    (void)data, (void)xdg, (void)description;
+}
+
+static const struct zxdg_output_v1_listener xdg_output_listener = {
+    .logical_position = xdg_output_position,
+    .logical_size = xdg_output_size,
+    .done = xdg_output_done,
+    .name = xdg_output_name,
+    .description = xdg_output_description,
+};
+
+static void output_watch_size(struct output *output)
+{
+    if (output->xdg || !caliv.xdg_output_manager)
+        return;
+    output->xdg = zxdg_output_manager_v1_get_xdg_output(caliv.xdg_output_manager, output->wl_output);
+    if (output->xdg)
+        zxdg_output_v1_add_listener(output->xdg, &xdg_output_listener, output);
+}
+
 static const struct wl_output_listener output_listener = {
     .geometry = output_geometry,
     .mode = output_mode,
@@ -1743,6 +1834,8 @@ static void output_destroy(struct output *output)
         }
     }
     compositor_output_remove(output->wl_output);
+    if (output->xdg)
+        zxdg_output_v1_destroy(output->xdg);
     if (wl_output_get_version(output->wl_output) >= WL_OUTPUT_RELEASE_SINCE_VERSION)
         wl_output_release(output->wl_output);
     else
@@ -1777,6 +1870,12 @@ static void registry_global(void *data, struct wl_registry *registry, uint32_t n
         wl_output_add_listener(output->wl_output, &output_listener, output);
         compositor_output_add(output->wl_output);
         wl_list_insert(caliv.outputs.prev, &output->link);
+        output_watch_size(output);
+    } else if (strcmp(interface, zxdg_output_manager_v1_interface.name) == 0 && !caliv.xdg_output_manager) {
+        caliv.xdg_output_manager =
+            wl_registry_bind(registry, name, &zxdg_output_manager_v1_interface, version < 3 ? version : 3);
+        struct output *output;
+        wl_list_for_each(output, &caliv.outputs, link) output_watch_size(output);
     }
 }
 

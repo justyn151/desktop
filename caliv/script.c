@@ -1989,9 +1989,9 @@ static Node *read_node(Script *script, int t, uint64_t parent_key, int index)
         char *expanded = desk_expand_home(path);
         node->image = expanded ? tree_strdup(script->tree, expanded) : path;
         free(expanded);
-        static const char *const fit_names[] = {"contain", "cover", "fill", "center"};
-        static const int fit_values[] = {FIT_CONTAIN, FIT_COVER, FIT_FILL, FIT_CENTER};
-        node->fit = choice_field(script, t, "fit", fit_names, fit_values, 4, FIT_CONTAIN);
+        static const char *const fit_names[] = {"contain", "cover", "fill", "center", "screen"};
+        static const int fit_values[] = {FIT_CONTAIN, FIT_COVER, FIT_FILL, FIT_CENTER, FIT_SCREEN};
+        node->fit = choice_field(script, t, "fit", fit_names, fit_values, 5, FIT_CONTAIN);
         lua_getfield(script->L, t, "previous");
         if (lua_type(script->L, -1) == LUA_TSTRING)
             node->previous = tree_strdup(script->tree, lua_tostring(script->L, -1));
