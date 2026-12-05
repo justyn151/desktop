@@ -2,4 +2,4 @@
 # view, from this repo's view/ (pkg 1.0): its version is the last commit to it
 cd view
 make
-make PREFIX=/usr DESTDIR="$1" install
+make PREFIX="${PKG_PREFIX:-/usr}" DESTDIR="$1" install

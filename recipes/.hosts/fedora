@@ -1,0 +1,25 @@
+# Fedora, and distros like it (ID or ID_LIKE fedora: RHEL, CentOS, Rocky,
+# Alma): which of its packages has what the desktop's own projects depend
+# on. pkg builds only this repo's projects here; see pkg's README, "On
+# other distros". The format is in recipes/.hosts/arch. Most are named by
+# their pkg-config file, which dnf finds whatever package has it.
+@query    rpm -q --whatprovides "$1"
+@install  dnf install
+@yes      -y
+@base     gcc make pkgconf-pkg-config git-core binutils zstd tar findutils
+
+wayland            pkgconfig(wayland-client) pkgconfig(wayland-cursor) pkgconfig(wayland-scanner)
+wayland-protocols  pkgconfig(wayland-protocols)
+libxkbcommon       pkgconfig(xkbcommon)
+freetype           pkgconfig(freetype2)
+fontconfig         pkgconfig(fontconfig)
+libpng             pkgconfig(libpng)
+libjpeg-turbo      pkgconfig(libjpeg)
+libwebp            pkgconfig(libwebp)
+mesa               pkgconfig(egl) pkgconfig(gl) pkgconfig(wayland-egl)
+pulseaudio         pkgconfig(libpulse)
+libinput           pkgconfig(libinput)
+wlroots            pkgconfig(wlroots-0.20)
+mupdf              mupdf-devel
+# The apps use sd-bus and sd-event: on the distro, elogind's libsystemd
+elogind            pkgconfig(libsystemd)

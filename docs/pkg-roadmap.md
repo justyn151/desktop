@@ -231,6 +231,19 @@ Built 2026-12-02, apart from the week of use and the tag:
 - [ ] **A week of using it on the distro in QEMU:** installing, removing, upgrading (`pkg upgrade` picks up the 0.4 rebuilds: sqlite, python, linux, pkgconf, kmod, jinja2), rolling back. Git is on the system since distro 0.5 (2026-12-03), so `pkg sync` works there too and the week can start.
 - [ ] Tag `pkg-1.0.0` after that week.
 
+## 1.1: On other distros
+
+`pkg` as an installer for this repo's own projects on Arch, Fedora and Debian, since the distro may not go on. Built 2026-12-05.
+
+- [x] **Only the repo's own projects:** recipes whose sources are `repo` directories with nothing downloaded. Anything else is refused there, naming `PKG_HOST=native`.
+- [x] **Their dependencies from the distro:** `recipes/.hosts/{arch,fedora,debian}` map each recipe the apps depend on to the distro's packages, with the commands that query and install them. Missing ones are installed by the distro's package manager before building.
+- [x] **Which distro:** `/etc/os-release`'s `ID` and `ID_LIKE`, or `PKG_HOST`. Not when pkg installed the system's base-files, or with `--root`. lfsdev sets `PKG_HOST=native`.
+- [x] **Built on the system, installed under `/usr/local`** (`PKG_PREFIX`; the apps' recipes and pkg's install under it, `/usr` on the distro).
+- [x] **`upgrade` and `rollback`** count the distro's libraries (`ldconfig -p`) as provided.
+- [x] **Run with sudo:** git reads the user's clone (`safe.directory`), `sync` pulls as the clone's owner, and without root a change stops with "takes root".
+- [x] Tried on Arch (`PKG_HOST=arch`, into a scratch `--root`): mark, page and lead built into `/usr/local`, installed, verified, upgraded (page revision 2), rolled back and removed. zlib was refused; `PKG_HOST=native` still builds into `/usr`; an unknown distro is refused for build, install, upgrade and rollback, not for list.
+- [ ] On Fedora and Debian themselves (in a VM): the maps' names, and whether their mupdf ships `mupdf.pc` for page.
+
 ## Later, not scheduled
 
 - **Stripping, with separate debug files.** `pkg build` strips binaries and libraries (`--strip-unneeded` for libraries, `--strip-all` for programs, as LFS's stripping page does) once the system works well, and keeps the debug symbols in a separate `<name>-debug` package for when they're wanted.

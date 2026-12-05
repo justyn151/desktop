@@ -27,6 +27,8 @@ REPO=$(cd "$LFSDEV_DIR/.." && pwd)
 export PKG_REPO=$REPO
 export PKG_CACHE=${PKG_CACHE:-$LFSDEV_ROOT/pkgtest}
 export PKG_SOURCE_PATH=${PKG_SOURCE_PATH:-$SRC}
+# Packages of the distro, built on Arch: not pkg 1.1's installer for Arch
+export PKG_HOST=native
 WORK=$LFSDEV_ROOT/iso
 OUT=$LFSDEV_ROOT/distro-live.iso
 LABEL=DISTRO_LIVE

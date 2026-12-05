@@ -2,4 +2,4 @@
 # notify, from this repo's notify/ (pkg 1.0): its version is the last commit to it
 cd notify
 make
-make PREFIX=/usr DESTDIR="$1" install
+make PREFIX="${PKG_PREFIX:-/usr}" DESTDIR="$1" install

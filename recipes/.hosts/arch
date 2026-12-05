@@ -1,0 +1,30 @@
+# Arch Linux, and distros like it (ID or ID_LIKE arch): which of its
+# packages has what the desktop's own projects depend on. pkg builds only
+# this repo's projects here; see pkg's README, "On other distros".
+#
+#   @query    a shell command, true when the package "$1" is installed
+#   @install  the command that installs packages (they follow it)
+#   @yes      added to @install with pkg -y
+#   @base     always needed to build: compiler, make, pkg-config, git, zstd
+#   NAME PACKAGE...   a recipe name and the packages that stand for it;
+#                     "-" for nothing
+@query    pacman -T "$1"
+@install  pacman -S --needed
+@yes      --noconfirm
+@base     base-devel git zstd
+
+wayland            wayland
+wayland-protocols  wayland-protocols
+libxkbcommon       libxkbcommon
+freetype           freetype2
+fontconfig         fontconfig
+libpng             libpng
+libjpeg-turbo      libjpeg-turbo
+libwebp            libwebp
+mesa               mesa libglvnd
+pulseaudio         libpulse
+libinput           libinput
+wlroots            wlroots0.20
+mupdf              libmupdf
+# The apps use sd-bus and sd-event: on the distro, elogind's libsystemd
+elogind            systemd-libs

@@ -1,9 +1,11 @@
 #!/bin/sh
 # pkg: the distro's package manager. Source-based: recipes live in this repo's
 # recipes/, and every package is built on the machine that installs it.
-# Plan: docs/pkg-roadmap.md. This is 1.0: building in clean roots,
+# Plan: docs/pkg-roadmap.md. This is 1.1: building in clean roots,
 # installing, removing, syncing, upgrading and rolling back, the desktop's
-# own apps from this repo, and nothing trusted in a package or recipe.
+# own apps from this repo, and nothing trusted in a package or recipe. On
+# another distro (Arch, Fedora, Debian), it installs this repo's own projects
+# with what they need from that distro's packages.
 #
 # POSIX shell, plus the GNU tools the base system has (find -printf, tar
 # --sort, mv -T, sha256sum, readelf, zstd).
@@ -47,13 +49,20 @@ environment:
   PKG_CACHE         downloads, builds, logs and packages (default /var/cache/pkg)
   PKG_SOURCE_PATH   directories to look in for sources before downloading,
                     separated by ':' (default /sources)
+  PKG_HOST          native: treat this system as the distro, whatever it is;
+                    arch, fedora, debian: as that distro (default: from
+                    /etc/os-release, unless pkg installed this system's base)
+  PKG_PREFIX        where this repo's projects install on another distro
+                    (default /usr/local; /usr on the distro)
 EOF
 }
 
 say() { printf '%s\n' "-> $*"; }
 die() { printf '%s\n' "pkg: $*" >&2; exit 1; }
 
-here=$(cd "$(dirname "$0")/.." && pwd)
+# Through a link (/usr/local/bin/pkg -> a clone's pkg/pkg), the clone's
+here=$(readlink -f "$0" 2> /dev/null || printf '%s\n' "$0")
+here=$(cd "$(dirname "$here")/.." && pwd)
 if [ -z "${PKG_REPO:-}" ]; then
 	if [ -d "$here/recipes" ]; then PKG_REPO=$here; else PKG_REPO=/var/db/pkg/repo; fi
 fi
@@ -65,6 +74,10 @@ export MAKEFLAGS
 tab=$(printf '\t')
 nl='
 '
+
+# Run as root (sudo pkg install ... on another distro), the repo is usually
+# someone else's, which git refuses to read unless told it's safe
+git() { command git -c safe.directory='*' "$@"; }
 
 # --- recipes ----------------------------------------------------------------
 
@@ -307,6 +320,7 @@ collect() {
 	while read -r d kind || [ -n "$d" ]; do
 		case $d in '' | '#'*) continue ;; esac
 		[ "$2" = run ] && [ "$kind" = make ] && continue
+		from_host "$d" && continue
 		base_names | grep -qxF -- "$d" && continue
 		case " $need " in *" $d "*) continue ;; esac
 		need="$need $d"
@@ -325,6 +339,11 @@ base_pkg() {
 # of the build base is built
 clean_mode() {
 	case ${PKG_CLEAN:-auto} in 0) return 1 ;; esac
+	# On another distro there's no build base: the build uses the host's
+	if [ -n "$host" ]; then
+		[ "${PKG_CLEAN:-auto}" != 1 ] || die "no clean root on $host: pkg builds on the system there"
+		return 1
+	fi
 	missing=
 	for b in $(base_names); do
 		[ -n "$(base_pkg "$b")" ] || missing="$missing $b"
@@ -603,7 +622,8 @@ set_root() {
 installed() { [ -f "$INST/$1/version" ]; }
 
 lock() {
-	mkdir -p "$INST" "$PEND" "$DB/tmp"
+	mkdir -p "$INST" "$PEND" "$DB/tmp" 2> /dev/null ||
+		die "can't write $DB: changing the system takes root (sudo pkg ...)"
 	if ! mkdir "$DB/lock" 2> /dev/null; then
 		# Left by a pkg that was killed: its process is gone
 		holder=$(cat "$DB/lock/pid" 2> /dev/null || true)
@@ -743,7 +763,7 @@ install_file() {
 	if [ -f "$t/.pkg/depends" ]; then
 		while read -r d kind || [ -n "$d" ]; do
 			case $d in '' | '#'*) continue ;; esac
-			[ "$kind" = make ] || installed "$d" || die "$name needs $d, which isn't installed"
+			[ "$kind" = make ] || installed "$d" || from_host "$d" || die "$name needs $d, which isn't installed"
 		done < "$t/.pkg/depends"
 	fi
 
@@ -878,6 +898,7 @@ deps() {
 	while read -r d kind || [ -n "$d" ]; do
 		case $d in '' | '#'*) continue ;; esac
 		[ "$kind" != make ] || [ -n "$all" ] || continue
+		from_host "$d" && continue
 		installed "$d" || printf '%s\n' "$d"
 	done < "$r/depends"
 }
@@ -899,6 +920,7 @@ cmd_install() {
 		case $a in
 		*/* | *.tar.zst) [ -f "$a" ] || die "no such file: $a"; files="$files $a" ;;
 		*)
+			want "$a"
 			r=$(recipe "$a"); read_version "$r"
 			if installed "$a" && [ "$(norm "$INST/$a/version")" = "$ver-$rev" ]; then
 				say "$a $ver-$rev is already installed"
@@ -907,6 +929,8 @@ cmd_install() {
 			fi ;;
 		esac
 	done
+	# shellcheck disable=SC2086
+	host_ensure $order
 	lock
 	posts=
 	for f in $files; do install_file "$f"; done
@@ -1100,6 +1124,7 @@ provmap() {
 		n=${f%/provides}; n=${n##*/}
 		sed "s/\$/$tab$n/" "$f"
 	done
+	host_libs | sed "s/\$/$tab(host)/"
 }
 
 # order NAME...: build and install order among these: a package after what
@@ -1141,7 +1166,14 @@ cmd_sync() {
 	[ -e "$PKG_REPO/.git" ] || die "$PKG_REPO isn't a git clone"
 	command -v git > /dev/null || die "sync needs git"
 	before=$(git -C "$PKG_REPO" rev-parse HEAD)
-	git -C "$PKG_REPO" pull --ff-only --quiet || die "git pull failed; nothing was changed"
+	# As root, in a clone that's someone else's (sudo pkg sync on another
+	# distro), the pull is theirs: root's files in their .git would stay
+	own=$(stat -c %U "$PKG_REPO")
+	if [ "$(id -u)" = 0 ] && [ "$own" != root ] && command -v runuser > /dev/null; then
+		runuser -u "$own" -- git -C "$PKG_REPO" pull --ff-only --quiet
+	else
+		git -C "$PKG_REPO" pull --ff-only --quiet
+	fi || die "git pull failed; nothing was changed"
 	after=$(git -C "$PKG_REPO" rev-parse HEAD)
 	if [ "$before" = "$after" ]; then say "already up to date"; return 0; fi
 	changed=$(git -C "$PKG_REPO" diff --name-only "$before" "$after" -- recipes |
@@ -1158,6 +1190,7 @@ cmd_upgrade() {
 		set_=
 		for n; do
 			installed "$n" || die "$n isn't installed"
+			want "$n"
 			if [ "$(norm "$INST/$n/version")" = "$(recipe_version "$n")" ]; then
 				say "$n is at its recipe's version already"
 			else
@@ -1175,6 +1208,8 @@ cmd_upgrade() {
 		printf '   %-16s %s -> %s\n' "$n" "$(norm "$INST/$n/version")" "$(recipe_version "$n")"
 	done
 	confirm "Build and install them?"
+	# shellcheck disable=SC2086
+	host_ensure $plan
 	lock
 
 	# Everything is built before anything is installed; a package already
@@ -1218,6 +1253,7 @@ cmd_upgrade() {
 			case " $plan " in *" $u "*) ;; *) cat "$f" ;; esac
 		done
 		for n in $plan; do pkg_meta "$(pkg_path "$n")" provides; done
+		host_libs
 	} | sort -u > "$DB/tmp/prov.after"
 	{
 		for f in "$INST"/*/needs; do
@@ -1296,6 +1332,124 @@ print(i.get("stable_version") or (i.get("stable_versions") or [""])[0] or i.get(
 	done
 }
 
+# --- other distros (1.1) -----------------------------------------------------
+#
+# On Arch, Fedora, Debian and the distros like them, pkg is an installer for
+# this repo's own projects: the recipes whose sources are directories of
+# the repo (the desktop's apps, pkg). It builds them on the system, installs them
+# under /usr/local, and takes everything else they depend on from that
+# distro's packages, through its map in recipes/.hosts/: which of its
+# packages stands for a recipe (wayland is wayland-devel on Fedora), and how
+# to ask for and install them.
+#
+# Which distro: PKG_HOST, else /etc/os-release's ID and ID_LIKE, the first
+# with a map. The distro itself has none (its base-files was installed by
+# pkg), and --root makes a system of the distro, so neither is another
+# distro.
+
+host_detect() {
+	host= hostmap=
+	case ${PKG_HOST:-auto} in
+	native) return 0 ;;
+	auto)
+		[ -z "$ROOT" ] || return 0
+		[ ! -f /var/lib/pkg/installed/base-files/version ] || return 0
+		[ -r /etc/os-release ] || return 0
+		ids=$(sed -n 's/^ID\(_LIKE\)\{0,1\}=//p' /etc/os-release | tr -d "\"'" | tr '\n' ' ') ;;
+	*) ids=$PKG_HOST ;;
+	esac
+	for i in $ids; do
+		case $i in .* | *[!a-z0-9._-]*) continue ;; esac
+		if [ -f "$PKG_REPO/recipes/.hosts/$i" ]; then
+			host=$i hostmap=$PKG_REPO/recipes/.hosts/$i
+			: "${PKG_PREFIX:=/usr/local}"
+			export PKG_PREFIX
+			return 0
+		fi
+	done
+	# Only what builds or installs needs to know the distro's packages
+	case $cmd in
+	build | install | upgrade | rollback)
+		die "pkg doesn't know the packages of this distro (${ids% }): add a map for it in $PKG_REPO/recipes/.hosts/ (as arch, fedora and debian are), or say which it's like with PKG_HOST=arch, fedora or debian" ;;
+	esac
+}
+
+# ours NAME: one of this repo's projects: its sources come from the repo,
+# and nothing is downloaded (base-files, only files of its own, isn't)
+ours() {
+	[ -f "$PKG_REPO/recipes/$1/sources" ] && grep -q "^repo[ $tab]" "$PKG_REPO/recipes/$1/sources" &&
+		! grep -q '://' "$PKG_REPO/recipes/$1/sources"
+}
+
+# from_host NAME: on another distro, what isn't ours comes from its packages
+from_host() { [ -n "$host" ] && ! ours "$1"; }
+
+# want NAME: on another distro, only this repo's own projects
+want() {
+	[ -z "$host" ] || ours "$1" ||
+		die "$1 comes from $host's packages: pkg installs only this repo's own projects there (PKG_HOST=native to build the distro's $1)"
+}
+
+# host_setting KEY: an @KEY line of the distro's map
+host_setting() { sed -n "s/^@$1[ $tab]*//p" "$hostmap" | head -n 1; }
+
+# host_pkgs NAME: the distro's packages that stand for a recipe
+host_pkgs() {
+	awk -v n="$1" '$1 == n { for (i = 2; i <= NF; i++) if ($i != "-") print $i; f = 1; exit }
+		END { exit !f }' "$hostmap" ||
+		die "$1: recipes/.hosts/$host doesn't say which of $host's packages has it"
+}
+
+# host_collect NAME: adds to $hneed the distro's packages NAME's build and
+# run need, through the projects of ours it depends on
+host_collect() {
+	case " $hseen " in *" $1 "*) return 0 ;; esac
+	hseen="$hseen $1"
+	_hr=$(recipe "$1")
+	[ -f "$_hr/depends" ] || return 0
+	while read -r _hd _hk || [ -n "$_hd" ]; do
+		case $_hd in '' | '#'*) continue ;; esac
+		if ours "$_hd"; then
+			host_collect "$_hd"
+		else
+			_hp=$(host_pkgs "$_hd") || exit 1
+			hneed="$hneed $(printf '%s' "$_hp" | tr '\n' ' ')"
+		fi
+	done < "$_hr/depends"
+}
+
+# host_ensure NAME...: the distro's packages these need, installed with its
+# package manager (which asks first, unless pkg -y) if any are missing
+host_ensure() {
+	[ -n "$host" ] || return 0
+	hseen= hneed=$(host_setting base)
+	for n; do host_collect "$n"; done
+	q=$(host_setting query)
+	missing=
+	for p in $hneed; do
+		case " $missing " in *" $p "*) continue ;; esac
+		sh -c "$q" sh "$p" > /dev/null 2>&1 || missing="$missing $p"
+	done
+	[ -n "$missing" ] || return 0
+	i=$(host_setting install)
+	[ -z "$yes" ] || i="$i $(host_setting yes)"
+	if [ "$(id -u)" != 0 ]; then
+		command -v sudo > /dev/null || die "$host's packages needed:$missing (as root: $i$missing)"
+		i="sudo $i"
+	fi
+	say "from $host's packages:$missing"
+	# shellcheck disable=SC2086
+	sh -c "$i \"\$@\"" sh $missing || die "$host's package manager didn't install them; nothing else was changed"
+}
+
+# host_libs: the distro's shared libraries, as "64 libz.so.1" lines, so the
+# library checks of upgrade and rollback count them as there
+host_libs() {
+	[ -n "$host" ] || return 0
+	{ ldconfig -p 2> /dev/null || /sbin/ldconfig -p 2> /dev/null || true; } |
+		awk '/=>/ { print (($2 ~ /64/) ? 64 : 32), $1 }' | sort -u
+}
+
 # --- main -------------------------------------------------------------------
 
 force= yes= verbose=1 cmd=
@@ -1322,10 +1476,14 @@ while [ $# -gt 0 ]; do
 done
 [ $# -gt 0 ] || { usage >&2; exit 2; }
 cmd=$1; shift
+# Inside a clean build, never: that's the distro's own
+case $cmd in _clean | _check) host= ;; *) host_detect ;; esac
 
 case $cmd in
 build)
 	[ $# -gt 0 ] || die "build what?"
+	for n; do want "$n"; done
+	host_ensure "$@"
 	building=
 	for n; do build_needed "$n"; done ;;
 _clean) inside_clean "$@" ;;

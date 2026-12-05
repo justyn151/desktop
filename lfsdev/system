@@ -123,8 +123,8 @@ make_image() {
 	local repo
 	repo=$(cd "$LFSDEV_DIR/.." && pwd)
 	# Built fresh every time: pkg's version stays 1.0.0 while it changes
-	PKG_REPO=$repo PKG_CACHE=$LFS/var/cache/pkg PKG_CLEAN=0 "$repo/pkg/pkg" build pkg
-	PKG_REPO=$repo PKG_CACHE=$LFS/var/cache/pkg PKG_CLEAN=0 "$repo/pkg/pkg" --root "$mnt" install pkg
+	PKG_REPO=$repo PKG_CACHE=$LFS/var/cache/pkg PKG_CLEAN=0 PKG_HOST=native "$repo/pkg/pkg" build pkg
+	PKG_REPO=$repo PKG_CACHE=$LFS/var/cache/pkg PKG_CLEAN=0 PKG_HOST=native "$repo/pkg/pkg" --root "$mnt" install pkg
 	mkdir -p "$mnt/var/db/pkg" "$mnt/var/cache/pkg"
 	# (as root, of the user's repo: git's ownership check is told it's fine)
 	git -c safe.directory="$repo" clone -q "$repo" "$mnt/var/db/pkg/repo"

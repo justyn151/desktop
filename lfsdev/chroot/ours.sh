@@ -21,6 +21,8 @@ BASE=(
 # PKG_CLEAN=0: the bootstrap builds on the system itself (pkg 0.4's clean
 # roots need packages to make them from, which this is making)
 export PKG_REPO=/repo PKG_CACHE=/var/cache/pkg PKG_SOURCE_PATH=/sources PKG_CLEAN=0
+# The system being made is the distro, whatever its os-release says
+export PKG_HOST=native
 
 # pkg packs every package with zstd, which the chapter 7 system doesn't have:
 # a plain zstd binary first, replaced when the zstd package is installed

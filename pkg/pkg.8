@@ -1,4 +1,4 @@
-.TH PKG 8 2026-12-02 "pkg 1.0" "System Administration"
+.TH PKG 8 2026-12-05 "pkg 1.1" "System Administration"
 .SH NAME
 pkg \- build, install and upgrade the distro's packages from recipes
 .SH SYNOPSIS
@@ -17,6 +17,25 @@ Recipes live in a git clone of the distro's repo, under
 .IR recipes/ .
 Each package is built on the machine that installs it, in a clean root, and kept in a package cache.
 Nothing on the system changes unless a command is run to change it.
+.SH OTHER DISTROS
+On Arch, Fedora, Debian and the distros like them,
+.B pkg
+installs only the repo's own projects: recipes whose sources are directories of the repo, with nothing downloaded.
+It builds them on the system and installs them under
+.IR /usr/local .
+It takes everything they depend on from the distro's own packages.
+The map of those packages is
+.IR recipes/.hosts/ID ,
+found by
+.IR /etc/os-release 's
+.B ID
+and
+.BR ID_LIKE .
+Missing packages are installed with the distro's package manager, which asks first unless
+.B \-y
+is given.
+Changing the system takes root:
+.BR "sudo pkg install page" .
 .SH COMMANDS
 .TP
 .BI build " NAME" ...
@@ -186,6 +205,28 @@ builds on the system itself.
 .B 1
 builds only in a clean root.
 Unset, a clean root is used once the build base's packages exist.
+.TP
+.B PKG_HOST
+.B native
+treats the system as the distro, whatever it is.
+.BR arch ,
+.B fedora
+or
+.B debian
+treats it as that distro (see
+.BR "OTHER DISTROS" ).
+Unset: from
+.IR /etc/os-release ,
+unless
+.B pkg
+installed the system's base-files, or
+.B \-\-root
+is given.
+.TP
+.B PKG_PREFIX
+Where the repo's projects install on another distro.
+Default:
+.IR /usr/local .
 .SH FILES
 .TP
 .I /var/lib/pkg/installed/NAME/

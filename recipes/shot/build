@@ -2,4 +2,4 @@
 # shot, from this repo's shot/ (pkg 1.0): its version is the last commit to it
 cd shot
 make
-make PREFIX=/usr DESTDIR="$1" install
+make PREFIX="${PKG_PREFIX:-/usr}" DESTDIR="$1" install
