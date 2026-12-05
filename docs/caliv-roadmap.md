@@ -232,6 +232,18 @@ Progress and deviations (2026-12-05):
 - One look for every component (asked 2026-12-05). Today each component picks its own colours, surface, radii and buttons, so the bar is frosted and the notifications, launcher, panels and OSD aren't. A shared style that every shipped component reads, and that a user's copy can read too: the surface (frosted or solid, the tint), tones, radii, fonts, and button kinds such as the red one for destructive actions. One setting changes them all.
   - The catch: the bar's glass is the wallpaper drawn again, which is right only because no window goes under the bar. Cards and panels sit over windows, so glass there would show the wallpaper through them. Real glass over windows needs dwl to blur what's behind a layer surface, or caliv to read the screen behind it. Deciding which of the two (or glass only where only the wallpaper is behind) comes first.
 
+## 0.9: The app toolkit, and the settings window (moved before 1.0 on 2026-12-05)
+
+Moved from 2.0 (asked 2026-12-05): the settings for 0.8's shared look want a real window, and cal wants the same toolkit, so caliv learns to make app windows before 1.0. What 2.0 describes below as the runtime comes here; porting the existing C apps to it stays in 2.0.
+
+- A `Window` root beside `Layer`: xdg_toplevel, title, `app_id`, resizing, dialogs; one process per app (`caliv app NAME`), the same binary as the shell.
+- Partial rebuilds: sub-components with their own state rebuild only their subtree. Designed first; the biggest change to the runtime.
+- Popups and menus as xdg_popup on windows, shortcuts, and scrolling containers with virtualised lists.
+- Shared widget modules (buttons, switches, sliders, lists, dialogs) that the shell's components and the apps both `require`, reading 0.8's style. This settles the `require` question below.
+- The desk bindings the settings window needs (`config`, the palette, fonts).
+- **The settings window** (PLAN's `ctl`), the first app: the shared look (surfaces and glass, tint, tones, radii, fonts, the accent), the bar's options, notification timeout and do not disturb, wallpaper modes. It writes the same files a hand edit would, and the shell redraws as you change them.
+- The costs from 2.0 measured here, on the settings window: time to the first window under 100 ms, memory per app.
+
 ## 1.0
 
 - A week as the only shell.
@@ -244,11 +256,11 @@ Progress and deviations (2026-12-05):
 - clip (its own roadmap): the daemon in C, then `clipboard` and `clipboard.lua` on Super+V as its 0.3.
 - `power.lua`: lock, logout, suspend, reboot, shut down.
 - A window switcher on Alt+Tab in the picker's accordion style: each window a strip with its preview (from screencopy) or icon, the selected one open. Needs foreign toplevels (the new compositor, or dwl with that protocol).
-- cal and todo widgets once they exist.
+- cal, the calendar, as a caliv app on 0.9's toolkit (month, week and day views), and its widget in the bar's clock; todo after it.
 
 ## 2.0 (decided 2026-12-04, after 1.0): caliv as the toolkit for the apps
 
-Decided 2026-12-04; scheduled after 1.0, details to settle then. desk is the shared library for functions; caliv would become the shared program for UI. Every app's windows, buttons, lists and dialogs would be written in Lua, the same way the bar is, and the C that's left would do only the work Lua shouldn't: decoding, rendering documents, file operations and protocols. This replaces the decision above that real applications stay in C: from 2.0 on, only deal, lead, lock, wall's renderer, shot's capture, clip's daemon and the compositor do. It's possible because the hard parts already exist for the shell: the GPU renderer, layout, text, animation, pointer input, reloading on save and errors that keep the last good version. QML apps and web apps work the same way, with a declarative UI in a script language over a native engine.
+Decided 2026-12-04; scheduled after 1.0, details to settle then. Since 2026-12-05 the runtime itself (the `Window` root, partial rebuilds, menus, virtualised lists, shared widgets) comes in 0.9 with the settings window; 2.0 is porting the existing C apps onto it. desk is the shared library for functions; caliv would become the shared program for UI. Every app's windows, buttons, lists and dialogs would be written in Lua, the same way the bar is, and the C that's left would do only the work Lua shouldn't: decoding, rendering documents, file operations and protocols. This replaces the decision above that real applications stay in C: from 2.0 on, only deal, lead, lock, wall's renderer, shot's capture, clip's daemon and the compositor do. It's possible because the hard parts already exist for the shell: the GPU renderer, layout, text, animation, pointer input, reloading on save and errors that keep the last good version. QML apps and web apps work the same way, with a declarative UI in a script language over a native engine.
 
 **Shape:**
 

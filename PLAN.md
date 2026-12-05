@@ -344,6 +344,7 @@ The desktop shell, after Quickshell. Today every surface on the edge of the scre
 - **It outlives dwl.** Components only see a `compositor` service (workspaces, windows, the mode); behind it, a dwl backend reads `dwl-ipc-unstable-v2`, and the new compositor's backend reads standard protocols (`ext-workspace-v1`, `wlr-foreign-toplevel-management`) plus a small extension for the floating/tiling mode. Everything else caliv uses is standard, so moving to the new compositor changes no component.
 - **What moves into it:** bar, run, notify's cards, OSD and server, vol's mixer, blue and net as panels, clip's picker, wall's browser, power, and later cal and todo widgets. **What stays in C:** real applications (deal, lead, files, page, view, mark, shot), lock, wall's renderer, clip's daemon, and the compositor.
 - It changes Phase 3 for the apps it replaces: bar and run move into caliv rather than onto desk, and desk becomes caliv's foundation.
+- **0.9, before 1.0 (moved 2026-12-05):** the app runtime (`Window`, partial rebuilds, menus, virtualised lists, shared widgets) and its first app, the settings window for 0.8's shared look (project 18, `ctl`). cal comes after 1.0 as a caliv app on it.
 - **2.0, after 1.0 (decided 2026-12-04):** caliv as the UI toolkit for the apps too. Windows and widgets would be in Lua, with the heavy work in C modules on desk, one process per app, starting with vol's mixer, blue and net, then view, files and page. This replaces "what stays in C" above for everything but deal, lead, lock and the compositor. Details are in the roadmap's 2.0 section.
 
 | Version | Milestone | Status |
@@ -356,8 +357,9 @@ The desktop shell, after Quickshell. Today every surface on the edge of the scre
 | 0.6 | The notification server and cards; notify's daemon removed | Done |
 | 0.7 | caliv draws the wallpaper: an accordion picker, sketch-and-reveal transitions, a frosted bar; every existing surface now in caliv | Done (every mode and an external output left for 0.8) |
 | 0.8 | Several outputs, one look for every component, reference docs, measuring | Planned |
+| 0.9 | The app toolkit (`Window`, partial rebuilds, menus, virtualised lists, shared widgets) and the settings window | Planned (moved from 2.0 on 2026-12-05) |
 | 1.0 | A week of use, fuzzing, failure checks, README, tag | Planned |
-| 2.0 | caliv as the UI toolkit for the apps: `Window`, partial rebuilds, virtualised lists, desk in Lua; the mixer, blue and net as windows, then view, files, page and mark | Decided, after 1.0 |
+| 2.0 | The existing C apps ported to caliv's toolkit: the mixer, blue and net as windows, then view, files, page and mark | Decided, after 1.0 |
 
 ### note (idea, not scheduled)
 
@@ -374,7 +376,7 @@ Noted 2026-11-28 so it isn't forgotten. No roadmap yet, and no place in the orde
 Noted 2026-11-28. Two separate apps, connected later. No roadmaps yet, and no place in the order above.
 
 - **`todo`:** a to-do list. Tasks with a title, optional notes, a due date and time, done or not; lists or tags to group them.
-- **`cal`:** a calendar with month, week and day views and events on them, in the GUI style of `files` (desk window, mouse first).
+- **`cal`:** a calendar with month, week and day views and events on them, mouse first, as a caliv app on the toolkit from caliv 0.9 (decided 2026-12-05).
 - **Connected later:** tasks with a due date show on the calendar, and finishing one there marks it done in `todo`. Both read the same store, or `cal` reads `todo`'s, so neither keeps a copy of the other's data. `notify` could remind of both.
 - Open questions for the roadmaps: the storage format (plain text in a folder like `note`, or one file each; iCalendar `.ics` would let them sync with phones and other calendars later), whether `todo` is a GUI or a terminal app, and recurring tasks and events.
 
@@ -554,7 +556,7 @@ Open questions: the name; our own init in place of runit, much later, if ever; t
 | 15 | `mount` | Storage and removable-device manager (udisks2) |
 | 16 | `view` | Image viewer |
 | 17 | `files` | Graphical file manager, a normal mouse-first explorer; roadmap in `docs/files-roadmap.md` |
-| 18 | `ctl` | Desktop configuration tool for fonts, theme and shared settings |
+| 18 | `ctl` | Desktop configuration tool for fonts, theme and shared settings; the settings window, caliv's first app, in its 0.9 |
 | 19 | `music` | Local music player |
 | 20 | `video` | Video frontend, with mpv as the playback backend |
 | 21 | `page` | PDF and document reader on libmupdf (PDF, EPUB, DOCX, ODT, and markdown through mark); 0.6 done, 1.0 next; roadmap in `docs/page-roadmap.md` |
