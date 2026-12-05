@@ -189,6 +189,14 @@ Progress and deviations (2026-12-04):
 - `notifications.lua`: cards, actions, markup, icons, urgency, do not disturb and the history panel, with cards sliding in and the stack moving up as one closes.
 - Check: notify's 1.0 checks against caliv.
 
+Progress and deviations (2026-12-05):
+
+- Done: `Text` over lines (`wrap`, `max_lines` with "…", `markup` with links and `on_link`), laid out in `rich.c` from notify's parser and kept between frames; images given as pixels (`render_image_put`, under `memory:` names) for `image-data`; Layer `input = "shape"`, the input region only where widgets have handlers.
+- Done: the server in `notifications.c` (Notify with every hint notify read, replacing in place and from history, CloseNotification, actions, persistence, do not disturb kept in `~/.local/state/caliv/notifications`, a flood bounded, `org.desk.Notify` for the command line). It asks for the name in a queue, so with another server running caliv takes over when it quits. Level popups (the `value` hint) are taken and left to the OSD.
+- Deviation: two components, not one: `notifications.lua` for the cards (a strip on the right with `input = "shape"`, so exit animations aren't cut by a surface shrinking) and `history.lua` for the panel, since a component has one Layer. The cards step aside while the history is open.
+- Done: notify is only its command line (0.5.0); its daemon, config and D-Bus service file are gone.
+- Next: the hand checks with real applications, then the release.
+
 ## 0.7: The wallpaper, its picker and its transitions
 
 Decided 2026-12-04, from two r/unixporn videos the user picked: caliv draws the wallpaper itself, so changing it can animate and the bar can show it frosted. The picker follows one video, the transition the other.
