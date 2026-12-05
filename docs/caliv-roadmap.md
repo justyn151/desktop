@@ -181,7 +181,7 @@ Progress and deviations (2026-12-04):
 - Done: Wi-Fi in the `network` service, ported from net's core (the networks in range, read only while the panel reads them; on and off, scanning, joining saved, open and new WPA2/WPA3 networks with a password saved to the user, leaving, forgetting; a profile made with a wrong password is deleted and the password asked again), `Input { secret = true }` for the password, and `wifi.lua`, the panel; the bar's network chip opens it. Left to net: enterprise (802.1X) and hidden networks, IP details, autoconnect.
 - Done: `origin_x`/`origin_y` for scale and rotation, so the panels grow out of the bar's top-right corner and shrink back into it on closing, in place of the circle reveal; the launcher grows from its top edge. A row in the panels opens on a click into a card with its actions. The bar's workspaces can show their numbers (`workspace_numbers` in `bar.lua`).
 - Done: `brightness.set(p)` and `brightness.change(d)`, through logind's `SetBrightness` on the system bus caliv already holds, stepping as dwl's keys do; a change shows at once and the kernel's uevent confirms it.
-- Next: the 0.5 checks and the release.
+- Done (2026-12-05): the 0.5 checks, automated and by hand with real devices (in caliv's README), and the release, 0.5.0.
 
 ## 0.6: Notifications
 
