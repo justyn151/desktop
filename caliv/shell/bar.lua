@@ -6,8 +6,9 @@
 --   right   notifications, Bluetooth, network, volume, battery
 --
 -- Workspaces: click to go, right-click to add or take one from the view,
--- scroll to step through. Volume: scroll to change, click to mute,
--- right-click for the mixer. Hover the status icons for more.
+-- scroll to step through. The status icons all work alike: click for the
+-- panel, right-click for the quick switch (do not disturb, Bluetooth, Wi-Fi,
+-- mute); scroll the volume to change it. Hover them for more.
 
 local font = theme.sans -- caliv.conf's [font] sans
 local height = 34   -- The island's own height.
@@ -205,7 +206,9 @@ local function bluetooth_chip()
   return chip {
     id = "bluetooth",
     on_hover = hover("bluetooth"),
-    on_click = closing(function() caliv.send("bluetooth", "toggle") end, "bluetooth"),
+    on_click = closing(function(button)
+      if button == "right" then bluetooth.set_powered(not bluetooth.powered) else caliv.send("bluetooth", "toggle") end
+    end, "bluetooth"),
     Icon { icon, size = 16, color = bluetooth.powered and on_surface or on_variant },
     hovering.bluetooth.value and label(text, { enter = { opacity = 0 } }) or nil,
   }
@@ -226,7 +229,9 @@ local function network_chip()
   return chip {
     id = "network",
     on_hover = hover("network"),
-    on_click = closing(function() caliv.send("wifi", "toggle") end, "wifi"),
+    on_click = closing(function(button)
+      if button == "right" then network.set_wifi(not network.wifi.enabled) else caliv.send("wifi", "toggle") end
+    end, "wifi"),
     Icon { icon, size = 16, color = network.connected and on_surface or on_variant },
     hovering.network.value and label(text, { enter = { opacity = 0 } }) or nil,
   }
@@ -241,7 +246,7 @@ local function volume_chip()
     id = "volume",
     -- Muting with the mixer open leaves it open, to show it.
     on_click = closing(function(button)
-      if button == "right" then caliv.send("mixer", "toggle", "output") else audio.toggle_muted() end
+      if button == "right" then audio.toggle_muted() else caliv.send("mixer", "toggle", "output") end
     end, "mixer"),
     on_scroll = function(steps) audio.change_volume(-steps * 0.05) end,
     -- Muted: the crossed speaker, dimmed like the other off states.

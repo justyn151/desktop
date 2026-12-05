@@ -52,12 +52,14 @@ One caliv runs per Wayland display: a second one says so and exits.
 stderr when it didn't (caliv isn't running, there's no such component, it
 has no `on_message` or failed in it). With no words it only checks that the
 component is loaded. dwl's Super+D runs `caliv msg launcher toggle`, and
-`run` when that fails. The bar's volume chip opens the sound panel on a right-click
+`run` when that fails. The bar's status chips all open their panel on a
+click and do their quick switch on a right-click. The volume chip opens the sound panel
 (`caliv msg mixer toggle`, or `toggle input`, `apps`, `devices` for a tab),
 its Bluetooth chip the Bluetooth panel on a click (`caliv msg bluetooth
 toggle`), its network chip the Wi-Fi panel (`caliv msg wifi toggle`), and
 its bell the notification history (`caliv msg history toggle`, or `notify
-history`; a right-click turns do not disturb on and off). The panels take the keyboard once clicked, so typing goes on to
+history`). A right-click turns do not disturb on and off on the bell, Bluetooth
+and Wi-Fi on and off on theirs, and mutes on the volume chip. The panels take the keyboard once clicked, so typing goes on to
 the window until then; a click outside, or Escape, closes them. They sit
 below the bar rather than over it, so a click on the bar closes them and
 still does what it does: another chip's panel opens in the same click.
@@ -562,7 +564,7 @@ By hand, on the real session:
       `vol up`, `vol down` and `vol mute`
 - [ ] Everything the old bar did: workspaces (click, right-click, scroll),
       network (click opens net), Bluetooth (click opens
-      blue), volume (scroll, click mutes, right-click opens the mixer),
+      blue), volume (scroll, click opens the mixer, right-click mutes),
       notifications (count, do not disturb, click for the history), clock
 - [ ] With an external output: each bar shows its own output's workspaces
 - [ ] Then: dwl starts caliv instead of bar (`dwl -s caliv`), and bar is
