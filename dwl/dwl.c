@@ -3937,8 +3937,9 @@ run(char *startup_cmd)
 		close(piperw[0]);
 	}
 
+	/* caliv draws the wallpaper and serves wall's socket; wall is only
+	 * the browser (Super+W) now. */
 	wall_path = findwall();
-	spawnwall(0);
 
 	/* Mark stdout as non-blocking to avoid the startup script
 	 * causing dwl to freeze when a user neither closes stdin

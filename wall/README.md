@@ -106,8 +106,12 @@ The palette is written atomically to `$XDG_CACHE_HOME/wall/colors.conf`, or `$HO
 
 Run the renderer from within the dwl session using `./wall` or the installed executable. The launch options are `-c PATH` for an alternative configuration file, `-i PATH` for an image override, `-m MODE` for a mode override, and `-h` for usage. Use the same Wayland session environment for subsequent commands.
 
-The integrated dwl build starts the renderer automatically, restores the
-saved wallpaper, and stops its session-owned child at exit. **Super+W**
+[caliv](../caliv/README.md) draws the wallpaper now: it serves this
+socket and keeps the same saved selection, so the commands and the browser
+below work against it, and dwl no longer starts the renderer. Run `wall`
+yourself to use the renderer without caliv; caliv waits while it runs.
+Earlier, the integrated dwl build started the renderer automatically,
+restored the saved wallpaper, and stopped its session-owned child at exit. **Super+W**
 opens the browser. Repeating the shortcut or launching another
 `wall --browse` in the same session leaves the existing browser open.
 See the [dwl session setup](../dwl/README.md#wallpaper-session) for build

@@ -1989,9 +1989,9 @@ static Node *read_node(Script *script, int t, uint64_t parent_key, int index)
         char *expanded = desk_expand_home(path);
         node->image = expanded ? tree_strdup(script->tree, expanded) : path;
         free(expanded);
-        static const char *const fit_names[] = {"contain", "cover", "fill"};
-        static const int fit_values[] = {FIT_CONTAIN, FIT_COVER, FIT_FILL};
-        node->fit = choice_field(script, t, "fit", fit_names, fit_values, 3, FIT_CONTAIN);
+        static const char *const fit_names[] = {"contain", "cover", "fill", "center"};
+        static const int fit_values[] = {FIT_CONTAIN, FIT_COVER, FIT_FILL, FIT_CENTER};
+        node->fit = choice_field(script, t, "fit", fit_names, fit_values, 4, FIT_CONTAIN);
     } else if (kind == NODE_INPUT) {
         read_input(script, t, node);
     } else if (kind == NODE_ARC) {

@@ -214,6 +214,12 @@ Decided 2026-12-04, from two r/unixporn videos the user picked: caliv draws the 
 - The bar's frosted glass: the island's background can be the wallpaper behind it, blurred and darkened (`background = "wallpaper"` with `blur` and a tint). Windows never go under the bar, so this is true glass without the compositor's help; it follows the transition as the wallpaper changes.
 - Check: every surface the desktop had on 2026-12-03 outside the real applications is now drawn by caliv, and bar, run, notify's daemon and wall's renderer and browser are uninstalled.
 
+Progress and deviations (2026-12-05):
+
+- Done: the wallpaper itself. `wallpaper.c` keeps wall's state and serves wall's control socket (`WALL1` SET, GET, RELOAD, STOP) under wall's lock, so `wall --set`, `wall --get` and wall's browser work against caliv; the selection is saved in wall's file and the palette written by `wall --generate-colors`. While wall's renderer holds the lock caliv waits and takes over when it quits. `wallpaper.lua` draws it on every output in the background layer, with wall's modes (`Image` gained `fit = "center"`), the new one fading in over the old until the transition comes. dwl no longer starts wall's renderer.
+- Deviation: the picker isn't written yet, so Super+W still opens wall's browser, which talks to caliv.
+- Next: the picker, then the transition, then the frosted bar.
+
 ## 0.8: Polish
 
 - Several outputs: components per output or on the focused one, outputs coming and going.

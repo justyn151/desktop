@@ -11,7 +11,9 @@ notifications as cards ([shell/notifications.lua](shell/notifications.lua))
 with a history panel ([shell/history.lua](shell/history.lua)) from the bar's
 bell; notify keeps only its command line. The bar
 ([shell/bar.lua](shell/bar.lua)) came in 0.3, the launcher and the OSD in
-0.4, the sound, Bluetooth and Wi-Fi panels in 0.5.
+0.4, the sound, Bluetooth and Wi-Fi panels in 0.5. 0.7 is under way: caliv
+draws the wallpaper ([shell/wallpaper.lua](shell/wallpaper.lua)) and serves
+wall's control socket, so `wall --set` and wall's browser change it.
 
 ## Build and install
 
@@ -36,7 +38,7 @@ caliv --snapshot COMPONENT.lua OUT.png [-w WIDTH] [-H HEIGHT] [-s SCALE]
 `caliv` loads every `*.lua` in `~/.config/caliv/` (or `DIRECTORY`) in name
 order and draws each on its layer surfaces. The shipped components
 ([shell/](shell/): `bar.lua`, `bluetooth.lua`, `history.lua`, `launcher.lua`,
-`mixer.lua`, `notifications.lua`, `osd.lua`, `wifi.lua`) are written there
+`mixer.lua`, `notifications.lua`, `osd.lua`, `wallpaper.lua`, `wifi.lua`) are written there
 the first time a caliv that has them starts. The directory's `.shipped`
 lists them with a hash of what was written: a new caliv adds the components
 it brings and replaces the ones still exactly as an earlier caliv wrote
@@ -197,7 +199,7 @@ dropped with their text kept), `link_color` (default `theme.accent`), and
 `on_link(url)` for a click on a link (the pointer shows a hand over one).
 `Icon`: `icon`, `font` (default
 `theme.icon_font`), `size`, `color`. `Image`: `path` (or the first entry),
-`fit`: `contain` (default), `cover` or `fill`. `Arc`: `from` and `to`
+`fit`: `contain` (default), `cover`, `fill`, or `center` (the image's own pixels, one to one with the output's, centered). `Arc`: `from` and `to`
 (fractions of the turn, so `to = 0.25` is a quarter), `thickness` (4),
 `color` (`theme.accent`), `track` (a color drawn under the whole ring, or
 nil); its size is its `width` and `height`.
@@ -308,6 +310,8 @@ Read in a binding, these build the component again when they change.
 | `notifications.set_dnd(b)`, `.toggle_dnd()`, `.hold(b)`, `.set_viewing(b)` | Do not disturb; hold the cards' timers while the pointer is on them (letting go gives each what it had left and a second); the history is on screen (it's all read, and so is what comes meanwhile) |
 | `notifications.setup { timeout, max_visible, history }` | Seconds a card stays (6; low urgency 60%, critical until dismissed), cards at once (4), history entries kept (100) |
 | `notifications.open_link(url)` | Open an http, https or mailto link with `xdg-open` |
+| `wallpaper.path`, `.mode`, `.background`, `.owned` | The wallpaper (`nil` in `solid` mode or with none), its mode as wall.conf names it (`fill`, `fit`, `stretch`, `center`, `solid`), the background color from wall.conf, and whether caliv draws it (it holds wall's lock) |
+| `wallpaper.set(path [, mode])` | Change it, as `wall --set` does: saved for the next start, and the palette regenerated when wall.conf's `[colors]` is on. Returns true, or false and why |
 | `brightness.present`, `.percent` | The first backlight, 0 to 100 |
 | `brightness.set(p)`, `brightness.change(d)` | Set it to `p` percent, or move it by `d` percent as dwl's keys step (a percent at a time below 10%), through logind's `SetBrightness`; it never goes dark |
 | `apps.search(query, { limit = 50, commands })` | The desktop's applications, and the commands on `PATH` (by default only when `query` isn't empty), matched as `run` matches; a list of `{ id, name, generic, icon, terminal, command }` and the count before `limit`. `icon` is a path from the icon theme (GTK's, then hicolor, Adwaita, breeze), or `nil` |
@@ -462,6 +466,10 @@ Not yet, and when they come:
 - Notifications: sound hints are ignored, there's no activation token
   with an action (the spec's `ActivationToken`), and the history is lost
   when caliv quits.
+- The wallpaper is decoded on the main thread: a large PNG holds every
+  surface for a moment when it changes. `wall --reload` rereads wall.conf's
+  background and `[colors]` but keeps the selection (wall's renderer
+  applied wall.conf's path too).
 
 ## Checks on dwl
 
@@ -602,3 +610,20 @@ checks above cover each of them in the headless session.
       dnd`: the bell crosses out, cards stop, critical ones still come; it
       survives a restart of caliv
 - [ ] vol's and the brightness keys' level popups don't show as cards
+
+0.7 so far, in a headless dwl with private config, state and cache
+directories (2026-12-05): with wall's renderer running caliv waits, and
+after `wall --stop` takes the socket within two seconds and answers `wall
+--get`; `wall --set FILE --mode fit` changes it with the new one fading in
+over the old, saves the selection in wall's format and writes the palette,
+which the bar follows; a missing file and a file that isn't an image are
+refused with wall's messages; `center` draws the image at its own size and
+`solid` only the background.
+
+0.7, by hand:
+
+- [ ] After `make -C dwl install` and a restart of dwl, the wallpaper comes
+      from caliv alone (`pgrep -x wall` finds nothing until Super+W)
+- [ ] Super+W's browser changes it, with the fade, and the palette follows
+- [ ] Every mode from `wall --set FILE --mode M` looks as wall drew it
+- [ ] An external output gets the wallpaper at its own size and scale

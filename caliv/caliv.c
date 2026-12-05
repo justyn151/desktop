@@ -1062,6 +1062,7 @@ void services_lua(struct lua_State *L)
     apps_lua(L);
     status_lua(L);
     notifications_lua(L);
+    wallpaper_lua(L);
 }
 
 const char *output_name(struct wl_output *wl_output)
@@ -2058,7 +2059,8 @@ static int loop_timeout(void)
         if (deadline >= 0 && (soonest < 0 || deadline < soonest))
             soonest = deadline;
     }
-    double services[] = {battery_deadline(), status_deadline(now), audio_deadline(), notifications_deadline()};
+    double services[] = {battery_deadline(), status_deadline(now), audio_deadline(), notifications_deadline(),
+                        wallpaper_deadline()};
     for (size_t i = 0; i < sizeof services / sizeof *services; ++i) {
         if (services[i] >= 0 && (soonest < 0 || services[i] < soonest))
             soonest = services[i];
@@ -2172,13 +2174,14 @@ static int run(const char *directory)
         fprintf(stderr, "caliv: can't set up the keyboard\n");
     battery_start();
     notifications_start();
+    wallpaper_start();
     status_dispatch(now_seconds());
     notifications_dispatch(now_seconds());
     wl_display_roundtrip(caliv.display); /* Outputs' names, done events and the compositor's state. */
     components_scan();
     errors_update();
 
-    enum { FD_DISPLAY, FD_INOTIFY, FD_PALETTE, FD_SIGNAL, FD_AUDIO, FD_BATTERY, FD_REPEAT, FD_IPC, FD_NOTIFY,
+    enum { FD_DISPLAY, FD_INOTIFY, FD_PALETTE, FD_SIGNAL, FD_AUDIO, FD_BATTERY, FD_REPEAT, FD_IPC, FD_NOTIFY, FD_WALLPAPER,
            FD_STATUS, FD_FIXED = FD_STATUS + STATUS_FDS };
     caliv.running = true;
     int status = 0;
@@ -2209,6 +2212,7 @@ static int run(const char *directory)
         fds[FD_IPC] = (struct pollfd){ipc_fd(), POLLIN, 0};
         status_pollfds(fds + FD_STATUS);
         notifications_pollfd(&fds[FD_NOTIFY]);
+        wallpaper_pollfd(&fds[FD_WALLPAPER]);
         /* Each script's commands and files, in component order. */
         size_t used = FD_FIXED;
         struct component *component, *next;
@@ -2277,6 +2281,7 @@ static int run(const char *directory)
         audio_tick(now);
         status_dispatch(now);
         notifications_dispatch(now);
+        wallpaper_dispatch(fds[FD_WALLPAPER].revents & POLLIN, now);
         if (fds[FD_INOTIFY].revents & POLLIN)
             directory_changed();
         if (fds[FD_PALETTE].revents && desk_watch_changed(&caliv.palette_watch, fds[FD_PALETTE].revents))
@@ -2312,6 +2317,7 @@ static int run(const char *directory)
     battery_stop();
     apps_stop();
     notifications_stop();
+    wallpaper_stop();
     status_stop();
     compositor_finish();
     pointer_release();

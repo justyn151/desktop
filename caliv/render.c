@@ -1146,6 +1146,9 @@ static void draw_image(const Node *node, Rect r, double scale, float opacity)
         float s = fmaxf(r.w / iw, r.h / ih);
         float cut_x = (1 - r.w / (iw * s)) / 2, cut_y = (1 - r.h / (ih * s)) / 2;
         uv[0] = cut_x, uv[1] = cut_y, uv[2] = 1 - cut_x, uv[3] = 1 - cut_y;
+    } else if (node->fit == FIT_CENTER) {
+        box.w = iw, box.h = ih;
+        box.x = (float)round(r.x + (r.w - iw) / 2), box.y = (float)round(r.y + (r.h - ih) / 2);
     }
     glBindTexture(GL_TEXTURE_2D, texture);
     glUniform1f(gl.u_mode, 2);

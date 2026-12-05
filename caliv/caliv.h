@@ -51,6 +51,7 @@ enum fit {
     FIT_CONTAIN, /* The whole image, letterboxed. */
     FIT_COVER,   /* Filled, cut to the box. */
     FIT_FILL,    /* Stretched. */
+    FIT_CENTER,  /* At its own size in the output's pixels, centered. */
 };
 
 /* What can animate, and the names components use for them. */
@@ -393,6 +394,7 @@ enum {
     WATCH_APPS = 1 << 11,
     WATCH_METER = 1 << 12,   /* audio.meter: a peak moved. */
     WATCH_WIFI = 1 << 13,    /* network.networks() and the Wi-Fi state. */
+    WATCH_WALLPAPER = 1 << 14,
 };
 
 /* For services' Lua functions: what = WATCH_* was read; it counts when a
@@ -504,6 +506,14 @@ void notifications_pollfd(struct pollfd *fd);
 double notifications_deadline(void);
 void notifications_dispatch(double now);
 void notifications_lua(struct lua_State *L);
+
+/* wallpaper.c: the wallpaper's state, and wall's control socket. */
+void wallpaper_start(void);
+void wallpaper_stop(void);
+void wallpaper_pollfd(struct pollfd *fd);
+double wallpaper_deadline(void);
+void wallpaper_dispatch(bool readable, double now);
+void wallpaper_lua(struct lua_State *L);
 
 /* anim.c */
 
