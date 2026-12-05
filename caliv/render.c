@@ -604,8 +604,98 @@ static bool svg_load(const char *path, DeskImage *image, char *error, size_t err
 }
 
 /* Any image caliv draws: SVG through librsvg, the rest through desk. */
+/* Images given as pixels rather than files, under memory: names. */
+struct memory_image {
+    char *name;
+    unsigned char *pixels; /* Premultiplied RGBA. */
+    int width, height;
+};
+
+static struct memory_image *memory_images;
+static size_t memory_count;
+
+static struct memory_image *memory_find(const char *name)
+{
+    for (size_t i = 0; i < memory_count; ++i) {
+        if (strcmp(memory_images[i].name, name) == 0)
+            return &memory_images[i];
+    }
+    return NULL;
+}
+
+/* Forget a drawn copy, so the next draw takes the new pixels. */
+static void image_forget(const char *path)
+{
+    for (size_t i = 0; i < gl.image_count; ++i) {
+        if (strcmp(gl.images[i].path, path) != 0)
+            continue;
+        if (gl.images[i].texture)
+            glDeleteTextures(1, &gl.images[i].texture);
+        free(gl.images[i].pixels);
+        free(gl.images[i].path);
+        gl.images[i] = gl.images[--gl.image_count];
+        return;
+    }
+}
+
+bool render_image_put(const char *name, const unsigned char *pixels, int width, int height)
+{
+    if (strncmp(name, "memory:", 7) != 0 || width <= 0 || height <= 0)
+        return false;
+    size_t bytes = (size_t)width * (size_t)height * 4;
+    unsigned char *copy = malloc(bytes);
+    if (!copy)
+        return false;
+    memcpy(copy, pixels, bytes);
+    struct memory_image *image = memory_find(name);
+    if (!image) {
+        struct memory_image *grown = realloc(memory_images, (memory_count + 1) * sizeof *grown);
+        char *owned = strdup(name);
+        if (!grown || !owned) {
+            if (grown)
+                memory_images = grown;
+            free(owned);
+            free(copy);
+            return false;
+        }
+        memory_images = grown;
+        image = &memory_images[memory_count++];
+        *image = (struct memory_image){.name = owned};
+    }
+    free(image->pixels);
+    image->pixels = copy;
+    image->width = width;
+    image->height = height;
+    image_forget(name);
+    return true;
+}
+
+void render_image_drop(const char *name)
+{
+    struct memory_image *image = memory_find(name);
+    if (!image)
+        return;
+    free(image->name);
+    free(image->pixels);
+    *image = memory_images[--memory_count];
+    image_forget(name);
+}
+
 static bool image_decode(const char *path, DeskImage *image, char *error, size_t error_size)
 {
+    if (strncmp(path, "memory:", 7) == 0) {
+        const struct memory_image *m = memory_find(path);
+        size_t bytes = m ? (size_t)m->width * (size_t)m->height * 4 : 0;
+        if (!m || !(image->pixels = malloc(bytes))) {
+            snprintf(error, error_size, "no such image");
+            return false;
+        }
+        memcpy(image->pixels, m->pixels, bytes);
+        image->width = (unsigned)m->width;
+        image->height = (unsigned)m->height;
+        image->orientation = 1;
+        return true;
+    }
     if (is_svg(path))
         return svg_load(path, image, error, error_size);
     FILE *file = fopen(path, "rb");

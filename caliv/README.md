@@ -6,11 +6,12 @@ is a Lua file that's reloaded the moment it's saved. It takes after
 Quickshell. The plan, 0.1 to 1.0, is in
 [docs/caliv-roadmap.md](../docs/caliv-roadmap.md).
 
-This is 0.4: the keyboard, text fields and scrolling lists, `caliv msg`,
-and two new components: the launcher ([shell/launcher.lua](shell/launcher.lua)),
-which replaces `run` on Super+D, and the volume and brightness OSD
-([shell/osd.lua](shell/osd.lua)), which replaces notify's. The bar
-([shell/bar.lua](shell/bar.lua)) came in 0.3. Popups move to 0.5.
+This is 0.6 in progress: caliv is the notification server, and draws the
+notifications as cards ([shell/notifications.lua](shell/notifications.lua))
+with a history panel ([shell/history.lua](shell/history.lua)) from the bar's
+bell; notify keeps only its command line. The bar
+([shell/bar.lua](shell/bar.lua)) came in 0.3, the launcher and the OSD in
+0.4, the sound, Bluetooth and Wi-Fi panels in 0.5.
 
 ## Build and install
 
@@ -34,8 +35,8 @@ caliv --snapshot COMPONENT.lua OUT.png [-w WIDTH] [-H HEIGHT] [-s SCALE]
 
 `caliv` loads every `*.lua` in `~/.config/caliv/` (or `DIRECTORY`) in name
 order and draws each on its layer surfaces. The shipped components
-([shell/](shell/): `bar.lua`, `bluetooth.lua`, `launcher.lua`, `mixer.lua`, `osd.lua`,
-`wifi.lua`) are written there
+([shell/](shell/): `bar.lua`, `bluetooth.lua`, `history.lua`, `launcher.lua`,
+`mixer.lua`, `notifications.lua`, `osd.lua`, `wifi.lua`) are written there
 the first time a caliv that has them starts. The directory's `.shipped`
 lists them with a hash of what was written: a new caliv adds the components
 it brings and replaces the ones still exactly as an earlier caliv wrote
@@ -48,14 +49,29 @@ One caliv runs per Wayland display: a second one says so and exits.
 stderr when it didn't (caliv isn't running, there's no such component, it
 has no `on_message` or failed in it). With no words it only checks that the
 component is loaded. dwl's Super+D runs `caliv msg launcher toggle`, and
-`run` when that fails; notify leaves its own OSD out while `caliv msg osd`
-succeeds. The bar's volume chip opens the sound panel on a right-click
+`run` when that fails. The bar's volume chip opens the sound panel on a right-click
 (`caliv msg mixer toggle`, or `toggle input`, `apps`, `devices` for a tab),
 its Bluetooth chip the Bluetooth panel on a click (`caliv msg bluetooth
-toggle`), and its network chip the Wi-Fi panel (`caliv msg wifi toggle`). The panels take the keyboard once clicked, so typing goes on to
+toggle`), its network chip the Wi-Fi panel (`caliv msg wifi toggle`), and
+its bell the notification history (`caliv msg history toggle`, or `notify
+history`; a right-click turns do not disturb on and off). The panels take the keyboard once clicked, so typing goes on to
 the window until then; a click outside, or Escape, closes them. They sit
 below the bar rather than over it, so a click on the bar closes them and
 still does what it does: another chip's panel opens in the same click.
+
+**Notifications:** caliv owns `org.freedesktop.Notifications` on the
+session bus (spec 1.2, with actions, markup, links, images and
+persistence) and `org.desk.Notify` beside it, which `notify dnd`, `notify
+history` and `notify clear` use. It asks for the name in a queue: with
+another server running (mako, dunst, an older notify) it says so and takes
+over when that one quits. Cards come in at the top right; the pointer over
+them holds their timers; a click runs the default action or dismisses, a
+middle click dismisses one and a right click all. What expires goes to
+the history unread; what's dismissed goes there read. Do not disturb sends
+everything but critical ones straight to the history, and is kept in
+`~/.local/state/caliv/notifications`. The history lives as long as caliv
+does. Level popups (the `value` hint, as vol and `notify osd` send) are
+taken and left to the OSD, which shows the same changes from the services.
 
 - **Saving a file reloads that component** and nothing else. Adding a file
   loads it; removing or renaming it away closes it.
@@ -213,7 +229,7 @@ is a `Column` whose children animate by default: `animate.position`
 | `output` | `all` (default: one surface per output), an output's name such as `eDP-1`, or `focused` |
 | `namespace` | The layer surface's namespace, for compositor rules (default `caliv`) |
 | `visible` | `false` plays the widgets' `exit` animations, then closes the surface; `true` opens it again with their `enter` (default `true`) |
-| `input` | `false` lets the pointer through to what's below (default `true`) |
+| `input` | `false` lets the pointer through to what's below (default `true`); `"shape"` takes it only on the widgets with handlers, so clicks anywhere else reach the windows below (the notification cards) |
 | `keyboard` | `none` (default), `exclusive` (takes the keyboard while shown, as a launcher) or `on_demand` (when clicked) |
 
 A component with `output = "all"` is built once per output: `screen.name`
@@ -283,7 +299,12 @@ Read in a binding, these build the component again when they change.
 | `bluetooth.connect(id)`, `disconnect(id)`, `pair(id)`, `forget(id)` | Pairing trusts the device and connects it once paired; forgetting unpairs it. The outcome comes as `bluetooth.notice` |
 | `bluetooth.prompt`, `bluetooth.answer(yes, text)` | caliv is BlueZ's pairing agent while it runs (so the adapter is pairable then; pairing still needs an answer). A question is `{ kind, id, device, code, service, entered }`: `kind` is `confirm` (does the device show `code`?), `authorize` (may it use `service`?), `display` (type `code` on it), `pin` or `passkey` (answer with `text`) |
 | `bluetooth.notice` | What the last action came to, such as `Connected to WH-CH720N` or why it failed, for 6 s |
-| `notifications.present`, `.dnd`, `.unread` | notify's do not disturb and unread count |
+| `notifications.present`, `.dnd`, `.unread`, `.count`, `.waiting`, `.viewing` | Whether caliv owns the server's name, do not disturb, the history's unread count, cards on screen and waiting for a place, and whether the history is on screen |
+| `notifications.popups()`, `.history()` | The cards on screen and the history, newest first: `{ id, app, summary, body, image, icon, desktop, urgency, actions = { { key, label } }, default, resident, time, unread, open }`. `body` is markup; `image` is a file or an image the sender gave as pixels, for `Image`; `icon` is an icon theme name (`apps.icon` finds its file); `open` is false once the sender has been told it closed, when its actions no longer run |
+| `notifications.dismiss(id)`, `.dismiss_all()`, `.invoke(id, key)`, `.clear()` | Dismiss a card (it goes to the history, read) or remove a history entry; every card; run an action (`"default"` when no key) and close it unless resident; empty the history |
+| `notifications.set_dnd(b)`, `.toggle_dnd()`, `.hold(b)`, `.set_viewing(b)` | Do not disturb; hold the cards' timers while the pointer is on them (letting go gives each what it had left and a second); the history is on screen (it's all read, and so is what comes meanwhile) |
+| `notifications.setup { timeout, max_visible, history }` | Seconds a card stays (6; low urgency 60%, critical until dismissed), cards at once (4), history entries kept (100) |
+| `notifications.open_link(url)` | Open an http, https or mailto link with `xdg-open` |
 | `brightness.present`, `.percent` | The first backlight, 0 to 100 |
 | `brightness.set(p)`, `brightness.change(d)` | Set it to `p` percent, or move it by `d` percent as dwl's keys step (a percent at a time below 10%), through logind's `SetBrightness`; it never goes dark |
 | `apps.search(query, { limit = 50, commands })` | The desktop's applications, and the commands on `PATH` (by default only when `query` isn't empty), matched as `run` matches; a list of `{ id, name, generic, icon, terminal, command }` and the count before `limit`. `icon` is a path from the icon theme (GTK's, then hicolor, Adwaita, breeze), or `nil` |
@@ -300,8 +321,7 @@ Read in a binding, these build the component again when they change.
 The compositor service speaks dwl's IPC (`dwl-ipc-unstable-v2`); on the new
 compositor it will speak ext-workspace and foreign toplevels, and components
 won't see the difference. Actions are refused in bindings: call them from
-handlers and timers. Notifications are read-only until caliv 0.6; until
-then the bar opens `notify history`.
+handlers and timers.
 
 ### What a component can use
 
@@ -436,6 +456,9 @@ Not yet, and when they come:
   surface sized by its content takes its new size at once while the content
   animates. A bar (full width, fixed height) isn't affected.
 - An image's EXIF orientation isn't applied yet.
+- Notifications: sound hints are ignored, there's no activation token
+  with an action (the spec's `ActivationToken`), and the history is lost
+  when caliv quits.
 
 ## Checks on dwl
 
@@ -492,6 +515,21 @@ Wi-Fi's in one click. `brightness.set` and `.change` move the real
 backlight through logind, stepping a percent at a time below 10% and
 stopping at 1%, and watchers see each step.
 
+0.6 so far, in a headless dwl on a private session bus with a virtual
+pointer, and offscreen (2026-12-05): `Text` wraps, stops at `max_lines`
+with "…", draws `<b>`, `<i>`, `<u>`, links and entities, and a click on a
+link calls `on_link` while one beside it reaches the parent's `on_click`;
+the server answers `GetServerInformation` as caliv; with `max_visible` at 2
+the third card waits and comes when one goes; a dismissed card goes to the
+history read, an expired one unread, a critical one stays; do not disturb
+sends straight to the history; an action reaches `notify-send -A`;
+`CloseNotification`, `-r` replacing in place (in history too), `Clear`
+and `ToggleHistory` do what they say; the pointer over the cards holds
+them past their time; `image-data` shows, and a malformed one (a stride
+too small for its width) shows none; a 20 KB body and a flood are taken;
+`notify send`, `close`, `dnd`, `history`, `clear` and `osd` work against
+it; clean under ASan and UBSan apart from libdbus's leaks inside Mesa.
+
 By hand, on the real session:
 
 - [ ] `caliv` beside bar: the shipped bar appears on every output, sharp at
@@ -539,3 +577,22 @@ By hand, on the real session:
       then the list comes back; `rfkill block bluetooth`: it says blocked
 - [ ] Wi-Fi: join a saved network, an open one and a new WPA2 one with its
       password; a wrong password asks again; leave and forget one
+
+0.6, by hand (notify's checks, against caliv):
+
+- [ ] With notify's daemon stopped and its D-Bus service file gone, caliv
+      takes the name: `notify send hi there` shows a card
+- [ ] Helium's site notifications appear, with their icon, and a click
+      brings the tab forward
+- [ ] Cards slide in at the top right under the bar and the stack closes
+      up as one goes; windows under the empty part of the strip take clicks
+- [ ] Hovering a card holds it; leaving lets it go a second later
+- [ ] A link in a body opens the browser; an action button runs
+      (`notify-send -A yes=Yes -A no=No hi`)
+- [ ] The bell opens the history: unread dots, then read; an entry's
+      click runs its default action; the cross and a right click remove
+      it; the wheel scrolls; Escape after a click closes it
+- [ ] Do not disturb from the panel, the bell's right click and `notify
+      dnd`: the bell crosses out, cards stop, critical ones still come; it
+      survives a restart of caliv
+- [ ] vol's and the brightness keys' level popups don't show as cards

@@ -65,7 +65,7 @@ end
 -- The panels that drop from the bar sit below it, so it stays clickable
 -- while one is open: a click anywhere on the bar closes them and still
 -- does what it does, leaving open only the panel it opens.
-local panels = { "mixer", "bluetooth", "wifi" }
+local panels = { "mixer", "bluetooth", "wifi", "history" }
 local function hide_panels(keep)
   for _, name in ipairs(panels) do
     if name ~= keep then caliv.send(name, "hide") end
@@ -178,8 +178,8 @@ local function notifications_chip()
   return chip {
     id = "notifications",
     on_click = closing(function(button)
-      if button == "left" then exec.run("notify history") else exec.run("notify dnd toggle") end
-    end),
+      if button == "left" then caliv.send("history", "toggle") else notifications.toggle_dnd() end
+    end, "history"),
     Box {
       Icon { notifications.dnd and icons.bell_off or icons.bell, size = 16,
              color = notifications.dnd and on_variant or on_surface },

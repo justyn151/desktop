@@ -60,7 +60,8 @@ struct surface {
     DeskWindow window;
     RenderTarget *target;
     int width, height, exclusive; /* What was asked of the compositor. */
-    bool input;                   /* Takes the pointer; false: an empty input region. */
+    int input;                    /* INPUT_*, as last set. */
+    uint64_t input_shape;         /* INPUT_SHAPE: a hash of the region last set. */
     bool closed;
     bool closing;                 /* Its exit has played: close it from the loop. */
     /* Its own build, for its output; root NULL for the error panel, which
@@ -346,12 +347,47 @@ static bool surface_build(struct surface *surface)
     return true;
 }
 
-static void surface_set_input(struct surface *surface, bool input)
+/* The widgets with handlers, outermost first: the input region of a
+   Layer with input = "shape". Widgets leaving aren't in it. */
+static void shape_add(const Node *node, struct wl_region *region, uint64_t *hash)
 {
+    if (node->ghost)
+        return;
+    if (node->events) {
+        int box[4] = {(int)floorf(node->x), (int)floorf(node->y), (int)ceilf(node->x + node->w),
+                      (int)ceilf(node->y + node->h)};
+        if (region)
+            wl_region_add(region, box[0], box[1], box[2] - box[0], box[3] - box[1]);
+        for (int i = 0; i < 4; ++i)
+            *hash = (*hash ^ (uint64_t)(uint32_t)box[i]) * 1099511628211u;
+        return;
+    }
+    for (int i = 0; i < node->child_count; ++i)
+        shape_add(node->children[i], region, hash);
+}
+
+static void surface_set_input(struct surface *surface, int input)
+{
+    if (input == INPUT_SHAPE) {
+        const Node *root = surface_tree(surface)->root;
+        uint64_t hash = 14695981039346656037u;
+        if (root)
+            shape_add(root, NULL, &hash);
+        if (surface->input == input && surface->input_shape == hash)
+            return;
+        struct wl_region *region = wl_compositor_create_region(caliv.globals.compositor);
+        if (root)
+            shape_add(root, region, &hash);
+        wl_surface_set_input_region(surface->window.surface, region);
+        wl_region_destroy(region);
+        surface->input = input;
+        surface->input_shape = hash;
+        return;
+    }
     if (surface->input == input && surface->window.surface)
         return;
     surface->input = input;
-    if (input) {
+    if (input == INPUT_ALL) {
         wl_surface_set_input_region(surface->window.surface, NULL);
     } else {
         struct wl_region *region = wl_compositor_create_region(caliv.globals.compositor);
@@ -406,6 +442,8 @@ static void surface_draw(void *data, DeskWindow *window)
     double now = now_seconds();
     AnimStore *anims = surface_anims(surface);
     bool moving = surface_layout(surface);
+    if (surface_tree(surface)->layer.input == INPUT_SHAPE)
+        surface_set_input(surface, INPUT_SHAPE); /* Before the frame's commit. */
     /* The error panel counts down: the bar shrinks, then the panel fades. */
     if (component == &caliv.errors && caliv.errors_left) {
         double left = caliv.errors_until - now;
@@ -493,7 +531,7 @@ static void surface_create(struct component *component, struct output *output)
         free(surface);
         return;
     }
-    surface->input = true;
+    surface->input = INPUT_ALL;
     surface_set_input(surface, tree->layer.input);
     wl_list_insert(component->surfaces.prev, &surface->link);
 }
@@ -1023,6 +1061,7 @@ void services_lua(struct lua_State *L)
     battery_lua(L);
     apps_lua(L);
     status_lua(L);
+    notifications_lua(L);
 }
 
 const char *output_name(struct wl_output *wl_output)
@@ -2019,7 +2058,7 @@ static int loop_timeout(void)
         if (deadline >= 0 && (soonest < 0 || deadline < soonest))
             soonest = deadline;
     }
-    double services[] = {battery_deadline(), status_deadline(now), audio_deadline()};
+    double services[] = {battery_deadline(), status_deadline(now), audio_deadline(), notifications_deadline()};
     for (size_t i = 0; i < sizeof services / sizeof *services; ++i) {
         if (services[i] >= 0 && (soonest < 0 || services[i] < soonest))
             soonest = services[i];
@@ -2132,13 +2171,15 @@ static int run(const char *directory)
     if (desk_keyboard_open(&caliv.keyboard.xkb) != 0 || desk_repeat_open(&caliv.keyboard.repeat) != 0)
         fprintf(stderr, "caliv: can't set up the keyboard\n");
     battery_start();
+    notifications_start();
     status_dispatch(now_seconds());
+    notifications_dispatch(now_seconds());
     wl_display_roundtrip(caliv.display); /* Outputs' names, done events and the compositor's state. */
     components_scan();
     errors_update();
 
-    enum { FD_DISPLAY, FD_INOTIFY, FD_PALETTE, FD_SIGNAL, FD_AUDIO, FD_BATTERY, FD_REPEAT, FD_IPC, FD_STATUS,
-           FD_FIXED = FD_STATUS + STATUS_FDS };
+    enum { FD_DISPLAY, FD_INOTIFY, FD_PALETTE, FD_SIGNAL, FD_AUDIO, FD_BATTERY, FD_REPEAT, FD_IPC, FD_NOTIFY,
+           FD_STATUS, FD_FIXED = FD_STATUS + STATUS_FDS };
     caliv.running = true;
     int status = 0;
     while (caliv.running) {
@@ -2167,6 +2208,7 @@ static int run(const char *directory)
         fds[FD_REPEAT] = (struct pollfd){caliv.keyboard.repeat.fd, POLLIN, 0};
         fds[FD_IPC] = (struct pollfd){ipc_fd(), POLLIN, 0};
         status_pollfds(fds + FD_STATUS);
+        notifications_pollfd(&fds[FD_NOTIFY]);
         /* Each script's commands and files, in component order. */
         size_t used = FD_FIXED;
         struct component *component, *next;
@@ -2234,6 +2276,7 @@ static int run(const char *directory)
         battery_dispatch(fds[FD_BATTERY].revents & POLLIN, now);
         audio_tick(now);
         status_dispatch(now);
+        notifications_dispatch(now);
         if (fds[FD_INOTIFY].revents & POLLIN)
             directory_changed();
         if (fds[FD_PALETTE].revents && desk_watch_changed(&caliv.palette_watch, fds[FD_PALETTE].revents))
@@ -2268,6 +2311,7 @@ static int run(const char *directory)
     audio_stop();
     battery_stop();
     apps_stop();
+    notifications_stop();
     status_stop();
     compositor_finish();
     pointer_release();

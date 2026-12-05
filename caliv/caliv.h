@@ -209,6 +209,10 @@ struct Node {
     float measured_w, measured_h;
 };
 
+/* Where a Layer takes the pointer: nowhere, everywhere, or only on the
+   widgets with handlers (input = "shape"), so the rest lets clicks through. */
+enum { INPUT_NONE, INPUT_ALL, INPUT_SHAPE };
+
 /* Where a Layer goes: zwlr_layer_surface_v1's settings. */
 typedef struct {
     uint32_t layer;     /* ZWLR_LAYER_SHELL_V1_LAYER_*. */
@@ -219,7 +223,7 @@ typedef struct {
     const char *output; /* An output's name, "all" or "focused". */
     const char *name_space;
     bool visible;
-    bool input; /* Takes the pointer; false lets clicks through to what's below. */
+    int input; /* INPUT_*: where it takes the pointer; elsewhere clicks go through to what's below. */
     int keyboard; /* ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_*. */
 } LayerConfig;
 
@@ -484,14 +488,22 @@ bool components_post(int count, char **words);
 void apps_stop(void);
 void apps_lua(struct lua_State *L);
 
-/* status.c: network, Bluetooth and notifications, read-only. */
+/* status.c: the network and Bluetooth. */
 void status_dispatch(double now);
 size_t status_pollfds(struct pollfd *fds); /* Fills STATUS_FDS. */
 double status_deadline(double now);
 void status_stop(void);
 bool status_set_brightness(const char *device, uint32_t value); /* logind's SetBrightness, raw. */
 void status_lua(struct lua_State *L);
-#define STATUS_FDS 3
+#define STATUS_FDS 2
+
+/* notifications.c: the notification server, and org.desk.Notify. */
+void notifications_start(void);
+void notifications_stop(void);
+void notifications_pollfd(struct pollfd *fd);
+double notifications_deadline(void);
+void notifications_dispatch(double now);
+void notifications_lua(struct lua_State *L);
 
 /* anim.c */
 
@@ -567,6 +579,10 @@ size_t render_text_offset(const char *font, float size, double scale, const char
 
 /* An image's size in pixels, or false when it won't load. */
 bool render_image_size(const char *path, int *width, int *height);
+/* An image from pixels (premultiplied RGBA, copied) that Image draws by
+   its name, which starts with "memory:"; putting a name again replaces it. */
+bool render_image_put(const char *name, const unsigned char *pixels, int width, int height);
+void render_image_drop(const char *name);
 
 /* Drop textures that haven't been drawn for a while. */
 void render_trim(void);

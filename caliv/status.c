@@ -17,10 +17,8 @@
 
 /* Status over D-Bus: the network from NetworkManager, with Wi-Fi in full
    for its panel, Bluetooth from BlueZ in full, with its actions and a
-   pairing agent (both on the system bus), and notify's unread count and do
-   not disturb (org.desk.Notify, on the session bus). Each
-   bus is opened again 3 s after it fails, so caliv starting before
-   NetworkManager or notify is fine. */
+   pairing agent (both on the system bus). Each bus is opened again 3 s
+   after it fails, so caliv starting before NetworkManager is fine. */
 
 #define PATH_SIZE 256
 #define NAME_SIZE 128
@@ -34,9 +32,6 @@
 #define NM_WIRELESS NM_SERVICE ".Device.Wireless"
 #define NM_AP NM_SERVICE ".AccessPoint"
 #define BLUEZ "org.bluez"
-#define NOTIFY_NAME "org.freedesktop.Notifications"
-#define NOTIFY_PATH "/org/desk/Notify"
-#define NOTIFY_INTERFACE "org.desk.Notify"
 
 /* A bus and its one request in flight. */
 struct link {
@@ -106,12 +101,6 @@ static struct {
     int battery;
     char device[NAME_SIZE];
 } bluetooth = {.battery = -1};
-
-static struct {
-    struct link link;
-    bool present, dnd;
-    uint32_t unread;
-} notify;
 
 /* Helpers */
 
@@ -2215,96 +2204,7 @@ static double bluetooth_deadline(void)
     return soonest;
 }
 
-/* Notifications */
-
-static void notify_result(bool present, bool dnd, uint32_t unread)
-{
-    if (notify.present != present || notify.dnd != dnd || notify.unread != unread)
-        services_changed(WATCH_NOTIFICATIONS);
-    notify.present = present;
-    notify.dnd = dnd;
-    notify.unread = unread;
-}
-
-static int notify_properties_changed(sd_bus_message *message, void *data, sd_bus_error *error)
-{
-    (void)message, (void)data, (void)error;
-    notify.link.refresh = true;
-    return 0;
-}
-
-static int notify_owner_changed(sd_bus_message *message, void *data, sd_bus_error *error)
-{
-    (void)message, (void)data, (void)error;
-    notify.link.request = sd_bus_slot_unref(notify.link.request);
-    notify.link.refresh = true;
-    return 0;
-}
-
-/* GetAll's answer; an error means notify isn't running (caliv doesn't start it). */
-static int notify_reply(sd_bus_message *message, void *data, sd_bus_error *error)
-{
-    (void)data, (void)error;
-    notify.link.request = sd_bus_slot_unref(notify.link.request);
-    if (sd_bus_message_is_method_error(message, NULL) || sd_bus_message_enter_container(message, 'a', "{sv}") <= 0) {
-        notify_result(false, false, 0);
-        return 0;
-    }
-    bool dnd = false;
-    uint32_t unread = 0;
-    while (sd_bus_message_enter_container(message, 'e', "sv") > 0) {
-        const char *name;
-        if (sd_bus_message_read(message, "s", &name) <= 0)
-            break;
-        int r;
-        if (!strcmp(name, "Unread")) {
-            r = sd_bus_message_read(message, "v", "u", &unread);
-        } else if (!strcmp(name, "Dnd")) {
-            int value = 0;
-            r = sd_bus_message_read(message, "v", "b", &value);
-            dnd = value;
-        } else {
-            r = sd_bus_message_skip(message, "v");
-        }
-        if (r < 0 || sd_bus_message_exit_container(message) < 0)
-            break;
-    }
-    notify_result(true, dnd, unread);
-    return 0;
-}
-
-static bool notify_open(struct link *link)
-{
-    if (sd_bus_open_user(&link->bus) < 0)
-        return false;
-    sd_bus_set_method_call_timeout(link->bus, 3000000);
-    if (sd_bus_add_match_async(link->bus, NULL,
-                               "type='signal',interface='" DBUS_PROPERTIES "',member='PropertiesChanged',"
-                               "path='" NOTIFY_PATH "'",
-                               notify_properties_changed, NULL, NULL) < 0 ||
-        sd_bus_add_match_async(link->bus, NULL,
-                               "type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',"
-                               "member='NameOwnerChanged',arg0='" NOTIFY_NAME "'",
-                               notify_owner_changed, NULL, NULL) < 0)
-        return false;
-    link->refresh = true;
-    return true;
-}
-
-static int notify_request(struct link *link)
-{
-    if (!link->refresh)
-        return 0;
-    link->refresh = false;
-    return get_properties(link, NOTIFY_NAME, NOTIFY_PATH, NOTIFY_INTERFACE, NULL, notify_reply);
-}
-
-static void notify_lost(void)
-{
-    notify_result(false, false, 0);
-}
-
-/* The three, driven alike */
+/* The two, driven alike */
 
 static const struct bus_service {
     struct link *link;
@@ -2314,7 +2214,6 @@ static const struct bus_service {
 } buses[] = {
     {&network.link, network_open, network_request, network_lost},
     {&bluetooth.link, bluetooth_open, bluetooth_request, bluetooth_lost},
-    {&notify.link, notify_open, notify_request, notify_lost},
 };
 
 #define BUS_COUNT (sizeof buses / sizeof *buses)
@@ -2486,21 +2385,6 @@ static int bluetooth_index(lua_State *L)
     return 1;
 }
 
-static int notifications_index(lua_State *L)
-{
-    const char *key = luaL_checkstring(L, 2);
-    script_reads(L, WATCH_NOTIFICATIONS);
-    if (strcmp(key, "present") == 0)
-        lua_pushboolean(L, notify.present);
-    else if (strcmp(key, "dnd") == 0)
-        lua_pushboolean(L, notify.dnd);
-    else if (strcmp(key, "unread") == 0)
-        lua_pushinteger(L, notify.unread);
-    else
-        return luaL_error(L, "notifications has present, dnd and unread, not %s", key);
-    return 1;
-}
-
 /* A table whose fields are read live through index, with functions beside them. */
 static void proxy(lua_State *L, const char *name, lua_CFunction index, const luaL_Reg *functions)
 {
@@ -2528,5 +2412,4 @@ void status_lua(lua_State *L)
     };
     proxy(L, "network", network_index, network_functions);
     proxy(L, "bluetooth", bluetooth_index, bluetooth_functions);
-    proxy(L, "notifications", notifications_index, NULL);
 }

@@ -28,7 +28,7 @@ NAMES = xdg-shell viewporter fractional-scale-v1 wlr-layer-shell-unstable-v1 cur
 	dwl-ipc-unstable-v2
 HEADERS = $(NAMES:%=$(BUILD)/%-client-protocol.h)
 PROTOCOLS = $(NAMES:%=$(BUILD)/%-protocol.c)
-SOURCES = caliv.c tree.c script.c anim.c render.c rich.c compositor.c audio.c battery.c status.c apps.c widgets.c ipc.c
+SOURCES = caliv.c tree.c script.c anim.c render.c rich.c compositor.c audio.c battery.c status.c apps.c widgets.c ipc.c notifications.c
 OBJECTS = $(SOURCES:%.c=$(BUILD)/%.o) $(BUILD)/desk.o $(PROTOCOLS:.c=.o)
 
 all: caliv

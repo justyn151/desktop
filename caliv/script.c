@@ -2110,7 +2110,14 @@ static void read_layer(Script *script, int t, LayerConfig *layer)
     layer->output = string_field(script, t, "output", "all");
     layer->name_space = string_field(script, t, "namespace", "caliv");
     layer->visible = bool_field(script, t, "visible", true);
-    layer->input = bool_field(script, t, "input", true);
+    type = field(script, t, "input");
+    if (type == LUA_TNIL || type == LUA_TBOOLEAN)
+        layer->input = type == LUA_TNIL || lua_toboolean(L, -1) ? INPUT_ALL : INPUT_NONE;
+    else if (type == LUA_TSTRING && strcmp(lua_tostring(L, -1), "shape") == 0)
+        layer->input = INPUT_SHAPE;
+    else
+        fail(script, "input", "expected true, false or \"shape\"");
+    lua_pop(L, 1);
     /* "exclusive" takes the keyboard while shown (a launcher); "on_demand"
        when clicked (a panel with a text field). */
     static const char *const keyboard_names[] = {"none", "exclusive", "on_demand"};
