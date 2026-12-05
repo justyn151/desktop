@@ -122,13 +122,15 @@ local function entry(n)
   local actions = {}
   if n.open then
     for _, a in ipairs(n.actions) do
+      local danger = a.key == "delete" -- Red: it destroys something.
+      local fill = danger and "#d93a3f" or container_high
       actions[#actions + 1] = Box {
         id = "a" .. n.id .. a.key, grow = 1, height = 32, radius = 16, padding = { 0, 12 },
-        background = container_high,
-        hovered = { background = caliv.mix(container_high, on_surface, 0.07) }, pressed = { scale = 0.97 },
+        background = fill,
+        hovered = { background = caliv.mix(fill, danger and "#000000" or on_surface, 0.1) }, pressed = { scale = 0.97 },
         animate = { background = soft, scale = quick },
         on_click = function() notifications.invoke(n.id, a.key) end,
-        label(a.label, 13, on_surface, "semibold"),
+        label(a.label, 13, danger and "#ffffff" or on_surface, "semibold"),
       }
     end
   end

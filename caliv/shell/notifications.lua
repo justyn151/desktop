@@ -8,7 +8,7 @@
 -- open in the browser. While the history panel (history.lua) is open, the
 -- cards step aside: what comes in lands there.
 
-local timeout = 6       -- Seconds a card stays (low urgency: 60% of it); critical ones stay.
+local timeout = 4       -- Seconds a card stays (low urgency: 60% of it); critical ones stay.
 local max_visible = 4   -- Cards on screen; more wait for a place, critical ones first.
 local history = 100     -- Kept in the history panel.
 notifications.setup { timeout = timeout, max_visible = max_visible, history = history }
@@ -111,14 +111,17 @@ local function close_button(id, click)
   }
 end
 
+-- A button that destroys something (its key is "delete") is red.
 local function action_button(n, a)
+  local danger = a.key == "delete"
+  local fill = danger and "#d93a3f" or container_high
   return Box {
     id = "a" .. n.id .. a.key, grow = 1, height = 34, radius = 17, padding = { 0, 12 },
-    background = container_high,
-    hovered = { background = caliv.mix(container_high, on_surface, 0.07) }, pressed = { scale = 0.97 },
+    background = fill,
+    hovered = { background = caliv.mix(fill, danger and "#000000" or on_surface, 0.1) }, pressed = { scale = 0.97 },
     animate = { background = soft, scale = quick },
     on_click = function() notifications.invoke(n.id, a.key) end,
-    label(a.label, 13, on_surface, "semibold"),
+    label(a.label, 13, danger and "#ffffff" or on_surface, "semibold"),
   }
 end
 
