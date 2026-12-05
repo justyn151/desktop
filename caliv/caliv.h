@@ -107,6 +107,19 @@ typedef struct {
     AnimSpec position; /* How it slides when its place changes; ANIM_NONE: it jumps. */
 } NodeAnim;
 
+/* hovered = { ... } and pressed = { ... } as plain values: kept with the
+   widget's own values for the same properties, so the pointer coming and
+   going switches them without building again (anim_restyle). */
+typedef struct {
+    int prop;
+    float value[4];
+} StyleValue;
+
+typedef struct {
+    StyleValue *base, *hovered, *pressed;
+    int base_count, hovered_count, pressed_count;
+} NodeStyle;
+
 typedef struct {
     float x, y, blur, spread;
     Color color;
@@ -180,7 +193,8 @@ struct Node {
 
     unsigned events;         /* EVENT_* bits: the handlers it has. */
     int cursor;              /* enum cursor_shape; CURSOR_INHERIT follows the parent. */
-    bool styled;             /* Has hovered or pressed: built again as the pointer comes and goes. */
+    bool styled;             /* hovered or pressed has a binding: built again as the pointer comes and goes. */
+    const NodeStyle *style;  /* hovered and pressed as plain values: switched without a build. */
 
     const char *text;        /* Text: UTF-8. */
     const char *font;        /* Fontconfig pattern. */
@@ -582,6 +596,13 @@ bool anim_left(const AnimStore *store, uint64_t key);
 
 /* Shown again while leaving: the next reconcile brings everything back. */
 void anim_cancel_exit(AnimStore *store);
+
+/* The pointer came or went, or a button is held or let go: each widget
+   with a NodeStyle takes its own values, then its hovered ones if its key
+   is in hovered, then its pressed ones if pressed too, moving there as
+   it animates. Return whether any widget changed. */
+bool anim_restyle(AnimStore *store, Node *root, const uint64_t *hovered, size_t hovered_count, bool pressed,
+                  double now);
 
 /* Step to now and write the current values into the nodes, ready for
    tree_layout. Return whether anything is still moving. */

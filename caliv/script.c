@@ -1744,6 +1744,89 @@ static void read_style(Script *script, int t, Node *node, const char *key, bool 
     lua_pop(L, 1);
 }
 
+/* hovered or pressed read without applying it: its plain values into
+   values (count set), or false if a value is a binding. */
+static bool style_scan(Script *script, int t, const char *key, StyleValue *values, int *count)
+{
+    lua_State *L = script->L;
+    *count = 0;
+    int type = lua_getfield(L, t, key);
+    if (type == LUA_TNIL) {
+        lua_pop(L, 1);
+        return true;
+    }
+    if (type != LUA_TTABLE)
+        fail(script, key, "expected a table such as { background = \"#313244\" }, got %s", lua_typename(L, type));
+    bool plain = true;
+    int style = lua_gettop(L);
+    lua_pushnil(L);
+    while (lua_next(L, style)) {
+        const char *name = lua_type(L, -2) == LUA_TSTRING ? lua_tostring(L, -2) : NULL;
+        int prop = name ? prop_index(name) : -1;
+        if (prop < 0)
+            fail(script, key, "%s can't change on hover: width, height, opacity, translate_x, translate_y, scale, "
+                              "rotation, skew_x, skew_y, tilt, reveal, radius, border, background, color, "
+                              "border_color, from, to",
+                 name ? name : "a number");
+        if (lua_type(L, -1) == LUA_TFUNCTION) {
+            plain = false;
+        } else if (plain && *count < PROP_COUNT) {
+            values[*count] = (StyleValue){.prop = prop};
+            prop_value(script, key, prop, values[*count].value);
+            ++*count;
+        }
+        lua_pop(L, 1);
+    }
+    lua_pop(L, 1);
+    return plain;
+}
+
+/* hovered and pressed: kept as plain values with the widget's own, for the
+   pointer to switch without a build, and the ones in force applied. With
+   a binding in either, they're applied as the build finds the pointer and
+   the surface builds again as it moves. */
+static void read_styles(Script *script, int t, Node *node, bool hovered, bool pressed)
+{
+    StyleValue on_hover[PROP_COUNT], on_press[PROP_COUNT];
+    int hover_count, press_count;
+    bool plain = style_scan(script, t, "hovered", on_hover, &hover_count);
+    plain = style_scan(script, t, "pressed", on_press, &press_count) && plain;
+    if (!plain) {
+        read_style(script, t, node, "hovered", hovered);
+        read_style(script, t, node, "pressed", hovered && pressed);
+        return;
+    }
+    if (!hover_count && !press_count)
+        return;
+    /* The widget's own value of each property either changes. */
+    StyleValue base[2 * PROP_COUNT];
+    int base_count = 0;
+    for (int i = 0; i < hover_count + press_count; ++i) {
+        int prop = i < hover_count ? on_hover[i].prop : on_press[i - hover_count].prop;
+        bool seen = false;
+        for (int j = 0; j < base_count && !seen; ++j)
+            seen = base[j].prop == prop;
+        if (!seen) {
+            base[base_count] = (StyleValue){.prop = prop};
+            node_prop_get(node, prop, base[base_count++].value);
+        }
+    }
+    NodeStyle *style = tree_alloc(script->tree, sizeof *style);
+    StyleValue *values = tree_alloc(script->tree, sizeof *values * (size_t)(base_count + hover_count + press_count));
+    if (!style || !values)
+        luaL_error(script->L, "out of memory");
+    memcpy(values, base, sizeof *values * (size_t)base_count);
+    memcpy(values + base_count, on_hover, sizeof *values * (size_t)hover_count);
+    memcpy(values + base_count + hover_count, on_press, sizeof *values * (size_t)press_count);
+    *style = (NodeStyle){values, values + base_count, values + base_count + hover_count,
+                         base_count, hover_count, press_count};
+    node->style = style;
+    for (int i = 0; hovered && i < hover_count; ++i)
+        node_prop_set(node, on_hover[i].prop, on_hover[i].value);
+    for (int i = 0; hovered && pressed && i < press_count; ++i)
+        node_prop_set(node, on_press[i].prop, on_press[i].value);
+}
+
 static Color theme_color(const Theme *theme, int role)
 {
     uint32_t rgb = role < theme->count ? theme->rgb[role] : 0xffffff;
@@ -2099,9 +2182,7 @@ static Node *read_node(Script *script, int t, uint64_t parent_key, int index)
             list_defaults(script, node);
         }
     }
-    bool hovered = is_hovered(script, key);
-    read_style(script, t, node, "hovered", hovered);
-    read_style(script, t, node, "pressed", hovered && script->context->pressed);
+    read_styles(script, t, node, is_hovered(script, key), script->context->pressed);
     if (node->events && script->handlers) {
         lua_pushvalue(L, t);
         lua_rawseti(L, script->handlers, (lua_Integer)key);

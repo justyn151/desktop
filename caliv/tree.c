@@ -433,6 +433,25 @@ Node *tree_copy(Tree *tree, const Node *source)
     node->image = copy_string(tree, source->image);
     node->placeholder = copy_string(tree, source->placeholder);
     node->follow = copy_string(tree, source->follow);
+    if (source->style) {
+        const NodeStyle *from = source->style;
+        NodeStyle *style = tree_alloc(tree, sizeof *style);
+        int total = from->base_count + from->hovered_count + from->pressed_count;
+        StyleValue *values = total ? tree_alloc(tree, sizeof *values * (size_t)total) : NULL;
+        if (!style || (total && !values))
+            return NULL;
+        *style = *from;
+        if (total) {
+            memcpy(values, from->base, sizeof *values * (size_t)from->base_count);
+            memcpy(values + from->base_count, from->hovered, sizeof *values * (size_t)from->hovered_count);
+            memcpy(values + from->base_count + from->hovered_count, from->pressed,
+                   sizeof *values * (size_t)from->pressed_count);
+        }
+        style->base = values;
+        style->hovered = values ? values + from->base_count : NULL;
+        style->pressed = values ? values + from->base_count + from->hovered_count : NULL;
+        node->style = style;
+    }
     if (source->anim) {
         NodeAnim *anim = tree_alloc(tree, sizeof *anim);
         if (!anim)

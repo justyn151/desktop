@@ -260,7 +260,7 @@ A frame at 60 Hz has 16 ms, so a full build is a few percent of one at today's s
 
 **The plan, in this order.**
 
-1. **Hover and press without Lua.** `read_style` keeps both variants of each widget: its own values, and the `hovered` and `pressed` values when they're plain values, not functions. The pointer code switches between them in C, and the animation store eases to them as it does now. A style table with a function in it keeps today's path, so that surface rebuilds on hover. Moving the pointer over buttons, rows and chips then runs no Lua.
+1. **Hover and press without Lua.** Done (2026-12-05): hovering the rows in Settings builds nothing now, where each one was a full build. `read_style` keeps both variants of each widget: its own values, and the `hovered` and `pressed` values when they're plain values, not functions. The pointer code switches between them in C, and the animation store eases to them as it does now. A style table with a function in it keeps today's path, so that surface rebuilds on hover. Moving the pointer over buttons, rows and chips then runs no Lua.
 2. **Scopes.** Each function child (`function() return ... end` among the children) becomes a scope. While it runs, it records:
    - what it read: states, the services it watches, `theme`;
    - the subtree it made.

@@ -468,6 +468,24 @@ static bool surface_build(struct surface *surface)
     return true;
 }
 
+/* The pointer came onto or off widgets, or a button went down or up: their
+   hovered and pressed looks. Plain values switch here, without Lua; a
+   binding in one (build) runs the build again. */
+static void surface_pointer_look(struct surface *surface, bool build)
+{
+    if (build) {
+        if (surface_build(surface))
+            desk_window_redraw(&surface->window);
+        return;
+    }
+    AnimStore *anims = surface_anims(surface);
+    if (anims && anim_restyle(anims, surface_tree(surface)->root, surface->hovered, surface->hovered_count,
+                              surface->pressed, now_seconds())) {
+        surface_layout(surface); /* A size may have changed: pointer events test against it. */
+        desk_window_redraw(&surface->window);
+    }
+}
+
 /* The widgets with handlers, outermost first: the input region of a
    Layer with input = "shape". Widgets leaving aren't in it. */
 static void shape_add(const Node *node, struct wl_region *region, uint64_t *hash)
@@ -1382,8 +1400,7 @@ static void pointer_update(void)
         }
     }
     free(old);
-    if ((styled || old_styled) && surface_build(surface))
-        desk_window_redraw(&surface->window);
+    surface_pointer_look(surface, styled || old_styled);
 }
 
 static struct surface *surface_of(struct wl_surface *wl_surface)
@@ -1419,11 +1436,10 @@ static void pointer_leave_surface(void)
     free(surface->hovered);
     surface->hovered = NULL;
     surface->hovered_count = 0;
-    bool rebuild = surface->hover_styled || surface->pressed;
+    bool build = surface->hover_styled;
     surface->hover_styled = false;
     surface->pressed = false;
-    if (rebuild && surface_build(surface))
-        desk_window_redraw(&surface->window);
+    surface_pointer_look(surface, build);
 }
 
 static void pointer_enter(void *data, struct wl_pointer *pointer, uint32_t serial, struct wl_surface *wl_surface,
@@ -1520,8 +1536,7 @@ static void pointer_button(void *data, struct wl_pointer *pointer, uint32_t seri
             pointer_drag("start");
         if (!surface->pressed) {
             surface->pressed = true;
-            if (surface->hover_styled && surface_build(surface))
-                desk_window_redraw(&surface->window);
+            surface_pointer_look(surface, surface->hover_styled);
         }
         return;
     }
@@ -1542,8 +1557,7 @@ static void pointer_button(void *data, struct wl_pointer *pointer, uint32_t seri
     }
     if (surface->pressed) {
         surface->pressed = false;
-        if (surface->hover_styled && surface_build(surface))
-            desk_window_redraw(&surface->window);
+        surface_pointer_look(surface, surface->hover_styled);
     }
 }
 

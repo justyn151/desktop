@@ -344,7 +344,7 @@ Colors are `"#rgb"`, `"#rrggbb"` or `"#rrggbbaa"`.
 | `on_scroll = function(down, right)` | Wheel steps (negative up or left); a touchpad's every 40 px |
 | `on_hover = function(inside)` | The pointer came onto the widget (or a child), or left |
 | `on_drag = function(x, y, phase)` | The left button held on the widget: where the pointer is, as fractions (0 to 1) of the widget in its own frame, on `"start"`, each `"move"` and `"end"`. For sliders |
-| `hovered = { ... }`, `pressed = { ... }` | Values that apply while the pointer is over it, or a button is held on it: anything `animate` takes, such as `{ background = "#313244", scale = 0.95 }`. With `animate`, they ease in and out |
+| `hovered = { ... }`, `pressed = { ... }` | Values that apply while the pointer is over it, or a button is held on it: anything `animate` takes, such as `{ background = "#313244", scale = 0.95 }`. With `animate`, they ease in and out. Plain values switch as the pointer moves without running the component; a function among them makes the surface build again each time instead |
 | `cursor` | `default`, `pointer`, `text`, `grab` or `not-allowed`; widgets with `on_click` show `pointer` |
 
 The deepest widget with a handler gets the event; one with `on_click` under

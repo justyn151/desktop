@@ -311,6 +311,58 @@ static void step(struct anim *anim, double dt, double now)
     }
 }
 
+static const float *style_find(const StyleValue *values, int count, int prop)
+{
+    for (int i = 0; i < count; ++i) {
+        if (values[i].prop == prop)
+            return values[i].value;
+    }
+    return NULL;
+}
+
+static bool restyle_node(AnimStore *store, Node *node, const uint64_t *hovered, size_t hovered_count, bool pressed,
+                         double now)
+{
+    bool changed = false;
+    for (int i = 0; i < node->child_count; ++i)
+        changed |= restyle_node(store, node->children[i], hovered, hovered_count, pressed, now);
+    const NodeStyle *style = node->style;
+    if (!style || node->ghost)
+        return changed;
+    bool over = false;
+    for (size_t i = 0; i < hovered_count && !over; ++i)
+        over = hovered[i] == node->key;
+    for (int i = 0; i < style->base_count; ++i) {
+        int prop = style->base[i].prop;
+        const float *want = style->base[i].value, *value;
+        if (over && (value = style_find(style->hovered, style->hovered_count, prop)))
+            want = value;
+        if (over && pressed && (value = style_find(style->pressed, style->pressed_count, prop)))
+            want = value;
+        struct anim *anim = find(store, node->key, prop);
+        float now_value[4] = {0};
+        node_prop_get(node, prop, now_value);
+        const float *was = anim && !anim->auto_size ? anim->target : now_value;
+        if (same(was, want, channels(prop)))
+            continue;
+        node_prop_set(node, prop, want); /* Where it's going; an animation writes where it's got to. */
+        if (anim && !anim->auto_size)
+            retarget(anim, want, now);
+        changed = true;
+    }
+    return changed;
+}
+
+bool anim_restyle(AnimStore *store, Node *root, const uint64_t *hovered, size_t hovered_count, bool pressed,
+                  double now)
+{
+    if (!root || store->exiting)
+        return false;
+    if (store->last <= 0)
+        store->last = now;
+    return restyle_node(store, root, hovered, hovered_count, pressed, now);
+}
+
 bool anim_apply(AnimStore *store, Node *root, double now, double scale)
 {
     if (store->count == 0)
