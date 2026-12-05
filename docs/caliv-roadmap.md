@@ -229,6 +229,8 @@ Progress and deviations (2026-12-05):
 - Several outputs: components per output or on the focused one, outputs coming and going.
 - `caliv --defaults`, a reference of every widget, property and service in `caliv/README.md`, type annotations for lua-language-server.
 - Measuring: memory against the programs it replaced, startup time, frame times.
+- One look for every component (asked 2026-12-05). Today each component picks its own colours, surface, radii and buttons, so the bar is frosted and the notifications, launcher, panels and OSD aren't. A shared style that every shipped component reads, and that a user's copy can read too: the surface (frosted or solid, the tint), tones, radii, fonts, and button kinds such as the red one for destructive actions. One setting changes them all.
+  - The catch: the bar's glass is the wallpaper drawn again, which is right only because no window goes under the bar. Cards and panels sit over windows, so glass there would show the wallpaper through them. Real glass over windows needs dwl to blur what's behind a layer surface, or caliv to read the screen behind it. Deciding which of the two (or glass only where only the wallpaper is behind) comes first.
 
 ## 1.0
 
