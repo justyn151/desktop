@@ -4,3 +4,4 @@ freetype
 fontconfig
 mupdf
 wayland-protocols make
+pkgconf make

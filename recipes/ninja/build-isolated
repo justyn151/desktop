@@ -1,0 +1,4 @@
+#!/bin/sh -e
+# On another distro (pkg 1.1): into $PKG_PREFIX, for the builds there
+python3 configure.py --bootstrap
+install -Dm755 ninja "$1$PKG_PREFIX/bin/ninja"

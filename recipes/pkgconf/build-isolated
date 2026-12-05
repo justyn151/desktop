@@ -1,0 +1,10 @@
+#!/bin/sh -e
+# On another distro (pkg 1.1): into $PKG_PREFIX. It searches only the
+# prefix's lib/pkgconfig and share/pkgconfig: the distro's libraries stay out
+p=$PKG_PREFIX
+tar --no-same-owner -xf "$PKG_SOURCES"/meson-1.12.0.tar.gz
+python3 meson-1.12.0/meson.py setup build --prefix="$p" --libdir=lib --buildtype=release \
+	-Dwith-pkg-config-dir="$p/lib/pkgconfig:$p/share/pkgconfig"
+ninja -C build
+DESTDIR="$1" ninja -C build install
+ln -s pkgconf "$1$p/bin/pkg-config"

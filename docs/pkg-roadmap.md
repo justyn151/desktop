@@ -233,17 +233,19 @@ Built 2026-12-02, apart from the week of use and the tag:
 
 ## 1.1: On other distros
 
-`pkg` as an installer for this repo's own projects on Arch, Fedora and Debian, since the distro may not go on. Built 2026-12-05.
+`pkg` as an installer for this repo's own projects on any other distro, since the distro may not go on. Built 2026-12-05.
 
-- [x] **Only the repo's own projects:** recipes whose sources are `repo` directories with nothing downloaded. Anything else is refused there, naming `PKG_HOST=native`.
-- [x] **Their dependencies from the distro:** `recipes/.hosts/{arch,fedora,debian}` map each recipe the apps depend on to the distro's packages, with the commands that query and install them. Missing ones are installed by the distro's package manager before building.
-- [x] **Which distro:** `/etc/os-release`'s `ID` and `ID_LIKE`, or `PKG_HOST`. Not when pkg installed the system's base-files, or with `--root`. lfsdev sets `PKG_HOST=native`.
-- [x] **Built on the system, installed under `/usr/local`** (`PKG_PREFIX`; the apps' recipes and pkg's install under it, `/usr` on the distro).
-- [x] **`upgrade` and `rollback`** count the distro's libraries (`ldconfig -p`) as provided.
+The first try took the projects' dependencies from each distro's packages, through a map per distro (`recipes/.hosts/fedora`: wayland is `pkgconfig(wayland-client)` there). On Fedora page didn't build: its mupdf has no `mupdf.pc`. Keeping maps for every distro right would never end, so the same day it became:
+
+- [x] **Everything from upstream source, into `/opt/desktop`** (`PKG_PREFIX`), from the same recipes. The distro gives only the compiler and the tools a build runs, checked on the `PATH`.
+- [x] **Isolated:** pkg-config searches only the prefix, and everything links with an rpath (not a runpath, so it holds for libraries' own libraries) to `/opt/desktop/lib`. Only the C library is the system's. A package with anything outside the prefix is refused.
+- [x] **Recipes for page's dependencies:** wayland, wayland-protocols, libxkbcommon, freetype, fontconfig and mupdf, installing into `${PKG_PREFIX:-/usr}`. Distro recipes whose build is the distro's (expat, libffi, pkgconf, meson, ninja, gperf) have a `build-isolated` and `depends-isolated`. The build base isn't given there.
+- [x] **The projects on the PATH:** their programs, man pages, `.desktop` files and icons linked into `/usr/local`.
+- [x] **Which is which:** another distro unless pkg installed the system's base-files, or `--root`. `PKG_HOST=native` or `other`; lfsdev sets `native`.
+- [x] **`upgrade` and `rollback`** count the system's libraries (`ldconfig -p`: the C library) as provided.
 - [x] **Run with sudo:** git reads the user's clone (`safe.directory`), `sync` pulls as the clone's owner, and without root a change stops with "takes root".
-- [x] Tried on Arch (`PKG_HOST=arch`, into a scratch `--root`): mark, page and lead built into `/usr/local`, installed, verified, upgraded (page revision 2), rolled back and removed. zlib was refused; `PKG_HOST=native` still builds into `/usr`; an unknown distro is refused for build, install, upgrade and rollback, not for list.
-- [x] On Fedora, page didn't build: its mupdf has no `mupdf.pc`, which emptied the Makefile's whole pkg-config answer (the first error was a missing `ft2build.h`). page now asks for mupdf apart and falls back to `-lmupdf`.
-- [ ] On Fedora and Debian themselves: the rest of the maps' names.
+- [ ] The other apps: recipes for libpng, libjpeg-turbo, libwebp, mesa, libsystemd, libpulse, libinput and wlroots.
+- [ ] On Fedora itself.
 
 ## Later, not scheduled
 

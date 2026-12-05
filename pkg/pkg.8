@@ -18,22 +18,21 @@ Recipes live in a git clone of the distro's repo, under
 Each package is built on the machine that installs it, in a clean root, and kept in a package cache.
 Nothing on the system changes unless a command is run to change it.
 .SH OTHER DISTROS
-On Arch, Fedora, Debian and the distros like them,
+On any other distro,
 .B pkg
-installs only the repo's own projects: recipes whose sources are directories of the repo, with nothing downloaded.
-It builds them on the system and installs them under
+installs the repo's own projects, and builds everything they need from upstream source into a prefix of its own,
+.I /opt/desktop
+.RB ( PKG_PREFIX ).
+Builds see only the prefix's libraries, and everything is linked to find its libraries there.
+Only the C library is the system's.
+The distro gives only the compiler and the tools builds run:
+cc, c++, make, python3, bison, git, curl, tar, xz, gzip, zstd, readelf and sha256sum.
+A project's programs, man pages, .desktop files and icons are linked into
 .IR /usr/local .
-It takes everything they depend on from the distro's own packages.
-The map of those packages is
-.IR recipes/.hosts/ID ,
-found by
-.IR /etc/os-release 's
-.B ID
-and
-.BR ID_LIKE .
-Missing packages are installed with the distro's package manager, which asks first unless
-.B \-y
-is given.
+A recipe whose build is the distro's has a
+.I build-isolated
+used there instead, with its own
+.IR depends-isolated .
 Changing the system takes root:
 .BR "sudo pkg install page" .
 .SH COMMANDS
@@ -208,25 +207,20 @@ Unset, a clean root is used once the build base's packages exist.
 .TP
 .B PKG_HOST
 .B native
-treats the system as the distro, whatever it is.
-.BR arch ,
-.B fedora
-or
-.B debian
-treats it as that distro (see
+treats the system as the distro;
+.B other
+as another distro (see
 .BR "OTHER DISTROS" ).
-Unset: from
-.IR /etc/os-release ,
-unless
+Unset: the distro if
 .B pkg
-installed the system's base-files, or
-.B \-\-root
-is given.
+installed the system's base-files, or with
+.BR \-\-root ;
+another distro otherwise.
 .TP
 .B PKG_PREFIX
-Where the repo's projects install on another distro.
+On another distro, the prefix everything is built for and installed into.
 Default:
-.IR /usr/local .
+.IR /opt/desktop .
 .SH FILES
 .TP
 .I /var/lib/pkg/installed/NAME/

@@ -4,8 +4,8 @@
 # Plan: docs/pkg-roadmap.md. This is 1.1: building in clean roots,
 # installing, removing, syncing, upgrading and rolling back, the desktop's
 # own apps from this repo, and nothing trusted in a package or recipe. On
-# another distro (Arch, Fedora, Debian), it installs this repo's own projects
-# with what they need from that distro's packages.
+# another distro, it installs this repo's own projects, with everything they
+# need built from source, into a prefix of their own (/opt/desktop).
 #
 # POSIX shell, plus the GNU tools the base system has (find -printf, tar
 # --sort, mv -T, sha256sum, readelf, zstd).
@@ -49,11 +49,11 @@ environment:
   PKG_CACHE         downloads, builds, logs and packages (default /var/cache/pkg)
   PKG_SOURCE_PATH   directories to look in for sources before downloading,
                     separated by ':' (default /sources)
-  PKG_HOST          native: treat this system as the distro, whatever it is;
-                    arch, fedora, debian: as that distro (default: from
-                    /etc/os-release, unless pkg installed this system's base)
-  PKG_PREFIX        where this repo's projects install on another distro
-                    (default /usr/local; /usr on the distro)
+  PKG_HOST          native: this system is the distro; other: it's another
+                    distro (default: the distro if pkg installed its base, or
+                    with --root; another distro otherwise)
+  PKG_PREFIX        on another distro, the prefix everything is built for and
+                    installed into (default /opt/desktop)
 EOF
 }
 
@@ -315,17 +315,28 @@ pkg_path() {
 # collect NAME all|run: adds to $need what NAME's build (all) or NAME at run
 # time (run) needs beyond the build base, and what those need to run
 collect() {
-	_r=$(recipe "$1")
-	[ -f "$_r/depends" ] || return 0
+	_df=$(depends_of "$(recipe "$1")")
+	[ -n "$_df" ] || return 0
 	while read -r d kind || [ -n "$d" ]; do
 		case $d in '' | '#'*) continue ;; esac
 		[ "$2" = run ] && [ "$kind" = make ] && continue
-		from_host "$d" && continue
-		base_names | grep -qxF -- "$d" && continue
+		# On another distro nothing is given: what the build base has
+		# here is built for the prefix there too
+		[ -z "$away" ] && base_names | grep -qxF -- "$d" && continue
 		case " $need " in *" $d "*) continue ;; esac
 		need="$need $d"
 		collect "$d" run
-	done < "$_r/depends"
+	done < "$_df"
+}
+
+# depends_of RECIPE: the recipe's depends file, if it has one. On another
+# distro, a recipe with a build-isolated has depends-isolated instead
+depends_of() {
+	if [ -n "$away" ] && [ -f "$1/build-isolated" ]; then
+		if [ -f "$1/depends-isolated" ]; then printf '%s\n' "$1/depends-isolated"; fi
+	elif [ -f "$1/depends" ]; then
+		printf '%s\n' "$1/depends"
+	fi
 }
 
 # base_pkg NAME: the newest built package of a base package, whatever its
@@ -339,9 +350,9 @@ base_pkg() {
 # of the build base is built
 clean_mode() {
 	case ${PKG_CLEAN:-auto} in 0) return 1 ;; esac
-	# On another distro there's no build base: the build uses the host's
-	if [ -n "$host" ]; then
-		[ "${PKG_CLEAN:-auto}" != 1 ] || die "no clean root on $host: pkg builds on the system there"
+	# On another distro there's no build base: builds run on the system
+	if [ -n "$away" ]; then
+		[ "${PKG_CLEAN:-auto}" != 1 ] || die "no clean root on another distro: pkg builds on the system there"
 		return 1
 	fi
 	missing=
@@ -416,7 +427,15 @@ clean_build() {
 host_build() {
 	(
 		cd "$work/src" && PKG_SOURCES=$work/src && export PKG_SOURCES &&
-		exec "$r/build" "$work/stage" "$ver"
+		_b=$r/build &&
+		if [ -n "$away" ]; then
+			away_env
+			if [ -f "$r/build-isolated" ]; then
+				_b=$r/build-isolated
+				[ -x "$_b" ] || die "$name's build-isolated isn't executable"
+			fi
+		fi &&
+		exec "$_b" "$work/stage" "$ver"
 	) && finish
 }
 
@@ -566,6 +585,10 @@ finish() {
 	find "$stage" -name '*.la' -type f -delete
 	rm -f "$stage/usr/share/info/dir"
 	check_stage "$stage" "$name"
+	if [ -n "$away" ]; then
+		check_away "$stage" "$name"
+		if ours "$name"; then link_out "$stage"; fi
+	fi
 
 	meta=$work/meta
 	mkdir -p "$meta"
@@ -576,9 +599,9 @@ finish() {
 	sed -n 's/^n //p' "$work/libs" | sort -u | comm -23 - "$meta/provides" > "$meta/needs"
 	printf '%s\n' "$name" > "$meta/name"
 	cp "$work/version" "$meta/version"
-	for f in depends post-install; do
-		if [ -f "$r/$f" ]; then cp "$r/$f" "$meta/$f"; fi
-	done
+	_df=$(depends_of "$r")
+	if [ -n "$_df" ]; then cp "$_df" "$meta/depends"; fi
+	if [ -f "$r/post-install" ]; then cp "$r/post-install" "$meta/post-install"; fi
 	mv "$meta" "$stage/.pkg"
 
 	# Built as root (or root in a user namespace), owners are the build's:
@@ -763,7 +786,7 @@ install_file() {
 	if [ -f "$t/.pkg/depends" ]; then
 		while read -r d kind || [ -n "$d" ]; do
 			case $d in '' | '#'*) continue ;; esac
-			[ "$kind" = make ] || installed "$d" || from_host "$d" || die "$name needs $d, which isn't installed"
+			[ "$kind" = make ] || installed "$d" || die "$name needs $d, which isn't installed"
 		done < "$t/.pkg/depends"
 	fi
 
@@ -889,7 +912,8 @@ remove_paths() {
 # already built.
 deps() {
 	r=$(recipe "$1")
-	[ -f "$r/depends" ] || return 0
+	_df=$(depends_of "$r")
+	[ -n "$_df" ] || return 0
 	read_version "$r"
 	all=
 	# Building on the system needs everything the build needs installed;
@@ -898,9 +922,8 @@ deps() {
 	while read -r d kind || [ -n "$d" ]; do
 		case $d in '' | '#'*) continue ;; esac
 		[ "$kind" != make ] || [ -n "$all" ] || continue
-		from_host "$d" && continue
 		installed "$d" || printf '%s\n' "$d"
-	done < "$r/depends"
+	done < "$_df"
 }
 
 # visit NAME: adds NAME to $order after what it depends on
@@ -920,7 +943,6 @@ cmd_install() {
 		case $a in
 		*/* | *.tar.zst) [ -f "$a" ] || die "no such file: $a"; files="$files $a" ;;
 		*)
-			want "$a"
 			r=$(recipe "$a"); read_version "$r"
 			if installed "$a" && [ "$(norm "$INST/$a/version")" = "$ver-$rev" ]; then
 				say "$a $ver-$rev is already installed"
@@ -929,8 +951,7 @@ cmd_install() {
 			fi ;;
 		esac
 	done
-	# shellcheck disable=SC2086
-	host_ensure $order
+	need_tools
 	lock
 	posts=
 	for f in $files; do install_file "$f"; done
@@ -1124,7 +1145,7 @@ provmap() {
 		n=${f%/provides}; n=${n##*/}
 		sed "s/\$/$tab$n/" "$f"
 	done
-	host_libs | sed "s/\$/$tab(host)/"
+	host_libs | sed "s/\$/$tab(system)/"
 }
 
 # order NAME...: build and install order among these: a package after what
@@ -1134,8 +1155,9 @@ order() {
 	for n; do
 		printf '%s %s\n' "$n" "$n"
 		deps=
-		if [ -f "$PKG_REPO/recipes/$n/depends" ]; then
-			deps=$(sed -e '/^#/d' -e 's/[ \t].*//' "$PKG_REPO/recipes/$n/depends")
+		_df=$(depends_of "$PKG_REPO/recipes/$n")
+		if [ -n "$_df" ]; then
+			deps=$(sed -e '/^#/d' -e 's/[ \t].*//' "$_df")
 		fi
 		if [ -f "$INST/$n/needs" ]; then
 			deps="$deps $(awk -F '\t' 'FILENAME == ARGV[1] { p[$1] = $2; next }
@@ -1190,7 +1212,6 @@ cmd_upgrade() {
 		set_=
 		for n; do
 			installed "$n" || die "$n isn't installed"
-			want "$n"
 			if [ "$(norm "$INST/$n/version")" = "$(recipe_version "$n")" ]; then
 				say "$n is at its recipe's version already"
 			else
@@ -1208,8 +1229,7 @@ cmd_upgrade() {
 		printf '   %-16s %s -> %s\n' "$n" "$(norm "$INST/$n/version")" "$(recipe_version "$n")"
 	done
 	confirm "Build and install them?"
-	# shellcheck disable=SC2086
-	host_ensure $plan
+	need_tools
 	lock
 
 	# Everything is built before anything is installed; a package already
@@ -1334,44 +1354,66 @@ print(i.get("stable_version") or (i.get("stable_versions") or [""])[0] or i.get(
 
 # --- other distros (1.1) -----------------------------------------------------
 #
-# On Arch, Fedora, Debian and the distros like them, pkg is an installer for
-# this repo's own projects: the recipes whose sources are directories of
-# the repo (the desktop's apps, pkg). It builds them on the system, installs them
-# under /usr/local, and takes everything else they depend on from that
-# distro's packages, through its map in recipes/.hosts/: which of its
-# packages stands for a recipe (wayland is wayland-devel on Fedora), and how
-# to ask for and install them.
+# On any other distro, pkg is an installer for this repo's own projects, and
+# asks nothing of the distro's packages but a compiler and the tools a
+# build runs (need_tools). Everything else is built from its upstream
+# source, from the same recipes, into a prefix of its own: /opt/desktop
+# (PKG_PREFIX), whose programs and libraries find each other there (an
+# rpath), not in the system. Only the C library is the system's.
 #
-# Which distro: PKG_HOST, else /etc/os-release's ID and ID_LIKE, the first
-# with a map. The distro itself has none (its base-files was installed by
-# pkg), and --root makes a system of the distro, so neither is another
-# distro.
+#   - The build base isn't given there: expat or libffi is built like the
+#     rest. A recipe whose build is the distro's (/usr, 32-bit halves) has
+#     a build-isolated for the prefix, with its own depends-isolated.
+#   - A package must stay inside the prefix (check_away).
+#   - This repo's projects get links in /usr/local (bin, man pages,
+#     .desktop files and icons), so they're on the PATH and in menus.
+#
+# The distro itself is the distro when pkg installed its base-files, and
+# --root makes a system of the distro; PKG_HOST says which, otherwise.
 
-host_detect() {
-	host= hostmap=
+away_detect() {
+	away=
 	case ${PKG_HOST:-auto} in
 	native) return 0 ;;
+	other) ;;
 	auto)
 		[ -z "$ROOT" ] || return 0
-		[ ! -f /var/lib/pkg/installed/base-files/version ] || return 0
-		[ -r /etc/os-release ] || return 0
-		ids=$(sed -n 's/^ID\(_LIKE\)\{0,1\}=//p' /etc/os-release | tr -d "\"'" | tr '\n' ' ') ;;
-	*) ids=$PKG_HOST ;;
+		[ ! -f /var/lib/pkg/installed/base-files/version ] || return 0 ;;
+	*) die "PKG_HOST is native or other, not $PKG_HOST" ;;
 	esac
-	for i in $ids; do
-		case $i in .* | *[!a-z0-9._-]*) continue ;; esac
-		if [ -f "$PKG_REPO/recipes/.hosts/$i" ]; then
-			host=$i hostmap=$PKG_REPO/recipes/.hosts/$i
-			: "${PKG_PREFIX:=/usr/local}"
-			export PKG_PREFIX
-			return 0
-		fi
+	away=1
+	: "${PKG_PREFIX:=/opt/desktop}"
+	PKG_PREFIX=${PKG_PREFIX%/}
+	case $PKG_PREFIX in
+	/?* ) ;;
+	*) die "PKG_PREFIX must be an absolute directory" ;;
+	esac
+	case $PKG_PREFIX in *[!A-Za-z0-9/._+-]* | */../* | */..) die "not a prefix: $PKG_PREFIX" ;; esac
+	export PKG_PREFIX
+}
+
+# The build's environment on another distro: the prefix's tools first, and
+# only the prefix's libraries, each linked to find the others there
+away_env() {
+	_p=$PKG_PREFIX
+	PATH=$_p/bin:$PATH
+	PKG_CONFIG_PATH=$_p/lib/pkgconfig:$_p/share/pkgconfig
+	PKG_CONFIG_LIBDIR=$PKG_CONFIG_PATH
+	CPPFLAGS="-I$_p/include${CPPFLAGS:+ $CPPFLAGS}"
+	# An rpath (not a runpath): it's searched for every library a program
+	# loads, not only those it links itself
+	LDFLAGS="-L$_p/lib -Wl,-rpath,$_p/lib -Wl,--disable-new-dtags${LDFLAGS:+ $LDFLAGS}"
+	export PATH PKG_CONFIG_PATH PKG_CONFIG_LIBDIR CPPFLAGS LDFLAGS
+}
+
+# need_tools: what building on another distro needs from it
+need_tools() {
+	[ -n "$away" ] || return 0
+	_m=
+	for t in cc c++ make python3 bison git curl tar xz gzip zstd readelf sha256sum; do
+		command -v "$t" > /dev/null || _m="$_m $t"
 	done
-	# Only what builds or installs needs to know the distro's packages
-	case $cmd in
-	build | install | upgrade | rollback)
-		die "pkg doesn't know the packages of this distro (${ids% }): add a map for it in $PKG_REPO/recipes/.hosts/ (as arch, fedora and debian are), or say which it's like with PKG_HOST=arch, fedora or debian" ;;
-	esac
+	[ -z "$_m" ] || die "building here needs these from this distro's packages:$_m"
 }
 
 # ours NAME: one of this repo's projects: its sources come from the repo,
@@ -1381,71 +1423,32 @@ ours() {
 		! grep -q '://' "$PKG_REPO/recipes/$1/sources"
 }
 
-# from_host NAME: on another distro, what isn't ours comes from its packages
-from_host() { [ -n "$host" ] && ! ours "$1"; }
-
-# want NAME: on another distro, only this repo's own projects
-want() {
-	[ -z "$host" ] || ours "$1" ||
-		die "$1 comes from $host's packages: pkg installs only this repo's own projects there (PKG_HOST=native to build the distro's $1)"
+# check_away DIR NAME: everything staged is in the prefix
+check_away() {
+	_bad=$(cd "$1" && find . -mindepth 1 | sed 's|^\.||' |
+		awk -v p="$PKG_PREFIX" 'index(p "/", $0 "/") != 1 && index($0, p "/") != 1' | head -n 1)
+	[ -z "$_bad" ] ||
+		die "$2 installs $_bad, outside $PKG_PREFIX: on another distro a recipe installs into \$PKG_PREFIX (with a build-isolated, if its build is the distro's)"
 }
 
-# host_setting KEY: an @KEY line of the distro's map
-host_setting() { sed -n "s/^@$1[ $tab]*//p" "$hostmap" | head -n 1; }
-
-# host_pkgs NAME: the distro's packages that stand for a recipe
-host_pkgs() {
-	awk -v n="$1" '$1 == n { for (i = 2; i <= NF; i++) if ($i != "-") print $i; f = 1; exit }
-		END { exit !f }' "$hostmap" ||
-		die "$1: recipes/.hosts/$host doesn't say which of $host's packages has it"
-}
-
-# host_collect NAME: adds to $hneed the distro's packages NAME's build and
-# run need, through the projects of ours it depends on
-host_collect() {
-	case " $hseen " in *" $1 "*) return 0 ;; esac
-	hseen="$hseen $1"
-	_hr=$(recipe "$1")
-	[ -f "$_hr/depends" ] || return 0
-	while read -r _hd _hk || [ -n "$_hd" ]; do
-		case $_hd in '' | '#'*) continue ;; esac
-		if ours "$_hd"; then
-			host_collect "$_hd"
-		else
-			_hp=$(host_pkgs "$_hd") || exit 1
-			hneed="$hneed $(printf '%s' "$_hp" | tr '\n' ' ')"
-		fi
-	done < "$_hr/depends"
-}
-
-# host_ensure NAME...: the distro's packages these need, installed with its
-# package manager (which asks first, unless pkg -y) if any are missing
-host_ensure() {
-	[ -n "$host" ] || return 0
-	hseen= hneed=$(host_setting base)
-	for n; do host_collect "$n"; done
-	q=$(host_setting query)
-	missing=
-	for p in $hneed; do
-		case " $missing " in *" $p "*) continue ;; esac
-		sh -c "$q" sh "$p" > /dev/null 2>&1 || missing="$missing $p"
+# link_out DIR: a project's programs, man pages, .desktop files and icons,
+# linked into /usr/local
+link_out() {
+	[ "$PKG_PREFIX" != /usr/local ] || return 0
+	for _d in bin share/applications share/man share/icons; do
+		[ -d "$1$PKG_PREFIX/$_d" ] || continue
+		(cd "$1$PKG_PREFIX" && find "$_d" ! -type d) | while read -r _f; do
+			mkdir -p "$1/usr/local/${_f%/*}"
+			ln -s "$PKG_PREFIX/$_f" "$1/usr/local/$_f"
+		done
 	done
-	[ -n "$missing" ] || return 0
-	i=$(host_setting install)
-	[ -z "$yes" ] || i="$i $(host_setting yes)"
-	if [ "$(id -u)" != 0 ]; then
-		command -v sudo > /dev/null || die "$host's packages needed:$missing (as root: $i$missing)"
-		i="sudo $i"
-	fi
-	say "from $host's packages:$missing"
-	# shellcheck disable=SC2086
-	sh -c "$i \"\$@\"" sh $missing || die "$host's package manager didn't install them; nothing else was changed"
 }
 
-# host_libs: the distro's shared libraries, as "64 libz.so.1" lines, so the
-# library checks of upgrade and rollback count them as there
+# host_libs: the system's shared libraries (the C library, on another
+# distro), as "64 libc.so.6" lines, so the library checks of upgrade and
+# rollback count them as there
 host_libs() {
-	[ -n "$host" ] || return 0
+	[ -n "$away" ] || return 0
 	{ ldconfig -p 2> /dev/null || /sbin/ldconfig -p 2> /dev/null || true; } |
 		awk '/=>/ { print (($2 ~ /64/) ? 64 : 32), $1 }' | sort -u
 }
@@ -1477,13 +1480,22 @@ done
 [ $# -gt 0 ] || { usage >&2; exit 2; }
 cmd=$1; shift
 # Inside a clean build, never: that's the distro's own
-case $cmd in _clean | _check) host= ;; *) host_detect ;; esac
+case $cmd in _clean | _check) away= ;; *) away_detect ;; esac
 
 case $cmd in
 build)
 	[ $# -gt 0 ] || die "build what?"
-	for n; do want "$n"; done
-	host_ensure "$@"
+	# On another distro a build uses what's installed in the prefix
+	if [ -n "$away" ]; then
+		need_tools
+		for n; do
+			need=
+			collect "$n" all
+			for d in $need; do
+				installed "$d" || die "$n's build needs $d installed in $PKG_PREFIX (pkg install $n builds and installs what it needs)"
+			done
+		done
+	fi
 	building=
 	for n; do build_needed "$n"; done ;;
 _clean) inside_clean "$@" ;;

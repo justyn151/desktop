@@ -1,0 +1,7 @@
+#!/bin/sh -e
+# On another distro (pkg 1.1): into $PKG_PREFIX, 64-bit only, in lib (not
+# the lib64 its configure picks on some distros)
+./configure --prefix="$PKG_PREFIX" --libdir="$PKG_PREFIX/lib" --disable-static \
+	--disable-docs --disable-multi-os-directory
+make
+make DESTDIR="$1" install
