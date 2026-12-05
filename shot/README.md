@@ -6,7 +6,7 @@ It uses `ext-image-copy-capture-v1` with `ext-output-image-capture-source-v1`, d
 
 ## Build
 
-On Arch Linux the build needs `gcc`, `make`, `pkgconf`, `wayland`, `wayland-protocols` (1.40 or later for the ext capture protocols) and `libpng`.
+On Arch Linux the build needs `gcc`, `make`, `pkgconf`, `wayland`, `wayland-protocols` (1.40 or later for the ext capture protocols), `libpng` and `systemd-libs` (sd-bus, for the notification).
 
 ```sh
 make
@@ -52,6 +52,12 @@ The overlay buffer is the captured frame at full resolution, mapped onto the out
 
 A clipboard needs a process to hand the data to whoever pastes, so shot forks a small background process that owns the selection. The command returns as soon as that process has the clipboard, so key bindings don't wait. The process detaches from the terminal, keeps only the encoded PNG, and exits when something else is copied. Copying again with shot replaces the previous one.
 
+## Notification
+
+Every capture is announced through the notification server ([caliv](../caliv/README.md), or any other), unless `[save] notify = false`. A saved one shows "Screenshot saved" with the path and the image; a click on it opens it in [view](../view/README.md), and its buttons open it, show it in [files](../files/README.md), or delete the file and close the notification. A capture that was only copied shows "Screenshot copied" for a moment. Captures written to stdout aren't announced.
+
+The buttons need a process that listens for them, so shot forks one more small background process, detached like the clipboard's. It exits when the notification closes, or after an hour. Without a notification server the call fails in that process and shot doesn't notice.
+
 ## Configuration
 
 shot reads `~/.config/shot/shot.conf` (or `$XDG_CONFIG_HOME/shot/shot.conf`). When the file is missing, shot writes the sample [`shot.conf`](shot.conf) there and says so on stderr. Delete the file to get the defaults back. Missing keys keep their built-in values, and a bad line is reported with its line number and ignored.
@@ -61,6 +67,7 @@ shot reads `~/.config/shot/shot.conf` (or `$XDG_CONFIG_HOME/shot/shot.conf`). Wh
 | `[save]` | `directory` | `~/Pictures/Screenshots` | Where captures go without a `FILE`. A leading `~/` means `HOME`. |
 | | `name` | `%Y-%m-%d_%H-%M-%S.png` | `strftime` format. No `/`. |
 | | `clipboard` | `true` | Also copy every saved capture to the clipboard. |
+| | `notify` | `true` | Announce every capture with a notification (see above). |
 | | `open` | `false` | Open every saved capture in [view](../view/README.md), detached, so shot returns straight away. Not for captures written to stdout. |
 | `[capture]` | `cursor` | `false` | Always paint the cursor. `-c` does it for one capture. |
 | `[png]` | `compression` | `6` | zlib level 0–9. |
@@ -88,6 +95,8 @@ shot reads `~/.config/shot/shot.conf` (or `$XDG_CONFIG_HOME/shot/shot.conf`). Wh
 - [x] The background process has its own session, no terminal, stdio on `/dev/null`, cwd `/`, and exits when a new `shot -C` takes the clipboard
 - [x] `[save] clipboard = true` copies every saved capture
 - [x] Paste a `shot -r -C` capture into an application that accepts images
+- [x] `shot FILE` shows "Screenshot saved" with the image; Show in folder runs `files`, a click on the card runs `view`, Delete removes the file and closes the card
+- [x] `shot -C` shows "Screenshot copied" without an image
 - [ ] Super+Shift+S (after a dwl restart) saves a region to `~/Pictures/Screenshots` and copies it
 - [ ] Copying text elsewhere makes the background process exit
 - [ ] `shot -r`: Escape, right-click and a plain click each cancel with status 1 and save nothing

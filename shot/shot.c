@@ -15,7 +15,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
+#include <systemd/sd-bus.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -88,6 +90,8 @@ static void config_entry(void *data, const char *section, const char *key, const
         valid = desk_parse_bool(value, &config->clipboard);
     } else if (strcmp(section, "save") == 0 && strcmp(key, "open") == 0) {
         valid = desk_parse_bool(value, &config->open);
+    } else if (strcmp(section, "save") == 0 && strcmp(key, "notify") == 0) {
+        valid = desk_parse_bool(value, &config->notify);
     } else if (strcmp(section, "capture") == 0 && strcmp(key, "cursor") == 0) {
         valid = desk_parse_bool(value, &config->cursor);
     } else if (strcmp(section, "png") == 0 && strcmp(key, "compression") == 0) {
@@ -1317,6 +1321,31 @@ static bool default_path(const struct config *config, char **stem, char extensio
 /* Start `view path`, detached: in its own session, not a child of shot, and
    without shot's stdin and stdout, so `xdg-open "$(shot)"` and key bindings
    don't wait for the viewer to close. */
+static void run_detached(const char *program, const char *path)
+{
+    fflush(stdout);
+    fflush(stderr);
+    pid_t pid = fork();
+    if (pid < 0) {
+        warn("can't start %s: %s", program, strerror(errno));
+        return;
+    }
+    if (pid > 0) {
+        waitpid(pid, NULL, 0);
+        return;
+    }
+    setsid();
+    if (fork() != 0) _exit(0);
+    int null = open("/dev/null", O_RDWR | O_CLOEXEC);
+    if (null >= 0) {
+        dup2(null, STDIN_FILENO);
+        dup2(null, STDOUT_FILENO);
+    }
+    execlp(program, program, "--", path, (char *)NULL);
+    warn("can't run %s: %s", program, strerror(errno));
+    _exit(127);
+}
+
 static void open_in_view(const char *path)
 {
     fflush(stdout);
@@ -1344,7 +1373,7 @@ static void open_in_view(const char *path)
 
 /* Write path, or a name built from the config when path is NULL. Configured
    names never replace a file: they get -1, -2... instead. */
-static int save_file(const struct config *config, const char *path, const struct png_data *png)
+static int save_file(const struct config *config, const char *path, const struct png_data *png, char **saved)
 {
     char *stem = NULL, *target = NULL;
     char extension[5] = "";
@@ -1387,9 +1416,154 @@ static int save_file(const struct config *config, const char *path, const struct
     if (error != 0) warn("can't save %s: %s", path != NULL ? path : "the capture", strerror(error));
     else printf("%s\n", path);
     if (error == 0 && config->open) open_in_view(path);
+    if (error == 0 && saved != NULL) *saved = realpath(path, NULL);
     free(stem);
     free(target);
     return error != 0 ? EXIT_FAILED : EXIT_SAVED;
+}
+
+/* The notification */
+
+#define NOTIFY_NAME "org.freedesktop.Notifications"
+#define NOTIFY_PATH "/org/freedesktop/Notifications"
+
+enum { ANNOUNCE_SECONDS = 3600 }; /* How long its buttons keep working. */
+
+struct announcement {
+    uint32_t id;
+    const char *path;
+    bool done;
+};
+
+static int announcement_action(sd_bus_message *m, void *data, sd_bus_error *error)
+{
+    (void)error;
+    struct announcement *a = data;
+    uint32_t id;
+    const char *key;
+    if (sd_bus_message_read(m, "us", &id, &key) < 0 || id != a->id) return 0;
+    if (strcmp(key, "default") == 0 || strcmp(key, "open") == 0) {
+        run_detached("view", a->path);
+    } else if (strcmp(key, "folder") == 0) {
+        run_detached("files", a->path);
+    } else if (strcmp(key, "delete") == 0) {
+        if (unlink(a->path) != 0) warn("can't delete %s: %s", a->path, strerror(errno));
+        sd_bus_call_method(sd_bus_message_get_bus(m), NOTIFY_NAME, NOTIFY_PATH, NOTIFY_NAME, "CloseNotification",
+                           NULL, NULL, "u", a->id);
+    }
+    return 0;
+}
+
+static int announcement_closed(sd_bus_message *m, void *data, sd_bus_error *error)
+{
+    (void)error;
+    struct announcement *a = data;
+    uint32_t id;
+    if (sd_bus_message_read(m, "u", &id) >= 0 && id == a->id) a->done = true;
+    return 0;
+}
+
+/* "~/Pictures/x.png" for a path in HOME. */
+static void home_short(const char *path, char *out, size_t size)
+{
+    const char *home = getenv("HOME");
+    size_t length = home != NULL ? strlen(home) : 0;
+    if (length > 1 && strncmp(path, home, length) == 0 && path[length] == '/')
+        snprintf(out, size, "~%s", path + length);
+    else
+        snprintf(out, size, "%s", path);
+}
+
+/* Tell the notification server, from a detached process so shot returns at
+   once: "Screenshot saved" with the image, which a click opens in view and
+   whose buttons open it, show it in files or delete it, for an hour or
+   until it's closed; or "Screenshot copied" when it was only copied. */
+static void announce(const char *path, bool copied)
+{
+    fflush(stdout);
+    fflush(stderr);
+    pid_t pid = fork();
+    if (pid < 0) {
+        warn("can't send the notification: %s", strerror(errno));
+        return;
+    }
+    if (pid > 0) {
+        waitpid(pid, NULL, 0);
+        return;
+    }
+    setsid();
+    if (fork() != 0) _exit(0);
+    int null = open("/dev/null", O_RDWR | O_CLOEXEC);
+    if (null >= 0) {
+        dup2(null, STDIN_FILENO);
+        dup2(null, STDOUT_FILENO);
+    }
+    sd_bus *bus = NULL;
+    if (sd_bus_open_user(&bus) < 0) _exit(1);
+    struct announcement a = {.path = path};
+    if (path != NULL) {
+        sd_bus_match_signal(bus, NULL, NULL, NOTIFY_PATH, NOTIFY_NAME, "ActionInvoked", announcement_action, &a);
+        sd_bus_match_signal(bus, NULL, NULL, NOTIFY_PATH, NOTIFY_NAME, "NotificationClosed", announcement_closed, &a);
+    }
+    char body[PATH_MAX + 64] = "";
+    char uri[PATH_MAX + 16] = "";
+    if (path != NULL) {
+        char shown[PATH_MAX];
+        home_short(path, shown, sizeof shown);
+        snprintf(body, sizeof body, "%s%s", shown, copied ? "\nCopied to the clipboard too" : "");
+        snprintf(uri, sizeof uri, "file://%s", path);
+    } else {
+        snprintf(body, sizeof body, "Paste it where you want it");
+    }
+    /* The body is markup: the path's < and & would be read as tags. */
+    char escaped[sizeof body * 5];
+    size_t o = 0;
+    for (const char *p = body; *p && o + 6 < sizeof escaped; ++p) {
+        const char *entity = *p == '<' ? "&lt;" : *p == '>' ? "&gt;" : *p == '&' ? "&amp;" : NULL;
+        if (entity != NULL) {
+            memcpy(escaped + o, entity, strlen(entity));
+            o += strlen(entity);
+        } else {
+            escaped[o++] = *p;
+        }
+    }
+    escaped[o] = 0;
+    sd_bus_message *call = NULL, *reply = NULL;
+    int r = sd_bus_message_new_method_call(bus, &call, NOTIFY_NAME, NOTIFY_PATH, NOTIFY_NAME, "Notify");
+    if (r >= 0)
+        r = sd_bus_message_append(call, "susss", "Screenshot", 0, "camera-photo",
+                                  path != NULL ? "Screenshot saved" : "Screenshot copied", escaped);
+    if (r >= 0 && path != NULL)
+        r = sd_bus_message_append(call, "as", 8, "default", "Open", "open", "Open", "folder", "Show in folder",
+                                  "delete", "Delete");
+    else if (r >= 0)
+        r = sd_bus_message_append(call, "as", 0);
+    if (r >= 0 && path != NULL)
+        r = sd_bus_message_append(call, "a{sv}i", 3, "image-path", "s", uri, "category", "s", "x-desk.screenshot",
+                                  "desktop-entry", "s", "view", -1);
+    else if (r >= 0)
+        r = sd_bus_message_append(call, "a{sv}i", 2, "category", "s", "x-desk.screenshot", "transient", "b", 1, -1);
+    if (r >= 0) r = sd_bus_call(bus, call, 3000000, NULL, &reply);
+    if (r >= 0) r = sd_bus_message_read(reply, "u", &a.id);
+    sd_bus_message_unref(call);
+    sd_bus_message_unref(reply);
+    if (r < 0 || path == NULL) {
+        sd_bus_flush_close_unref(bus);
+        _exit(r < 0);
+    }
+    struct timespec start;
+    clock_gettime(CLOCK_MONOTONIC, &start);
+    while (!a.done) {
+        r = sd_bus_process(bus, NULL);
+        if (r < 0) break;
+        if (r > 0) continue;
+        struct timespec now;
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        long left = ANNOUNCE_SECONDS - (now.tv_sec - start.tv_sec);
+        if (left <= 0 || sd_bus_wait(bus, (uint64_t)left * 1000000) < 0) break;
+    }
+    sd_bus_flush_close_unref(bus);
+    _exit(0);
 }
 
 /* Clipboard */
@@ -1643,6 +1817,7 @@ int main(int argc, char **argv)
     config_load(&shot.config);
     cursor = cursor || shot.config.cursor;
     struct image image = {0};
+    char *saved = NULL;
     int status = EXIT_FAILED;
     if (!shot_connect(&shot)) goto done;
     if (list) {
@@ -1674,9 +1849,15 @@ int main(int argc, char **argv)
     /* -C alone only copies. A FILE, or no -C, saves; [save] clipboard adds a copy. */
     status = EXIT_SAVED;
     if (!clipboard || path != NULL)
-        status = to_stdout ? save_stdout(&png) : save_file(&shot.config, path, &png);
-    if (status == EXIT_SAVED && (clipboard || shot.config.clipboard)) status = clipboard_copy(&png);
+        status = to_stdout ? save_stdout(&png) : save_file(&shot.config, path, &png, &saved);
+    bool copied = false;
+    if (status == EXIT_SAVED && (clipboard || shot.config.clipboard)) {
+        status = clipboard_copy(&png);
+        copied = status == EXIT_SAVED;
+    }
     free(png.data);
+    if (status == EXIT_SAVED && shot.config.notify && !to_stdout) announce(saved, copied);
+    free(saved);
 
 done:
     shot_disconnect(&shot);
