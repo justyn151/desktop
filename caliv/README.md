@@ -635,18 +635,20 @@ wallpapers.
 
 0.7, by hand:
 
-- [ ] After `make -C dwl install` and a restart of dwl, the wallpaper comes
+- [x] After `make -C dwl install` and a restart of dwl, the wallpaper comes
       from caliv alone (`pgrep -x wall` finds nothing until Super+W)
-- [ ] Super+W opens the picker on the focused output: the strips slide
+- [x] Super+W opens the picker on the focused output: the strips slide
       as Left and Right move, the wheel moves, typing searches, Up and Down
       and the dots filter by colour, Enter or a click on the card applies it
       with the fade and the palette follows; Escape clears, then closes
-- [ ] The picker opens at once with 39 wallpapers and stays smooth while
+- [x] The picker opens at once with 39 wallpapers and stays smooth while
       thumbnails come in
-- [ ] Changing between two `fill` wallpapers plays the transition smoothly
+- [x] Changing between two `fill` wallpapers plays the transition smoothly
       on the iGPU: the new one's lines over the old, then ink spreading out
       from the middle, about 2.6 s; other modes fade
-- [ ] The bar is frosted glass: the wallpaper behind it blurred under the
+- [x] The bar is frosted glass: the wallpaper behind it blurred under the
       tint, lined up with the wallpaper, and it changes with the transition
 - [ ] Every mode from `wall --set FILE --mode M` looks as wall drew it
+      (checked headless; left for 0.8)
 - [ ] An external output gets the wallpaper at its own size and scale
+      (none at hand; with 0.8's several outputs)
