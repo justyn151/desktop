@@ -242,7 +242,8 @@ Built 2026-12-02, apart from the week of use and the tag:
 - [x] **`upgrade` and `rollback`** count the distro's libraries (`ldconfig -p`) as provided.
 - [x] **Run with sudo:** git reads the user's clone (`safe.directory`), `sync` pulls as the clone's owner, and without root a change stops with "takes root".
 - [x] Tried on Arch (`PKG_HOST=arch`, into a scratch `--root`): mark, page and lead built into `/usr/local`, installed, verified, upgraded (page revision 2), rolled back and removed. zlib was refused; `PKG_HOST=native` still builds into `/usr`; an unknown distro is refused for build, install, upgrade and rollback, not for list.
-- [ ] On Fedora and Debian themselves (in a VM): the maps' names, and whether their mupdf ships `mupdf.pc` for page.
+- [x] On Fedora, page didn't build: its mupdf has no `mupdf.pc`, which emptied the Makefile's whole pkg-config answer (the first error was a missing `ft2build.h`). page now asks for mupdf apart and falls back to `-lmupdf`.
+- [ ] On Fedora and Debian themselves: the rest of the maps' names.
 
 ## Later, not scheduled
 

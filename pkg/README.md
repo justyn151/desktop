@@ -111,7 +111,7 @@ recipes/.hosts/fedora
 - **Libraries:** `upgrade` and `rollback` count the distro's own libraries (`ldconfig -p`) as there.
 - **As root:** `sudo pkg ...` reads a clone that's yours (git is told it's safe), and `sudo pkg sync` pulls as you, so nothing in `.git` becomes root's.
 
-The maps were written from each distro's package names, and tried on Arch. Fedora's `mupdf-devel` and Debian's `libmupdf-dev` may have no `mupdf.pc`, which page's Makefile asks pkg-config for, and Debian's `libwlroots-0.20-dev` is a guess from the name of its 0.18 package.
+The maps were written from each distro's package names, and tried on Arch. Fedora's `mupdf-devel` has no `mupdf.pc`: page's Makefile asks pkg-config for mupdf on its own, and uses plain `-lmupdf` without one. Debian's `libwlroots-0.20-dev` is a guess from the name of its 0.18 package.
 
 ## What `pkg build` does
 

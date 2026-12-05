@@ -6,9 +6,14 @@ PREFIX ?= /usr/local
 BINDIR ?= $(PREFIX)/bin
 DATADIR ?= $(PREFIX)/share
 
-PACKAGES = wayland-client xkbcommon freetype2 fontconfig mupdf
-PKG_CFLAGS = $(shell $(PKG_CONFIG) --cflags $(PACKAGES))
-PKG_LIBS = $(shell $(PKG_CONFIG) --libs $(PACKAGES))
+PACKAGES = wayland-client xkbcommon freetype2 fontconfig
+# mupdf apart: Fedora's (and other distros') has no mupdf.pc, and one missing
+# package empties the whole pkg-config answer. Without one, its headers are
+# in the default include path and the library is plain -lmupdf
+MUPDF_CFLAGS ?= $(shell $(PKG_CONFIG) --cflags mupdf 2> /dev/null)
+MUPDF_LIBS ?= $(shell $(PKG_CONFIG) --libs mupdf 2> /dev/null || echo -lmupdf)
+PKG_CFLAGS = $(shell $(PKG_CONFIG) --cflags $(PACKAGES)) $(MUPDF_CFLAGS)
+PKG_LIBS = $(shell $(PKG_CONFIG) --libs $(PACKAGES)) $(MUPDF_LIBS)
 CFLAGS ?= -O2
 PAGE_CFLAGS = -std=c11 -pthread -Wall -Wextra -Wpedantic -DDESK_WAYLAND -DDESK_WINDOW -DDESK_KEYBOARD -DDESK_FONT -DDESK_APPS -DDESK_CLIPBOARD -I$(BUILD) -I$(DESK)
 
