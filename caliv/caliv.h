@@ -135,7 +135,11 @@ enum {
     EVENT_TEXT = 1 << 5,  /* An Input: on_change(text), on_submit(text) */
     EVENT_DRAG = 1 << 6,  /* on_drag(x, y, phase): fractions of the widget, "start", "move", "end" */
     EVENT_LINK = 1 << 7,  /* A Text's on_link(url): a link in its markup clicked */
+    EVENT_CLOSE = 1 << 8, /* A Popup's on_close(why): a click outside it, or Escape */
 };
+
+/* Where a Popup shows: on a side of the widget it's in (DESK_PLACE_* order), or at the pointer. */
+enum { POPUP_BELOW, POPUP_ABOVE, POPUP_RIGHT, POPUP_LEFT, POPUP_POINTER };
 
 enum cursor_shape { CURSOR_INHERIT, CURSOR_DEFAULT, CURSOR_POINTER, CURSOR_TEXT, CURSOR_GRAB, CURSOR_NOT_ALLOWED };
 
@@ -228,6 +232,9 @@ struct Node {
     int virtual_rows;        /* A Scroll of items: how many rows in all, of which only those near the view are built. */
     float row_height;        /* ... each this high, gap between. */
     int row_index;           /* A row of one: its place among them all. */
+    bool popup;              /* A Popup: a column shown in a popup surface of its own, next to its parent. */
+    int popup_place;         /* ... POPUP_* */
+    float popup_offset;      /* ... this far from it. */
     Color scrollbar;         /* Its thumb, drawn while the content overflows. */
 
     /* Lists */

@@ -374,7 +374,8 @@ static bool call_callback_result(Script *script, int nargs)
 /* Widgets */
 
 static const char *const widget_names[] = {"Layer", "Window", "Box",  "Stack",  "Row",   "Column", "Spacer",
-                                           "Text",  "Icon", "Image", "Input", "Scroll", "List", "Arc"};
+                                           "Text",  "Icon", "Image", "Input", "Scroll", "List", "Arc",
+                                           "Popup"};
 
 /* Row { ... }: mark the table with its widget name. Text "hi" and Icon "x"
    take a bare string. */
@@ -1558,6 +1559,7 @@ static const char *const input_keys[] = {"value", "placeholder", "font", "size",
                                          "selection_color", "cursor_color", "on_change", "on_submit", "focus",
                                          "secret", NULL};
 static const char *const scroll_keys[] = {"follow", "scrollbar", "items", "row", "key", "row_height", NULL};
+static const char *const popup_keys[] = {"place", "offset", "on_close", NULL};
 static const char *const arc_keys[] = {"from", "to", "thickness", "color", "track", NULL};
 static const char *const layer_keys[] = {"layer", "anchor", "margin", "exclusive", "output",
                                          "namespace", "visible", "input", "keyboard", NULL};
@@ -1797,7 +1799,7 @@ static void read_events(Script *script, int t, Node *node)
     } handlers[] = {{"on_click", EVENT_CLICK},   {"on_scroll", EVENT_SCROLL}, {"on_hover", EVENT_HOVER},
                     {"on_press", EVENT_PRESS},   {"on_release", EVENT_PRESS}, {"on_key", EVENT_KEY},
                     {"on_change", EVENT_TEXT},  {"on_submit", EVENT_TEXT}, {"on_drag", EVENT_DRAG},
-                    {"on_link", EVENT_LINK}};
+                    {"on_link", EVENT_LINK},     {"on_close", EVENT_CLOSE}};
     for (size_t i = 0; i < sizeof handlers / sizeof *handlers; ++i) {
         int type = lua_getfield(L, t, handlers[i].name);
         if (type == LUA_TFUNCTION)
@@ -2571,6 +2573,8 @@ static Node *read_node(Script *script, int t, uint64_t parent_key, int index)
         kind = NODE_SCROLL, keys = scroll_keys;
     } else if (strcmp(name, "List") == 0) {
         kind = NODE_COLUMN;
+    } else if (strcmp(name, "Popup") == 0) {
+        kind = NODE_COLUMN, keys = popup_keys;
     } else if (strcmp(name, "Arc") == 0) {
         kind = NODE_ARC, keys = arc_keys, container = false;
     } else if (strcmp(name, "Layer") == 0) {
@@ -2682,6 +2686,13 @@ static Node *read_node(Script *script, int t, uint64_t parent_key, int index)
         }
     }
     read_styles(script, t, node, is_hovered(script, key), script->context->pressed);
+    if (strcmp(name, "Popup") == 0) {
+        static const char *const places[] = {"below", "above", "right", "left", "pointer"};
+        static const int values[] = {POPUP_BELOW, POPUP_ABOVE, POPUP_RIGHT, POPUP_LEFT, POPUP_POINTER};
+        node->popup = true;
+        node->popup_place = choice_field(script, t, "place", places, values, 5, POPUP_BELOW);
+        node->popup_offset = number_field(script, t, "offset", 6, -4096, 4096);
+    }
     if (node->events && script->handlers) {
         lua_pushvalue(L, t);
         lua_rawseti(L, script->handlers, (lua_Integer)key);

@@ -268,7 +268,9 @@ typedef struct {
 } PointerConstraint;
 
 typedef struct {
+	struct wlr_xdg_popup *popup;
 	struct wl_listener commit;
+	struct wl_listener reposition;
 	struct wl_listener destroy;
 } Popup;
 
@@ -336,6 +338,8 @@ static void destroylocksurface(struct wl_listener *listener, void *data);
 static void destroynotify(struct wl_listener *listener, void *data);
 static void destroypointerconstraint(struct wl_listener *listener, void *data);
 static void destroypopup(struct wl_listener *listener, void *data);
+static void repositionpopup(struct wl_listener *listener, void *data);
+static void unconstrainpopup(struct wlr_xdg_popup *popup);
 static void destroysessionlock(struct wl_listener *listener, void *data);
 static void destroykeyboardgroup(struct wl_listener *listener, void *data);
 static Monitor *dirtomon(enum wlr_direction dir);
@@ -1950,7 +1954,6 @@ commitpopup(struct wl_listener *listener, void *data)
 	Popup *p = wl_container_of(listener, p, commit);
 	LayerSurface *l = NULL;
 	Client *c = NULL;
-	struct wlr_box box;
 	int type = -1;
 
 	if (!popup->base->initial_commit)
@@ -1967,11 +1970,32 @@ commitpopup(struct wl_listener *listener, void *data)
 	}
 	popup->base->surface->data = wlr_scene_xdg_surface_create(
 			popup->parent->data, popup->base);
+	unconstrainpopup(popup);
+	/* Only the first commit places it; xdg_popup.reposition places it again */
+	wl_list_remove(&p->commit.link);
+	wl_list_init(&p->commit.link);
+}
+
+void
+unconstrainpopup(struct wlr_xdg_popup *popup)
+{
+	LayerSurface *l = NULL;
+	Client *c = NULL;
+	struct wlr_box box;
+	int type = toplevel_from_wlr_surface(popup->base->surface, &c, &l);
+	if (type < 0 || (l && !l->mon) || (c && !c->mon))
+		return;
 	box = type == LayerShell ? l->mon->m : c->mon->w;
 	box.x -= (type == LayerShell ? l->scene->node.x : c->geom.x - c->surface.xdg->geometry.x);
 	box.y -= (type == LayerShell ? l->scene->node.y : c->geom.y - c->surface.xdg->geometry.y);
 	wlr_xdg_popup_unconstrain_from_box(popup, &box);
-	destroypopup(&p->destroy, NULL);
+}
+
+void
+repositionpopup(struct wl_listener *listener, void *data)
+{
+	Popup *p = wl_container_of(listener, p, reposition);
+	unconstrainpopup(p->popup);
 }
 
 void
@@ -2270,7 +2294,9 @@ createpopup(struct wl_listener *listener, void *data)
 	 * creates a new popup. */
 	struct wlr_xdg_popup *popup = data;
 	Popup *p = ecalloc(1, sizeof(*p));
+	p->popup = popup;
 	LISTEN(&popup->base->surface->events.commit, &p->commit, commitpopup);
+	LISTEN(&popup->events.reposition, &p->reposition, repositionpopup);
 	LISTEN(&popup->events.destroy, &p->destroy, destroypopup);
 }
 
@@ -2493,6 +2519,7 @@ destroypopup(struct wl_listener *listener, void *data)
 {
 	Popup *p = wl_container_of(listener, p, destroy);
 	wl_list_remove(&p->commit.link);
+	wl_list_remove(&p->reposition.link);
 	wl_list_remove(&p->destroy.link);
 	free(p);
 }

@@ -480,6 +480,26 @@ bool desk_popup_open(DeskWindow *popup, const DeskGlobals *globals, DeskWindow *
                      int height, struct wl_seat *seat, uint32_t serial, const DeskWindowListener *listener,
                      void *data);
 
+/* Where a popup goes against its parent: next to rect (x, y, width, height,
+   logical, in the parent's surface), on anchor's side of it (DESK_PLACE_*),
+   moved by offset, and kept on screen by flipping and sliding. */
+enum { DESK_PLACE_BELOW, DESK_PLACE_ABOVE, DESK_PLACE_RIGHT, DESK_PLACE_LEFT };
+typedef struct {
+    int rect[4];
+    int place;      /* DESK_PLACE_*. */
+    int offset[2];
+    int width, height;
+} DeskPopupPlace;
+
+/* desk_popup_open against a rectangle, with a parent that may be a layer
+   surface. A NULL seat takes no grab. */
+bool desk_popup_open_at(DeskWindow *popup, const DeskGlobals *globals, DeskWindow *parent, const DeskPopupPlace *place,
+                        struct wl_seat *seat, uint32_t serial, const DeskWindowListener *listener, void *data);
+
+/* Move or resize an open popup: a configure with its new size follows.
+   Nothing on compositors without xdg_popup.reposition (xdg_wm_base 3). */
+void desk_popup_move(DeskWindow *popup, const DeskGlobals *globals, const DeskPopupPlace *place);
+
 /* Set the title, sending it only when it changed. */
 void desk_window_set_title(DeskWindow *window, const char *title);
 

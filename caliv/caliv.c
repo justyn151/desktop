@@ -80,6 +80,13 @@ struct surface {
     bool hover_styled; /* One of hovered changes its look on hover. */
     bool rows_wanted;  /* A Scroll of items scrolled past its rows: build again. */
     bool pressed;
+    /* Popups: a Popup in the tree shows in a surface of its own, built
+       with its parent's build and sharing its handlers. */
+    struct surface *parent; /* A popup's surface; NULL for any other. */
+    struct surface *popup;  /* Its popup, while one is open. */
+    uint64_t popup_key;     /* A popup's Popup widget. */
+    DeskPopupPlace place;   /* Where it was put. */
+    bool leaving;           /* A popup playing its exit. */
 };
 
 struct component {
@@ -136,6 +143,7 @@ static struct {
         struct wl_pointer *pointer;
         struct wp_cursor_shape_device_v1 *cursor;
         uint32_t serial; /* The enter's, for setting the cursor. */
+        bool swallow;    /* The press closed a popup: its release does nothing. */
         struct surface *focus;
         float x, y;
         int shape;
@@ -157,6 +165,7 @@ static struct {
         DeskRepeat repeat;
         struct surface *focus;
     } keyboard;
+    uint32_t input_serial; /* The last press of a button or key: a popup grabs with it. */
     /* caliv.conf's [font]: fontconfig patterns, families in order of
        preference; glyphs none of them has (Japanese, Korean, …) come from
        whatever fontconfig finds. */
@@ -410,7 +419,7 @@ static bool surface_layout(struct surface *surface)
 static void surface_place(struct surface *surface)
 {
     const struct output *output = surface->output;
-    if (surface_tree(surface)->layer.window) { /* Where a window is isn't known. */
+    if (surface->parent || surface_tree(surface)->layer.window) { /* Where a window or popup is isn't known. */
         render_set_screen(0, 0, 0, 0);
         return;
     }
@@ -439,10 +448,195 @@ static void surface_place(struct surface *surface)
     render_set_screen(x, y, ow, oh);
 }
 
+/* Handlers are kept by the surface that built them: a popup's are its parent's. */
+static const void *slot_of(const struct surface *surface)
+{
+    return surface->parent ? surface->parent : surface;
+}
+
+/* Every Popup under node taken out of its children, so it's neither laid
+   out nor drawn there; the first is returned, with the widget it was in. */
+static Node *popup_lift(Node *node, Node **anchor)
+{
+    Node *first = NULL;
+    for (int i = 0; i < node->child_count;) {
+        Node *child = node->children[i];
+        if (child->popup && !child->ghost) {
+            memmove(&node->children[i], &node->children[i + 1],
+                    sizeof *node->children * (size_t)(node->child_count - i - 1));
+            node->child_count--;
+            if (!first)
+                first = child, *anchor = node;
+            continue;
+        }
+        Node *other = NULL;
+        Node *inner = popup_lift(child, first ? &other : anchor);
+        if (!first)
+            first = inner;
+        ++i;
+    }
+    return first;
+}
+
+static void surface_destroy(struct surface *surface);
+static const DeskWindowListener popup_listener;
+
+/* The keyboard a layer surface asks for: its Layer's, or all of it while
+   a popup is open (opening: about to be), so keys reach the popup and
+   Escape closes it. Committed now: a popup's grab keeps the keyboard
+   where it is when the grab starts. */
+static void surface_keyboard(struct surface *surface, bool opening)
+{
+    if (!surface->window.layer || surface->closing)
+        return;
+    const struct surface *popup = surface->popup;
+    bool open = opening || (popup && !popup->leaving && !popup->closing && !popup->closed);
+    uint32_t want = open ? ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE
+                         : (uint32_t)surface_tree(surface)->layer.keyboard;
+    if (want != surface->keyboard) {
+        surface->keyboard = want;
+        zwlr_layer_surface_v1_set_keyboard_interactivity(surface->window.layer, want);
+        if (surface->window.configured)
+            wl_surface_commit(surface->window.surface);
+    }
+}
+
+/* Where the popup goes: its size from its content, next to the widget
+   it's in, or where the pointer was when it opened. */
+static void popup_where(struct surface *popup, const Node *anchor, DeskPopupPlace *place)
+{
+    int width, height, exclusive;
+    surface_request(&popup->tree, &width, &height, &exclusive);
+    const Node *root = popup->tree.root;
+    int offset = (int)lroundf(root->popup_offset);
+    place->width = width, place->height = height;
+    place->offset[0] = place->offset[1] = 0;
+    if (root->popup_place == POPUP_POINTER) {
+        place->place = DESK_PLACE_BELOW; /* rect stays where the pointer was. */
+        place->offset[1] = 2;
+        return;
+    }
+    place->rect[0] = (int)floorf(anchor->x), place->rect[1] = (int)floorf(anchor->y);
+    place->rect[2] = (int)ceilf(anchor->x + anchor->w) - place->rect[0];
+    place->rect[3] = (int)ceilf(anchor->y + anchor->h) - place->rect[1];
+    place->place = root->popup_place;
+    switch (root->popup_place) {
+    case POPUP_BELOW: place->offset[1] = offset; break;
+    case POPUP_ABOVE: place->offset[1] = -offset; break;
+    case POPUP_RIGHT: place->offset[0] = offset; break;
+    default: place->offset[0] = -offset; break;
+    }
+}
+
+static void popup_free(struct surface *popup)
+{
+    tree_free(&popup->tree);
+    anim_free(popup->anims);
+    widgets_free(popup->widgets);
+    free(popup);
+}
+
+static void popup_open(struct surface *surface, const Node *node, const Node *anchor)
+{
+    struct surface *popup = calloc(1, sizeof *popup);
+    if (!popup)
+        return;
+    wl_list_init(&popup->link);
+    popup->component = surface->component;
+    popup->output = surface->output;
+    popup->parent = surface;
+    popup->popup_key = node->key;
+    popup->input = INPUT_ALL;
+    popup->widgets = widgets_new();
+    popup->anims = anim_new(); /* New: it plays its enter. */
+    if (!popup->widgets || !popup->anims || !tree_init(&popup->tree) ||
+        !(popup->tree.root = tree_copy(&popup->tree, node))) {
+        popup_free(popup);
+        return;
+    }
+    widgets_built(popup->widgets, &popup->tree, NULL);
+    anim_reconcile(popup->anims, popup->tree.root, now_seconds());
+    if (node->popup_place == POPUP_POINTER) {
+        bool here = caliv.pointer.focus == surface;
+        popup->place.rect[0] = here ? (int)caliv.pointer.x : (int)(anchor->x + anchor->w / 2);
+        popup->place.rect[1] = here ? (int)caliv.pointer.y : (int)(anchor->y + anchor->h);
+        popup->place.rect[2] = popup->place.rect[3] = 1;
+    }
+    popup_where(popup, anchor, &popup->place);
+    surface_keyboard(surface, true);
+    if (!desk_popup_open_at(&popup->window, &caliv.globals, &surface->window, &popup->place, caliv.seat,
+                            caliv.input_serial, &popup_listener, popup)) {
+        popup_free(popup);
+        surface_keyboard(surface, false);
+        return;
+    }
+    surface->popup = popup;
+}
+
+/* Out: plays its exit, or goes now without one. */
+static void popup_leave(struct surface *popup)
+{
+    popup->leaving = true;
+    if (anim_exiting(popup->anims) || anim_exit(popup->anims, now_seconds()))
+        desk_window_redraw(&popup->window);
+    else
+        popup->closing = true; /* Closed from the loop. */
+    surface_keyboard(popup->parent, false);
+}
+
+/* After the parent's build: its Popup shown, changed or gone. */
+static void popup_sync(struct surface *surface, const Node *node, const Node *anchor)
+{
+    struct surface *popup = surface->popup;
+    if (popup && (popup->closed || popup->closing))
+        return; /* Going: the loop closes it, and a later build opens it again. */
+    if (!node) {
+        if (popup && !popup->leaving)
+            popup_leave(popup);
+        return;
+    }
+    if (popup && popup->popup_key != node->key) {
+        surface_destroy(popup); /* Another one: in its place, now. */
+        popup = NULL;
+    }
+    if (!popup) {
+        if (surface->window.configured)
+            popup_open(surface, node, anchor);
+        return;
+    }
+    Tree tree;
+    if (!tree_init(&tree))
+        return;
+    if (!(tree.root = tree_copy(&tree, node))) {
+        tree_free(&tree);
+        return;
+    }
+    widgets_built(popup->widgets, &tree, &popup->tree);
+    Tree old = popup->tree;
+    popup->tree = tree;
+    tree_free(&old);
+    if (popup->leaving) { /* Back while leaving: from wherever it got to. */
+        anim_cancel_exit(popup->anims);
+        popup->leaving = false;
+    }
+    anim_reconcile(popup->anims, popup->tree.root, now_seconds());
+    DeskPopupPlace place = popup->place;
+    popup_where(popup, anchor, &place);
+    if (memcmp(&place, &popup->place, sizeof place) != 0) {
+        popup->place = place;
+        desk_popup_move(&popup->window, &caliv.globals, &place);
+    }
+    surface_layout(popup);
+    desk_window_redraw(&popup->window);
+}
+
 /* Build the surface's own tree from the script, for its output and with
-   the pointer's hover. A failure keeps the tree it has. */
+   the pointer's hover. A failure keeps the tree it has. A popup's build
+   is its parent's. */
 static bool surface_build(struct surface *surface)
 {
+    if (surface->parent)
+        surface = surface->parent;
     struct component *component = surface->component;
     if (!component->script)
         return true;
@@ -454,13 +648,32 @@ static bool surface_build(struct surface *surface)
         .pressed = surface->pressed,
         .widgets = surface->widgets,
     };
+    /* What's hovered in its popup counts too: the popup's widgets are built here. */
+    struct surface *popup = surface->popup;
+    uint64_t *both = NULL;
+    if (popup && popup->hovered_count) {
+        both = malloc(sizeof *both * (surface->hovered_count + popup->hovered_count));
+        if (both) {
+            if (surface->hovered_count)
+                memcpy(both, surface->hovered, sizeof *both * surface->hovered_count);
+            memcpy(both + surface->hovered_count, popup->hovered, sizeof *both * popup->hovered_count);
+            context.hovered = both;
+            context.hovered_count = surface->hovered_count + popup->hovered_count;
+        }
+    }
+    if (popup && popup->pressed)
+        context.pressed = true;
     Tree tree;
     char error[2048];
-    if (!script_build(component->script, &tree, &context, error, sizeof error)) {
+    bool built = script_build(component->script, &tree, &context, error, sizeof error);
+    free(both);
+    if (!built) {
         set_error(component, error, false);
         component->surface_failed = true;
         return false;
     }
+    Node *anchor = NULL;
+    Node *lifted = tree.root ? popup_lift(tree.root, &anchor) : NULL;
     Tree old = surface->tree;
     if (surface->widgets)
         widgets_built(surface->widgets, &tree, &old);
@@ -469,8 +682,13 @@ static bool surface_build(struct surface *surface)
     if (surface->anims)
         anim_reconcile(surface->anims, surface->tree.root, now_seconds());
     surface_layout(surface);
+    popup_sync(surface, lifted, anchor);
     return true;
 }
+
+/* Popups outside except, told to close (on_close): a press outside one.
+   True when there was one. */
+static bool popups_dismiss(const struct surface *except, const char *why);
 
 /* The pointer came onto or off widgets, or a button went down or up: their
    hovered and pressed looks. Plain values switch here, without Lua; a
@@ -478,8 +696,11 @@ static bool surface_build(struct surface *surface)
 static void surface_pointer_look(struct surface *surface, bool build)
 {
     if (build) {
-        if (surface_build(surface))
+        if (surface_build(surface)) {
             desk_window_redraw(&surface->window);
+            if (surface->parent)
+                desk_window_redraw(&surface->parent->window);
+        }
         return;
     }
     AnimStore *anims = surface_anims(surface);
@@ -567,10 +788,7 @@ static void surface_update_size(struct surface *surface)
         surface->exclusive = exclusive;
     }
     surface_set_input(surface, tree->layer.input);
-    if ((uint32_t)tree->layer.keyboard != surface->keyboard) {
-        surface->keyboard = (uint32_t)tree->layer.keyboard;
-        zwlr_layer_surface_v1_set_keyboard_interactivity(surface->window.layer, surface->keyboard);
-    }
+    surface_keyboard(surface, false);
     surface_layout(surface); /* surface_request laid it out at its content's size. */
     desk_window_redraw(&surface->window);
 }
@@ -596,7 +814,7 @@ static void surface_draw(void *data, DeskWindow *window)
     double now = now_seconds();
     AnimStore *anims = surface_anims(surface);
     bool moving = surface_layout(surface);
-    if (surface_tree(surface)->layer.input == INPUT_SHAPE)
+    if (!surface->parent && surface_tree(surface)->layer.input == INPUT_SHAPE)
         surface_set_input(surface, INPUT_SHAPE); /* Before the frame's commit. */
     /* The error panel counts down: the bar shrinks, then the panel fades. */
     if (component == &caliv.errors && caliv.errors_left) {
@@ -639,12 +857,32 @@ static void surface_initial_size(void *data, DeskWindow *window, int *width, int
 static const DeskWindowListener surface_listener = {
     .draw = surface_draw, .close = surface_closed, .initial_size = surface_initial_size};
 
+/* The compositor closed the popup: a click on another client. */
+static void popup_closed(void *data, DeskWindow *window)
+{
+    (void)window;
+    struct surface *popup = data;
+    if (popup->closed)
+        return; /* wlroots can say so more than once. */
+    popup->closed = true; /* Closed from the loop. */
+    if (popup->component->script && !popup->leaving)
+        script_click(popup->component->script, popup->parent, popup->popup_key, "on_close", "outside");
+}
+
+static const DeskWindowListener popup_listener = {.draw = surface_draw, .close = popup_closed};
+
 static void pointer_surface_gone(struct surface *surface);
 
 static void surface_destroy(struct surface *surface)
 {
+    if (surface->popup) /* A popup goes before its parent. */
+        surface_destroy(surface->popup);
+    if (surface->parent) {
+        surface->parent->popup = NULL;
+        surface_keyboard(surface->parent, false);
+    } else
+        script_forget(surface->component->script, surface);
     pointer_surface_gone(surface);
-    script_forget(surface->component->script, surface);
     render_target_close(surface->target);
     desk_window_close(&surface->window);
     wl_list_remove(&surface->link);
@@ -1396,11 +1634,11 @@ static void pointer_update(void)
     if (script) {
         for (size_t i = 0; i < old_count; ++i) {
             if (!has_key(keys, (size_t)count, old[i]))
-                script_hover(script, surface, old[i], false);
+                script_hover(script, slot_of(surface), old[i], false);
         }
         for (int i = 0; i < count; ++i) {
             if ((path[i]->events & EVENT_HOVER) && !has_key(old, old_count, keys[i]))
-                script_hover(script, surface, keys[i], true);
+                script_hover(script, slot_of(surface), keys[i], true);
         }
     }
     free(old);
@@ -1421,9 +1659,35 @@ static struct surface *surface_of(struct wl_surface *wl_surface)
         wl_list_for_each(surface, &component->surfaces, link) {
             if (surface->window.surface == wl_surface)
                 return surface;
+            if (surface->popup && surface->popup->window.surface == wl_surface)
+                return surface->popup;
         }
     }
     return NULL;
+}
+
+static bool popups_dismiss(const struct surface *except, const char *why)
+{
+    /* Their keys first: on_close builds again, which may close them. */
+    struct open_popup {
+        Script *script;
+        const struct surface *slot;
+        uint64_t key;
+    } open[64];
+    int count = 0;
+    struct component *component;
+    struct surface *surface;
+    wl_list_for_each(component, &caliv.components, link) {
+        wl_list_for_each(surface, &component->surfaces, link) {
+            struct surface *popup = surface->popup;
+            if (popup && popup != except && !popup->leaving && !popup->closing && !popup->closed &&
+                component->script && count < 64)
+                open[count++] = (struct open_popup){component->script, surface, popup->popup_key};
+        }
+    }
+    for (int i = 0; i < count; ++i)
+        script_click(open[i].script, open[i].slot, open[i].key, "on_close", why);
+    return count > 0;
 }
 
 /* Leaving a surface: nothing on it is hovered any more. */
@@ -1436,7 +1700,7 @@ static void pointer_leave_surface(void)
         return;
     Script *script = surface->component->script;
     for (size_t i = 0; script && i < surface->hovered_count; ++i)
-        script_hover(script, surface, surface->hovered[i], false);
+        script_hover(script, slot_of(surface), surface->hovered[i], false);
     free(surface->hovered);
     surface->hovered = NULL;
     surface->hovered_count = 0;
@@ -1479,7 +1743,7 @@ static void pointer_drag(const char *phase)
     double fx = (x - node->x) / node->w, fy = (y - node->y) / node->h;
     fx = fx < 0 ? 0 : fx > 1 ? 1 : fx;
     fy = fy < 0 ? 0 : fy > 1 ? 1 : fy;
-    script_drag(surface->component->script, surface, caliv.pointer.target, fx, fy, phase);
+    script_drag(surface->component->script, slot_of(surface), caliv.pointer.target, fx, fy, phase);
 }
 
 static void pointer_motion(void *data, struct wl_pointer *pointer, uint32_t time, wl_fixed_t x, wl_fixed_t y)
@@ -1507,8 +1771,21 @@ static const char *button_name(uint32_t button)
 static void pointer_button(void *data, struct wl_pointer *pointer, uint32_t serial, uint32_t time, uint32_t button,
                            uint32_t state)
 {
-    (void)data, (void)pointer, (void)serial, (void)time;
+    (void)data, (void)pointer, (void)time;
+    if (state == WL_POINTER_BUTTON_STATE_PRESSED)
+        caliv.input_serial = serial;
     struct surface *surface = caliv.pointer.focus;
+    if (state == WL_POINTER_BUTTON_STATE_RELEASED && caliv.pointer.swallow) {
+        caliv.pointer.swallow = false;
+        caliv.pointer.held = false;
+        return;
+    }
+    /* A press outside a popup closes it, and does nothing else: a second
+       press on what opened it doesn't open it again. */
+    if (state == WL_POINTER_BUTTON_STATE_PRESSED && popups_dismiss(surface, "outside")) {
+        caliv.pointer.swallow = true;
+        return;
+    }
     if (!surface)
         return;
     if (surface->component == &caliv.errors) {
@@ -1535,7 +1812,7 @@ static void pointer_button(void *data, struct wl_pointer *pointer, uint32_t seri
         caliv.pointer.target_surface = surface;
         caliv.pointer.dragging = target && (target->events & EVENT_DRAG) && button == BTN_LEFT;
         if (script && target && (target->events & EVENT_PRESS))
-            script_click(script, surface, target->key, "on_press", name);
+            script_click(script, slot_of(surface), target->key, "on_press", name);
         if (caliv.pointer.dragging)
             pointer_drag("start");
         if (!surface->pressed) {
@@ -1552,12 +1829,12 @@ static void pointer_button(void *data, struct wl_pointer *pointer, uint32_t seri
     uint64_t down = caliv.pointer.target;
     caliv.pointer.has_target = false;
     if (script && had) {
-        script_click(script, surface, down, "on_release", name);
+        script_click(script, slot_of(surface), down, "on_release", name);
         /* A click is a press and a release on the same widget. */
         if (link && target->key == down && button == BTN_LEFT)
-            script_text(script, surface, down, "on_link", link);
+            script_text(script, slot_of(surface), down, "on_link", link);
         else if (target && target->key == down && (target->events & EVENT_CLICK))
-            script_click(script, surface, down, "on_click", name);
+            script_click(script, slot_of(surface), down, "on_click", name);
     }
     if (surface->pressed) {
         surface->pressed = false;
@@ -1644,7 +1921,7 @@ static void pointer_frame(void *data, struct wl_pointer *pointer)
         }
         if (node->events & EVENT_SCROLL) {
             if (steps[0] || steps[1])
-                script_scroll(surface->component->script, surface, node->key, steps[0], steps[1]);
+                script_scroll(surface->component->script, slot_of(surface), node->key, steps[0], steps[1]);
             return;
         }
     }
@@ -1733,6 +2010,9 @@ static void key_name(xkb_keysym_t sym, char *name, size_t size)
 static void keyboard_key_down(uint32_t key)
 {
     struct surface *surface = caliv.keyboard.focus;
+    /* Keys go to its popup while one is open: the surface took the keyboard for it. */
+    if (surface && surface->popup && !surface->popup->leaving && !surface->popup->closing && !surface->popup->closed)
+        surface = surface->popup;
     if (!surface || !surface->component->script || !surface->tree.root)
         return;
     Script *script = surface->component->script;
@@ -1757,7 +2037,7 @@ static void keyboard_key_down(uint32_t key)
             if (result == DESK_TEXT_CHANGED && text) {
                 char *copy = strdup(text); /* The callback may build again, and the tree with it. */
                 if (copy)
-                    script_text(script, surface, focus, "on_change", copy);
+                    script_text(script, slot_of(surface), focus, "on_change", copy);
                 free(copy);
             }
             surface_layout(surface);
@@ -1766,7 +2046,7 @@ static void keyboard_key_down(uint32_t key)
         }
         if (strcmp(name, "Return") == 0 && text) {
             char *copy = strdup(text);
-            bool taken = copy && script_text(script, surface, focus, "on_submit", copy);
+            bool taken = copy && script_text(script, slot_of(surface), focus, "on_submit", copy);
             free(copy);
             if (taken)
                 return;
@@ -1785,10 +2065,12 @@ static void keyboard_key_down(uint32_t key)
         if (path[i]->events & EVENT_KEY)
             keys[handlers++] = path[i]->key;
     }
-    for (int i = 0; i < handlers; ++i) {
-        if (script_key(script, surface, keys[i], name, mods, utf8))
-            break;
-    }
+    bool taken = false;
+    for (int i = 0; i < handlers && !taken; ++i)
+        taken = script_key(script, slot_of(surface), keys[i], name, mods, utf8);
+    /* Escape in a popup that didn't take it closes it. */
+    if (!taken && surface->parent && strcmp(name, "Escape") == 0 && !surface->leaving)
+        script_click(script, surface->parent, surface->popup_key, "on_close", "escape");
 }
 
 static void keyboard_keymap(void *data, struct wl_keyboard *keyboard, uint32_t format, int32_t fd, uint32_t size)
@@ -1816,8 +2098,9 @@ static void keyboard_leave(void *data, struct wl_keyboard *keyboard, uint32_t se
 static void keyboard_key(void *data, struct wl_keyboard *keyboard, uint32_t serial, uint32_t time, uint32_t key,
                          uint32_t state)
 {
-    (void)data, (void)keyboard, (void)serial, (void)time;
+    (void)data, (void)keyboard, (void)time;
     if (state == WL_KEYBOARD_KEY_STATE_PRESSED) {
+        caliv.input_serial = serial;
         keyboard_key_down(key);
         if (desk_keyboard_repeats(&caliv.keyboard.xkb, key))
             desk_repeat_start(&caliv.keyboard.repeat, key);
@@ -2239,6 +2522,16 @@ static void component_surfaces_update(struct component *component)
 {
     struct surface *surface, *following;
     wl_list_for_each_safe(surface, following, &component->surfaces, link) {
+        struct surface *popup = surface->popup;
+        if (popup && (popup->closed || popup->closing)) {
+            surface_destroy(popup);
+        } else if (popup) {
+            if (popup->rows_wanted) {
+                popup->rows_wanted = false;
+                surface_build(surface);
+            }
+            desk_window_update(&popup->window);
+        }
         if (surface->rows_wanted && !surface->closed && !surface->closing) {
             surface->rows_wanted = false;
             if (surface_build(surface))

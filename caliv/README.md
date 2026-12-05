@@ -247,9 +247,37 @@ return Layer {
 | `Input { value = ..., on_change = ... }` | A one-line text field |
 | `Scroll { ... }` | A column taller than the room it has, scrolled by the wheel or touchpad; clips its children |
 | `List { ... }` | A column whose children come in, go out and move to new places animated (give each an `id`) |
+| `Popup { ... }` | A column in a popup of its own, next to the widget it's in: a menu |
 
 A child can be `nil` or `false`, so `muted and Icon { … }` works, or a
 function (a binding) that returns a widget, `nil`, or a list of widgets.
+
+A menu is a `Popup` that's there while a state says so:
+
+```lua
+local open = state(false)
+
+Box { on_click = function() open.value = true end,
+  Text { "Menu" },
+  function()
+    if not open.value then return nil end
+    return Popup { place = "below", on_close = function() open.value = false end,
+      Row { on_click = function() open.value = false ... end, Text { "Rename" } },
+    }
+  end,
+}
+```
+
+It isn't laid out where it is: it shows in a popup surface, on the
+`place` side of the widget it's in (`below`, `above`, `right`, `left`) and
+`offset` away (6), or at the pointer where it opened (`pointer`, for a
+right-click), flipped or slid to stay on screen. It grows and shrinks with
+what's in it, plays its `enter` and `exit`, and its widgets' handlers and
+hover work as anywhere else. A click outside it, Escape, or the compositor
+calls `on_close(why)` (`"outside"`, `"escape"`); it stays until the state
+says otherwise. A press outside only closes it, so pressing what opened it
+again doesn't open it again. While it's open its surface has the keyboard.
+One at a time on a surface; a Popup inside a Popup isn't shown.
 
 A long list goes in a `Scroll` of items, which builds only the rows near
 what shows, so thousands cost no more than a screenful:

@@ -9,7 +9,8 @@
 -- Workspaces: click to go, right-click to add or take one from the view,
 -- scroll to step through. The status icons all work alike: click for the
 -- panel, right-click for the quick switch (do not disturb, Bluetooth, Wi-Fi,
--- mute); scroll the volume to change it. Hover them for more.
+-- mute); scroll the volume to change it. Hover them for more. Right-click
+-- the bar itself for its menu: the wallpaper, do not disturb, Settings.
 
 -- caliv.conf's [bar] (Settings sets them):
 local conf = require "conf"
@@ -47,6 +48,7 @@ local icons = {
               "\u{f007f}", "\u{f0080}", "\u{f0081}", "\u{f0082}", "\u{f0079}" },
   charging = "\u{f0084}",
   bell = "\u{f009a}", bell_off = "\u{f009b}",
+  wallpaper = "\u{f0e09}", settings = "\u{f0493}", check = "\u{f012c}",
 }
 
 local quick = style.quick
@@ -307,6 +309,45 @@ local function surface_box(t)
   return Box(t)
 end
 
+-- The bar's menu: a right-click where there's no chip opens it at the pointer.
+local menu_open = state(false)
+
+local function menu_item(id, icon, text, action, ticked)
+  return Row {
+    id = id, height = 36, padding = { 0, 12 }, gap = 12, radius = style.round(10),
+    hovered = { background = layer_hover },
+    on_click = function() menu_open.value = false action() end,
+    Icon { icon, size = 16, color = on_variant },
+    Text { text, font = font, size = 13, color = on_surface },
+    Spacer {},
+    ticked and Icon { icons.check, size = 16, color = primary } or nil,
+  }
+end
+
+local function bar_menu()
+  if not menu_open.value then return nil end
+  return Popup {
+    id = "bar-menu", place = "pointer",
+    on_close = function() menu_open.value = false end,
+    min_width = 220, padding = 6, gap = 2, radius = style.round(16),
+    background = surface, border = 1, border_color = style.outline,
+    origin_y = 0,
+    enter = { opacity = 0, scale = 0.96, translate_y = -4 },
+    exit = { opacity = 0 },
+    animate = { opacity = ease { duration = 0.12 }, scale = quick, translate_y = quick },
+    menu_item("menu-wallpaper", icons.wallpaper, "Change wallpaper", function() caliv.send("wallpapers", "show") end),
+    notifications.present and menu_item("menu-dnd", icons.bell_off, "Do not disturb",
+                                        notifications.toggle_dnd, notifications.dnd) or nil,
+    menu_item("menu-settings", icons.settings, "Settings", function() apps.run("caliv app settings") end),
+  }
+end
+
+-- A click on the bar between the chips closes the panels; a right-click opens the menu.
+local function bar_click(button)
+  hide_panels()
+  if button == "right" then menu_open.value = true end
+end
+
 local function capsule(id, content, place)
   return surface_box { id = id, self = place, height = height, Row { padding = { 0, 4 }, content } }
 end
@@ -323,11 +364,12 @@ if capsules then
   -- left, the clock in the centre, the status on the right.
   layer[1] = Row {
     self = "stretch",
-    on_click = function() hide_panels() end, -- Between and around the capsules too.
+    on_click = bar_click, -- Between and around the capsules too.
     cursor = "default",
     capsule("left", workspaces),
     Spacer {},
     capsule("right", status),
+    bar_menu,
   }
   -- The clock, centred on the screen whatever the sides hold.
   layer[2] = capsule("centre", clock_chip, "center")
@@ -335,7 +377,7 @@ else
   layer[1] = surface_box {
     id = "island",
     self = "stretch",
-    on_click = function() hide_panels() end, -- Between and around the chips too.
+    on_click = bar_click, -- Between and around the chips too.
     cursor = "default",
     Row {
       self = "stretch",
@@ -347,6 +389,7 @@ else
     },
     -- The clock, centred on the island whatever the sides hold.
     clock_chip,
+    bar_menu,
   }
 end
 

@@ -1590,6 +1590,69 @@ static const struct xdg_popup_listener window_popup_listener = {
     .repositioned = popup_repositioned,
 };
 
+static struct xdg_positioner *popup_positioner(const DeskGlobals *globals, const DeskPopupPlace *place)
+{
+    static const uint32_t anchors[] = {
+        [DESK_PLACE_BELOW] = XDG_POSITIONER_ANCHOR_BOTTOM_LEFT,
+        [DESK_PLACE_ABOVE] = XDG_POSITIONER_ANCHOR_TOP_LEFT,
+        [DESK_PLACE_RIGHT] = XDG_POSITIONER_ANCHOR_TOP_RIGHT,
+        [DESK_PLACE_LEFT] = XDG_POSITIONER_ANCHOR_TOP_LEFT,
+    };
+    static const uint32_t gravities[] = {
+        [DESK_PLACE_BELOW] = XDG_POSITIONER_GRAVITY_BOTTOM_RIGHT,
+        [DESK_PLACE_ABOVE] = XDG_POSITIONER_GRAVITY_TOP_RIGHT,
+        [DESK_PLACE_RIGHT] = XDG_POSITIONER_GRAVITY_BOTTOM_RIGHT,
+        [DESK_PLACE_LEFT] = XDG_POSITIONER_GRAVITY_BOTTOM_LEFT,
+    };
+    int which = place->place >= 0 && place->place <= DESK_PLACE_LEFT ? place->place : DESK_PLACE_BELOW;
+    struct xdg_positioner *positioner = xdg_wm_base_create_positioner(globals->wm_base);
+    xdg_positioner_set_size(positioner, place->width > 0 ? place->width : 1, place->height > 0 ? place->height : 1);
+    xdg_positioner_set_anchor_rect(positioner, place->rect[0], place->rect[1], place->rect[2] > 0 ? place->rect[2] : 1,
+                                   place->rect[3] > 0 ? place->rect[3] : 1);
+    xdg_positioner_set_anchor(positioner, anchors[which]);
+    xdg_positioner_set_gravity(positioner, gravities[which]);
+    xdg_positioner_set_offset(positioner, place->offset[0], place->offset[1]);
+    xdg_positioner_set_constraint_adjustment(positioner, XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_FLIP_X |
+                                                             XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_FLIP_Y |
+                                                             XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_X |
+                                                             XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_Y);
+    return positioner;
+}
+
+bool desk_popup_open_at(DeskWindow *popup, const DeskGlobals *globals, DeskWindow *parent, const DeskPopupPlace *place,
+                        struct wl_seat *seat, uint32_t serial, const DeskWindowListener *listener, void *data)
+{
+    if (!window_surface(popup, globals, listener, data, true))
+        return false;
+    popup->fraction = parent->fraction;
+    popup->buffer_scale = parent->buffer_scale;
+    struct xdg_positioner *positioner = popup_positioner(globals, place);
+    /* A layer surface isn't an xdg_surface: it takes the popup itself. */
+    popup->popup = xdg_surface_get_popup(popup->xdg_surface, parent->layer ? NULL : parent->xdg_surface, positioner);
+#ifdef DESK_LAYER
+    if (parent->layer)
+        zwlr_layer_surface_v1_get_popup(parent->layer, popup->popup);
+#endif
+    xdg_positioner_destroy(positioner);
+    xdg_popup_add_listener(popup->popup, &window_popup_listener, popup);
+    if (seat)
+        xdg_popup_grab(popup->popup, seat, serial);
+    popup->width = place->width;
+    popup->height = place->height;
+    wl_surface_commit(popup->surface);
+    return true;
+}
+
+void desk_popup_move(DeskWindow *popup, const DeskGlobals *globals, const DeskPopupPlace *place)
+{
+    if (!popup->popup || xdg_popup_get_version(popup->popup) < XDG_POPUP_REPOSITION_SINCE_VERSION)
+        return;
+    struct xdg_positioner *positioner = popup_positioner(globals, place);
+    xdg_positioner_set_reactive(positioner);
+    xdg_popup_reposition(popup->popup, positioner, 0);
+    xdg_positioner_destroy(positioner);
+}
+
 bool desk_popup_open(DeskWindow *popup, const DeskGlobals *globals, DeskWindow *parent, int x, int y, int width,
                      int height, struct wl_seat *seat, uint32_t serial, const DeskWindowListener *listener,
                      void *data)
