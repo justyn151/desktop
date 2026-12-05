@@ -806,6 +806,27 @@ static void surface_update_size(struct surface *surface)
     desk_window_redraw(&surface->window);
 }
 
+/* CALIV_TIMING=1: the time from main to the first frame shown, and the
+   memory then, on stderr once. -1 when not asked for, or done. */
+static double timing_from = -1;
+
+static void timing_report(const char *name)
+{
+    double ms = (now_seconds() - timing_from) * 1000;
+    timing_from = -1;
+    long pss = -1, anon = -1;
+    FILE *file = fopen("/proc/self/smaps_rollup", "r");
+    char line[256];
+    while (file && fgets(line, sizeof line, file)) {
+        sscanf(line, "Pss: %ld", &pss);
+        sscanf(line, "Pss_Anon: %ld", &anon);
+    }
+    if (file)
+        fclose(file);
+    fprintf(stderr, "caliv: %s: first frame %.1f ms after start; memory %ld kB (%ld kB its own)\n", name, ms, pss,
+            anon);
+}
+
 static void surface_draw(void *data, DeskWindow *window)
 {
     struct surface *surface = data;
@@ -842,6 +863,8 @@ static void surface_draw(void *data, DeskWindow *window)
     desk_window_present(window);
     if (!render_swap(surface->target))
         fprintf(stderr, "caliv: %s: can't show a frame\n", component->name);
+    if (timing_from >= 0)
+        timing_report(component->name);
     if (anims && anim_exit_done(anims))
         surface->closing = true; /* It has left: close it from the loop. */
     else if (moving)
@@ -3115,6 +3138,8 @@ static void usage(FILE *stream)
 
 int main(int argc, char **argv)
 {
+    if (getenv("CALIV_TIMING"))
+        timing_from = now_seconds();
     if (argc >= 2 && strcmp(argv[1], "msg") == 0) {
         if (argc < 3) {
             fprintf(stderr, "Usage: caliv msg COMPONENT [WORD...]\n");

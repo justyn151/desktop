@@ -593,6 +593,10 @@ when something the binding reads changes too. Keep what's shown in states.
 says which widget came out differently: a binding that read something other
 than a state or a service. `CALIV_NO_SCOPES=1` turns scopes off.
 
+`CALIV_TIMING=1 caliv app settings` prints, once, how long the first frame
+took from start and the memory then: the proportional share of everything
+mapped, and the part that's the process's own (`Pss_Anon`).
+
 ### Animation
 
 `animate` makes properties move to new values instead of jumping:
