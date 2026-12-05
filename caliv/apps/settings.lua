@@ -46,6 +46,7 @@ local function quote(text) return "'" .. tostring(text):gsub("'", "'\\''") .. "'
 
 local icons = {
   -- Material Design icons from the Nerd Font (nf-md-*).
+  pick = "\u{f0140}", search = "\u{f0349}",
   appearance = "\u{f03d8}", bar = "\u{f06fc}", notifications = "\u{f009c}", wallpaper = "\u{f0e09}",
   windows = "\u{f05b2}", screenshots = "\u{f0e51}", devices = "\u{f0121}", about = "\u{f02fd}",
   glass = "\u{f00b5}", blur = "\u{f00b8}", tint = "\u{f0266}", opacity = "\u{f05cc}", corners = "\u{f0607}",
@@ -155,8 +156,88 @@ local function style_slider(t)
   return slider_row(t)
 end
 
+-- The font picker: a Popup by the font's field, the installed families in
+-- a Scroll of items, each name with a sample in its own font. Choosing one
+-- puts it first and keeps the fallbacks after it.
+local picking = state(nil) -- "sans" or "mono" while its picker is open.
+local font_search = state("")
+
+local function choose_font(key, name)
+  local now = get("caliv", "font", key, "")
+  local rest = now:match("^[^,]*,(.*)$")
+  set("caliv", "font", key, rest and (name .. "," .. rest) or name)
+  picking.value = nil
+end
+
+local function font_choice(name)
+  local key = picking.value
+  local first = (get("caliv", "font", key or "sans", ""):match("^%s*([^,]*)") or ""):lower()
+  local chosen = first == name:lower()
+  return Row {
+    height = 34, padding = { 0, 12 }, gap = 10, radius = style.round(10), cursor = "pointer",
+    background = chosen and caliv.alpha(style.primary, 0.14) or style.clear,
+    hovered = { background = caliv.alpha(style.on_surface, 0.08) },
+    animate = { background = style.soft },
+    on_click = function() choose_font(key, name) end,
+    ui.text(name, { size = 13, grow = 1, weight = chosen and "semibold" or nil }),
+    Text { "Aa", font = name, size = 15, color = style.on_variant },
+  }
+end
+
+local function font_name(name) return name end
+
+local function font_matches(kind)
+  local words = font_search.value:lower()
+  local list = fonts.families(kind == "mono" and "mono" or nil)
+  if words == "" then return list end
+  local found = {}
+  for _, name in ipairs(list) do
+    if name:lower():find(words, 1, true) then found[#found + 1] = name end
+  end
+  return found
+end
+
+local function font_picker(key)
+  return Box {
+    function()
+      return ui.icon_button { icons.pick, id = key .. ":pick", selected = picking.value == key,
+                              on_click = function()
+                                font_search.value = ""
+                                picking.value = picking.value ~= key and key or nil
+                              end }
+    end,
+    function()
+      if picking.value ~= key then return nil end
+      return Popup {
+        id = "font-picker:" .. key, place = "below",
+        on_close = function() picking.value = nil end,
+        width = 320, padding = 8, gap = 6, radius = style.round(18), align = "stretch",
+        background = style.container_high, border = 1, border_color = style.outline,
+        origin_y = 0,
+        enter = { opacity = 0, scale = 0.96, translate_y = -4 },
+        exit = { opacity = 0 },
+        animate = { opacity = ease { duration = 0.12 }, scale = style.quick, translate_y = style.quick },
+        ui.field { id = "font-search", width = 304, placeholder = "Search fonts", focus = true,
+                   value = font_search.value,
+                   on_change = function(text) font_search.value = text end },
+        function()
+          local list = font_matches(key)
+          if #list == 0 then
+            return Row { height = 60, padding = { 0, 12 },
+                         ui.text("No font is called that", { size = 13, color = style.on_variant }) }
+          end
+          -- A new search starts at the top: its own Scroll.
+          return Scroll { id = "fonts:" .. font_search.value, height = math.min(340, #list * 36), gap = 2, items = list,
+                          row = font_choice, key = font_name, row_height = 34 }
+        end,
+      }
+    end,
+  }
+end
+
 local function font_row(t)
   return field_row {
+    extra = font_picker(t.key),
     id = t.key .. "-font", title = t.title, icon = t.icon, width = 240,
     subtitle = t.subtitle,
     value = function() return get("caliv", "font", t.key, "") end,
@@ -195,7 +276,7 @@ local function appearance()
     },
     ui.section { "Fonts",
       font_row { key = "sans", title = "Interface", icon = icons.font, default = "Nunito",
-                 subtitle = "Families in order of preference, then Enter" },
+                 subtitle = "Pick one, or type families in order of preference, then Enter" },
       font_row { key = "mono", title = "Monospace", icon = icons.mono, default = "JetBrains Mono,monospace",
                  subtitle = "For code, and numbers that line up" },
     },

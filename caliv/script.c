@@ -2,6 +2,7 @@
 #include "caliv.h"
 
 #include <errno.h>
+#include <fontconfig/fontconfig.h>
 #include <fcntl.h>
 #include <math.h>
 #include <poll.h>
@@ -10,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -1134,6 +1136,78 @@ static void file_reread(Script *script, struct watched_file *file)
     free(text);
 }
 
+/* fonts.families([ "mono" ]): the installed font families, sorted, each
+   once; with "mono", the monospaced ones. Asked of fontconfig once. */
+struct families {
+    char **names;
+    int count;
+    bool read;
+};
+
+static int family_order(const void *a, const void *b)
+{
+    int order = strcasecmp(*(char *const *)a, *(char *const *)b);
+    return order ? order : strcmp(*(char *const *)a, *(char *const *)b);
+}
+
+static void families_read(struct families *list, bool mono)
+{
+    list->read = true;
+    if (!FcInit())
+        return;
+    FcPattern *pattern = mono ? FcPatternBuild(NULL, FC_SPACING, FcTypeInteger, FC_MONO, (char *)NULL) : FcPatternCreate();
+    FcObjectSet *objects = FcObjectSetBuild(FC_FAMILY, (char *)NULL);
+    FcFontSet *set = pattern && objects ? FcFontList(NULL, pattern, objects) : NULL;
+    for (int i = 0; set && i < set->nfont; ++i) {
+        FcChar8 *family;
+        if (FcPatternGetString(set->fonts[i], FC_FAMILY, 0, &family) != FcResultMatch || !family[0] || family[0] == '.')
+            continue;
+        char **grown = realloc(list->names, sizeof *grown * (size_t)(list->count + 1));
+        char *name = strdup((const char *)family);
+        if (!grown || !name) {
+            if (grown)
+                list->names = grown;
+            free(name);
+            break;
+        }
+        list->names = grown;
+        list->names[list->count++] = name;
+    }
+    if (list->count)
+        qsort(list->names, (size_t)list->count, sizeof *list->names, family_order);
+    int kept = 0; /* The same family in another style: once. */
+    for (int i = 0; i < list->count; ++i) {
+        if (kept && strcmp(list->names[kept - 1], list->names[i]) == 0)
+            free(list->names[i]);
+        else
+            list->names[kept++] = list->names[i];
+    }
+    list->count = kept;
+    if (set)
+        FcFontSetDestroy(set);
+    if (objects)
+        FcObjectSetDestroy(objects);
+    if (pattern)
+        FcPatternDestroy(pattern);
+}
+
+static int fonts_families(lua_State *L)
+{
+    static struct families all, mono;
+    const char *kind = luaL_optstring(L, 1, NULL);
+    if (kind && strcmp(kind, "mono") != 0)
+        return luaL_error(L, "fonts.families(kind): kind is nil or \"mono\"");
+    struct families *list = kind ? &mono : &all;
+    if (!list->read)
+        families_read(list, kind != NULL);
+    lua_createtable(L, list->count, 0);
+    for (int i = 0; i < list->count; ++i) {
+        lua_pushstring(L, list->names[i]);
+        lua_rawseti(L, -2, i + 1);
+    }
+    return 1;
+}
+
 static int files_read(lua_State *L)
 {
     not_in_binding(L, "files.read()");
@@ -1356,6 +1430,10 @@ static void open_environment(Script *script)
     lua_newtable(L);
     set_function(L, "read", files_read);
     lua_setglobal(L, "files");
+
+    lua_newtable(L);
+    set_function(L, "families", fonts_families);
+    lua_setglobal(L, "fonts");
 
     lua_newtable(L);
     lua_newtable(L);

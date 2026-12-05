@@ -6,7 +6,7 @@
 --   ui.switch { on, on_change, id }                  on_change(new_value)
 --   ui.slider { value, on_change, width, step, id }  value 0 to 1; dragged or scrolled
 --   ui.segmented { options, value, on_change, id }   options: { { value, "Label" }, ... }
---   ui.field { value, placeholder, on_submit, on_change, width, id }   a one-line text field
+--   ui.field { value, placeholder, on_submit, on_change, width, focus, id }   a one-line text field
 --   ui.row { title, subtitle, leading, trailing, on_click, id }
 --   ui.section { "Title", ...rows }                  a heading over a card of rows
 --   ui.nav { icon, "Label", selected, on_click, id } a sidebar's entry
@@ -136,7 +136,7 @@ function ui.field(t)
       id = (t.id or "field") .. ":input", grow = 1,
       value = t.value, placeholder = t.placeholder,
       font = style.font, size = 13, color = style.on_surface, placeholder_color = style.on_variant,
-      on_submit = t.on_submit, on_change = t.on_change,
+      on_submit = t.on_submit, on_change = t.on_change, focus = t.focus,
     },
   }
 end
