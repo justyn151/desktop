@@ -183,8 +183,9 @@ local workspaces = Row {
 local clock_chip = chip {
   id = "clock",
   -- In a capsule of its own, room around it; on the taskbar, next to the
-  -- status without a background between them, spaced as the status chips are.
-  padding = function() return taskbar_mode() and { 0, 9 } or { 0, 14 } end,
+  -- status without a background between them, spaced as the status chips are
+  -- on that side and with room before the bar's end on the other.
+  padding = function() return taskbar_mode() and { 0, 14, 0, 9 } or { 0, 14 } end,
   gap = 8,
   background = not capsules and container or nil,
   hovered = not capsules and { background = tone(0.16) } or nil,
@@ -294,7 +295,12 @@ local function battery_chip()
     id = "battery",
     on_hover = hover("battery"),
     background = low and callia.alpha(theme.urgent, 0.2) or nil,
-    Icon { icon, size = 16, color = low and theme.urgent or battery.charging and primary or on_surface },
+    -- The battery glyphs stand upright, 7 px wide in a 16 px square: boxed
+    -- to their own width, so the chip isn't wider on both sides than the rest.
+    Box {
+      width = 9, height = 16, justify = "center", align = "center",
+      Icon { icon, size = 16, color = low and theme.urgent or battery.charging and primary or on_surface },
+    },
     label(p .. "%"),
     details and label(details, { color = on_variant, enter = { opacity = 0 } }) or nil,
   }
