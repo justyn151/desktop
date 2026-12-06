@@ -515,6 +515,7 @@ int main(int argc, char **argv)
     wl_list_remove(&livia.new_popup.link);
     wl_list_remove(&livia.new_output.link);
     input_finish();
+    toplevels_finish();
     wlr_backend_destroy(livia.backend);
     wl_display_destroy(livia.display);
     wlr_scene_node_destroy(&livia.scene->tree.node);

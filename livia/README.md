@@ -12,6 +12,12 @@ each output's mode, scale, position, transform and whether it's on, and
 the title bars' height. All of it applies on save, and a line with a
 mistake keeps what it set before.
 
+Alt + Tab came early: livia lets callia capture each window
+(ext-image-copy-capture of a toplevel) and names windows by their
+ext-foreign-toplevel-list identifier in `livia-mode-v1` version 3, most
+recently focused first, so callia's switcher shows live thumbnails in the
+order they were used.
+
 0.7 brought tiling. mod + space switches the whole desktop between
 floating and tiling as Hyprland's dwindle: a new window splits the focused
 one's space in half along its longer side (mod + right drag moves a split,

@@ -1,9 +1,11 @@
 /* livia-mode-v1: the desktop's mode, floating or tiling, for callia to show
-   and switch, and since version 2 the windows asking for attention
-   (protocols/livia-mode-v1.xml). */
+   and switch, since version 2 the windows asking for attention, and since
+   version 3 each window's ext-foreign-toplevel-list identifier, for
+   capturing it (protocols/livia-mode-v1.xml). */
 #include "livia.h"
 
 #include <wayland-server-core.h>
+#include <wlr/types/wlr_ext_foreign_toplevel_list_v1.h>
 #include <wlr/types/wlr_foreign_toplevel_management_v1.h>
 
 #include "livia-mode-v1-protocol.h"
@@ -33,19 +35,44 @@ static uint32_t current(void)
     return livia.tiling ? LIVIA_MODE_MANAGER_V1_MODE_TILING : LIVIA_MODE_MANAGER_V1_MODE_FLOATING;
 }
 
-/* WINDOW's urgency, to RESOURCE's client, through its own handle for it. */
-static void send_urgent(struct wl_resource *resource, struct window *window)
+/* RESOURCE's client's own handle for WINDOW, or NULL. */
+static struct wl_resource *client_handle(struct wl_resource *resource, struct window *window)
 {
-    if (wl_resource_get_version(resource) < LIVIA_MODE_MANAGER_V1_URGENT_SINCE_VERSION || !window->handle)
-        return;
+    if (!window->handle)
+        return NULL;
     struct wl_client *client = wl_resource_get_client(resource);
     struct wl_resource *handle;
     wl_resource_for_each(handle, &window->handle->resources) {
-        if (wl_resource_get_client(handle) == client) {
-            livia_mode_manager_v1_send_urgent(resource, handle, window->urgent);
-            return;
-        }
+        if (wl_resource_get_client(handle) == client)
+            return handle;
     }
+    return NULL;
+}
+
+/* WINDOW's urgency, to RESOURCE's client, through its own handle for it. */
+static void send_urgent(struct wl_resource *resource, struct window *window)
+{
+    if (wl_resource_get_version(resource) < LIVIA_MODE_MANAGER_V1_URGENT_SINCE_VERSION)
+        return;
+    struct wl_resource *handle = client_handle(resource, window);
+    if (handle)
+        livia_mode_manager_v1_send_urgent(resource, handle, window->urgent);
+}
+
+static void send_identifier(struct wl_resource *resource, struct window *window)
+{
+    if (wl_resource_get_version(resource) < LIVIA_MODE_MANAGER_V1_IDENTIFIER_SINCE_VERSION || !window->ext_handle)
+        return;
+    struct wl_resource *handle = client_handle(resource, window);
+    if (handle)
+        livia_mode_manager_v1_send_identifier(resource, handle, window->ext_handle->identifier);
+}
+
+/* A window in the list now: its identifier to every client. */
+void mode_window_added(struct window *window)
+{
+    struct wl_resource *resource;
+    wl_resource_for_each(resource, &resources) send_identifier(resource, window);
 }
 
 void mode_urgent(struct window *window)
@@ -65,7 +92,8 @@ static void bind(struct wl_client *client, void *data, uint32_t version, uint32_
     wl_list_insert(&resources, wl_resource_get_link(resource));
     livia_mode_manager_v1_send_mode(resource, current());
     struct window *window;
-    wl_list_for_each(window, &livia.windows, link) {
+    wl_list_for_each(window, &livia.windows, link) { /* The most recently focused first. */
+        send_identifier(resource, window);
         if (window->urgent)
             send_urgent(resource, window);
     }
@@ -79,5 +107,5 @@ void mode_changed(void)
 
 bool mode_setup(void)
 {
-    return wl_global_create(livia.display, &livia_mode_manager_v1_interface, 2, NULL, bind) != NULL;
+    return wl_global_create(livia.display, &livia_mode_manager_v1_interface, 3, NULL, bind) != NULL;
 }

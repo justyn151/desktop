@@ -15,6 +15,10 @@
 
 #include <string.h>
 #include <wlr/types/wlr_ext_foreign_toplevel_list_v1.h>
+#include <wlr/types/wlr_ext_image_capture_source_v1.h>
+#include <wlr/types/wlr_scene.h>
+#include <wlr/types/wlr_xdg_shell.h>
+#include <wlr/xwayland.h>
 #include <wlr/types/wlr_foreign_toplevel_management_v1.h>
 
 #define LISTEN(signal, listener, handler) ((listener)->notify = (handler), wl_signal_add((signal), (listener)))
@@ -22,13 +26,51 @@
 static struct {
     struct wlr_foreign_toplevel_manager_v1 *manager;
     struct wlr_ext_foreign_toplevel_list_v1 *list;
+    struct wlr_ext_foreign_toplevel_image_capture_source_manager_v1 *capture;
+    struct wl_listener capture_request;
 } t;
+
+/* A capture of a window asked for: its own scene, mirroring its surfaces,
+   made once and kept until it's unmapped, as sway does. */
+static void capture_request(struct wl_listener *listener, void *data)
+{
+    struct wlr_ext_foreign_toplevel_image_capture_source_manager_v1_request *request = data;
+    struct window *window = request->toplevel_handle ? request->toplevel_handle->data : NULL;
+    if (!window || !window->mapped)
+        return;
+    if (!window->capture_source) {
+        if (!window->capture_scene && !(window->capture_scene = wlr_scene_create()))
+            return;
+        struct wlr_scene_tree *tree = NULL;
+        if (window->toplevel)
+            tree = wlr_scene_xdg_surface_create(&window->capture_scene->tree, window->toplevel->base);
+        else if (window->xsurface && window->xsurface->surface)
+            tree = wlr_scene_subsurface_tree_create(&window->capture_scene->tree, window->xsurface->surface);
+        if (!tree)
+            return;
+        window->capture_source = wlr_ext_image_capture_source_v1_create_with_scene_node(
+            &window->capture_scene->tree.node, livia.loop, livia.allocator, livia.renderer);
+        if (!window->capture_source)
+            return;
+    }
+    wlr_ext_foreign_toplevel_image_capture_source_manager_v1_request_accept(request, window->capture_source);
+}
 
 bool toplevels_setup(void)
 {
     t.manager = wlr_foreign_toplevel_manager_v1_create(livia.display);
     t.list = wlr_ext_foreign_toplevel_list_v1_create(livia.display, 1);
-    return t.manager && t.list;
+    t.capture = wlr_ext_foreign_toplevel_image_capture_source_manager_v1_create(livia.display, 1);
+    if (t.capture)
+        LISTEN(&t.capture->events.new_request, &t.capture_request, capture_request);
+    return t.manager && t.list && t.capture;
+}
+
+void toplevels_finish(void)
+{
+    if (t.capture)
+        wl_list_remove(&t.capture_request.link);
+    t.capture = NULL;
 }
 
 static bool same(const char *a, const char *b)
@@ -94,7 +136,10 @@ void toplevels_add(struct window *window)
     struct wlr_ext_foreign_toplevel_handle_v1_state state = {.title = title ? title : "",
                                                               .app_id = app_id ? app_id : ""};
     window->ext_handle = wlr_ext_foreign_toplevel_handle_v1_create(t.list, &state);
+    if (window->ext_handle)
+        window->ext_handle->data = window;
     window->handle_output = NULL;
+    mode_window_added(window);
     toplevels_sync();
 }
 
@@ -118,6 +163,11 @@ void toplevels_remove(struct window *window)
         wlr_ext_foreign_toplevel_handle_v1_destroy(window->ext_handle);
     window->ext_handle = NULL;
     window->handle_output = NULL;
+    /* Its capture scene, and with it the source: captures of it stop. */
+    if (window->capture_scene)
+        wlr_scene_node_destroy(&window->capture_scene->tree.node);
+    window->capture_scene = NULL;
+    window->capture_source = NULL;
 }
 
 /* An output gone: no handle is on it any more. */

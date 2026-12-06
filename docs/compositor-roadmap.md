@@ -246,7 +246,7 @@ Automated (`make check`, headless, 2026-12-06, 151 of 151, three times in a row)
 
 - Super + Space switches the whole desktop between floating and tiling. Each window keeps its floating box, so switching back puts everything where it was.
 - Tiling mode is Hyprland's dwindle (master and stack until 2026-12-06): each window halves the space left along its longer side; directional focus and swap, gaps from the config, focus follows the mouse, borders without title bars. Windows marked floating (rules, super + middle click, dialogs) stay floating over the tiles.
-- The mode protocol: a small protocol of the compositor's own that sends the mode and lets a client switch it. callia's backend reads it into `compositor.mode`, so the bar can follow it (0.8) and a component can switch it. Named `livia-mode-v1`; its version 2 (0.8) says which windows are urgent, and version 3 also sends how livia's title bars look (height, buttons, font, tint, the resize margin, the double-click time), again on every `livia.conf` change, so callia's apps draw a bar that matches (callia 0.10, asked 2026-12-06). Tiled windows get xdg-shell's `tiled_*` states, which is how those bars know to hide in tiling mode.
+- The mode protocol: a small protocol of the compositor's own that sends the mode and lets a client switch it. callia's backend reads it into `compositor.mode`, so the bar can follow it (0.8) and a component can switch it. Named `livia-mode-v1`; its version 2 (0.8) says which windows are urgent, version 3 ties its window handles to ext-foreign-toplevel-list's identifiers for Alt + Tab's thumbnails, and version 4 will also send how livia's title bars look (height, buttons, font, tint, the resize margin, the double-click time), again on every `livia.conf` change, so callia's apps draw a bar that matches (callia 0.10, asked 2026-12-06). Tiled windows get xdg-shell's `tiled_*` states, which is how those bars know to hide in tiling mode.
 
 Code done 2026-12-06 (5,268 lines; the binary 676 KB, 141 KB stripped). Where it differs from the list above, or adds to it:
 
@@ -255,7 +255,7 @@ Code done 2026-12-06 (5,268 lines; the binary 676 KB, 141 KB stripped). Where it
 - Floating over the tiles: dialogs (a parent, or X11's dialog, splash, utility and toolbar types, or modal), windows of one size, and `[rule]`s with `floating = true`, which arrive here ahead of 0.9 (only `app_id` and `floating` so far; each rule starts at its `app_id`, since desk's INI reader doesn't mark where a section begins). mod + middle click and `toggle-floating` switch one; an app's own resize of a tiled window floats it from its tile.
 - Focus follows the pointer in tiling mode, raising nothing. Snapping is floating mode's only.
 - `[gaps] inner` and `outer` (8 each), `gaps STEP` and `toggle-gaps` keys; `[mode] default` is what livia starts in, and saving the file leaves the running mode alone.
-- `livia-mode-v1` is version 1 here (`livia/protocols/`): a `mode` event on binding and on every change, and `set_mode`; 0.8 made it version 2, with `urgent`, so the title-bar look is version 3's, for callia 0.10. callia binds it: `compositor.mode()` and `compositor.set_mode()`. dwl's IPC carries the mode too, as the layouts `><>` and `[]=`, and its `set_layout` switches it.
+- `livia-mode-v1` is version 1 here (`livia/protocols/`): a `mode` event on binding and on every change, and `set_mode`; 0.8 made it version 2, with `urgent`, version 3 (Alt + Tab) the identifiers, so the title-bar look is version 4's, for callia 0.10. callia binds it: `compositor.mode()` and `compositor.set_mode()`. dwl's IPC carries the mode too, as the layouts `><>` and `[]=`, and its `set_layout` switches it.
 - The default `livia.conf` carries dwl's float rules (net, blue, vol, wall's browser, view, page, the file picker) and the tiling keys: mod + space, mod + shift + space, mod + o, mod + minus and equal, mod + shift + g.
 
 Automated (`make check`, headless, 2026-12-06, 191 of 191, four times in a row): the mode protocol both ways and super + space; a lone tile inside the gaps, with its border; dwindle's splits (side by side, then one above the other in the focused window's half, a split of the focused window leaving the other tiles where they were, a closed window's space back to the one it split); focus following the pointer; swapping; toggle-floating giving a window its own size back; a rule's window floating centred over the tiles; a tile dropped on another trading places with it, neither floating; toggle-gaps; a floated window tiled again in its old half; a split dragged with mod + right, the tile staying tiled; toggle-split keeping the ratio; back to floating, every window at its floating size.
@@ -383,6 +383,14 @@ Done in livia (2026-12-06):
 - [ ] A rule added while the app is closed applies when it opens
 - [ ] A typo in a key name keeps the old binding and says which line
 - [ ] dwl's current `config.h` settings carried over by hand produce the same desktop
+
+### Alt + Tab (brought forward, 2026-12-06)
+
+- livia offers `ext_foreign_toplevel_image_capture_source_manager_v1`: each window captured gets a scene of its own (its surface tree, sway's way), copied through ext-image-copy-capture.
+- `livia-mode-v1` version 3 ties each window list handle to its ext-foreign-toplevel-list identifier (`identifier(handle, string)`), on binding, the most recently focused first, and as windows open, so callia can capture the window it lists and order a switcher the way it was used. The title-bar look planned as version 3 moves to version 4.
+- `alt+tab` / `alt+shift+tab` = `spawn callia msg switcher next|previous`; callia's `switcher.lua` shows a card per window, most recent first, with a live thumbnail (refreshed twice a second while open), and switches when Alt is let go (a Layer's `on_mods`). Escape stays, a click picks.
+
+- [ ] Alt + Tab from a game or a fullscreen video switches and shows real thumbnails
 
 ## 1.0: Switch over
 

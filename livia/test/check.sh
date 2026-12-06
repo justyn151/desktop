@@ -500,7 +500,8 @@ for global in zwlr_layer_shell_v1 ext_session_lock_manager_v1 zwlr_screencopy_ma
     zwp_idle_inhibit_manager_v1 zwlr_gamma_control_manager_v1 zwlr_output_manager_v1 \
     zwlr_output_power_manager_v1 wp_cursor_shape_manager_v1 xdg_activation_v1 wp_viewporter \
     wp_fractional_scale_manager_v1 wp_presentation wp_single_pixel_buffer_manager_v1 \
-    zwp_virtual_keyboard_manager_v1 zwlr_virtual_pointer_manager_v1 ext_workspace_manager_v1 zdwl_ipc_manager_v2; do
+    zwp_virtual_keyboard_manager_v1 zwlr_virtual_pointer_manager_v1 ext_workspace_manager_v1 zdwl_ipc_manager_v2 \
+    ext_foreign_toplevel_image_capture_source_manager_v1; do
     grep -q "^global $global " "$D/globals.log" || missing="$missing $global"
 done
 [ -z "$missing" ] && pass "every protocol the desktop uses is offered" || fail "protocols missing:$missing"

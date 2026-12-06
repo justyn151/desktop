@@ -185,6 +185,11 @@ struct window {
     struct wlr_foreign_toplevel_handle_v1 *handle;
     struct wlr_ext_foreign_toplevel_handle_v1 *ext_handle;
     struct wlr_output *handle_output; /* The output the handle was last said to be on. */
+    /* For capturing it (a window switcher's thumbnails): a scene of its
+       own showing its surfaces, made at the first request, so it can be
+       captured while hidden, minimized or on another tag. */
+    struct wlr_scene *capture_scene;
+    struct wlr_ext_image_capture_source_v1 *capture_source;
     struct wl_listener handle_maximize, handle_minimize, handle_activate, handle_fullscreen, handle_close;
     bool urgent; /* Asked for focus without the user's say: shown, not focused. */
 };
@@ -321,8 +326,10 @@ void window_float_from_tile(struct window *window);
 bool mode_setup(void);
 void mode_changed(void);
 void mode_urgent(struct window *window);
+void mode_window_added(struct window *window);
 
 bool toplevels_setup(void);
+void toplevels_finish(void);
 void toplevels_add(struct window *window);
 void toplevels_remove(struct window *window);
 void toplevels_sync(void);

@@ -4,7 +4,7 @@
     Part of livia, the desktop's compositor. Free to use, copy and change.
   </copyright>
 
-  <interface name="livia_mode_manager_v1" version="2">
+  <interface name="livia_mode_manager_v1" version="3">
     <description summary="the desktop's mode: floating or tiling">
       livia lays the whole desktop out one of two ways: windows floating,
       or tiled as Hyprland's dwindle. A client binds this global to follow the
@@ -13,6 +13,11 @@
       Since version 2 it also says which windows ask for attention, which
       wlr-foreign-toplevel-management has no state for: a window that asked
       for focus without the user's say is urgent until it gets the focus.
+
+      Since version 3 it ties each window's zwlr_foreign_toplevel_handle_v1
+      to the identifier of its ext_foreign_toplevel_handle_v1, which image
+      capture (ext-foreign-toplevel-image-capture-source) takes, so a window
+      switcher can show the windows it lists.
     </description>
 
     <enum name="mode">
@@ -46,6 +51,17 @@
       </description>
       <arg name="toplevel" type="object" interface="zwlr_foreign_toplevel_handle_v1"/>
       <arg name="urgent" type="uint" summary="1 urgent, 0 not"/>
+    </event>
+
+    <event name="identifier" since="3">
+      <description summary="the identifier of a window's ext handle">
+        Sent for each window when a client binds, the most recently focused
+        first, and for each window as it's added to the list, for the
+        window's handle from this client's zwlr_foreign_toplevel_manager_v1:
+        the same window's identifier in ext-foreign-toplevel-list.
+      </description>
+      <arg name="toplevel" type="object" interface="zwlr_foreign_toplevel_handle_v1"/>
+      <arg name="identifier" type="string"/>
     </event>
   </interface>
 </protocol>
