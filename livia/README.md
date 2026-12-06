@@ -181,14 +181,14 @@ in a row. deal, files and view open with a title bar in a headless livia on
 the GPU renderer, Helium without one.
 
 0.4, by hand, nested in dwl (deal, files and view rebuilt, and installed,
-so they ask for title bars):
+so they ask for title bars), reported working 2026-12-06:
 
-- [ ] deal, files and view have a title bar, Helium only its own
-- [ ] The bar looks right: the title, the buttons, the focused one tinted; hovering lights a button, close goes red
-- [ ] Dragging the bar moves and snaps; a double click maximizes; the buttons work; Alt + Shift + M brings back a minimized window
-- [ ] The edges around deal resize it
-- [ ] Changing the wallpaper with wall recolours the bars
-- [ ] cd in deal: the title follows
+- [x] deal, files and view have a title bar, Helium only its own
+- [x] The bar looks right: the title, the buttons, the focused one tinted; hovering lights a button, close goes red
+- [x] Dragging the bar moves and snaps; a double click maximizes; the buttons work; Alt + Shift + M brings back a minimized window
+- [x] The edges around deal resize it
+- [x] Changing the wallpaper with wall recolours the bars
+- [x] cd in deal: the title follows
 
 0.3, automated (2026-12-06): `make check` passes, 70 of 70, three times
 in a row. files, deal and Helium still open in a headless livia on the GPU

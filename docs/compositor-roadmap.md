@@ -195,8 +195,8 @@ Automated (`make check`, headless, 2026-12-06): what each side asks for (a serve
 
 - [x] deal gets a title bar; Helium and files don't get a second one (files gets livia's, having none of its own)
 - [x] Dragging the title bar moves the window and snaps like a super-drag
-- [ ] Changing the wallpaper recolors the title bars: by hand (the reload is checked, the pixels aren't)
-- [ ] The title updates as deal's tab title changes: by hand
+- [x] Changing the wallpaper recolors the title bars: by hand, nested, 2026-12-06
+- [x] The title updates as deal's tab title changes: by hand, nested, 2026-12-06
 
 ## 0.5: Desktop protocols
 
