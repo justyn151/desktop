@@ -246,7 +246,7 @@ Automated (`make check`, headless, 2026-12-06, 151 of 151, three times in a row)
 
 - Super + Space switches the whole desktop between floating and tiling. Each window keeps its floating box, so switching back puts everything where it was.
 - Tiling mode is dwl's: master and stack, directional focus and swap, gaps from the config, focus follows the mouse, borders without title bars. Windows marked floating (rules, super + middle click, dialogs) stay floating over the tiles.
-- The mode protocol: a small protocol of the compositor's own that sends the mode and lets a client switch it. callia's backend reads it into `compositor.mode`, so the bar can follow it (0.8) and a component can switch it. Named `livia-shell-v1`; it also sends how livia's title bars look (height, buttons, font, tint, the resize margin, the double-click time), again on every `livia.conf` change, so callia's apps draw a bar that matches (callia 0.10, asked 2026-12-06). Tiled windows get xdg-shell's `tiled_*` states, which is how those bars know to hide in tiling mode.
+- The mode protocol: a small protocol of the compositor's own that sends the mode and lets a client switch it. callia's backend reads it into `compositor.mode`, so the bar can follow it (0.8) and a component can switch it. Named `livia-mode-v1`; its version 2 also sends how livia's title bars look (height, buttons, font, tint, the resize margin, the double-click time), again on every `livia.conf` change, so callia's apps draw a bar that matches (callia 0.10, asked 2026-12-06). Tiled windows get xdg-shell's `tiled_*` states, which is how those bars know to hide in tiling mode.
 
 ### Checks
 

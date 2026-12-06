@@ -360,7 +360,7 @@ The desktop shell, after Quickshell. Today every surface on the edge of the scre
 | 0.7 | callia draws the wallpaper: an accordion picker, sketch-and-reveal transitions, a frosted bar; every existing surface now in callia | Done (every mode and an external output left for 0.8) |
 | 0.8 | Several outputs, one look for every component, reference docs, measuring | In progress (the shared style done; outputs, `--defaults` and the reference left) |
 | 0.9 | The app toolkit (`Window`, partial rebuilds, menus, virtualised lists, shared widgets, the keyboard) and the settings window | Done 2026-12-06, ahead of 0.8 (submenus and menu shadows left for later) |
-| 0.10 | A title bar for callia's apps, drawn by callia and tied to livia: its look from livia's `livia-shell-v1`, every move, snap and resize done by livia, room in it for the app's own widgets | Planned (asked 2026-12-06) |
+| 0.10 | A title bar for callia's apps, drawn by callia and tied to livia: its look from livia's `livia-mode-v1` (version 2), every move, snap and resize done by livia, room in it for the app's own widgets | Planned (asked 2026-12-06) |
 | 1.0 | A week of use, fuzzing, failure checks, README, tag | Planned |
 | 2.0 | The existing C apps ported to callia's toolkit: the mixer, blue and net as windows, then view, files, page and mark | Decided, after 1.0 |
 
