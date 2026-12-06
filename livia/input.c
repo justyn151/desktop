@@ -176,6 +176,21 @@ static void new_virtual_pointer(struct wl_listener *listener, void *data)
 /* The surface under the pointer gets it; over the background, the default cursor. */
 static const char *resize_cursor(uint32_t edges);
 
+/* The keyboard to a surface, with the keys held now; NULL for none. */
+void input_keyboard_enter(struct wlr_surface *surface)
+{
+    if (!surface) {
+        wlr_seat_keyboard_notify_clear_focus(livia.seat);
+        return;
+    }
+    struct wlr_keyboard *keyboard = wlr_seat_get_keyboard(livia.seat);
+    if (keyboard)
+        wlr_seat_keyboard_notify_enter(livia.seat, surface, keyboard->keycodes, keyboard->num_keycodes,
+                                       &keyboard->modifiers);
+    else
+        wlr_seat_keyboard_notify_enter(livia.seat, surface, NULL, 0, NULL);
+}
+
 void input_pointer_focus(uint32_t time)
 {
     if (livia.grab.mode != GRAB_NONE)
@@ -387,6 +402,8 @@ static void cursor_button(struct wl_listener *listener, void *data)
             return;
         if (window)
             window_focus(window);
+        else
+            layer_click(hit.surface);
         if (window && hit.part != PART_SURFACE) {
             if (event->button == BTN_LEFT)
                 decoration_press(&hit, event->time_msec);

@@ -473,6 +473,59 @@ send "move 620 16"; send "click left"
 check_since "the close button" "$D/T.log" "$m" "T close"
 wait_for "$D/T.log" "T gone" || fail "T closed"
 
+# 0.5: the layer shell.
+echo "-- 0.5"
+"$PROBE" layer bar top bottom 40 40 > "$D/bar.log" 2>&1 &
+bar=$!
+pids="$pids $bar"
+check "a bar along the bottom is as wide as the output" "$D/bar.log" "bar configure 1280 40"
+"$PROBE" window W 300 200 > "$D/W.log" 2>&1 &
+pids="$pids $!"
+wait_for "$D/W.log" "W focus" || fail "W opened"
+m=$(mark "$D/W.log")
+send "key super+up"
+check_since "a maximized window stops at the bar" "$D/W.log" "$m" "W configure 1280 680 activated maximized$"
+send "key super+left"
+check_since "and so does a snapped one" "$D/W.log" "$m" "W configure 640 680 activated$"
+OFF="1000 100"
+check_hit "the bar has the pointer" "$D/bar.log" bar 100 700 100 20
+
+# An overlay that takes the keyboard (callia's launcher, open).
+m=$(mark "$D/W.log")
+"$PROBE" layer launcher overlay centre 200 0 exclusive > "$D/launcher.log" 2>&1 &
+launcher=$!
+pids="$pids $launcher"
+check "a layer surface with exclusive keyboard takes it" "$D/launcher.log" "launcher focus"
+check_since "from the window" "$D/W.log" "$m" "W unfocus"
+send "key a"
+check "and gets the typing" "$D/launcher.log" "launcher key 30 pressed"
+m=$(mark "$D/W.log")
+send "move 100 100"; send "click left"
+none_since "clicking a window doesn't take it back" "$D/W.log" "$m" "W focus"
+kill "$launcher"
+check_since "the window has it back when the surface goes" "$D/W.log" "$m" "W focus"
+
+# One that takes it on demand (a panel): only when clicked.
+"$PROBE" layer panel top right 300 0 on_demand > "$D/panel.log" 2>&1 &
+panel=$!
+pids="$pids $panel"
+wait_for "$D/panel.log" "panel configure" || fail "the panel opened"
+none_since "a layer surface with on-demand keyboard doesn't take it on its own" "$D/panel.log" 0 "panel focus"
+m=$(mark "$D/W.log")
+send "move 1200 300"; send "click left"
+check "it takes it when clicked" "$D/panel.log" "panel focus"
+check_since "from the window" "$D/W.log" "$m" "W unfocus"
+m=$(mark "$D/W.log")
+send "move 100 100"; send "click left"
+check_since "and a window clicked takes it back" "$D/W.log" "$m" "W focus"
+kill "$panel"
+
+m=$(mark "$D/W.log")
+kill "$bar"
+check_since "the bar gone, its room goes back to the windows" "$D/W.log" "$m" "W configure 640 720 activated$"
+send "key super+q"
+wait_for "$D/W.log" "W gone" || fail "W closed"
+
 send "key super+shift+q"
 n=0
 while kill -0 "$livia" 2>/dev/null && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done

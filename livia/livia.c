@@ -33,12 +33,13 @@
 #include <wlr/types/wlr_subcompositor.h>
 #include <wlr/types/wlr_xcursor_manager.h>
 #include <wlr/types/wlr_xdg_output_v1.h>
+#include <wlr/types/wlr_layer_shell_v1.h>
 #include <wlr/types/wlr_xdg_decoration_v1.h>
 #include <wlr/types/wlr_xdg_shell.h>
 #include <wlr/util/log.h>
 
 #ifndef VERSION
-#define VERSION "0.4.0"
+#define VERSION "0.5.0"
 #endif
 
 struct livia livia;
@@ -156,6 +157,8 @@ static void output_request_state(struct wl_listener *listener, void *data)
 static void output_destroy(struct wl_listener *listener, void *data)
 {
     struct output *output = wl_container_of(listener, output, destroy);
+    layers_close(output);
+    output->wlr_output->data = NULL;
     wl_list_remove(&output->frame.link);
     wl_list_remove(&output->request_state.link);
     wl_list_remove(&output->destroy.link);
@@ -181,6 +184,8 @@ static void new_output(struct wl_listener *listener, void *data)
     if (!output)
         return;
     output->wlr_output = wlr_output;
+    wlr_output->data = output;
+    wl_list_init(&output->layers);
     output->frame.notify = output_frame;
     wl_signal_add(&wlr_output->events.frame, &output->frame);
     output->request_state.notify = output_request_state;
@@ -192,6 +197,18 @@ static void new_output(struct wl_listener *listener, void *data)
     struct wlr_output_layout_output *layout_output = wlr_output_layout_add_auto(livia.layout, wlr_output);
     output->scene_output = wlr_scene_output_create(livia.scene, wlr_output);
     wlr_scene_output_layout_add_output(livia.scene_layout, layout_output, output->scene_output);
+}
+
+/* Outputs added, gone, moved or resized: everything placed again. */
+static void layout_change(struct wl_listener *listener, void *data)
+{
+    struct output *output;
+    wl_list_for_each(output, &livia.outputs, link) {
+        wlr_output_layout_get_box(livia.layout, output->wlr_output, &output->usable);
+        layers_arrange(output);
+    }
+    window_arrange_all();
+    input_pointer_focus(0);
 }
 
 /* Signals */
@@ -302,6 +319,8 @@ int main(int argc, char **argv)
     wlr_primary_selection_v1_device_manager_create(livia.display);
 
     livia.layout = wlr_output_layout_create(livia.display);
+    livia.layout_change.notify = layout_change;
+    wl_signal_add(&livia.layout->events.change, &livia.layout_change);
     livia.scene_layout = wlr_scene_attach_output_layout(livia.scene, livia.layout);
     wlr_xdg_output_manager_v1_create(livia.display, livia.layout);
     livia.new_output.notify = new_output;
@@ -312,6 +331,11 @@ int main(int argc, char **argv)
     wl_signal_add(&livia.xdg_shell->events.new_toplevel, &livia.new_toplevel);
     livia.new_popup.notify = window_new_popup;
     wl_signal_add(&livia.xdg_shell->events.new_popup, &livia.new_popup);
+    livia.layer_shell = wlr_layer_shell_v1_create(livia.display, 4);
+    if (!livia.layer_shell)
+        return 1;
+    livia.new_layer.notify = layer_new;
+    wl_signal_add(&livia.layer_shell->events.new_surface, &livia.new_layer);
     livia.decoration_manager = wlr_xdg_decoration_manager_v1_create(livia.display);
     if (!livia.decoration_manager)
         return 1;
@@ -358,6 +382,8 @@ int main(int argc, char **argv)
     places_finish();
     decoration_finish();
     wl_list_remove(&livia.new_decoration.link);
+    wl_list_remove(&livia.new_layer.link);
+    wl_list_remove(&livia.layout_change.link);
     wl_list_remove(&livia.new_toplevel.link);
     wl_list_remove(&livia.new_popup.link);
     wl_list_remove(&livia.new_output.link);

@@ -12,6 +12,13 @@
                              server|client,
                              focus, unfocus, key CODE pressed|released,
                              pointer X Y, button CODE pressed|released, close
+   probe layer NAME LAYER ANCHOR SIZE EXCLUSIVE [KEYBOARD]
+                             a layer surface in background, bottom, top or
+                             overlay, along the top, bottom, left or right
+                             edge SIZE thick (or centred, SIZE square), with
+                             that exclusive zone and keyboard none,
+                             exclusive or on_demand; printing configure W H
+                             and what a window prints
    probe input               read commands from stdin and send them through
                              a virtual keyboard and pointer, in the first
                              output's pixels (printed first, as output W H):
@@ -36,6 +43,7 @@
 
 #include "virtual-keyboard-unstable-v1-client-protocol.h"
 #include "wlr-virtual-pointer-unstable-v1-client-protocol.h"
+#include "wlr-layer-shell-unstable-v1-client-protocol.h"
 #include "xdg-decoration-unstable-v1-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
 
@@ -47,6 +55,7 @@ static struct wl_output *output;
 static struct zwp_virtual_keyboard_manager_v1 *keyboard_manager;
 static struct zwlr_virtual_pointer_manager_v1 *pointer_manager;
 static struct zxdg_decoration_manager_v1 *decoration_manager;
+static struct zwlr_layer_shell_v1 *layer_shell;
 static const char *name = "probe";
 static bool running = true;
 
@@ -115,6 +124,8 @@ static void registry_global(void *data, struct wl_registry *registry, uint32_t i
         pointer_manager = wl_registry_bind(registry, id, &zwlr_virtual_pointer_manager_v1_interface, 1);
     else if (strcmp(interface, zxdg_decoration_manager_v1_interface.name) == 0)
         decoration_manager = wl_registry_bind(registry, id, &zxdg_decoration_manager_v1_interface, 1);
+    else if (strcmp(interface, zwlr_layer_shell_v1_interface.name) == 0)
+        layer_shell = wl_registry_bind(registry, id, &zwlr_layer_shell_v1_interface, 4);
 }
 
 static void registry_remove(void *data, struct wl_registry *registry, uint32_t id)
@@ -348,6 +359,77 @@ static int window(int argc, char **argv, struct wl_display *display)
     return 0;
 }
 
+/* A layer surface */
+
+static void layer_configure(void *data, struct zwlr_layer_surface_v1 *layer, uint32_t serial, uint32_t w, uint32_t h)
+{
+    if (w)
+        width = (int)w;
+    if (h)
+        height = (int)h;
+    say("configure %d %d", width, height);
+    zwlr_layer_surface_v1_ack_configure(layer, serial);
+    struct wl_buffer *buffer = buffer_make(width, height);
+    if (!buffer)
+        return;
+    wl_buffer_add_listener(buffer, &buffer_listener, NULL);
+    wl_surface_attach(surface, buffer, 0, 0);
+    wl_surface_damage(surface, 0, 0, width, height);
+    wl_surface_commit(surface);
+}
+
+static void layer_closed(void *data, struct zwlr_layer_surface_v1 *layer)
+{
+    say("close");
+    running = false;
+}
+
+static const struct zwlr_layer_surface_v1_listener layer_listener = {.configure = layer_configure,
+                                                                    .closed = layer_closed};
+
+/* probe layer NAME LAYER ANCHOR SIZE EXCLUSIVE [KEYBOARD] */
+static int layer(int argc, char **argv, struct wl_display *display)
+{
+    static const char *const layers[] = {"background", "bottom", "top", "overlay"};
+    static const char *const keyboards[] = {"none", "exclusive", "on_demand"};
+    uint32_t level = 2, keyboard = 0, anchor = 0;
+    int size = atoi(argv[5]), exclusive = atoi(argv[6]);
+    for (uint32_t i = 0; i < 4; ++i)
+        if (strcmp(argv[3], layers[i]) == 0)
+            level = i;
+    for (uint32_t i = 0; argc > 7 && i < 3; ++i)
+        if (strcmp(argv[7], keyboards[i]) == 0)
+            keyboard = i;
+    const uint32_t left = ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT, right = ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT,
+                   top = ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP, bottom = ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM;
+    int w = 0, h = 0;
+    if (strcmp(argv[4], "bottom") == 0)
+        anchor = bottom | left | right, h = size;
+    else if (strcmp(argv[4], "top") == 0)
+        anchor = top | left | right, h = size;
+    else if (strcmp(argv[4], "left") == 0)
+        anchor = left | top | bottom, w = size;
+    else if (strcmp(argv[4], "right") == 0)
+        anchor = right | top | bottom, w = size;
+    else
+        w = h = size; /* Centred. */
+    width = w ? w : width, height = h ? h : height;
+    wl_seat_add_listener(seat, &seat_listener, NULL);
+    surface = wl_compositor_create_surface(compositor);
+    struct zwlr_layer_surface_v1 *layer_surface =
+        zwlr_layer_shell_v1_get_layer_surface(layer_shell, surface, NULL, level, name);
+    zwlr_layer_surface_v1_add_listener(layer_surface, &layer_listener, NULL);
+    zwlr_layer_surface_v1_set_anchor(layer_surface, anchor);
+    zwlr_layer_surface_v1_set_size(layer_surface, (uint32_t)w, (uint32_t)h);
+    zwlr_layer_surface_v1_set_exclusive_zone(layer_surface, exclusive);
+    zwlr_layer_surface_v1_set_keyboard_interactivity(layer_surface, keyboard);
+    wl_surface_commit(surface);
+    while (running && wl_display_dispatch(display) != -1)
+        ;
+    say("gone");
+    return 0;
+}
+
 /* Input */
 
 static uint32_t now_ms(void)
@@ -490,9 +572,13 @@ static int input(int argc, char **argv, struct wl_display *display)
 
 int main(int argc, char **argv)
 {
-    if (argc < 2 || (strcmp(argv[1], "window") != 0 && strcmp(argv[1], "input") != 0) ||
-        (strcmp(argv[1], "window") == 0 && argc < 3)) {
-        fprintf(stderr, "Usage: probe window NAME [W H [MINW MINH]] [move] [deco|csd] | probe input\n");
+    bool usage = argc < 2 || (strcmp(argv[1], "window") != 0 && strcmp(argv[1], "input") != 0 &&
+                              strcmp(argv[1], "layer") != 0) ||
+                 (strcmp(argv[1], "window") == 0 && argc < 3) || (strcmp(argv[1], "layer") == 0 && argc < 7);
+    if (usage) {
+        fprintf(stderr, "Usage: probe window NAME [W H [MINW MINH]] [move] [deco|csd]\n"
+                        "       probe layer NAME LAYER ANCHOR SIZE EXCLUSIVE [KEYBOARD]\n"
+                        "       probe input\n");
         return 2;
     }
     struct wl_display *display = wl_display_connect(NULL);
@@ -511,6 +597,13 @@ int main(int argc, char **argv)
             return 1;
         }
         status = window(argc, argv, display);
+    } else if (strcmp(argv[1], "layer") == 0) {
+        name = argv[2];
+        if (!compositor || !shm || !layer_shell || !seat) {
+            fprintf(stderr, "probe: missing a global\n");
+            return 1;
+        }
+        status = layer(argc, argv, display);
     } else {
         name = "input";
         status = input(argc, argv, display);

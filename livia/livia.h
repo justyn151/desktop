@@ -18,6 +18,8 @@ struct wlr_scene_node;
 struct wlr_scene_buffer;
 struct wlr_scene_rect;
 struct wlr_xdg_toplevel_decoration_v1;
+struct wlr_layer_surface_v1;
+struct wlr_scene_tree;
 
 #define TAG_COUNT 9
 
@@ -44,7 +46,13 @@ struct config {
 };
 
 /* Stacking, bottom to top. */
-enum layer { LAYER_NORMAL, LAYER_ON_TOP, LAYER_FULLSCREEN, LAYER_COUNT };
+/* The scene, from the bottom: layer shell's background and bottom, the
+   windows, layer shell's top (callia's bar), fullscreen windows over it,
+   layer shell's overlay (the OSD, the launcher), the lock screen. */
+enum layer {
+    LAYER_BACKGROUND, LAYER_BOTTOM, LAYER_NORMAL, LAYER_ON_TOP, LAYER_TOP, LAYER_FULLSCREEN, LAYER_OVERLAY,
+    LAYER_LOCK, LAYER_COUNT
+};
 
 /* livia's title bars: their height, in logical pixels. */
 #define TITLE_HEIGHT 32
@@ -103,6 +111,8 @@ struct output {
     struct wl_list link;
     struct wlr_output *wlr_output;
     struct wlr_scene_output *scene_output;
+    struct wl_list layers; /* Its layer surfaces, layer.c's. */
+    struct wlr_box usable; /* What their exclusive zones leave for windows. */
     struct wl_listener frame, request_state, destroy;
 };
 
@@ -124,6 +134,10 @@ struct livia {
     struct wlr_output_layout *layout;
     struct wlr_xdg_shell *xdg_shell;
     struct wlr_xdg_decoration_manager_v1 *decoration_manager;
+    struct wlr_layer_shell_v1 *layer_shell;
+    struct wlr_layer_surface_v1 *layer_focus; /* A layer surface with the keyboard. */
+    struct window *focused; /* The active window, keyboard or not. */
+    bool locked; /* The session lock is up (0.5). */
     struct wlr_cursor *cursor;
     struct wlr_xcursor_manager *cursor_manager;
     struct wlr_seat *seat;
@@ -161,7 +175,7 @@ struct livia {
     struct wl_event_source *watch_source;
     pid_t startup; /* -s's command, ended with livia. */
 
-    struct wl_listener new_output, new_input, new_toplevel, new_popup, new_decoration;
+    struct wl_listener new_output, layout_change, new_input, new_toplevel, new_popup, new_decoration, new_layer;
     struct wl_listener cursor_motion, cursor_motion_absolute, cursor_button, cursor_axis, cursor_frame;
     struct wl_listener request_cursor, request_selection, request_primary_selection;
     struct wl_listener key, modifiers, new_virtual_keyboard, new_virtual_pointer;
@@ -174,6 +188,8 @@ void window_new_toplevel(struct wl_listener *listener, void *data);
 void window_new_popup(struct wl_listener *listener, void *data);
 struct window *window_at(double lx, double ly, struct hit *hit);
 struct window *window_from_toplevel(struct wlr_xdg_toplevel *toplevel);
+void window_arrange_all(void);
+struct wlr_box output_usable(struct wlr_output *output);
 int window_title_height(const struct window *window);
 void window_set_minimized(struct window *window, bool minimized);
 void window_restore_minimized(void);
@@ -203,11 +219,21 @@ void input_finish(void);
 void input_pointer_focus(uint32_t time);
 void input_grab(struct window *window, enum grab mode, uint32_t edges, bool swallow_release);
 void input_grab_end(void);
+void input_keyboard_enter(struct wlr_surface *surface);
 
 /* config.c */
 bool config_setup(const char *path);
 void config_finish(void);
 const struct binding *config_binding(uint32_t mods, xkb_keysym_t sym);
+
+/* layer.c: the layer shell. */
+void layer_new(struct wl_listener *listener, void *data);
+void layers_arrange(struct output *output);
+void layers_close(struct output *output);
+void layer_refocus(void);
+void layer_click(struct wlr_surface *surface);
+bool layer_popup_box(struct wlr_surface *parent, struct wlr_box *box);
+struct wlr_scene_tree *layer_popup_parent(struct wlr_surface *parent);
 
 /* decoration.c: title bars, through xdg-decoration. */
 void decoration_setup(void);

@@ -7,6 +7,7 @@
 #include <wlr/types/wlr_output_layout.h>
 #include <wlr/types/wlr_scene.h>
 #include <wlr/types/wlr_seat.h>
+#include <wlr/types/wlr_layer_shell_v1.h>
 #include <wlr/types/wlr_xdg_shell.h>
 #include <wlr/util/edges.h>
 #include <wlr/util/log.h>
@@ -23,10 +24,11 @@ struct window *window_from_toplevel(struct wlr_xdg_toplevel *toplevel)
     return ((struct wlr_scene_tree *)toplevel->base->data)->node.data;
 }
 
+/* The active window: it has the keyboard unless a layer surface or the
+   lock does. */
 struct window *window_focused(void)
 {
-    struct wlr_surface *surface = livia.seat->keyboard_state.focused_surface;
-    return surface ? window_from_toplevel(wlr_xdg_toplevel_try_from_wlr_surface(surface)) : NULL;
+    return livia.focused;
 }
 
 /* The title bar's height: none without one, and none fullscreen. */
@@ -49,24 +51,27 @@ void window_focus(struct window *window)
         wl_list_remove(&window->link);
         wl_list_insert(&livia.windows, &window->link);
     }
-    if (previous == window)
-        return;
-    if (previous && previous->mapped) { /* One being unmapped gets no more configures. */
-        wlr_xdg_toplevel_set_activated(previous->toplevel, false);
-        decoration_update(previous);
+    livia.focused = window;
+    if (previous != window) {
+        if (previous && previous->mapped) { /* One being unmapped gets no more configures. */
+            wlr_xdg_toplevel_set_activated(previous->toplevel, false);
+            decoration_update(previous);
+        }
+        if (window) {
+            wlr_xdg_toplevel_set_activated(window->toplevel, true);
+            decoration_update(window);
+        }
     }
-    if (!window) {
-        wlr_seat_keyboard_notify_clear_focus(livia.seat);
+    /* The keyboard follows, unless the lock or an exclusive layer surface
+       (callia's launcher, open) has it. A window clicked takes it back from
+       an on-demand one. */
+    if (livia.locked || (livia.layer_focus && livia.layer_focus->current.keyboard_interactive ==
+                                                  ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE))
         return;
-    }
-    wlr_xdg_toplevel_set_activated(window->toplevel, true);
-    decoration_update(window);
-    struct wlr_keyboard *keyboard = wlr_seat_get_keyboard(livia.seat);
-    if (keyboard)
-        wlr_seat_keyboard_notify_enter(livia.seat, window->toplevel->base->surface, keyboard->keycodes,
-                                       keyboard->num_keycodes, &keyboard->modifiers);
-    else
-        wlr_seat_keyboard_notify_enter(livia.seat, window->toplevel->base->surface, NULL, 0, NULL);
+    if ((previous == window && !livia.layer_focus) || (!window && livia.layer_focus))
+        return;
+    livia.layer_focus = NULL;
+    input_keyboard_enter(window ? window->toplevel->base->surface : NULL);
 }
 
 /* The one focused most recently that can be seen, but not except. */
@@ -95,15 +100,14 @@ struct window *window_at(double lx, double ly, struct hit *hit)
     struct window *window = NULL;
     for (struct wlr_scene_tree *tree = node->parent; tree && !window; tree = tree->node.parent)
         window = tree->node.data;
-    if (!window)
-        return NULL;
     struct wlr_scene_surface *scene_surface =
         node->type == WLR_SCENE_NODE_BUFFER ? wlr_scene_surface_try_from_buffer(wlr_scene_buffer_from_node(node)) : NULL;
     if (scene_surface) {
+        /* A window's, or a layer surface's or the lock's, with no window. */
         hit->part = PART_SURFACE;
         hit->surface = scene_surface->surface;
         hit->sx = sx, hit->sy = sy;
-    } else if (!(hit->part = decoration_hit(window, node, sx, sy, &hit->edges))) {
+    } else if (!window || !(hit->part = decoration_hit(window, node, sx, sy, &hit->edges))) {
         return NULL;
     }
     hit->window = window;
@@ -125,11 +129,14 @@ static struct wlr_output *window_output(const struct window *window)
     return output_at(x, y);
 }
 
-/* The part of an output windows go in. All of it until 0.5's layer
-   surfaces take their exclusive zones (callia's bar). */
-static struct wlr_box output_usable(struct wlr_output *output)
+/* The part of an output windows go in: what the layer surfaces' exclusive
+   zones (callia's bar) leave. */
+struct wlr_box output_usable(struct wlr_output *output)
 {
     struct wlr_box area = {0};
+    struct output *o = output ? output->data : NULL;
+    if (o && !wlr_box_empty(&o->usable))
+        return o->usable;
     if (output)
         wlr_output_layout_get_box(livia.layout, output, &area);
     return area;
@@ -201,6 +208,14 @@ void window_arrange(struct window *window)
     window_position(window);
     decoration_update(window);
     wlr_scene_node_set_enabled(&window->tree->node, window_visible(window));
+}
+
+/* After the outputs or the bar's exclusive zone change. */
+void window_arrange_all(void)
+{
+    struct window *window;
+    wl_list_for_each(window, &livia.windows, link)
+        window_arrange(window);
 }
 
 /* Dragging a maximized, fullscreen or snapped window: it goes back to its
@@ -521,9 +536,7 @@ void window_swap_direction(enum direction direction)
 /* Centred on the output under the pointer, kept on it when it's too big. */
 static void place_centred(struct window *window, struct wlr_output *output)
 {
-    struct wlr_box area = {0};
-    if (output)
-        wlr_output_layout_get_box(livia.layout, output, &area);
+    struct wlr_box area = output_usable(output);
     window->box.x = area.x + (area.width - window->box.width) / 2;
     window->box.y = area.y + (area.height - window->box.height) / 2;
     if (window->box.x < area.x)
@@ -684,6 +697,8 @@ static void window_destroy(struct wl_listener *listener, void *data)
         livia.press.window = NULL;
     if (livia.title_click.window == window)
         livia.title_click.window = NULL;
+    if (livia.focused == window)
+        livia.focused = NULL;
     decoration_forget(window);
     wl_list_remove(&window->request_minimize.link);
     wl_list_remove(&window->set_title.link);
@@ -748,8 +763,13 @@ static void popup_unconstrain(struct wlr_xdg_popup *popup)
     struct wlr_xdg_surface *root = popup->base;
     while (root->role == WLR_XDG_SURFACE_ROLE_POPUP) {
         struct wlr_xdg_surface *parent = wlr_xdg_surface_try_from_wlr_surface(root->popup->parent);
-        if (!parent)
+        if (!parent) {
+            /* A layer surface's (callia's menus): kept on its output. */
+            struct wlr_box box;
+            if (root == popup->base && layer_popup_box(root->popup->parent, &box))
+                wlr_xdg_popup_unconstrain_from_box(popup, &box);
             return;
+        }
         root = parent;
     }
     struct window *window = root->role == WLR_XDG_SURFACE_ROLE_TOPLEVEL ? window_from_toplevel(root->toplevel) : NULL;
@@ -786,8 +806,9 @@ void window_new_popup(struct wl_listener *listener, void *data)
 {
     struct wlr_xdg_popup *xdg = data;
     struct wlr_xdg_surface *parent = xdg->parent ? wlr_xdg_surface_try_from_wlr_surface(xdg->parent) : NULL;
-    if (!parent || !parent->data) {
-        /* A layer surface's (0.5), or a parent without a tree yet. */
+    struct wlr_scene_tree *parent_tree = parent ? parent->data : xdg->parent ? layer_popup_parent(xdg->parent) : NULL;
+    if (!parent_tree) {
+        /* A parent without a tree yet. */
         wlr_xdg_popup_destroy(xdg);
         return;
     }
@@ -797,7 +818,7 @@ void window_new_popup(struct wl_listener *listener, void *data)
         return;
     }
     popup->xdg = xdg;
-    xdg->base->data = wlr_scene_xdg_surface_create(parent->data, xdg->base);
+    xdg->base->data = wlr_scene_xdg_surface_create(parent_tree, xdg->base);
     LISTEN(&xdg->base->surface->events.commit, &popup->commit, popup_commit);
     LISTEN(&xdg->events.destroy, &popup->destroy, popup_destroy);
 }

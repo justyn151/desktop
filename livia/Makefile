@@ -14,13 +14,14 @@ LDLIBS = `$(PKG_CONFIG) --libs $(PKGS)`
 # canvas) and its fonts, for the title bars.
 DESK = ../desk
 BUILD = .build
-SOURCES = livia.c window.c input.c config.c places.c decoration.c title.c
+SOURCES = livia.c window.c input.c config.c places.c decoration.c title.c layer.c
 OBJECTS = $(SOURCES:%.c=$(BUILD)/%.o) $(BUILD)/desk.o
 
 WAYLAND_SCANNER = `$(PKG_CONFIG) --variable=wayland_scanner wayland-scanner`
 WAYLAND_PROTOCOLS = `$(PKG_CONFIG) --variable=pkgdatadir wayland-protocols`
 XDG_DECORATION = $(WAYLAND_PROTOCOLS)/unstable/xdg-decoration/xdg-decoration-unstable-v1.xml
-HEADERS = livia.h $(DESK)/desk.h $(BUILD)/xdg-shell-protocol.h $(BUILD)/xdg-decoration-unstable-v1-protocol.h
+HEADERS = livia.h $(DESK)/desk.h $(BUILD)/xdg-shell-protocol.h $(BUILD)/xdg-decoration-unstable-v1-protocol.h \
+	$(BUILD)/wlr-layer-shell-unstable-v1-protocol.h
 
 all: livia
 
@@ -41,6 +42,8 @@ $(BUILD)/xdg-shell-protocol.h: | $(BUILD)
 	$(WAYLAND_SCANNER) server-header $(WAYLAND_PROTOCOLS)/stable/xdg-shell/xdg-shell.xml $@
 $(BUILD)/xdg-decoration-unstable-v1-protocol.h: | $(BUILD)
 	$(WAYLAND_SCANNER) server-header $(XDG_DECORATION) $@
+$(BUILD)/wlr-layer-shell-unstable-v1-protocol.h: | $(BUILD)
+	$(WAYLAND_SCANNER) server-header $(WLR_PROTOCOLS)/unstable/wlr-layer-shell-unstable-v1.xml $@
 
 # The default livia.conf, embedded so livia can write it on first start.
 $(BUILD)/default-config.h: livia.conf | $(BUILD)
@@ -56,7 +59,8 @@ WLR_PROTOCOLS = `$(PKG_CONFIG) --variable=pkgdatadir wlr-protocols`
 PROBE_PROTOCOLS = $(BUILD)/xdg-shell-client-protocol.h $(BUILD)/xdg-shell-protocol.c \
 	$(BUILD)/virtual-keyboard-unstable-v1-client-protocol.h $(BUILD)/virtual-keyboard-unstable-v1-protocol.c \
 	$(BUILD)/wlr-virtual-pointer-unstable-v1-client-protocol.h $(BUILD)/wlr-virtual-pointer-unstable-v1-protocol.c \
-	$(BUILD)/xdg-decoration-unstable-v1-client-protocol.h $(BUILD)/xdg-decoration-unstable-v1-protocol.c
+	$(BUILD)/xdg-decoration-unstable-v1-client-protocol.h $(BUILD)/xdg-decoration-unstable-v1-protocol.c \
+	$(BUILD)/wlr-layer-shell-unstable-v1-client-protocol.h $(BUILD)/wlr-layer-shell-unstable-v1-protocol.c
 
 check: $(BUILD)/livia-asan $(BUILD)/probe
 	sh test/check.sh $(BUILD)/livia-asan $(BUILD)/probe
@@ -68,8 +72,13 @@ $(BUILD)/probe: test/probe.c $(PROBE_PROTOCOLS)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -std=c11 -Wall -Wextra -Wno-unused-parameter -I$(BUILD) -o $@ test/probe.c \
 		$(BUILD)/xdg-shell-protocol.c $(BUILD)/virtual-keyboard-unstable-v1-protocol.c \
 		$(BUILD)/wlr-virtual-pointer-unstable-v1-protocol.c $(BUILD)/xdg-decoration-unstable-v1-protocol.c \
+		$(BUILD)/wlr-layer-shell-unstable-v1-protocol.c \
 		`$(PKG_CONFIG) --libs wayland-client xkbcommon`
 
+$(BUILD)/wlr-layer-shell-unstable-v1-client-protocol.h: | $(BUILD)
+	$(WAYLAND_SCANNER) client-header $(WLR_PROTOCOLS)/unstable/wlr-layer-shell-unstable-v1.xml $@
+$(BUILD)/wlr-layer-shell-unstable-v1-protocol.c: | $(BUILD)
+	$(WAYLAND_SCANNER) private-code $(WLR_PROTOCOLS)/unstable/wlr-layer-shell-unstable-v1.xml $@
 $(BUILD)/xdg-decoration-unstable-v1-client-protocol.h: | $(BUILD)
 	$(WAYLAND_SCANNER) client-header $(XDG_DECORATION) $@
 $(BUILD)/xdg-decoration-unstable-v1-protocol.c: | $(BUILD)
