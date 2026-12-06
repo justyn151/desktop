@@ -6,18 +6,28 @@ It has no name yet. `wm` is the working name below, for the binary, the config d
 
 ## What it is
 
-A floating-first compositor with a tiling mode, on wlroots. Floating is the default and gets the care: title bars, Windows-style snapping, a taskbar. One key switches the whole desktop to tiling, which behaves like dwl does today, with bar back at the top. Switching modes is meant to feel like swapping one window manager for another.
+A floating-first compositor with a tiling mode, on wlroots. Floating is the default and gets the care: title bars, Windows-style snapping, a taskbar. One key switches the whole desktop to tiling, which behaves like dwl does today, with the bar back at the top. Switching modes is meant to feel like swapping one window manager for another.
+
+The shell is caliv ([caliv-roadmap.md](caliv-roadmap.md)): the bar and its floating-mode taskbar, the launcher, the OSD, the notifications, the panels, the wallpaper and its picker are all caliv components. The compositor draws none of them. It manages windows, draws title bars and borders, and tells caliv what it needs through standard protocols plus one small one of its own.
 
 ## Starting point (2026-11-30)
 
-dwl is the daily driver: `dwl/dwl.c` is 5,348 lines, plus `client.h` (395), `ime.h` (639) and `util.h` (70), on wlroots 0.20.2 and its scene graph (`wlr_scene`). It carries the patches this desktop depends on: the IPC bar reads (`dwl-ipc-unstable-v2`), gaps, directional focus and swap, wallpaper-derived borders, maximize, brightness through logind, and `dwl.conf` with live reload for the theme, gaps and appearance. Keys, window rules, monitor rules, touchpad and keyboard settings are still in `config.h`, so changing them means recompiling.
+dwl is the daily driver: `dwl/dwl.c` is 5,348 lines, plus `client.h` (395), `ime.h` (639) and `util.h` (70), on wlroots 0.20.2 and its scene graph (`wlr_scene`). It carries the patches this desktop depends on: the IPC caliv's bar reads (`dwl-ipc-unstable-v2`, bar's own before caliv), gaps, directional focus and swap, wallpaper-derived borders, maximize, brightness through logind, and `dwl.conf` with live reload for the theme, gaps and appearance. Keys, window rules, monitor rules, touchpad and keyboard settings are still in `config.h`, so changing them means recompiling.
 
 dwl already creates almost every protocol the new compositor needs, which makes `dwl.c` the reference for each one: layer shell, session lock, screencopy and `ext-image-copy-capture`, data control (both), primary selection, idle notify and idle inhibit, gamma control, output management and output power, pointer constraints and relative pointer, cursor shape, xdg-activation, xdg-decoration, `ext-foreign-toplevel-list`, fractional scale, viewporter, presentation time, single-pixel buffers, DRM syncobj, virtual keyboard and pointer, and XWayland.
+
+### The shell today (2026-12-06)
+
+Since caliv 0.7 every surface on the edge of the screen is a caliv component: `bar.lua`, `launcher.lua` (in place of run), `osd.lua`, `notifications.lua` and `history.lua` (caliv is the notification server), `mixer.lua`, `bluetooth.lua` and `wifi.lua`, `wallpaper.lua` (caliv draws the wallpaper and serves wall's socket) and `wallpapers.lua` (the picker). Since 0.9 caliv also makes app windows (`caliv app`, Settings first). dwl reaches it through `caliv msg`: Super + `d` runs `caliv msg launcher toggle`, Super + `w` `caliv msg wallpapers toggle`, each falling back to run and wall's browser when caliv isn't running.
+
+Components only see caliv's `compositor` service (outputs, workspaces, windows, the mode, and focus, close, minimize, move to workspace). Its dwl backend (`caliv/compositor.c`) reads `dwl-ipc-unstable-v2` and `ext-foreign-toplevel-list-v1`; the backend is picked by which globals the compositor advertises. What caliv uses outside that service is standard: layer shell, xdg popups on layer surfaces (its menus), xdg-shell windows, fractional scale and viewporter, cursor shape, data control, xdg-activation, idle notify.
+
+What stays outside caliv and talks to the compositor itself: lock, shot, clip's daemon, wall's renderer (a fallback now that caliv draws the wallpaper), and the apps.
 
 ### Decisions
 
 - **On wlroots and `wlr_scene`, like dwl.** Our own renderer, input handling and DRM code are out: they alone would be far past the line budget. wlroots does the hard parts, and most protocols are a single `_create` call.
-- **Under 5,000 lines for the window manager.** Any number of files (an exception to the one `.c`/`.h` rule). Not counted: generated protocol headers, the effects, the extensions, and bar's taskbar (that's bar's code). The rough budget, 2026-11-30:
+- **Under 5,000 lines for the window manager.** Any number of files (an exception to the one `.c`/`.h` rule). Not counted: generated protocol headers, the effects, the extensions, and anything in caliv (the taskbar, the launcher, the switchers: those are caliv's code). The rough budget, 2026-11-30:
 
   | Part | Lines |
   |---|---|
@@ -31,11 +41,12 @@ dwl already creates almost every protocol the new compositor needs, which makes 
   | **Total** | **about 4,200** |
 
 - **No input methods.** dwl's `ime.h` relays an input method like fcitx5 for Chinese, Japanese or Korean. English and Indonesian both type straight from the US layout, so it's left out. Keyboard layouts through xkb still work, and the relay can come back if that changes.
-- **The mode is global, not per tag.** Floating or tiling applies to the whole desktop, so bar doesn't jump between the bottom and the top when changing tags. Windows that float in dwl today (dialogs, page, blue, rule-floated apps) still float over the tiles in tiling mode.
+- **The mode is global, not per tag.** Floating or tiling applies to the whole desktop, so caliv's bar doesn't jump between the bottom and the top when changing tags. Windows that float in dwl today (dialogs, page, blue, rule-floated apps) still float over the tiles in tiling mode.
 - **Floating behaves like a regular desktop.** Click to focus and raise. New windows open centered on the monitor under the mouse, or where that app was last. Title bars for apps that don't draw their own. Tiling keeps dwl's focus-follows-mouse and borders only.
 - **Everything is in the config, and it applies on save.** Keys, window rules, monitors, the touchpad and the keyboard included. No recompiling. `config.h` only holds the built-in defaults written out on first start. The config reader is desk's INI parser, with `DeskWatch` for the reload.
-- **Standard protocols for the shell, not dwl's IPC.** bar becomes `bar.lua` in caliv ([caliv-roadmap.md](caliv-roadmap.md)), whose `compositor` service has a backend per compositor. This one gives it `ext-workspace-v1` for workspaces and `wlr-foreign-toplevel-management-unstable-v1` for the window list, plus a small protocol of its own for the floating/tiling mode, which no standard covers (0.8). `dwl-ipc-unstable-v2` is spoken too while switching over, so caliv's dwl backend keeps working, and dropped after 1.0 (decided 2026-12-03).
-- **Attention doesn't steal focus.** An `xdg-activation-v1` request from a window that isn't focused marks it urgent instead of raising it. A token from a key press or a click that the user just made still focuses it, so launching from run or a link from deal works as expected.
+- **caliv is the shell; the compositor draws no shell of its own.** No bar, launcher, menu, OSD or notification code in `wm/`. What the compositor draws is only what belongs to windows: title bars, borders and the snap outline. Shell keys run `caliv msg` (the launcher, the wallpaper picker), as dwl's do now. The session starts caliv the way it starts it under dwl.
+- **Standard protocols for the shell, not dwl's IPC.** caliv's `compositor` service gets a second backend, for this compositor, in caliv's `compositor.c`: `ext-workspace-v1` for workspaces and `wlr-foreign-toplevel-management-unstable-v1` for the window list with focus, minimize and close, plus a small protocol of the compositor's own for the floating/tiling mode, which no standard covers (0.7). caliv picks the backend by the globals advertised, so no component changes. `dwl-ipc-unstable-v2` is spoken too while switching over, so caliv's dwl backend keeps working, and dropped after 1.0 with caliv's dwl backend (decided 2026-12-03).
+- **Attention doesn't steal focus.** An `xdg-activation-v1` request from a window that isn't focused marks it urgent instead of raising it. A token from a key press or a click that the user just made still focuses it, so launching from caliv's launcher or taskbar or a link from deal works as expected. For that caliv has to start apps with an xdg-activation token, which it doesn't do yet (needed by 0.8).
 - **No dwl fallback session after 1.0.** dwl is removed at the switch-over. The cost is that a crash takes every open window with it, so 1.0 requires headless tests and weeks of daily use first.
 
 ### The default shortcuts
@@ -57,21 +68,23 @@ A short list, nothing complicated. Super is the modifier.
 | Super + left drag | Move a window |
 | Super + right drag | Resize a window |
 | Super + middle click | Float or tile one window |
-| Super + Return, `e`, `d`, `w` | deal, files, run, wall's browser (as today) |
+| Super + Return, `e` | deal, files (as today) |
+| Super + `d`, Super alone | caliv's launcher (`caliv msg launcher toggle`) |
+| Super + `w` | caliv's wallpaper picker (`caliv msg wallpapers toggle`) |
 | Super + Shift + `s` | shot (as today) |
-| Volume and brightness keys | vol and the backlight (as today) |
+| Volume and brightness keys | vol and the backlight, the level shown by caliv's OSD (as today) |
 
 ### What already exists
 
 | Piece | Where | Used for |
 |---|---|---|
 | Every protocol's setup and handlers | `dwl/dwl.c` | The reference for 0.1 to 0.6 |
-| IPC protocol, bar's client side | `dwl/protocols/dwl-ipc-unstable-v2.xml`, `bar/` | Unchanged IPC (0.5) |
+| IPC protocol, caliv's dwl backend | `dwl/protocols/dwl-ipc-unstable-v2.xml`, `caliv/compositor.c` | The stopgap IPC (0.5) and the model for caliv's new backend (0.5, 0.7, 0.8) |
 | Wallpaper-derived borders, `dwl.conf` live reload | `dwl/dwl.c` | Colors and the reload model (0.9) |
 | INI config, file watch, fonts, palette | desk | Config (0.1, 0.9), title bar text (0.4) |
-| Brightness through logind's `SetBrightness` | `dwl/dwl.c` | The brightness keys (0.2) |
-| Bar layout, modules, layer surface | `bar/` | The taskbar variant (0.8) |
-| Search, ranking, `run --menu` (from clip 0.3) | `run/` | The super menu (0.8) |
+| Brightness through logind's `SetBrightness`, `notify osd brightness` for caliv's OSD | `dwl/dwl.c` | The brightness keys (0.2) |
+| `bar.lua`, the shared style, Popup, the apps service | `caliv/shell/`, `caliv/` | The taskbar layout (0.8) |
+| `launcher.lua`, `caliv msg` | `caliv/shell/`, `caliv/ipc.c` | The super menu and the shell keys (0.2, 0.8) |
 | The effects plan | PLAN.md, "dwl: compositor effects" | Ported after 1.0 |
 
 ---
@@ -81,7 +94,7 @@ A short list, nothing complicated. Super is the modifier.
 - A new `wm/` directory. Outputs, the scene graph, xdg-shell windows, keyboard and pointer, the seat, focus on click.
 - Everything floats. New windows open centered on the output under the pointer.
 - Keys come from `wm.conf` from day one, with the defaults written out on first start. Spawning, closing and quitting work.
-- Runs nested inside dwl (the wlroots Wayland backend) for all testing until 0.5.
+- Runs nested inside dwl (the wlroots Wayland backend) for all testing until 0.5. caliv keeps running on dwl outside it; nothing of the shell runs inside the nested one until 0.5 adds layer shell.
 
 ### Checks
 
@@ -112,7 +125,7 @@ A short list, nothing complicated. Super is the modifier.
 - Dragging a snapped window away restores its size before the snap, with the pointer keeping its place on the window.
 - Super + arrow left and right snap to halves, up maximizes, down restores.
 - Light edge resistance: a moved window sticks for a few pixels at the screen's edges and at other windows' edges.
-- Snapping respects bar's exclusive zone, so a half never goes under the taskbar.
+- Snapping respects the exclusive zones of layer surfaces (caliv's bar), so a half never goes under the taskbar.
 
 ### Checks
 
@@ -124,7 +137,7 @@ A short list, nothing complicated. Super is the modifier.
 ## 0.4: Title bars
 
 - Server-side decorations through `xdg-decoration`: apps that ask for them (or don't speak the protocol) get a title bar. GTK apps keep their own.
-- The bar: the app's title, minimize, maximize and close. Dragging it moves the window, double-clicking it maximizes, and clicking the buttons does what they say. Text through desk's fonts, colors from the palette, the focused window highlighted.
+- The title bar: the app's title, minimize, maximize and close. Dragging it moves the window, double-clicking it maximizes, and clicking the buttons does what they say. Text through desk's fonts, colors from the palette, the focused window highlighted.
 - Rendered into a buffer per window and redrawn only when the title, the width, focus or the palette changes.
 - Tiling mode (0.7) hides them. A rule can turn them off per app.
 
@@ -137,16 +150,19 @@ A short list, nothing complicated. Super is the modifier.
 
 ## 0.5: Desktop protocols
 
-- Layer shell for bar, run, wall and notify, with exclusive zones and keyboard focus for run.
+- Layer shell for caliv: every layer it uses (the wallpaper in `background`, the bar in `top` with its exclusive zone, the cards, OSD, launcher and panels in `overlay`), keyboard focus for the launcher, the panels and the picker (`exclusive` and `on_demand`), input regions (caliv's `input = "shape"`, so clicks fall through around the cards), and xdg popups on layer surfaces for caliv's menus, placed again when they're repositioned as dwl now does.
+- The session starts caliv, as under dwl; the shell keys run `caliv msg` with the same fallbacks.
 - `ext-session-lock-v1` for lock, with every output covered and nothing shown on a crash of the locker.
-- `ext-workspace-v1` for caliv's workspaces, and the `dwl-ipc-unstable-v2` IPC as a stopgap, so caliv's dwl backend works unchanged until its own backend is done.
-- Screencopy and `ext-image-copy-capture` for shot, data control and primary selection for clip, idle notify and idle inhibit, gamma control, output management and output power, cursor shape, xdg-activation (focus for now, attention in 0.8), viewporter, fractional scale, presentation time, single-pixel buffers, DRM syncobj, virtual keyboard and pointer.
+- `ext-workspace-v1` for caliv's workspaces, with caliv's backend for this compositor started in caliv's `compositor.c` beside the dwl one. Until it's done, the `dwl-ipc-unstable-v2` IPC as a stopgap, so caliv's dwl backend works unchanged.
+- Screencopy and `ext-image-copy-capture` for shot, data control and primary selection for clip and caliv, idle notify and idle inhibit, gamma control, output management and output power, cursor shape, xdg-activation (focus for now, attention in 0.8), viewporter, fractional scale, presentation time, single-pixel buffers, DRM syncobj, virtual keyboard and pointer.
 - From here it runs as a real session from a TTY, not only nested.
 
 ### Checks
 
-- [ ] bar, run, wall, notify and lock all work as they do under dwl
-- [ ] shot takes a region, a window and a monitor; clip keeps the clipboard after its source quits
+- [ ] caliv as under dwl: the bar, the launcher, the OSD, notifications and history, the mixer, Bluetooth and Wi-Fi panels, the wallpaper and its picker, the bar's menu, and Settings as a window
+- [ ] caliv's workspaces come from `ext-workspace-v1` with the dwl IPC turned off
+- [ ] lock covers every output and unlocks
+- [ ] shot takes a region and a monitor; clip keeps the clipboard after its source quits
 - [ ] A video playing fullscreen in Helium keeps the screen from dimming
 - [ ] The display settings tool (Phase 6) or `wlr-randr` changes a mode and a scale
 - [ ] Screen sharing through `xdg-desktop-portal-wlr` in Helium
@@ -168,7 +184,7 @@ A short list, nothing complicated. Super is the modifier.
 
 - Super + Space switches the whole desktop between floating and tiling. Each window keeps its floating box, so switching back puts everything where it was.
 - Tiling mode is dwl's: master and stack, directional focus and swap, gaps from the config, focus follows the mouse, borders without title bars. Windows marked floating (rules, super + middle click, dialogs) stay floating over the tiles.
-- The mode is sent over the IPC, so bar can follow it (0.8).
+- The mode protocol: a small protocol of the compositor's own that sends the mode and lets a client switch it. caliv's backend reads it into `compositor.mode`, so the bar can follow it (0.8) and a component can switch it.
 
 ### Checks
 
@@ -181,23 +197,27 @@ A short list, nothing complicated. Super is the modifier.
 
 ### The compositor's side
 
-- `wlr-foreign-toplevel-management-unstable-v1`, so bar can list windows and focus, minimize, restore and close them. The existing `ext-foreign-toplevel-list` stays for anything that only reads the list.
+- `wlr-foreign-toplevel-management-unstable-v1`, so caliv can list windows and focus, minimize, restore and close them. The existing `ext-foreign-toplevel-list` stays for anything that only reads the list.
 - Minimize: the window leaves the scene but stays in the list. Restoring brings it back where it was.
 - Attention: an `xdg-activation-v1` request without a fresh user token sets the window urgent instead of focusing it. Urgency is sent to caliv through both the workspace's urgent state and the toplevel handle's state.
+- Super pressed and released alone runs `caliv msg launcher toggle`; Super held with another key or a click doesn't.
 
-### bar's side
+### caliv's side
 
-- A second layout of `bar.lua` in caliv, chosen by the mode from the compositor's mode protocol: at the bottom, a super button on the left, a button per window (icon from its desktop entry, its title, the focused one highlighted, urgent ones flashing), the tray and the clock on the right.
-- The super button and the super key alone open the menu: caliv's launcher, placed above the button.
+- caliv's backend for this compositor finished: the window list from foreign toplevel management into `compositor.windows`, with `focus`, `minimize`, `restore` and `close`.
+- caliv starts apps with an xdg-activation token, from the launcher and the taskbar, so they get focus.
+- A second layout of `bar.lua`, chosen by `compositor.mode`: at the bottom, a super button on the left, a button per window (icon from its desktop entry through caliv's apps service, its title, the focused one highlighted, urgent ones flashing), the tray and the clock on the right. Its layer moves to the bottom edge with its exclusive zone, so snapping (0.3) and tiling stay above it.
+- The super button opens `launcher.lua`, placed above the button in floating mode.
 - A click on a window's button focuses it, or minimizes it if it's already focused. Middle click closes it.
-- In tiling mode bar is the top bar it is today, with urgent workspaces highlighted.
+- In tiling mode the bar is the top bar it is today, with urgent workspaces highlighted.
 
 ### Checks
 
-- [ ] Switching modes moves bar between the bottom and the top, with the right layout
+- [ ] Switching modes moves caliv's bar between the bottom and the top, with the right layout
 - [ ] Minimizing from the title bar and restoring from the taskbar
 - [ ] A Steam download finishing in the background flashes its button without taking focus
-- [ ] Launching from run or clicking a link in deal focuses the new window (a user token)
+- [ ] Launching from caliv's launcher or taskbar, or clicking a link in deal, focuses the new window (a user token)
+- [ ] Super alone opens the launcher; Super + `d` still does, and Super + a key opens nothing
 
 ## 0.9: Config
 
@@ -218,7 +238,9 @@ super+q = close
 super+space = toggle-mode
 super+return = spawn deal
 super+e = spawn files
-super+d = spawn run
+super+d = spawn caliv msg launcher toggle
+super = spawn caliv msg launcher toggle
+super+w = spawn caliv msg wallpapers toggle
 
 [rule]
 app_id = view
@@ -254,7 +276,8 @@ title_bar_height = 24
 
 - Rules match on app ID, title, or both, and can set floating, size, position, tag, monitor, always on top, sticky and no title bar.
 - Everything in dwl's `dwl.conf` and `config.h` has a place here: theme source, gaps, appearance, monitors, input, rules, keys.
-- Live palette from wall for borders and title bars, as dwl does.
+- Live palette from wall for borders and title bars, as dwl does, so they match caliv, which reads the same palette.
+- The shell's own settings stay in caliv (`caliv.conf`, the components, Settings); `wm.conf` holds only the compositor's.
 
 ### Checks
 
@@ -265,19 +288,19 @@ title_bar_height = 24
 
 ## 1.0: Switch over
 
-- **Headless tests.** wlroots' headless backend runs the compositor without a screen. A script opens windows, switches modes, snaps, minimizes, adds and removes a fake output, reloads the config, and checks nothing crashes, under ASan and UBSan.
+- **Headless tests.** wlroots' headless backend runs the compositor without a screen. A script opens windows, switches modes, snaps, minimizes, adds and removes a fake output, reloads the config, and checks nothing crashes, under ASan and UBSan. caliv runs in the same session, so its backend sees every change, and restarting caliv mid-test changes nothing for the windows.
 - **Fuzzing** what comes from elsewhere: `wm.conf`, the remembered-places file.
 - **Line count** checked against the budget, without generated headers.
 - **Weeks as the daily driver**, started from a TTY beside dwl, with Steam and games in use.
-- **The switch:** the session and `login` start `wm`, dwl's directory is removed, PLAN.md's project list updated. READMEs: wm's (keys, config, rules, the checks) and bar's taskbar section. Tag `wm-1.0.0`.
+- **The switch:** the session and `login` start `wm`, dwl's directory is removed, PLAN.md's project list updated. Then `dwl-ipc-unstable-v2` comes out of `wm/` and caliv's dwl backend out of caliv. READMEs: wm's (keys, config, rules, the checks) and caliv's (the backend, the mode, the taskbar layout). Tag `wm-1.0.0`.
 
 ## Later, not scheduled
 
-Extensions and effects. None of these count toward the 5,000 lines; each goes in its own files.
+Extensions and effects. None of these count toward the 5,000 lines; each goes in its own files, or in caliv.
 
-- **Alt + Tab:** a switcher for recently used windows with thumbnails, in both modes. Tiling mode takes after niri's recent-windows switcher, floating mode after Windows' Alt + Tab.
-- **Super + Tab:** a zoomed-out overview of every workspace and its windows, to pick one or drag windows between workspaces. Tiling mode takes after niri's overview, floating mode after Windows' Task View. It replaces dwl's super + Tab (back to the previous tag).
-- **Effects:** the animations and blur planned for dwl (PLAN.md, "dwl: compositor effects"), ported or written here, later rounded corners and shadows.
+- **Alt + Tab:** a switcher for recently used windows with thumbnails, in both modes, drawn by caliv (the accordion switcher in caliv's roadmap, "After 1.0"). The compositor's part: the windows in most-recently-used order and thumbnails through `ext-foreign-toplevel-image-capture-source`. Tiling mode takes after niri's recent-windows switcher, floating mode after Windows' Alt + Tab.
+- **Super + Tab:** a zoomed-out overview of every workspace and its windows, to pick one or drag windows between workspaces. Tiling mode takes after niri's overview, floating mode after Windows' Task View. It replaces dwl's super + Tab (back to the previous tag). Open: drawn by caliv from captures like Alt + Tab, or by the compositor scaling the live windows as niri does.
+- **Effects:** the animations and blur planned for dwl (PLAN.md, "dwl: compositor effects"), ported or written here, later rounded corners and shadows. Blur behind caliv's layer surfaces, chosen by their namespace, is what lets caliv's glass (its 0.8 shared style) go on the cards, panels and launcher over windows, not only on the bar.
 - **Snap Assist:** after snapping one window, picking another for the empty half.
 - **Resizing snapped pairs:** dragging the line between two snapped windows resizes both.
 
@@ -285,6 +308,6 @@ Extensions and effects. None of these count toward the 5,000 lines; each goes in
 
 - **The name.**
 - **Tags in floating mode.** Kept but hidden, like Windows' virtual desktops, reachable with super + number (the lean: switching modes never loses which window was on which tag), or one desktop with every window in the taskbar.
-- **Minimized windows in tiling mode.** Tiling's bar has no window list, so either minimizing is off in tiling mode, or switching to tiling restores every minimized window.
+- **Minimized windows in tiling mode.** caliv's tiling-mode bar has no window list, so either minimizing is off in tiling mode, or switching to tiling restores every minimized window.
 - **Where to start.** tinywl (about 1,000 lines, already has floating moves and resizes) grown up, or dwl cut down. The lean is tinywl: it starts floating-first, and dwl's tiling assumptions don't have to be removed. `dwl.c` stays the reference for every protocol.
 - **Monitors.** What happens to windows when an external monitor is unplugged and plugged back in, and when the lid closes while docked. Not on the list yet.
