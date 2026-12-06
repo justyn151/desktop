@@ -462,7 +462,7 @@ What it has to be:
 **Extensions, after the core is done.** These don't count toward the 5,000 lines either; they go in their own files like the effects.
 
 - **Alt + Tab:** a switcher for recently used windows, with thumbnails, in both modes.
-- **Super + Tab:** an overview of all workspaces and their windows, zoomed out, to pick one or drag windows between workspaces, in both modes. It replaces dwl's super + Tab (back to the previous tag).
+- **Super + Tab:** an overview of all workspaces and their windows, zoomed out, to pick one or drag windows between workspaces, in both modes, drawn by the compositor zooming out the live windows as niri does. It replaces dwl's super + Tab (back to the previous tag).
 - **Tiling mode takes after niri** for both: niri's recent-windows switcher and its zoomed-out overview are the models for how they look and move. Floating mode can use the same two views, closer to Windows' Alt + Tab and Task View.
 
 Open questions: the name; what tags become in floating mode (hidden and kept, like virtual desktops in Windows, or one desktop with every window); whether to start from dwl and cut it down or from tinywl and grow it (tinywl is about 1,000 lines and already has floating moves and resizes); and how far under 5,000 lines the protocols in step 4 allow. A rough budget (2026-11-30) is in the roadmap: about 4,200 lines.
