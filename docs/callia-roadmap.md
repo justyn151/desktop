@@ -305,6 +305,47 @@ A frame at 60 Hz has 16 ms, so a full build is a few percent of one at today's s
 - Done (2026-12-05): the frosted glass works again (an Image with `fit = "screen"` has no size of its own now, so it stretches; since the shared style it had been drawn at 0 by 0) and its blur is `[style] blur`, a slider in Settings, redone live from the backdrop kept unblurred. The bar is an island or three capsules (`[bar] layout`), chosen in Settings.
 - Measured first (2026-12-05, headless dwl, Mesa in software, five runs): Settings' first frame 67 to 73 ms after launch, at full size by 73 to 79 ms; 111 MB PSS, 44 MB of it anonymous. Superseded by the real-session figures above; memory is still the one to watch as apps multiply.
 
+## 0.10: A title bar for callia's apps, tied to livia (asked 2026-12-06)
+
+callia's app windows draw their own title bar, made to be livia's: the same look, the same buttons in the same places, the same behaviour, and the same settings, read from livia while it runs. Today a callia window asks livia for a server-side bar through xdg-decoration (desk's window layer does this for Settings), which looks right but leaves the app no room in it: cal's month and view switcher, todo's add field and note's tabs and search want to sit in the title bar the way modern apps put them there. Drawing it in callia gives that room, and tying it to livia keeps every window on the desktop, livia-decorated or callia's, looking like one family.
+
+**How it's tied to livia:**
+
+- **livia tells callia how its title bars look**, through the small protocol of livia's own that the floating/tiling mode already needs (compositor roadmap 0.7, `livia-shell-v1`). A `title_bar` event carries the height (32 px today), the button width (46), the button order and which are shown, the font (`sans-serif:medium`, 14 px), the tint toward the accent for the focused bar (14%), the resize margin (6 px) and corner size (20 px), and the double-click time (400 ms). It's sent again when `livia.conf` changes, so a new `title_bar_height` changes callia's bars with livia's own. Colours aren't in it: both read the same palette from wall.
+- **The window asks for client-side decorations** (`xdg-decoration`'s client-side mode) when it draws its own bar, so livia draws none. Apps that say `titlebar = false` keep asking for livia's bar, as Settings does today.
+- **Everything the bar does is livia's doing.** Dragging it is `xdg_toplevel.move`, so livia snaps it to halves, quarters and the top edge as it does any window; the edges are `xdg_toplevel.resize` from the margin livia gave; minimize, maximize and close are the toplevel's own requests; a right click asks livia for the window menu (`show_window_menu`). callia never moves or resizes a window by itself.
+- **The state comes from livia.** Focus is the toplevel's `activated` state, and the bar is tinted or muted as livia's are. Maximized shows the restore icon. When livia tiles the window (snapped, or tiling mode, sent as the `tiled_*` states), the bar does what livia's does in that mode: in tiling mode it hides, and an app with content in its bar keeps only that content as a slim toolbar. `wm_capabilities` hides a button the compositor can't act on.
+- **On other compositors** (dwl while it's still here, anywhere else) there's no `livia-shell-v1`: the bar uses the same values built in, and the window asks for server-side decorations first and draws its own only if refused, so it never gets two.
+
+**For apps:**
+
+```lua
+return Window {
+  title = "Calendar", app_id = "cal",
+  titlebar = TitleBar {
+    left   = Row { ui.icon_button("chevron-left", prev), ui.icon_button("chevron-right", next), Text { text = month_name } },
+    center = ui.segmented { "Month", "Week", "Day" },
+    right  = ui.search { on_change = search },
+  },
+  ...
+}
+```
+
+- `TitleBar { left, center, right }` beside the window's content: the title is drawn when `center` is empty; the window buttons are always last, on livia's side, and never part of the app's tree, so a component error can't take them away. The parts of the bar that aren't a widget are drag handles.
+- A window without `titlebar` gets one with only the title, so every callia app has a bar by default.
+- Clicks on the app's widgets in the bar act as clicks do; a press that moves past livia's threshold (4 px) on empty bar starts the move.
+- The buttons aren't Tab stops; Super-key shortcuts stay livia's.
+
+**Done when:**
+
+- Settings, with a bar of its own, can't be told apart from deal's livia-drawn bar beside it: height, buttons, icons, tint, title font.
+- Dragging it snaps like any window; double click maximizes; the edges resize; minimize, maximize and close work, and minimize is restored from livia's key (and callia's taskbar from livia 0.8).
+- Changing `title_bar_height` in `livia.conf` and the wallpaper both restyle callia's bars live.
+- In livia's tiling mode the bar hides, and a bar with content becomes the slim toolbar.
+- Under dwl, no window has two bars or none.
+
+Checks run headless in livia (its `make check` probe gets a callia window) and by hand nested.
+
 ## 1.0
 
 - A week as the only shell.
@@ -317,7 +358,8 @@ A frame at 60 Hz has 16 ms, so a full build is a few percent of one at today's s
 - clip (its own roadmap): the daemon in C, then `clipboard` and `clipboard.lua` on Super+V as its 0.3.
 - `power.lua`: lock, logout, suspend, reboot, shut down.
 - A window switcher on Alt+Tab in the picker's accordion style: each window a strip with its preview (from screencopy) or icon, the selected one open. Needs foreign toplevels (the new compositor, or dwl with that protocol).
-- cal, the calendar, as a callia app on 0.9's toolkit (month, week and day views), and its widget in the bar's clock; todo after it.
+- cal, the calendar, as a callia app on 0.9's toolkit (month, week and day views), and its widget in the bar's clock; todo after it. Both on one store of iCalendar files, a `calendar` service in callia, and 0.10's title bar; the plan is [todo-cal-roadmap.md](todo-cal-roadmap.md).
+- note, the note-taking app, as a callia app on its own markup language: [note-roadmap.md](note-roadmap.md).
 
 ## 2.0 (decided 2026-12-04, after 1.0): callia as the toolkit for the apps
 

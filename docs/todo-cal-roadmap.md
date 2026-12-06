@@ -1,0 +1,122 @@
+# todo and cal roadmap
+
+Implementation plan for `todo`, the to-do list, and `cal`, the calendar (projects 28 and 29 in [PLAN.md](../PLAN.md#the-32-projects)), from their shared store to 1.0. Written 2026-12-06. Both are callia apps: Lua windows on the toolkit from callia 0.9 (`Window`, partial rebuilds, the virtualised `Scroll`, `Popup`, the keyboard, the `ui` module), started with `callia app cal` and `callia app todo`, with the store and anything heavy in C on callia's side. The plan for callia is [callia-roadmap.md](callia-roadmap.md); its title bar for apps (0.10) is the one both use.
+
+They come after callia 1.0 and clip, in the order PLAN gives: cal first, then todo, then connected.
+
+## What they are
+
+- **`cal`:** a calendar, mouse first. Month, week and day views, events on them, made and moved by dragging. Its little brother is a panel from the bar's clock: this month and today's agenda.
+- **`todo`:** a to-do list. Tasks with a title, optional notes, a due date and time, done or not, grouped into lists and tags.
+- **Connected:** tasks with a due date show on the calendar, and ticking one there marks it done in todo, because both read the same files. Reminders for both come as callia's notifications.
+
+## Starting point (2026-12-06)
+
+- callia 0.9's toolkit is in, with Settings as its only app. One-line text fields exist (`DeskText`); multi-line ones don't yet (2.0 lists them), and task notes and event descriptions want them.
+- callia is the notification server (0.6), so reminders are a call inside the same process when the shell sends them.
+- Nothing parses iCalendar today. Nothing in the desktop keeps dates beyond the clock.
+
+## Decisions
+
+- **One store, in iCalendar files, one item per file** (settles PLAN's storage question). A folder per calendar or list under `$XDG_DATA_HOME/calendars/` (`personal/`, `work/`, `todo/`), each item a `UID.ics` file holding one `VEVENT` or one `VTODO`. This is the vdir layout that vdirsyncer and khal use, so syncing with a phone or a CalDAV server later is vdirsyncer pointed at the same folders, with nothing written for it. One file per item means an edit rewrites one small file (atomically, through desk), two apps never fight over one big file, and a file watch says exactly what changed.
+- **A collection holds events, tasks or both.** Its `collection.conf` (desk's INI) gives its name, colour and which it holds. Plain folders with no conf are read with defaults, so a synced folder just shows up.
+- **Round trips keep what they don't understand.** The parser keeps every property and parameter it doesn't use, in order, and writes them back unchanged. An event edited in cal and synced back to a phone loses nothing the phone added.
+- **The parser is C, on desk** (`-DDESK_ICAL`): line unfolding, escaping, properties and parameters, `VEVENT`, `VTODO`, `VALARM`, `DTSTART`, `DTEND`, `DUE`, `DURATION`, `RRULE`, `RDATE`, `EXDATE`, `RECURRENCE-ID`, `TZID`. A subset of RFC 5545: what phones and Thunderbird actually write. Fuzzed like every other parser here.
+- **Times:** all-day dates, floating local times (what cal writes by default), UTC, and `TZID` resolved through `/usr/share/zoneinfo` with desk reading the tzfile itself, not through `setenv("TZ")`. `VTIMEZONE` blocks in files are kept but the zoneinfo database wins.
+- **Recurrence is expanded in C, lazily.** `RRULE` with `FREQ` (daily, weekly, monthly, yearly), `INTERVAL`, `COUNT`, `UNTIL`, `BYDAY` (with ordinals: the second Tuesday), `BYMONTHDAY`, `BYMONTH`, `BYSETPOS`, `WKST`; plus `EXDATE` and overridden instances (`RECURRENCE-ID`). Only the range on screen is expanded, so a daily event with no end costs nothing.
+- **The store is a callia service, `calendar`.** It reads the folders, watches them, expands recurrences for a range and writes items back. Both apps and the shell's panel bind to it as they bind to `audio` or `network`, so a change in one shows in the others at once, through the file watch.
+- **Reminders belong to the shell, not to the apps.** The apps aren't always open. The shell's `calendar` service keeps a timerfd for the next `VALARM` across every collection and sends the notification itself, with Snooze and Done (for a task) as actions. Missed alarms from while the machine was off are shown once at start, folded into one card if there are many.
+- **GUI, not terminal** (settles PLAN's question for todo): both are callia apps. todo gets a small command mode for scripts and keys (`todo add`), not a TUI.
+- **Week starts Monday**, 24-hour clock, both from `callia.conf`'s `[calendar]` and editable in Settings.
+
+## The store, first (before cal 0.1)
+
+- `desk_ical_*`: parse a file into items, write one back with unknown properties kept, unfold and fold lines at 75 octets.
+- The tzfile reader and local/UTC/zone conversions.
+- Recurrence expansion over a range, with exceptions and overrides.
+- callia's `calendar` service: collections, `calendar.range(from, to)` returning instances (events and due tasks) sorted, `calendar.tasks(filter)`, `calendar.save(item)`, `calendar.delete(item)`, watches.
+- `make check`: a corpus of `.ics` files from Google Calendar, Apple, Thunderbird and Proton exports, round-tripped byte for byte where nothing changed; recurrence results checked against python-dateutil's `rrule` for a few hundred rules.
+
+Done when the corpus round-trips and every recurrence matches.
+
+## cal 0.1: Month view
+
+- `apps/cal.lua`: a `Window` with the month as a grid of days, events as coloured chips (all-day ones as bars across days), "+3 more" when a day overflows, today marked.
+- Previous, next and Today in the title bar (callia 0.10's `TitleBar` content); the mouse wheel moves by month.
+- A sidebar of collections with their colours, each one shown or hidden.
+- Clicking an event opens a popup with its details; read-only in this version.
+- A launcher entry (`callia-cal.desktop`), and `text/calendar` opens a file read-only in cal.
+
+## cal 0.2: Week and day views, and editing
+
+- Week and day views: a time grid with an all-day row on top, the current time as a line, overlapping events side by side.
+- Switching views in the title bar (a segmented choice); keys `m`, `w`, `d`, `t` (today), arrows to move.
+- Making an event: drag across the time grid, or double-click a day; a popup asks for the title, with more fields behind it (place, notes, collection, alarm).
+- Moving and resizing by dragging, snapped to 15 minutes; Ctrl+Z undoes the last change.
+- Deleting with the Delete key or the popup, with an undo card.
+
+## cal 0.3: Repeating events
+
+- The repeat field: daily, weekdays, weekly on chosen days, monthly (same date or the same weekday), yearly, custom (the `RRULE` options above), ending never, on a date or after N times.
+- Editing one instance of a repeating event asks: this one, this and following, or all. This one writes an override (`RECURRENCE-ID`); this and following splits the series with `UNTIL`.
+- Deleting one instance adds an `EXDATE`.
+
+## cal 0.4: The clock panel
+
+- `calendar.lua`, a callia component: clicking the bar's clock opens a panel with the month and today's and tomorrow's agenda (events and due tasks). Clicking a day or an item opens cal there.
+- The bar's clock can show the next event (`[bar] next_event`), off by default.
+
+## todo 0.1: Lists and tasks
+
+- `apps/todo.lua`: lists in a sidebar (each a task collection), the tasks of the chosen one in a `Scroll`, a field at the top to add one (Return adds and keeps the field).
+- Ticking a task marks it done (`STATUS:COMPLETED`, `COMPLETED` with the time); done tasks fold under "Done" and can be cleared.
+- Renaming in place, dragging to reorder (kept in `X-DESK-ORDER`, an extension property other apps ignore) and to move between lists.
+- Notes on a task in a side pane, once callia has multi-line fields; until then, one line.
+
+## todo 0.2: Dates, priority and tags
+
+- A due date and optional time, typed in plain words in the add field (`buy milk tomorrow 17:00`, `report fri`, `#work`), parsed in C, the parsed part highlighted as you type so it's clear what it took.
+- Smart lists at the top: Today, Upcoming (the next 7 days), Overdue, All.
+- Priority (`PRIORITY`, three levels), tags (`CATEGORIES`), and subtasks (`RELATED-TO`), one level deep.
+- Sorting by due date, priority or by hand.
+
+## todo 0.3: Repeating tasks and the command line
+
+- A repeating task (`RRULE` on a `VTODO`): ticking it moves its due date to the next one and keeps it open, the way phones do.
+- The command mode for scripts and keys: `todo add TEXT` (the same plain-word parsing), `todo list [LIST]`, `todo done ID`. It writes the files directly; the apps see it through the watch.
+- A quick-add popup on a shortcut (`callia msg todo add`), a field that closes on Return.
+
+## Connected (cal 0.5, todo 0.4)
+
+- Tasks with a due date show in cal: in the all-day row when they have no time, at their time when they do, with a checkbox. Ticking one there marks it done in the store; todo shows it done at once.
+- Dragging a task in cal moves its due date.
+- Each collection says whether its tasks show in cal; the sidebar's toggles hide them like events.
+- The clock panel's agenda already shows both (cal 0.4).
+
+## Reminders (cal 0.6, todo 0.5)
+
+- Alarms on events and tasks (`VALARM`, relative to the start or due time, or at a set time), chosen from a short list (at the time, 5, 15, 30 minutes, 1 hour, 1 day before) or typed.
+- The shell's `calendar` service sends them through callia's own notification server, with Snooze (10 minutes, written back as a new alarm) and Open; a task's card has Done.
+- A default alarm per collection in its conf.
+- Missed alarms at start, folded into one card.
+
+## 1.0 (each)
+
+- A week of daily use for cal with a synced calendar in the folders (vdirsyncer by hand), and a week for todo as the only to-do list.
+- Fuzzing the iCalendar parser, the recurrence expansion and the plain-word date parser under ASan and UBSan, a few hours each.
+- Failure checks: an unreadable file is listed with its error and skipped, never dropped; a file changed on disk while open in a popup asks before overwriting; a collection folder removed while open.
+- README, tags `cal-1.0.0` and `todo-1.0.0`.
+
+## Later, not scheduled
+
+- Syncing from inside the desktop: a Settings page that writes vdirsyncer's config and runs it on a timer, or a CalDAV client of our own if vdirsyncer becomes the weak part.
+- Invitations (`ATTENDEE`, `METHOD:REQUEST`, replying), which need mail.
+- A year view, and a search across every collection.
+- Time blocking: dragging a task from todo onto cal's week view to plan when to do it.
+- Notes linked to events and tasks once `note` exists ([note-roadmap.md](note-roadmap.md)): an event's notes as a note in the vault.
+
+## Open questions
+
+- Whether a task done long ago is kept forever, archived to another folder after a while, or deleted when cleared (clearing deletes, for now).
+- Whether the clock panel (cal 0.4) should come before cal 0.2, as the part used most often.
+- How timezones are shown when travelling: everything in the machine's zone (now) or an event's own zone beside it.

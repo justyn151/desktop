@@ -360,12 +360,13 @@ The desktop shell, after Quickshell. Today every surface on the edge of the scre
 | 0.7 | callia draws the wallpaper: an accordion picker, sketch-and-reveal transitions, a frosted bar; every existing surface now in callia | Done (every mode and an external output left for 0.8) |
 | 0.8 | Several outputs, one look for every component, reference docs, measuring | In progress (the shared style done; outputs, `--defaults` and the reference left) |
 | 0.9 | The app toolkit (`Window`, partial rebuilds, menus, virtualised lists, shared widgets, the keyboard) and the settings window | Done 2026-12-06, ahead of 0.8 (submenus and menu shadows left for later) |
+| 0.10 | A title bar for callia's apps, drawn by callia and tied to livia: its look from livia's `livia-shell-v1`, every move, snap and resize done by livia, room in it for the app's own widgets | Planned (asked 2026-12-06) |
 | 1.0 | A week of use, fuzzing, failure checks, README, tag | Planned |
 | 2.0 | The existing C apps ported to callia's toolkit: the mixer, blue and net as windows, then view, files, page and mark | Decided, after 1.0 |
 
 ### note (idea, not scheduled)
 
-Noted 2026-11-28 so it isn't forgotten. No roadmap yet, and no place in the order above.
+Noted 2026-11-28 so it isn't forgotten. No place in the order above yet. The roadmap is [docs/note-roadmap.md](docs/note-roadmap.md) (2026-12-06): the language first, then a callia app on it.
 
 - A note-taking app taking after Obsidian (plain-text notes in a folder, links between them) and Excalidraw (hand-drawn-looking freehand drawing on a canvas, which is the part to learn most from).
 - Notes are written in a new markup language of its own:
@@ -375,7 +376,7 @@ Noted 2026-11-28 so it isn't forgotten. No roadmap yet, and no place in the orde
 - Open questions for the roadmap: the language's syntax and how drawings are stored in the same file, GUI on desk vs a terminal front end, and how much of TeX's math layout is worth reimplementing.
 ### todo and cal (ideas, not scheduled)
 
-Noted 2026-11-28. Two separate apps, connected later. No roadmaps yet, and no place in the order above.
+Noted 2026-11-28. Two separate apps, connected later, after callia 1.0 and clip. The roadmap is [docs/todo-cal-roadmap.md](docs/todo-cal-roadmap.md) (2026-12-06): both callia apps on one store of iCalendar files, which settles the storage and GUI questions below.
 
 - **`todo`:** a to-do list. Tasks with a title, optional notes, a due date and time, done or not; lists or tags to group them.
 - **`cal`:** a calendar with month, week and day views and events on them, mouse first, as a callia app on the toolkit from callia 0.9 (decided 2026-12-05).
@@ -530,6 +531,12 @@ Open questions: the name; our own init in place of runit, much later, if ever; t
 
 ---
 
+## Restructuring the repository (planned 2026-12-06)
+
+The programs callia replaced (run, bar, net, blue; vol's mixer window and wall's browser as parts) move to `legacy/`, and dwl joins them after livia 1.0. The rest is grouped into `apps/` and `distro/` beside callia, livia and desk, with one Makefile at the root. The plan is [docs/restructure-roadmap.md](docs/restructure-roadmap.md).
+
+---
+
 ## The 32 projects
 
 ### Existing (7)
@@ -567,9 +574,9 @@ Open questions: the name; our own init in place of runit, much later, if ever; t
 | 24 | `pkg` | Build and install tool for the desktop repo, later the distro's package manager (Phase 8); roadmap in `docs/pkg-roadmap.md` |
 | 25 | toolkit | Shared GUI widgets, extracted from `desk` once `files` shows what is really common |
 | 26 | `mark` | Markdown viewer for the terminal: renders headings, emphasis, lists, tables, code blocks and links with deal's text attributes, in a pager |
-| 27 | `note` (working name) | Note-taking app in the spirit of Obsidian and Excalidraw, on its own markup language |
-| 28 | `todo` | To-do list; tasks with due dates, connected to `cal` later |
-| 29 | `cal` | Calendar with month, week and day views; shows `todo`'s due tasks once they're connected |
+| 27 | `note` (working name) | Note-taking app in the spirit of Obsidian and Excalidraw, on its own markup language; roadmap in `docs/note-roadmap.md` |
+| 28 | `todo` | To-do list; tasks with due dates, connected to `cal` later; roadmap in `docs/todo-cal-roadmap.md` |
+| 29 | `cal` | Calendar with month, week and day views; shows `todo`'s due tasks once they're connected; roadmap in `docs/todo-cal-roadmap.md` |
 | 30 | `blue` | Bluetooth manager TUI over BlueZ's D-Bus API: power, scan, pair, connect (0.3 done); roadmap in `docs/sound-roadmap.md` |
 | 31 | `callia` | Desktop shell after Quickshell: one C host with a GPU renderer and built-in animation, panels written in Lua and reloaded on save; bar, run, the popups and panels move into it; roadmap in `docs/callia-roadmap.md` |
 | 32 | `livia` | Our own Wayland compositor, floating first with a tiling mode, callia as its shell; replaces dwl (Phase 7). 0.6 done (X11 and games), runs from a TTY, hand checks left; roadmap in `docs/compositor-roadmap.md` |
