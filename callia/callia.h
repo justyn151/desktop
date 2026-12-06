@@ -537,6 +537,8 @@ void greetd_theme_failed(const char *message);
 bool greetd_theme(const char *directory, char *error, size_t error_size);
 void greetd_finish(void);
 void greeter_lua(struct lua_State *L);
+/* Once the compositor is bound: login.conf's keyboard and Num Lock. */
+void greetd_keyboard(void);
 void services_lua(struct lua_State *L);
 const char *output_name(struct wl_output *output); /* NULL until it has one. */
 /* An xdg-activation token from the user's last key or click, to hand an app
@@ -551,6 +553,17 @@ void compositor_output_add(struct wl_output *output);
 void compositor_output_remove(struct wl_output *output);
 void compositor_finish(void);
 void compositor_lua(struct lua_State *L);
+/* livia's greeter keyboard (livia-mode-v1 version 4); false without it. */
+bool compositor_keyboard_keymap(const char *layout, const char *variant, const char *options);
+bool compositor_keyboard_layout(unsigned index);
+bool compositor_keyboard_numlock(bool on);
+
+/* callia.c: the keymap the compositor sent. Layouts by index from 0, the
+   one in use, and whether a modifier (XKB_MOD_NAME_CAPS, _NUM) is locked. */
+int keyboard_layout_count(void);
+const char *keyboard_layout_name(int index);
+int keyboard_layout_current(void);
+bool keyboard_locked(const char *modifier);
 /* A thumbnail of window ID, premultiplied RGBA, from capture.c. */
 void compositor_thumbnail(long long id, const unsigned char *pixels, int width, int height);
 

@@ -2256,6 +2256,37 @@ static void keyboard_keymap(void *data, struct wl_keyboard *keyboard, uint32_t f
     int error = desk_keyboard_keymap(&callia.keyboard.xkb, format, fd, size);
     if (error)
         fprintf(stderr, "callia: can't use the keymap: %s\n", strerror(error));
+    if (callia_greeter)
+        services_changed(WATCH_GREETER); /* The layouts. */
+}
+
+int keyboard_layout_count(void)
+{
+    return callia.keyboard.xkb.keymap ? (int)xkb_keymap_num_layouts(callia.keyboard.xkb.keymap) : 0;
+}
+
+const char *keyboard_layout_name(int index)
+{
+    return index >= 0 && index < keyboard_layout_count()
+               ? xkb_keymap_layout_get_name(callia.keyboard.xkb.keymap, (xkb_layout_index_t)index)
+               : NULL;
+}
+
+int keyboard_layout_current(void)
+{
+    if (!callia.keyboard.xkb.state)
+        return 0;
+    for (int i = 0; i < keyboard_layout_count(); ++i)
+        if (xkb_state_layout_index_is_active(callia.keyboard.xkb.state, (xkb_layout_index_t)i,
+                                             XKB_STATE_LAYOUT_EFFECTIVE) > 0)
+            return i;
+    return 0;
+}
+
+bool keyboard_locked(const char *modifier)
+{
+    return callia.keyboard.xkb.state &&
+           xkb_state_mod_name_is_active(callia.keyboard.xkb.state, modifier, XKB_STATE_MODS_LOCKED) > 0;
 }
 
 static void keyboard_enter(void *data, struct wl_keyboard *keyboard, uint32_t serial, struct wl_surface *wl_surface,
@@ -2291,6 +2322,8 @@ static void keyboard_modifiers(void *data, struct wl_keyboard *keyboard, uint32_
 {
     (void)data, (void)keyboard, (void)serial;
     desk_keyboard_modifiers(&callia.keyboard.xkb, depressed, latched, locked, group);
+    if (callia_greeter)
+        services_changed(WATCH_GREETER); /* Caps Lock, Num Lock, the layout. */
     /* The Layer with the keyboard hears of it (the switcher: Alt let go).
        The compositor sends these right after enter too. */
     struct surface *surface = callia.keyboard.focus;
@@ -3041,6 +3074,8 @@ static int run(const char *directory, const char *app)
         notifications_dispatch(now_seconds());
     }
     wl_display_roundtrip(callia.display); /* Outputs' names, done events and the compositor's state. */
+    if (callia_greeter)
+        greetd_keyboard();
     callia.running = true;
     components_scan();
     errors_update();

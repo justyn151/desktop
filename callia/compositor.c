@@ -398,7 +398,7 @@ bool compositor_bind(struct wl_registry *registry, uint32_t name, const char *in
         return true;
     }
     if (strcmp(interface, livia_mode_manager_v1_interface.name) == 0 && !mode_manager) {
-        mode_manager = wl_registry_bind(registry, name, &livia_mode_manager_v1_interface, version < 3 ? version : 3);
+        mode_manager = wl_registry_bind(registry, name, &livia_mode_manager_v1_interface, version < 4 ? version : 4);
         livia_mode_manager_v1_add_listener(mode_manager, &mode_listener, NULL);
         return true;
     }
@@ -784,6 +784,39 @@ void compositor_thumbnail(long long id, const unsigned char *pixels, int width, 
         services_changed(WATCH_COMPOSITOR);
         return;
     }
+}
+
+/* The greeter's keyboard, through livia-mode-v1 version 4: false when
+   the compositor has none of it. */
+static bool keyboard_requests(void)
+{
+    return mode_manager &&
+           livia_mode_manager_v1_get_version(mode_manager) >= LIVIA_MODE_MANAGER_V1_SET_KEYBOARD_SINCE_VERSION;
+}
+
+bool compositor_keyboard_keymap(const char *layout, const char *variant, const char *options)
+{
+    if (!keyboard_requests())
+        return false;
+    livia_mode_manager_v1_set_keyboard(mode_manager, layout ? layout : "", variant ? variant : "",
+                                       options ? options : "");
+    return true;
+}
+
+bool compositor_keyboard_layout(unsigned index)
+{
+    if (!keyboard_requests())
+        return false;
+    livia_mode_manager_v1_set_layout(mode_manager, index);
+    return true;
+}
+
+bool compositor_keyboard_numlock(bool on)
+{
+    if (!keyboard_requests())
+        return false;
+    livia_mode_manager_v1_set_numlock(mode_manager, on);
+    return true;
 }
 
 void compositor_lua(lua_State *L)

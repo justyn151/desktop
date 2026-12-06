@@ -19,11 +19,14 @@
 #include <lauxlib.h>
 #include <lua.h>
 #include <poll.h>
+#include <pwd.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/un.h>
+#include <systemd/sd-bus.h>
+#include <systemd/sd-login.h>
 #include <unistd.h>
 
 #include "desk.h"
@@ -31,12 +34,34 @@
 #ifndef LOGIN_CONF
 #define LOGIN_CONF "/etc/login.conf"
 #endif
+#ifndef LOGIN_STATE
+#define LOGIN_STATE "/var/lib/login/greeter/state"
+#endif
+#define USERS_MAX 128
+#define REMEMBERED_MAX 128
 #define SESSIONS_MAX 64
 #define OPTIONS_MAX 256
 #define LOGIN_API 1 /* The greeter table's version: a theme's metadata.conf names the one it needs. */
 #define MESSAGE_MAX (64 * 1024)
 
 bool callia_greeter;
+
+struct user {
+    char *name, *real_name;
+    char *avatar; /* A picture's path, or NULL: the theme draws initials. */
+    uid_t uid;
+};
+
+/* What the state file remembers: the session each user last started. */
+struct remembered {
+    char *user, *session;
+};
+
+enum power { SUSPEND, HIBERNATE, REBOOT, POWEROFF, POWER_COUNT };
+static const char *const power_names[POWER_COUNT] = {"suspend", "hibernate", "reboot", "poweroff"};
+/* logind's Can* and the method, by power. */
+static const char *const power_methods[POWER_COUNT][2] = {
+    {"CanSuspend", "Suspend"}, {"CanHibernate", "Hibernate"}, {"CanReboot", "Reboot"}, {"CanPowerOff", "PowerOff"}};
 
 struct session {
     char *id;   /* The file's name without .desktop: "livia". */
@@ -65,6 +90,20 @@ static struct {
     struct session sessions[SESSIONS_MAX];
     int session_count;
     char *options[OPTIONS_MAX][2]; /* theme.conf's, for greeter.config. */
+    struct user users[USERS_MAX];
+    int user_count;
+    struct remembered remembered[REMEMBERED_MAX];
+    int remembered_count;
+    char *last_user;
+    char *login_user; /* Whose login is under way: remembered when it starts. */
+    /* login.conf */
+    bool list_users;
+    char *hide_users; /* Comma-separated. */
+    long min_uid, max_uid;
+    int numlock; /* -1: left as it is. */
+    char *layout, *variant, *xkb_options;
+    sd_bus *system; /* For logind's power actions; NULL when there's no system bus. */
+    bool can[POWER_COUNT];
     int option_count;
     unsigned char *in; /* What's come in, not yet a whole message. */
     size_t in_used, in_size;
@@ -443,6 +482,8 @@ static bool send_start(const struct session *session)
 
 /* The conversation */
 
+static void state_save(const char *user, const char *session);
+
 static void fail(const char *message)
 {
     wipe_password();
@@ -479,6 +520,7 @@ static void handle_reply(struct reply *reply)
             g.phase = STARTING;
         } else if (g.phase == STARTING) {
             g.phase = DONE;
+            state_save(g.login_user, g.session->id);
             app_quit(); /* greetd starts the session once the greeter is gone. */
         }
         services_changed(WATCH_GREETER);
@@ -666,17 +708,216 @@ static void conf_line(void *data, const char *section, const char *key, const ch
     struct conf *conf = data;
     if (section && strcmp(section, "login") != 0)
         return;
+    char *end;
     if (strcmp(key, "theme") == 0 && conf->theme)
         set_string(conf->theme, value);
     else if (strcmp(key, "session") == 0)
         set_string(&g.default_session, value);
     else if (strcmp(key, "user") == 0)
         set_string(&g.default_user, value);
+    else if (strcmp(key, "list_users") == 0)
+        g.list_users = strcmp(value, "false") != 0;
+    else if (strcmp(key, "hide_users") == 0)
+        set_string(&g.hide_users, value);
+    else if (strcmp(key, "min_uid") == 0 || strcmp(key, "max_uid") == 0) {
+        long uid = strtol(value, &end, 10);
+        if (!*end && uid >= 0)
+            *(key[1] == 'i' ? &g.min_uid : &g.max_uid) = uid;
+    } else if (strcmp(key, "numlock") == 0)
+        g.numlock = strcmp(value, "true") == 0 ? 1 : strcmp(value, "false") == 0 ? 0 : -1;
+    else if (strcmp(key, "layout") == 0)
+        set_string(&g.layout, value);
+    else if (strcmp(key, "variant") == 0)
+        set_string(&g.variant, value);
+    else if (strcmp(key, "options") == 0)
+        set_string(&g.xkb_options, value);
+}
+
+/* The state: the last user, and each user's last session. */
+
+static const char *state_path(void)
+{
+    const char *path = getenv("LOGIN_STATE");
+    return path && path[0] ? path : LOGIN_STATE;
+}
+
+static void state_line(void *data, const char *section, const char *key, const char *value, int line)
+{
+    (void)data, (void)line;
+    if (section && strcmp(section, "login") == 0 && strcmp(key, "last_user") == 0) {
+        set_string(&g.last_user, value);
+    } else if (section && strcmp(section, "sessions") == 0 && g.remembered_count < REMEMBERED_MAX) {
+        char *user = strdup(key), *session = strdup(value);
+        if (user && session)
+            g.remembered[g.remembered_count++] = (struct remembered){user, session};
+        else
+            free(user), free(session);
+    }
+}
+
+static const char *remembered_session(const char *user)
+{
+    for (int i = 0; user && i < g.remembered_count; ++i)
+        if (strcmp(g.remembered[i].user, user) == 0)
+            return g.remembered[i].session;
+    return NULL;
+}
+
+/* A user name or session id as an INI key or value: nothing that would
+   break a line or a section. */
+static bool state_safe(const char *text)
+{
+    for (const char *p = text; *p; ++p)
+        if (*p == '\n' || *p == '\r' || *p == '=' || *p == '[' || *p == ']' || *p == '#' || *p == ';')
+            return false;
+    return text[0] != 0;
+}
+
+/* After a login: the user as the last one, and the session as theirs.
+   Written whole and renamed into place; a state that can't be written is
+   only said, never in the way of the login. */
+static void state_save(const char *user, const char *session)
+{
+    if (!user || !session || !state_safe(user) || !state_safe(session))
+        return;
+    bool found = false;
+    for (int i = 0; i < g.remembered_count && !found; ++i) {
+        if (strcmp(g.remembered[i].user, user) == 0) {
+            set_string(&g.remembered[i].session, session);
+            found = true;
+        }
+    }
+    if (!found && g.remembered_count < REMEMBERED_MAX) {
+        char *u = strdup(user), *v = strdup(session);
+        if (u && v)
+            g.remembered[g.remembered_count++] = (struct remembered){u, v};
+        else
+            free(u), free(v);
+    }
+    DeskAtomic atomic;
+    int error = desk_atomic_open(&atomic, state_path(), 0644);
+    if (!error) {
+        fprintf(atomic.file, "# login's memory: written by the login screen.\n[login]\nlast_user = %s\n\n[sessions]\n",
+                user);
+        for (int i = 0; i < g.remembered_count; ++i)
+            fprintf(atomic.file, "%s = %s\n", g.remembered[i].user, g.remembered[i].session);
+        error = desk_atomic_commit(&atomic, true);
+        desk_atomic_abort(&atomic);
+    }
+    if (error)
+        fprintf(stderr, "callia: can't write %s: %s\n", state_path(), strerror(error));
+}
+
+/* Users: /etc/passwd's people, between min_uid and max_uid, with a shell
+   one can log in with, and not in hide_users. */
+
+static bool hidden(const char *name)
+{
+    if (!g.hide_users)
+        return false;
+    size_t length = strlen(name);
+    for (const char *p = g.hide_users; *p;) {
+        while (*p == ',' || *p == ' ')
+            ++p;
+        const char *end = p;
+        while (*end && *end != ',')
+            ++end;
+        const char *last = end;
+        while (last > p && last[-1] == ' ')
+            --last;
+        if ((size_t)(last - p) == length && strncmp(p, name, length) == 0)
+            return true;
+        p = end;
+    }
+    return false;
+}
+
+static bool login_shell(const char *shell)
+{
+    const char *base = strrchr(shell, '/');
+    base = base ? base + 1 : shell;
+    return shell[0] && strcmp(base, "nologin") != 0 && strcmp(base, "false") != 0;
+}
+
+/* Where SDDM and GNOME look, then login's own, readable by the greeter. */
+static char *avatar_of(const char *name)
+{
+    const char *const formats[] = {"/var/lib/AccountsService/icons/%s", "/var/lib/login/%s/avatar.png"};
+    for (size_t i = 0; i < sizeof formats / sizeof *formats; ++i) {
+        char *path = NULL;
+        if (asprintf(&path, formats[i], name) < 0)
+            return NULL;
+        if (access(path, R_OK) == 0)
+            return path;
+        free(path);
+    }
+    return NULL;
+}
+
+static int user_compare(const void *a, const void *b)
+{
+    const struct user *x = a, *y = b;
+    return x->uid < y->uid ? -1 : x->uid > y->uid;
+}
+
+static void users_scan(void)
+{
+    setpwent();
+    struct passwd *entry;
+    while ((entry = getpwent()) && g.user_count < USERS_MAX) {
+        if ((long)entry->pw_uid < g.min_uid || (long)entry->pw_uid > g.max_uid || !login_shell(entry->pw_shell) ||
+            hidden(entry->pw_name))
+            continue;
+        struct user *user = &g.users[g.user_count];
+        /* GECOS: the full name first, then the room and phones. */
+        size_t real = entry->pw_gecos ? strcspn(entry->pw_gecos, ",") : 0;
+        *user = (struct user){.name = strdup(entry->pw_name),
+                              .real_name = real ? strndup(entry->pw_gecos, real) : strdup(entry->pw_name),
+                              .avatar = avatar_of(entry->pw_name),
+                              .uid = entry->pw_uid};
+        if (user->name && user->real_name)
+            ++g.user_count;
+        else
+            free(user->name), free(user->real_name), free(user->avatar);
+    }
+    endpwent();
+    qsort(g.users, (size_t)g.user_count, sizeof *g.users, user_compare);
+}
+
+/* Power, through logind on the system bus. */
+
+static void power_scan(void)
+{
+    if (sd_bus_open_system(&g.system) < 0) {
+        g.system = NULL;
+        return;
+    }
+    for (int i = 0; i < POWER_COUNT; ++i) {
+        sd_bus_message *reply = NULL;
+        const char *answer = NULL;
+        if (sd_bus_call_method(g.system, "org.freedesktop.login1", "/org/freedesktop/login1",
+                               "org.freedesktop.login1.Manager", power_methods[i][0], NULL, &reply, "") >= 0 &&
+            sd_bus_message_read(reply, "s", &answer) >= 0)
+            g.can[i] = answer && strcmp(answer, "yes") == 0;
+        sd_bus_message_unref(reply);
+    }
+}
+
+void greetd_keyboard(void)
+{
+    if ((g.layout || g.variant || g.xkb_options) && !compositor_keyboard_keymap(g.layout, g.variant, g.xkb_options))
+        fprintf(stderr, "callia: the compositor can't set the keyboard; login.conf's layout doesn't apply\n");
+    if (g.numlock >= 0)
+        compositor_keyboard_numlock(g.numlock == 1);
 }
 
 char *greetd_start(void)
 {
     char *theme = NULL;
+    g.list_users = true;
+    g.min_uid = 1000;
+    g.max_uid = 60000;
+    g.numlock = -1;
     const char *path = getenv("LOGIN_CONF");
     size_t size = 0;
     char why[256];
@@ -686,6 +927,12 @@ char *greetd_start(void)
         desk_ini_parse(text, size, conf_line, &conf);
         free(text);
     }
+    if ((text = script_read(state_path(), &size, why, sizeof why))) {
+        desk_ini_parse(text, size, state_line, NULL);
+        free(text);
+    }
+    users_scan();
+    power_scan();
     sessions_scan("/usr/share/wayland-sessions");
     sessions_scan("/usr/local/share/wayland-sessions");
     qsort(g.sessions, (size_t)g.session_count, sizeof *g.sessions, session_compare);
@@ -790,6 +1037,15 @@ void greetd_finish(void)
     for (int i = 0; i < g.option_count; ++i)
         free(g.options[i][0]), free(g.options[i][1]);
     g.option_count = 0;
+    for (int i = 0; i < g.user_count; ++i)
+        free(g.users[i].name), free(g.users[i].real_name), free(g.users[i].avatar);
+    g.user_count = 0;
+    for (int i = 0; i < g.remembered_count; ++i)
+        free(g.remembered[i].user), free(g.remembered[i].session);
+    g.remembered_count = 0;
+    free(g.last_user), free(g.login_user), free(g.hide_users);
+    free(g.layout), free(g.variant), free(g.xkb_options);
+    g.system = sd_bus_flush_close_unref(g.system);
 }
 
 /* Lua: the greeter table */
@@ -804,7 +1060,10 @@ static int greeter_login(lua_State *L)
         lua_pushliteral(L, "a login is already under way");
         return 2;
     }
-    const struct session *session = session_find(wanted ? wanted : g.default_session);
+    /* The session asked for, else the one this user last started, else the default. */
+    const struct session *session = wanted ? session_find(wanted) : NULL;
+    if (!wanted && !(session = session_find(remembered_session(user))))
+        session = session_find(g.default_session);
     set_string(&g.message, NULL);
     set_string(&g.prompt, NULL);
     set_string(&g.prompt_kind, NULL);
@@ -816,6 +1075,7 @@ static int greeter_login(lua_State *L)
         wipe_password();
         g.password = strdup(password);
         g.session = session;
+        set_string(&g.login_user, user);
         set_string(&g.error, NULL);
         if (g.password && send_request("create_session", "username", user)) {
             g.phase = CREATING;
@@ -865,6 +1125,39 @@ static int greeter_cancel(lua_State *L)
     return 0;
 }
 
+static int greeter_set_layout(lua_State *L)
+{
+    script_no_binding(L, "greeter.set_layout()");
+    lua_Integer index = luaL_checkinteger(L, 1);
+    if (index < 1 || index > keyboard_layout_count())
+        return luaL_error(L, "greeter.set_layout(): there's no layout %d", (int)index);
+    lua_pushboolean(L, compositor_keyboard_layout((unsigned)(index - 1)));
+    return 1;
+}
+
+static int greeter_power_action(lua_State *L)
+{
+    int which = (int)lua_tointeger(L, lua_upvalueindex(1));
+    script_no_binding(L, "greeter.power's actions");
+    if (!g.system || !g.can[which]) {
+        lua_pushboolean(L, false);
+        return 1;
+    }
+    sd_bus_error error = SD_BUS_ERROR_NULL;
+    int r = sd_bus_call_method(g.system, "org.freedesktop.login1", "/org/freedesktop/login1",
+                               "org.freedesktop.login1.Manager", power_methods[which][1], &error, NULL, "b", 0);
+    if (r < 0) {
+        char message[512];
+        snprintf(message, sizeof message, "Can't %s: %s", power_names[which],
+                 error.message ? error.message : strerror(-r));
+        set_string(&g.error, message);
+        services_changed(WATCH_GREETER);
+    }
+    sd_bus_error_free(&error);
+    lua_pushboolean(L, r >= 0);
+    return 1;
+}
+
 static void push_or_nil(lua_State *L, const char *value)
 {
     if (value)
@@ -888,6 +1181,46 @@ static int greeter_index(lua_State *L)
         lua_pushcfunction(L, greeter_cancel);
         return 1;
     }
+    if (strcmp(key, "set_layout") == 0) {
+        lua_pushcfunction(L, greeter_set_layout);
+        return 1;
+    }
+    if (strcmp(key, "power") == 0) { /* What logind allows is known at start. */
+        lua_createtable(L, 0, 2 * POWER_COUNT);
+        for (int i = 0; i < POWER_COUNT; ++i) {
+            char name[32];
+            snprintf(name, sizeof name, "can_%s", power_names[i]);
+            lua_pushboolean(L, g.can[i]);
+            lua_setfield(L, -2, name);
+            lua_pushinteger(L, i);
+            lua_pushcclosure(L, greeter_power_action, 1);
+            lua_setfield(L, -2, power_names[i]);
+        }
+        return 1;
+    }
+    if (strcmp(key, "users") == 0) {
+        lua_createtable(L, g.user_count, 0);
+        for (int i = 0; i < g.user_count; ++i) {
+            const struct user *user = &g.users[i];
+            lua_createtable(L, 0, 5);
+            lua_pushstring(L, user->name);
+            lua_setfield(L, -2, "name");
+            lua_pushstring(L, user->real_name);
+            lua_setfield(L, -2, "real_name");
+            push_or_nil(L, user->avatar);
+            lua_setfield(L, -2, "avatar");
+            push_or_nil(L, remembered_session(user->name));
+            lua_setfield(L, -2, "session");
+            lua_pushboolean(L, sd_uid_get_sessions(user->uid, 0, NULL) > 0);
+            lua_setfield(L, -2, "logged_in");
+            lua_rawseti(L, -2, i + 1);
+        }
+        return 1;
+    }
+    if (strcmp(key, "list_users") == 0) {
+        lua_pushboolean(L, g.list_users);
+        return 1;
+    }
     script_reads(L, WATCH_GREETER);
     if (strcmp(key, "busy") == 0) {
         lua_pushboolean(L, g.phase != IDLE);
@@ -905,8 +1238,21 @@ static int greeter_index(lua_State *L)
         lua_setfield(L, -2, "kind");
     } else if (strcmp(key, "failures") == 0) {
         lua_pushinteger(L, g.failures);
-    } else if (strcmp(key, "user") == 0) {
-        push_or_nil(L, g.default_user);
+    } else if (strcmp(key, "user") == 0) { /* login.conf's, else the last one to log in. */
+        push_or_nil(L, g.default_user ? g.default_user : g.last_user);
+    } else if (strcmp(key, "layouts") == 0) {
+        int count = keyboard_layout_count();
+        lua_createtable(L, count, 0);
+        for (int i = 0; i < count; ++i) {
+            push_or_nil(L, keyboard_layout_name(i));
+            lua_rawseti(L, -2, i + 1);
+        }
+    } else if (strcmp(key, "layout") == 0) {
+        lua_pushinteger(L, keyboard_layout_current() + 1);
+    } else if (strcmp(key, "capslock") == 0) {
+        lua_pushboolean(L, keyboard_locked(XKB_MOD_NAME_CAPS));
+    } else if (strcmp(key, "numlock") == 0) {
+        lua_pushboolean(L, keyboard_locked(XKB_MOD_NAME_NUM));
     } else if (strcmp(key, "session") == 0) {
         push_or_nil(L, g.default_session);
     } else if (strcmp(key, "hostname") == 0) {
@@ -936,8 +1282,9 @@ static int greeter_index(lua_State *L)
         }
     } else {
         return luaL_error(L,
-                          "greeter has login, answer, cancel, busy, error, message, prompt, failures, user, "
-                          "session, sessions, hostname, config and theme_error, not %s",
+                          "greeter has login, answer, cancel, set_layout, power, users, list_users, busy, error, "
+                          "message, prompt, failures, user, session, sessions, layouts, layout, capslock, numlock, "
+                          "hostname, config and theme_error, not %s",
                           key);
     }
     return 1;

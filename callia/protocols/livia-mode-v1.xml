@@ -4,7 +4,7 @@
     Part of livia, the desktop's compositor. Free to use, copy and change.
   </copyright>
 
-  <interface name="livia_mode_manager_v1" version="3">
+  <interface name="livia_mode_manager_v1" version="4">
     <description summary="the desktop's mode: floating or tiling">
       livia lays the whole desktop out one of two ways: windows floating,
       or tiled as Hyprland's dwindle. A client binds this global to follow the
@@ -18,6 +18,10 @@
       to the identifier of its ext_foreign_toplevel_handle_v1, which image
       capture (ext-foreign-toplevel-image-capture-source) takes, so a window
       switcher can show the windows it lists.
+      Since version 4 the login screen sets the keyboard: its layouts, which
+      one is in use, and Num Lock. livia honours these only as the greeter
+      (livia --greeter); in a session, livia.conf's [input] has the keyboard
+      and they're ignored.
     </description>
 
     <enum name="mode">
@@ -63,5 +67,30 @@
       <arg name="toplevel" type="object" interface="zwlr_foreign_toplevel_handle_v1"/>
       <arg name="identifier" type="string"/>
     </event>
+    <request name="set_keyboard" since="4">
+      <description summary="the keymap: xkb's layouts, variants and options">
+        As livia.conf's [input] layout, variant and options: comma-separated
+        layouts (us,de), a variant for each, xkb options. An empty string is
+        xkb's default. A keymap xkb can't make leaves the keyboard as it was.
+        The greeter only.
+      </description>
+      <arg name="layout" type="string"/>
+      <arg name="variant" type="string"/>
+      <arg name="options" type="string"/>
+    </request>
+    <request name="set_layout" since="4">
+      <description summary="which of the keymap's layouts is in use">
+        The layout (xkb's group) by its index in the keymap, from 0; one past
+        the last is ignored. Clients see it in wl_keyboard.modifiers' group.
+        The greeter only.
+      </description>
+      <arg name="index" type="uint"/>
+    </request>
+    <request name="set_numlock" since="4">
+      <description summary="turn Num Lock on or off">
+        The greeter only.
+      </description>
+      <arg name="on" type="uint" summary="1 on, 0 off"/>
+    </request>
   </interface>
 </protocol>
