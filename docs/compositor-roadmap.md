@@ -207,10 +207,20 @@ Automated (`make check`, headless, 2026-12-06): what each side asks for (a serve
 - Screencopy and `ext-image-copy-capture` for shot, data control and primary selection for clip and callia, idle notify and idle inhibit, gamma control, output management and output power, cursor shape, xdg-activation (focus for now, attention in 0.8), viewporter, fractional scale, presentation time, single-pixel buffers, DRM syncobj, virtual keyboard and pointer.
 - From here it runs as a real session from a TTY, not only nested.
 
+Code done 2026-12-06 (4,099 lines in all, past 3,000 at 0.5; the budget table still needs its look). Where it differs from the list above, or adds to it:
+
+- The layer shell runs in dwl's order: background, bottom, the windows, top, overlay, then the lock. Exclusive zones shrink the area maximize, snapping and placement use, and give it back when the surface goes. The window that's active is kept apart from the keyboard's focus, so a launcher closing hands the keyboard back to it.
+- callia's workspaces come through `dwl-ipc-unstable-v2` (livia serves the protocol with dwl's XML, in `livia/protocols/`): callia's dwl backend reads it unchanged, so the pill works now. Tags are one view for the whole desktop, so every output gets the same status; asking for several tags shows the lowest. `ext-workspace-v1` is offered too, the nine as one group with activate, but it carries no window counts or titles, so callia's backend over it waits for the window list in 0.8 (foreign toplevels). The IPC is dropped then.
+- The lock is a black cover over every output with the locker's surfaces over it. Locked, no key binding runs but VT switching. A locker that dies leaves the cover, and a new locker can take over (`lock` run again).
+- The session: `livia -s callia` from a TTY, or `livia.desktop` from a display manager, installed into `wayland-sessions`. The shell keys are `callia msg` with dwl's fallbacks (`run`, `wall --browse`) since 0.2's defaults.
+- The wlroots scene does viewporter, presentation time, fractional scale, gamma and syncobj itself once they're created; output management is ported from dwl.
+
+Automated (`make check`, headless, 2026-12-06, 121 of 121, three times in a row): every global the desktop uses is offered; layer surfaces and their exclusive zones, keyboard focus exclusive and on demand; the tags through dwl's IPC; the lock holding keys and pointer, a killed locker leaving it locked, another unlocking. callia's bar, wallpaper and workspace pill, files and deal in a headless livia, captured by grim and shot.
+
 ### Checks
 
 - [ ] callia as under dwl: the bar, the launcher, the OSD, notifications and history, the mixer, Bluetooth and Wi-Fi panels, the wallpaper and its picker, the bar's menu, and Settings as a window
-- [ ] callia's workspaces come from `ext-workspace-v1` with the dwl IPC turned off
+- [ ] callia's workspaces follow the tags, and clicking one switches: through the dwl IPC for now; from `ext-workspace-v1` with the IPC off waits for 0.8
 - [ ] lock covers every output and unlocks
 - [ ] shot takes a region and a monitor; clip keeps the clipboard after its source quits
 - [ ] A video playing fullscreen in Helium keeps the screen from dimming

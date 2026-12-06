@@ -1,6 +1,7 @@
 CC ?= cc
 PREFIX ?= /usr/local
 BINDIR ?= $(PREFIX)/bin
+DATADIR ?= $(PREFIX)/share
 PKG_CONFIG ?= pkg-config
 
 CFLAGS ?= -O2 -g
@@ -122,9 +123,10 @@ lines:
 
 install: livia
 	install -Dm755 livia "$(DESTDIR)$(BINDIR)/livia"
+	install -Dm644 livia.desktop "$(DESTDIR)$(DATADIR)/wayland-sessions/livia.desktop"
 
 uninstall:
-	rm -f "$(DESTDIR)$(BINDIR)/livia"
+	rm -f "$(DESTDIR)$(BINDIR)/livia" "$(DESTDIR)$(DATADIR)/wayland-sessions/livia.desktop"
 
 clean:
 	rm -rf livia $(BUILD)

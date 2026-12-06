@@ -5,7 +5,18 @@ on wlroots and its scene graph. callia is its shell; livia draws only what
 belongs to windows. The plan, 0.1 to 1.0, is in
 [docs/compositor-roadmap.md](../docs/compositor-roadmap.md).
 
-This is 0.4, title bars. An app that asks for one through xdg-decoration
+This is 0.5, the desktop's protocols: livia runs as the session from a
+TTY, with callia as its shell. callia's bar, wallpaper, launcher, cards and
+panels go in the layer shell's four layers, the bar's room kept clear of
+maximized and snapped windows, and the panels that want the keyboard get it.
+callia's workspace pill follows the tags, through dwl's IPC for now. lock
+locks it: every output covered, and a crashed locker leaves it covered
+until another unlocks. shot and grim capture it; clip and callia keep the
+clipboard; a playing video keeps the screen awake; `wlr-randr` changes
+modes and scales; and the rest a desktop expects (gamma, output power,
+cursor shapes, activation, fractional scale, presentation time).
+
+0.4 brought title bars. An app that asks for one through xdg-decoration
 gets livia's: its title, then minimize, maximize and close, in wall's
 palette (read again when the wallpaper changes), the focused window's
 tinted with the accent. Drag it to move the window (and snap it), double
@@ -33,8 +44,7 @@ from `livia.conf`, read again whenever it's saved.
 
 0.1 was the skeleton: outputs, xdg-shell windows and their popups,
 keyboards and pointers, one seat, the clipboard and the primary selection.
-dwl stays the daily driver; until 0.5 livia runs nested, as a window inside
-dwl.
+Until 0.5 livia ran only nested, as a window inside dwl.
 
 ## Build
 
@@ -50,16 +60,27 @@ wayland-client and wlr-protocols.
 
 ## Run
 
-Inside dwl, from a terminal:
+From a TTY, as the session, with callia as its shell:
+
+```sh
+livia -s callia
+```
+
+`make install` also puts `livia.desktop` in `wayland-sessions`, so a display
+manager offers it, running the same. Put callia, deal, run and the rest on
+the session's `PATH` first, as for dwl.
+
+Inside dwl, from a terminal, livia runs nested instead:
 
 ```sh
 livia -s deal
 ```
 
-wlroots opens a window in dwl with livia's desktop in it, and `-s` starts a
-command there (ended when livia quits). Clients started inside it, and the
-keys' `spawn`, get livia's `WAYLAND_DISPLAY`. From a TTY it runs as the
-session itself, but that waits for 0.5's layer shell, lock and the rest.
+wlroots opens a window in dwl with livia's desktop in it. `-s` starts a
+command once livia is up, and ends it when livia quits. Clients started
+inside, and the keys' `spawn`, get livia's `WAYLAND_DISPLAY`. callia's
+socket is named after `WAYLAND_DISPLAY`, so mod + D asks the right callia,
+or falls back to `run` when only dwl's runs one.
 
 ```
 livia [-c CONFIG] [-s COMMAND] [-d]
@@ -164,7 +185,13 @@ on a window never dragged, two halves filling the screen, and edge
 resistance. For 0.4: title bars given and not, by what each app asks;
 the bar above the window, its clicks not the window's, dragging, double
 clicking, the three buttons, the edges resizing, snapping by the bar, and a
-palette rewritten mid-run. Where a window is gets checked
+palette rewritten mid-run. For 0.5: every protocol the desktop uses
+offered; layer surfaces in each layer, exclusive zones shrinking what
+maximize and snapping use and given back when they go, exclusive and
+on-demand keyboard focus; the workspaces seen through dwl's IPC as tags
+are shown, filled and emptied; and the lock, which holds the keys and the
+pointer, stays locked when its locker is killed, and is unlocked by
+another. Where a window is gets checked
 by moving the pointer off it and back: `probe` prints where it entered.
 
 On the GPU renderer, `LSAN_OPTIONS=suppressions=test/lsan.supp` hides
@@ -175,6 +202,20 @@ livia with no clients shows it on the GPU renderer and not on pixman.
 0.1, automated (2026-12-06): `make check` passes, 20 of 20. deal, files,
 view and Helium (`--ozone-platform=wayland`) open and map in a headless
 livia on the GPU renderer, with no sanitizer reports of livia's own.
+
+0.5, automated (2026-12-06): `make check` passes, 121 of 121, three times
+in a row. callia (bar, wallpaper and workspace pill), files and deal in a
+headless livia, captured by grim and shot.
+
+0.5, by hand, from a TTY:
+
+- [ ] callia as under dwl: the bar, the launcher, the OSD, notifications, the mixer, the Bluetooth and Wi-Fi panels, the wallpaper picker, the bar's menu, Settings as a window
+- [ ] The workspace pill follows mod + 1 to 9, and clicking it switches
+- [ ] lock covers every output and unlocks
+- [ ] shot takes a region and a monitor; clip keeps the clipboard after its source quits
+- [ ] A video playing fullscreen in Helium keeps the screen from dimming
+- [ ] `wlr-randr` changes a mode and a scale
+- [ ] Screen sharing through `xdg-desktop-portal-wlr` in Helium
 
 0.4, automated (2026-12-06): `make check` passes, 90 of 90, three times
 in a row. deal, files and view open with a title bar in a headless livia on
