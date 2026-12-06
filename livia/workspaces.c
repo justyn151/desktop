@@ -86,14 +86,14 @@ static void ipc_send(struct ipc_output *ipc, struct wlr_output *active)
     char title[4000], app_id[256];
     ipc_text(title, sizeof title, focused ? window_title(focused) : NULL);
     ipc_text(app_id, sizeof app_id, focused ? window_app_id(focused) : NULL);
-    zdwl_ipc_output_v2_send_layout(ipc->resource, 0);
+    zdwl_ipc_output_v2_send_layout(ipc->resource, livia.tiling ? 1 : 0);
     zdwl_ipc_output_v2_send_title(ipc->resource, title);
     zdwl_ipc_output_v2_send_appid(ipc->resource, app_id);
-    zdwl_ipc_output_v2_send_layout_symbol(ipc->resource, "><>");
+    zdwl_ipc_output_v2_send_layout_symbol(ipc->resource, livia.tiling ? "[]=" : "><>");
     if (wl_resource_get_version(ipc->resource) >= ZDWL_IPC_OUTPUT_V2_FULLSCREEN_SINCE_VERSION)
         zdwl_ipc_output_v2_send_fullscreen(ipc->resource, focused && focused->fullscreen);
     if (wl_resource_get_version(ipc->resource) >= ZDWL_IPC_OUTPUT_V2_FLOATING_SINCE_VERSION)
-        zdwl_ipc_output_v2_send_floating(ipc->resource, focused != NULL);
+        zdwl_ipc_output_v2_send_floating(ipc->resource, focused && !window_tiled(focused));
     if (wl_resource_get_version(ipc->resource) >= ZDWL_IPC_OUTPUT_V2_FOCUSED_GEOMETRY_SINCE_VERSION) {
         struct wlr_box box = focused ? window_target(focused) : (struct wlr_box){0};
         zdwl_ipc_output_v2_send_focused_geometry(ipc->resource, box.x, box.y, box.width, box.height);
@@ -176,9 +176,11 @@ static void ipc_set_client_tags(struct wl_client *client, struct wl_resource *re
         window_tag(window, tag);
 }
 
-/* Floating is the only layout until 0.7. */
+/* The two layouts are the two modes: floating, then tiling. */
 static void ipc_set_layout(struct wl_client *client, struct wl_resource *resource, uint32_t index)
 {
+    if (index <= 1 && !livia.locked)
+        window_set_mode(index == 1);
 }
 
 static const struct zdwl_ipc_output_v2_interface ipc_output_impl = {
@@ -223,6 +225,7 @@ static void ipc_bind(struct wl_client *client, void *data, uint32_t version, uin
     wl_resource_set_implementation(resource, &ipc_manager_impl, NULL, NULL);
     zdwl_ipc_manager_v2_send_tags(resource, TAG_COUNT);
     zdwl_ipc_manager_v2_send_layout(resource, "><>");
+    zdwl_ipc_manager_v2_send_layout(resource, "[]=");
 }
 
 /* An output gone: its IPC objects stay, silent, until the client lets go. */

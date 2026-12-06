@@ -39,7 +39,7 @@
 #include <wlr/util/log.h>
 
 #ifndef VERSION
-#define VERSION "0.6.0"
+#define VERSION "0.7.0"
 #endif
 
 struct livia livia;
@@ -328,6 +328,9 @@ int main(int argc, char **argv)
     for (int i = 0; i < LAYER_COUNT; ++i)
         livia.layers[i] = wlr_scene_tree_create(&livia.scene->tree);
     livia.tags = 1;
+    livia.tiling = livia.config.tiling; /* [mode] default; a reload leaves the mode alone. */
+    livia.mfact = 0.55f;
+    livia.nmaster = 1;
     if (wlr_renderer_get_texture_formats(livia.renderer, WLR_BUFFER_CAP_DMABUF))
         wlr_scene_set_linux_dmabuf_v1(livia.scene,
                                       wlr_linux_dmabuf_v1_create_with_renderer(livia.display, 5, livia.renderer));
@@ -343,7 +346,7 @@ int main(int argc, char **argv)
     livia.scene_layout = wlr_scene_attach_output_layout(livia.scene, livia.layout);
     wlr_xdg_output_manager_v1_create(livia.display, livia.layout);
     protocols_setup();
-    if (!lock_setup() || !workspaces_setup())
+    if (!lock_setup() || !workspaces_setup() || !mode_setup())
         return 1;
     livia.new_output.notify = new_output;
     wl_signal_add(&livia.backend->events.new_output, &livia.new_output);

@@ -41,6 +41,11 @@ static bool run_binding(const struct binding *binding)
         return true;
     case ACTION_BRIGHTNESS: brightness(binding->argument); return true;
     case ACTION_RESTORE: window_restore_minimized(); return true;
+    case ACTION_TOGGLE_MODE: window_toggle_mode(); return true;
+    case ACTION_MFACT: window_mfact(binding->argument); return true;
+    case ACTION_NMASTER: window_nmaster(binding->argument); return true;
+    case ACTION_GAPS: window_gaps(binding->argument); return true;
+    case ACTION_TOGGLE_GAPS: window_toggle_gaps(); return true;
     default: break;
     }
     if (!window || livia.grab.window == window)
@@ -53,6 +58,7 @@ static bool run_binding(const struct binding *binding)
     case ACTION_ON_TOP: window_set_on_top(window, !window->on_top); break;
     case ACTION_STICKY: window_set_sticky(window, !window->sticky); break;
     case ACTION_MINIMIZE: window_set_minimized(window, true); break;
+    case ACTION_TOGGLE_FLOATING: window_set_floating(window, !window->floating); break;
     default: break;
     }
     return true;
@@ -207,6 +213,8 @@ void input_pointer_focus(uint32_t time)
         return; /* The window being dragged doesn't see the pointer. */
     struct hit hit;
     window_at(livia.cursor->x, livia.cursor->y, &hit);
+    if (time)
+        window_hover(hit.window); /* Only for the pointer's own motion. */
     decoration_hover(hit.window, hit.part);
     if (!hit.surface) {
         /* Nothing, or a title bar or the edge around one. */
@@ -242,6 +250,7 @@ static const char *resize_cursor(uint32_t edges)
    resized; snapped, it floats where it is first. */
 void input_grab(struct window *window, enum grab mode, uint32_t edges, bool swallow_release)
 {
+    window_float_from_tile(window);
     if (mode == GRAB_RESIZE) {
         if (window->maximized || window->fullscreen)
             return;
@@ -277,7 +286,8 @@ void input_grab_end(void)
 static void show_zone(struct window *window)
 {
     struct wlr_box shown;
-    livia.grab.zone = window_snap_zone(livia.cursor->x, livia.cursor->y, &shown);
+    /* Snapping is floating mode's; tiling has the tiles. */
+    livia.grab.zone = livia.tiling ? 0 : window_snap_zone(livia.cursor->x, livia.cursor->y, &shown);
     if (!livia.grab.zone) {
         if (livia.grab.outline)
             wlr_scene_node_set_enabled(&livia.grab.outline->node, false);
@@ -366,9 +376,14 @@ static bool mod_click(struct window *window, uint32_t button)
         input_grab(window, GRAB_MOVE, 0, true);
         return true;
     }
+    if (button == BTN_MIDDLE) {
+        window_set_floating(window, !window->floating);
+        return true;
+    }
     if (button == BTN_RIGHT) {
         if (window->maximized || window->fullscreen)
             return false;
+        window_float_from_tile(window);
         window_float_in_place(window);
         double x = livia.cursor->x - window->box.x, y = livia.cursor->y - window->box.y;
         uint32_t edges = (x < window->box.width / 2.0 ? WLR_EDGE_LEFT : WLR_EDGE_RIGHT) |

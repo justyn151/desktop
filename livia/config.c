@@ -89,7 +89,7 @@ static bool parse_keys(struct parse *parse, const char *text, int line, uint32_t
 static const struct {
     const char *name;
     enum action action;
-    enum { NONE, COMMAND, TAG, DIRECTION, PERCENT } argument;
+    enum { NONE, COMMAND, TAG, DIRECTION, PERCENT, STEP } argument;
 } actions[] = {
     {"spawn", ACTION_SPAWN, COMMAND},       {"close", ACTION_CLOSE, NONE},
     {"quit", ACTION_QUIT, NONE},            {"view", ACTION_VIEW, TAG},
@@ -98,7 +98,10 @@ static const struct {
     {"maximize", ACTION_MAXIMIZE, NONE},    {"always-on-top", ACTION_ON_TOP, NONE},
     {"sticky", ACTION_STICKY, NONE},        {"brightness", ACTION_BRIGHTNESS, PERCENT},
     {"snap", ACTION_SNAP, DIRECTION},       {"minimize", ACTION_MINIMIZE, NONE},
-    {"restore", ACTION_RESTORE, NONE},
+    {"restore", ACTION_RESTORE, NONE},      {"toggle-mode", ACTION_TOGGLE_MODE, NONE},
+    {"toggle-floating", ACTION_TOGGLE_FLOATING, NONE},
+    {"mfact", ACTION_MFACT, STEP},          {"nmaster", ACTION_NMASTER, STEP},
+    {"gaps", ACTION_GAPS, STEP},            {"toggle-gaps", ACTION_TOGGLE_GAPS, NONE},
 };
 
 /* "spawn deal", "view 2", "focus left", "brightness -5", "close". */
@@ -158,9 +161,77 @@ static bool parse_action(struct parse *parse, const char *value, int line, struc
         }
         binding->argument = (int)number;
         return true;
+    case STEP:
+        number = strtol(argument, &end, 10);
+        if (end == argument || *end || number == 0 || number < -100 || number > 100) {
+            report(parse, line, "'%s' needs a step, like +1 or -1", actions[i].name);
+            return false;
+        }
+        binding->argument = (int)number;
+        return true;
     }
     return false;
 }
+
+static bool parse_number(struct parse *parse, const char *value, int line, int max, int *out)
+{
+    char *end;
+    long number = strtol(value, &end, 10);
+    if (end == value || *end || number < 0 || number > max) {
+        report(parse, line, "'%s' isn't a number of pixels", value);
+        return false;
+    }
+    *out = (int)number;
+    return true;
+}
+
+static bool parse_bool(struct parse *parse, const char *value, int line, bool *out)
+{
+    if (strcasecmp(value, "true") == 0 || strcasecmp(value, "yes") == 0)
+        *out = true;
+    else if (strcasecmp(value, "false") == 0 || strcasecmp(value, "no") == 0)
+        *out = false;
+    else {
+        report(parse, line, "'%s' is neither true nor false", value);
+        return false;
+    }
+    return true;
+}
+
+/* [mode], [gaps], [appearance] and [rule]: everything but the keys. */
+static void parse_setting(struct parse *parse, const char *section, const char *key, const char *value, int line)
+{
+    struct config *config = &parse->config;
+    if (strcmp(section, "mode") == 0 && strcmp(key, "default") == 0) {
+        if (strcmp(value, "tiling") == 0 || strcmp(value, "floating") == 0)
+            config->tiling = strcmp(value, "tiling") == 0;
+        else
+            report(parse, line, "the mode is floating or tiling, not '%s'", value);
+    } else if (strcmp(section, "gaps") == 0 && strcmp(key, "inner") == 0) {
+        parse_number(parse, value, line, 200, &config->gap_inner);
+    } else if (strcmp(section, "gaps") == 0 && strcmp(key, "outer") == 0) {
+        parse_number(parse, value, line, 200, &config->gap_outer);
+    } else if (strcmp(section, "appearance") == 0 && strcmp(key, "border_width") == 0) {
+        parse_number(parse, value, line, 20, &config->border_width);
+    } else if (strcmp(section, "rule") == 0 && strcmp(key, "app_id") == 0) {
+        /* app_id starts a rule (desk's reader doesn't say where a section
+           begins, so one [rule] can't be told from the next). */
+        struct rule *grown = realloc(config->rules, (config->rule_count + 1) * sizeof *grown);
+        if (!grown)
+            return;
+        config->rules = grown;
+        config->rules[config->rule_count++] = (struct rule){.app_id = strdup(value)};
+    } else if (strcmp(section, "rule") == 0 && strcmp(key, "floating") == 0) {
+        if (config->rule_count)
+            parse_bool(parse, value, line, &config->rules[config->rule_count - 1].floating);
+        else
+            report(parse, line, "%s", "a rule starts with its app_id");
+    } else {
+        report(parse, line, "unknown setting '%s'", key);
+    }
+}
+
+static void config_free(struct config *config);
 
 static void parse_line(void *data, const char *section, const char *key, const char *value, int line)
 {
@@ -168,6 +239,13 @@ static void parse_line(void *data, const char *section, const char *key, const c
     if (!key) {
         report(parse, line, "%s", "not a key = value line");
         return;
+    }
+    static const char *const sections[] = {"mode", "gaps", "appearance", "rule"};
+    for (size_t i = 0; i < sizeof sections / sizeof *sections; ++i) {
+        if (strcmp(section, sections[i]) == 0) {
+            parse_setting(parse, section, key, value, line);
+            return;
+        }
     }
     if (strcmp(section, "keys") != 0) {
         report(parse, line, "unknown section [%s]", section);
@@ -199,6 +277,9 @@ static void config_free(struct config *config)
     for (size_t i = 0; i < config->count; ++i)
         free(config->bindings[i].command);
     free(config->bindings);
+    for (size_t i = 0; i < config->rule_count; ++i)
+        free(config->rules[i].app_id);
+    free(config->rules);
     *config = (struct config){0};
 }
 
@@ -207,7 +288,8 @@ static void config_free(struct config *config)
 static void config_load(void)
 {
     const char *slash = strrchr(livia.config_path, '/');
-    struct parse parse = {.name = slash ? slash + 1 : livia.config_path};
+    struct parse parse = {.name = slash ? slash + 1 : livia.config_path,
+                          .config = {.gap_inner = 8, .gap_outer = 8, .border_width = 2}};
     int error = desk_ini_load(livia.config_path, parse_line, &parse);
     if (error) {
         fprintf(stderr, "livia: can't read %s: %s; the keys stay as they were\n", livia.config_path,
@@ -224,6 +306,18 @@ static void config_load(void)
     parse.config.mod = mod;
     config_free(&livia.config);
     livia.config = parse.config;
+    window_layout(); /* Gaps and borders apply at once. */
+}
+
+/* Whether a rule makes windows of this app ID float in tiling mode. */
+bool config_floats(const char *app_id)
+{
+    for (size_t i = 0; app_id && i < livia.config.rule_count; ++i) {
+        const struct rule *rule = &livia.config.rules[i];
+        if (rule->app_id && strcmp(rule->app_id, app_id) == 0 && rule->floating)
+            return true;
+    }
+    return false;
 }
 
 static int watch_ready(int fd, uint32_t mask, void *data);

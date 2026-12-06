@@ -122,10 +122,42 @@ static void redraw(struct window *window, int width, float scale)
 
 /* The bar and the margin to the window's frame now; drawn again if
    anything it shows changed. */
+/* Tiled, a border all round in the palette's colours: border_active
+   focused, border_inactive otherwise. Four rects around the frame. */
+static void border_update(struct window *window)
+{
+    int width = window_border(window);
+    if (!width) {
+        for (int i = 0; i < 4; ++i)
+            if (window->border[i])
+                wlr_scene_node_set_enabled(&window->border[i]->node, false);
+        return;
+    }
+    uint32_t rgb = palette.rgb[window_focused() == window ? DESK_BORDER_ACTIVE : DESK_BORDER_INACTIVE];
+    const float color[4] = {((rgb >> 16) & 0xff) / 255.0f, ((rgb >> 8) & 0xff) / 255.0f, (rgb & 0xff) / 255.0f, 1};
+    struct wlr_box frame = window_target(window);
+    const struct wlr_box sides[4] = {
+        {0, 0, frame.width, width},
+        {0, frame.height - width, frame.width, width},
+        {0, width, width, frame.height - 2 * width},
+        {frame.width - width, width, width, frame.height - 2 * width},
+    };
+    for (int i = 0; i < 4; ++i) {
+        if (!window->border[i] && !(window->border[i] = wlr_scene_rect_create(window->tree, 0, 0, color)))
+            return;
+        struct wlr_scene_rect *rect = window->border[i];
+        wlr_scene_rect_set_color(rect, color);
+        wlr_scene_rect_set_size(rect, sides[i].width > 0 ? sides[i].width : 0, sides[i].height > 0 ? sides[i].height : 0);
+        wlr_scene_node_set_position(&rect->node, sides[i].x, sides[i].y);
+        wlr_scene_node_set_enabled(&rect->node, true);
+    }
+}
+
 void decoration_update(struct window *window)
 {
     if (!window->mapped)
         return;
+    border_update(window);
     if (!window_title_height(window)) {
         if (window->title)
             wlr_scene_node_set_enabled(&window->title->node, false);

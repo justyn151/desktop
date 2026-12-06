@@ -1,5 +1,5 @@
 /* livia: a floating-first Wayland compositor on wlroots and its scene graph.
-   docs/compositor-roadmap.md has the plan; this is 0.6, XWayland and games. */
+   docs/compositor-roadmap.md has the plan; this is 0.7, tiling. */
 #ifndef LIVIA_H
 #define LIVIA_H
 
@@ -28,7 +28,8 @@ struct wlr_compositor;
 enum action {
     ACTION_SPAWN, ACTION_CLOSE, ACTION_QUIT, ACTION_VIEW, ACTION_TAG, ACTION_FOCUS, ACTION_SWAP,
     ACTION_FULLSCREEN, ACTION_MAXIMIZE, ACTION_ON_TOP, ACTION_STICKY, ACTION_BRIGHTNESS, ACTION_SNAP, ACTION_MINIMIZE,
-    ACTION_RESTORE,
+    ACTION_RESTORE, ACTION_TOGGLE_MODE, ACTION_TOGGLE_FLOATING, ACTION_MFACT, ACTION_NMASTER, ACTION_GAPS,
+    ACTION_TOGGLE_GAPS,
 };
 
 enum direction { DIRECTION_LEFT, DIRECTION_RIGHT, DIRECTION_UP, DIRECTION_DOWN };
@@ -37,14 +38,25 @@ struct binding {
     uint32_t mods; /* WLR_MODIFIER_*. */
     xkb_keysym_t sym;
     enum action action;
-    int argument; /* A tag (0 to 8), a direction, or brightness's percent. */
+    int argument; /* A tag (0 to 8), a direction, or a step: brightness's, mfact's or gaps' (+5, -2). */
     char *command; /* ACTION_SPAWN's, through sh -c. */
+};
+
+/* [rule]: windows matched by app ID (an X11 window's class) and what
+   they get. Only floating for now; 0.9 brings the rest. */
+struct rule {
+    char *app_id;
+    bool floating;
 };
 
 struct config {
     struct binding *bindings;
     size_t count;
     uint32_t mod; /* What mod means; mod+drag moves and resizes. */
+    bool tiling; /* [mode] default: what livia starts in. */
+    int gap_inner, gap_outer, border_width; /* Tiling's, in logical pixels. */
+    struct rule *rules;
+    size_t rule_count;
 };
 
 /* Stacking, bottom to top. */
@@ -52,7 +64,7 @@ struct config {
    windows, layer shell's top (callia's bar), fullscreen windows over it,
    layer shell's overlay (the OSD, the launcher), the lock screen. */
 enum layer {
-    LAYER_BACKGROUND, LAYER_BOTTOM, LAYER_NORMAL, LAYER_ON_TOP, LAYER_TOP, LAYER_FULLSCREEN, LAYER_OVERLAY,
+    LAYER_BACKGROUND, LAYER_BOTTOM, LAYER_NORMAL, LAYER_FLOAT, LAYER_ON_TOP, LAYER_TOP, LAYER_FULLSCREEN, LAYER_OVERLAY,
     LAYER_LOCK, LAYER_COUNT
 };
 
@@ -82,6 +94,13 @@ struct window {
     bool placed; /* Its box came from the remembered places. */
     bool minimized;
     unsigned minimized_order; /* Higher for the more recently minimized. */
+
+    /* Tiling: marked to float over the tiles (a dialog, a rule, by hand),
+       else tiled in order (lowest first, the master) at tile. */
+    bool floating;
+    long order;
+    struct wlr_box tile;
+    struct wlr_scene_rect *border[4]; /* Tiled, around it. */
 
     /* The title bar, when the app asked livia for one (xdg-decoration). */
     struct wlr_xdg_toplevel_decoration_v1 *decoration;
@@ -175,6 +194,13 @@ struct livia {
         struct wlr_scene_rect *outline; /* That zone, shown. */
     } grab;
 
+    /* Tiling: the mode, and dwl's master and stack. */
+    bool tiling;
+    float mfact;
+    int nmaster;
+    int gap_change; /* Added to the config's gaps by the gaps keys. */
+    bool gaps_off;
+    long next_order; /* Decreasing: a new window becomes the master. */
     struct config config;
     char *config_path;
     int watch_fd; /* The fd the event loop polls for the config's watch. */
@@ -206,6 +232,23 @@ void window_hide(struct window *window, bool remember);
 void window_committed(struct window *window, int width, int height);
 void window_title_changed(struct window *window);
 void window_free(struct window *window);
+bool window_tiled(const struct window *window);
+int window_border(const struct window *window);
+int window_box_title(const struct window *window);
+void window_layout(void);
+void window_set_floating(struct window *window, bool floating);
+void window_toggle_mode(void);
+void window_set_mode(bool tiling);
+void window_mfact(int percent);
+void window_nmaster(int step);
+void window_gaps(int step);
+void window_toggle_gaps(void);
+void window_hover(struct window *window);
+void window_float_from_tile(struct window *window);
+
+/* mode.c: livia-mode-v1, the mode for callia. */
+bool mode_setup(void);
+void mode_changed(void);
 
 /* games.c: pointer constraints, relative pointer, tearing. */
 struct wlr_pointer_motion_event;
@@ -257,6 +300,7 @@ void input_keyboard_enter(struct wlr_surface *surface);
 bool config_setup(const char *path);
 void config_finish(void);
 const struct binding *config_binding(uint32_t mods, xkb_keysym_t sym);
+bool config_floats(const char *app_id);
 
 /* protocols.c: the desktop's other protocols. */
 void protocols_setup(void);

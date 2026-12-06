@@ -169,6 +169,14 @@ super+shift+2 = tag 2
 super+5 = view 5
 super+6 = view 6
 super+shift+6 = tag 6
+super+7 = view 7
+super+space = toggle-mode
+super+shift+space = toggle-floating
+super+shift+h = swap left
+super+ctrl+l = mfact +5
+super+i = nmaster +1
+super+shift+g = toggle-gaps
+
 super+h = focus left
 super+l = focus right
 super+shift+l = swap right
@@ -178,6 +186,10 @@ super+up = snap up
 super+down = snap down
 super+m = minimize
 super+shift+m = restore
+
+[rule]
+app_id = FR
+floating = true
 EOF
 "$LIVIA" > "$D/livia2.log" 2>&1 &
 livia=$!
@@ -689,6 +701,74 @@ send "move 640 360"
 check_since "and back, it takes hold again" "$D/L.log" "$m" "L locked"
 send "key super+q"
 wait_for "$D/L.log" "L gone" || fail "L closed"
+
+# 0.7: tiling, on tag 7, which nothing else has used. 1280x720, gaps 8
+# round and between, borders 2, mfact 0.55: a lone window's tile is
+# 8,8 1264x704, its inside 1260x700 from 10,10.
+echo "-- 0.7"
+send "key super+7"
+send "move 1 1"
+"$PROBE" mode > "$D/mode.log" 2>&1 &
+pids="$pids $!"
+check "the mode protocol: floating to start" "$D/mode.log" "mode floating"
+send "key super+space"
+check "super+space: tiling" "$D/mode.log" "mode tiling"
+"$PROBE" window T1 400 300 > "$D/T1.log" 2>&1 &
+pids="$pids $!"
+check "a lone window fills the screen within the gaps" "$D/T1.log" "T1 configure 1260 700"
+OFF="1 1"
+check_hit "inside its border" "$D/T1.log" T1 20 20 10 10
+# A new window is the master, at 0.55 of 1256 (gaps out): 691 wide; the
+# stack 565 from x 707.
+"$PROBE" window T2 420 310 > "$D/T2.log" 2>&1 &
+pids="$pids $!"
+check "a new window takes the master" "$D/T2.log" "T2 configure 687 700"
+check "the old one goes to the stack" "$D/T1.log" "T1 configure 561 700"
+"$PROBE" window T3 440 320 > "$D/T3.log" 2>&1 &
+pids="$pids $!"
+check "a third: master" "$D/T3.log" "T3 configure 687 700"
+check "the stack shares the height, a gap between" "$D/T1.log" "T1 configure 561 344"
+m=$(mark "$D/T1.log")
+check_hit "the stack's second, under the first" "$D/T1.log" T1 720 380 11 14
+check_since "focus follows the pointer" "$D/T1.log" "$m" "T1 focus"
+send "key super+shift+h"
+check_since "swap left: into the master" "$D/T1.log" "$m" "T1 configure 687 700"
+send "key super+ctrl+l"
+check_since "mfact +5: the master 754 wide" "$D/T1.log" "$m" "T1 configure 750 700"
+send "key super+shift+space"
+check_since "toggle-floating: back to its own size" "$D/T1.log" "$m" "T1 configure 400 300"
+check "T2 takes the master (the swap put T3 last)" "$D/T2.log" "T2 configure 750 700"
+check "T3 the stack, 502 wide" "$D/T3.log" "T3 configure 498 700"
+"$PROBE" window FR 300 200 > "$D/FR.log" 2>&1 &
+pids="$pids $!"
+check "a rule's window opens" "$D/FR.log" "FR focus"
+OFF="1 700"
+check_hit "floating, centred over the tiles" "$D/FR.log" FR 500 270 10 10
+send "key super+q"
+wait_for "$D/FR.log" "FR gone" || fail "FR closed"
+# T3, the stack (770,8 502x704), dragged: it floats, from its tile.
+m2=$(mark "$D/T2.log"); m3=$(mark "$D/T3.log")
+drag left 1000 400 900 300
+check_since "a tiled window dragged floats, its tile's size" "$D/T3.log" "$m3" "T3 configure 502 704"
+check_since "the master has the screen" "$D/T2.log" "$m2" "T2 configure 1260 700"
+send "key super+shift+g"
+check_since "toggle-gaps: none" "$D/T2.log" "$m2" "T2 configure 1276 716"
+send "key super+shift+space"
+check_since "tiled again: the stack, 512 wide" "$D/T3.log" "$m3" "T3 configure 508 716"
+send "key super+i"
+check_since "nmaster +1: both masters, one above the other" "$D/T2.log" "$m2" "T2 configure 1276 356"
+m2=$(mark "$D/T2.log")
+"$PROBE" mode floating > "$D/mode2.log" 2>&1 &
+pids="$pids $!"
+check "floating through the protocol" "$D/mode.log" "mode floating"
+check_since "every window back to its floating size" "$D/T2.log" "$m2" "T2 configure 420 310"
+check "it's floating again" "$D/mode2.log" "mode floating"
+for w in T1 T2 T3; do
+    send "move 1 1"
+    send "key super+7"
+done
+pkill -f "probe window T[123]" 2>/dev/null
+send "key super+1"
 
 send "key super+shift+q"
 n=0

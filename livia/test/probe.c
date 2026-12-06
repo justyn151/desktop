@@ -24,6 +24,8 @@
                              a window prints; Escape unlocks
    probe ipc                 dwl's IPC: "ipc A=SHOWN O=OCCUPIED TITLE" each
                              frame, the tags as digits, the focused title
+   probe mode [MODE]         livia's mode, "mode floating" or "mode tiling" as
+                             it changes; MODE (floating, tiling) asked for
    probe globals             print the globals, "global NAME VERSION" each
    probe input               read commands from stdin and send them through
                              a virtual keyboard and pointer, in the first
@@ -50,6 +52,7 @@
 #include "virtual-keyboard-unstable-v1-client-protocol.h"
 #include "wlr-virtual-pointer-unstable-v1-client-protocol.h"
 #include "dwl-ipc-unstable-v2-client-protocol.h"
+#include "livia-mode-v1-client-protocol.h"
 #include "pointer-constraints-unstable-v1-client-protocol.h"
 #include "relative-pointer-unstable-v1-client-protocol.h"
 #include "ext-session-lock-v1-client-protocol.h"
@@ -69,6 +72,7 @@ static struct zwlr_layer_shell_v1 *layer_shell;
 static struct ext_session_lock_manager_v1 *lock_manager;
 static struct zdwl_ipc_manager_v2 *ipc_manager;
 static struct zwp_pointer_constraints_v1 *constraints;
+static struct livia_mode_manager_v1 *mode_manager;
 static struct zwp_relative_pointer_manager_v1 *relative_manager;
 static bool lock_pointer; /* "lock": the pointer locked to the window, relative motion printed. */
 static struct ext_session_lock_v1 *session_lock; /* probe lock: Escape unlocks. */
@@ -144,6 +148,8 @@ static void registry_global(void *data, struct wl_registry *registry, uint32_t i
         pointer_manager = wl_registry_bind(registry, id, &zwlr_virtual_pointer_manager_v1_interface, 1);
     else if (strcmp(interface, zxdg_decoration_manager_v1_interface.name) == 0)
         decoration_manager = wl_registry_bind(registry, id, &zxdg_decoration_manager_v1_interface, 1);
+    else if (strcmp(interface, livia_mode_manager_v1_interface.name) == 0)
+        mode_manager = wl_registry_bind(registry, id, &livia_mode_manager_v1_interface, 1);
     else if (strcmp(interface, zwp_pointer_constraints_v1_interface.name) == 0)
         constraints = wl_registry_bind(registry, id, &zwp_pointer_constraints_v1_interface, 1);
     else if (strcmp(interface, zwp_relative_pointer_manager_v1_interface.name) == 0)
@@ -558,6 +564,28 @@ static int ipc(struct wl_display *display)
     return 0;
 }
 
+/* probe mode [floating|tiling]: livia's mode, printed as it changes; with a
+   mode, asked for first. */
+
+static void mode_event(void *data, struct livia_mode_manager_v1 *m, uint32_t mode)
+{
+    say("%s", mode == LIVIA_MODE_MANAGER_V1_MODE_TILING ? "tiling" : "floating");
+}
+
+static const struct livia_mode_manager_v1_listener mode_listener = {.mode = mode_event};
+
+static int mode(int argc, char **argv, struct wl_display *display)
+{
+    livia_mode_manager_v1_add_listener(mode_manager, &mode_listener, NULL);
+    if (argc > 2)
+        livia_mode_manager_v1_set_mode(mode_manager, strcmp(argv[2], "tiling") == 0
+                                                         ? LIVIA_MODE_MANAGER_V1_MODE_TILING
+                                                         : LIVIA_MODE_MANAGER_V1_MODE_FLOATING);
+    while (running && wl_display_dispatch(display) != -1)
+        ;
+    return 0;
+}
+
 /* probe lock: the session locked, a surface on the first output */
 
 static void lock_surface_configure(void *data, struct ext_session_lock_surface_v1 *lock_surface, uint32_t serial,
@@ -755,7 +783,8 @@ int main(int argc, char **argv)
 {
     bool usage = argc < 2 || (strcmp(argv[1], "window") != 0 && strcmp(argv[1], "input") != 0 &&
                               strcmp(argv[1], "layer") != 0 && strcmp(argv[1], "globals") != 0 &&
-                              strcmp(argv[1], "lock") != 0 && strcmp(argv[1], "ipc") != 0) ||
+                              strcmp(argv[1], "lock") != 0 && strcmp(argv[1], "ipc") != 0 &&
+                              strcmp(argv[1], "mode") != 0) ||
                  (strcmp(argv[1], "window") == 0 && argc < 3) || (strcmp(argv[1], "layer") == 0 && argc < 7);
     if (usage) {
         fprintf(stderr, "Usage: probe window NAME [W H [MINW MINH]] [move] [deco|csd]\n"
@@ -763,7 +792,8 @@ int main(int argc, char **argv)
                         "       probe input\n"
                         "       probe globals\n"
                         "       probe lock\n"
-                        "       probe ipc\n");
+                        "       probe ipc\n"
+                        "       probe mode [floating|tiling]\n");
         return 2;
     }
     struct wl_display *display = wl_display_connect(NULL);
@@ -785,6 +815,13 @@ int main(int argc, char **argv)
             return 1;
         }
         status = window(argc, argv, display);
+    } else if (strcmp(argv[1], "mode") == 0) {
+        name = "mode";
+        if (!mode_manager) {
+            fprintf(stderr, "probe: missing a global\n");
+            return 1;
+        }
+        status = mode(argc, argv, display);
     } else if (strcmp(argv[1], "ipc") == 0) {
         name = "ipc";
         if (!ipc_manager || !output) {

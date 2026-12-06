@@ -88,8 +88,9 @@ void window_resize(struct window *window, int width, int height)
         width = limit(width, hints ? hints->min_width : 0, hints ? hints->max_width : 0);
         height = limit(height, hints ? hints->min_height : 0, hints ? hints->max_height : 0);
         struct wlr_box target = window_target(window);
-        wlr_xwayland_surface_configure(window->xsurface, (int16_t)target.x,
-                                       (int16_t)(target.y + window_title_height(window)), (uint16_t)width,
+        int border = window_border(window);
+        wlr_xwayland_surface_configure(window->xsurface, (int16_t)(target.x + border),
+                                       (int16_t)(target.y + border + window_title_height(window)), (uint16_t)width,
                                        (uint16_t)height);
         return;
     }
@@ -117,10 +118,28 @@ struct window *window_focused(void)
     return livia.focused;
 }
 
-/* The title bar's height: none without one, and none fullscreen. */
+/* In a tile: tiling, not marked floating, not fullscreen or maximized. */
+bool window_tiled(const struct window *window)
+{
+    return livia.tiling && !window->floating && !window->fullscreen && !window->maximized;
+}
+
+/* The title bar's height as shown: none without one, fullscreen or tiled. */
 int window_title_height(const struct window *window)
 {
-    return window->decorated && !window->fullscreen ? TITLE_HEIGHT : 0;
+    return window->decorated && !window->fullscreen && !window_tiled(window) ? TITLE_HEIGHT : 0;
+}
+
+/* The title bar in the floating box, which keeps it while tiled. */
+int window_box_title(const struct window *window)
+{
+    return window->decorated ? TITLE_HEIGHT : 0;
+}
+
+/* Tiled, a border all round. */
+int window_border(const struct window *window)
+{
+    return window_tiled(window) ? livia.config.border_width : 0;
 }
 
 static bool window_visible(const struct window *window)
@@ -128,12 +147,17 @@ static bool window_visible(const struct window *window)
     return window->mapped && !window->minimized && (window->sticky || (window->tags & livia.tags));
 }
 
+static void window_layout_or(struct window *window);
+
+static bool keep_stack; /* Focus following the pointer raises nothing. */
+
 /* Raise it, activate it and give it the keyboard; NULL takes focus away. */
 void window_focus(struct window *window)
 {
     struct window *previous = window_focused();
     if (window) {
-        wlr_scene_node_raise_to_top(&window->tree->node);
+        if (!keep_stack)
+            wlr_scene_node_raise_to_top(&window->tree->node);
         wl_list_remove(&window->link);
         wl_list_insert(&livia.windows, &window->link);
     }
@@ -159,6 +183,27 @@ void window_focus(struct window *window)
         return;
     livia.layer_focus = NULL;
     input_keyboard_enter(window ? window_wlr_surface(window) : NULL);
+}
+
+/* Tiling, focus follows the pointer, raising nothing (as in dwl). */
+void window_hover(struct window *window)
+{
+    if (!livia.tiling || !window || !window->mapped || window == window_focused() || livia.locked)
+        return;
+    keep_stack = true;
+    window_focus(window);
+    keep_stack = false;
+}
+
+/* A tiled window dragged or resized floats, from where its tile was. */
+void window_float_from_tile(struct window *window)
+{
+    if (!window_tiled(window))
+        return;
+    struct wlr_box tile = window->tile;
+    window->floating = true;
+    window->box = tile;
+    window_layout_or(window);
 }
 
 /* The one focused most recently that can be seen, but not except. */
@@ -257,6 +302,8 @@ struct wlr_box window_target(const struct window *window)
     }
     if (window->maximized)
         return output_usable(window_output(window));
+    if (window_tiled(window))
+        return window->tile;
     if (window->snap)
         return snap_box(output_usable(window_output(window)), window->snap);
     return window->box;
@@ -267,18 +314,22 @@ void window_position(struct window *window)
 {
     struct wlr_box target = window_target(window), geometry = window_geometry(window);
     wlr_scene_node_set_position(&window->tree->node, target.x, target.y);
+    int border = window_border(window), top = border + window_title_height(window);
     if (window->surface)
-        wlr_scene_node_set_position(&window->surface->node, -geometry.x, window_title_height(window) - geometry.y);
+        wlr_scene_node_set_position(&window->surface->node, border - geometry.x, top - geometry.y);
     /* X11 apps place their menus from where they think they are. */
     struct wlr_xwayland_surface *x = window->xsurface;
-    int y = target.y + window_title_height(window);
-    if (x && window->mapped && (x->x != target.x || x->y != y))
-        wlr_xwayland_surface_configure(x, (int16_t)target.x, (int16_t)y, x->width, x->height);
+    int left = target.x + border, y = target.y + top;
+    if (x && window->mapped && (x->x != left || x->y != y))
+        wlr_xwayland_surface_configure(x, (int16_t)left, (int16_t)y, x->width, x->height);
 }
 
 static void window_restack(struct window *window)
 {
-    enum layer layer = window->fullscreen ? LAYER_FULLSCREEN : window->on_top ? LAYER_ON_TOP : LAYER_NORMAL;
+    enum layer layer = window->fullscreen                 ? LAYER_FULLSCREEN
+                       : window->on_top                   ? LAYER_ON_TOP
+                       : livia.tiling && !window_tiled(window) ? LAYER_FLOAT
+                                                          : LAYER_NORMAL;
     if (window->tree->node.parent != livia.layers[layer]) {
         wlr_scene_node_reparent(&window->tree->node, livia.layers[layer]);
         wlr_scene_node_raise_to_top(&window->tree->node);
@@ -295,25 +346,31 @@ void window_arrange(struct window *window)
         wlr_xwayland_surface_set_fullscreen(window->xsurface, window->fullscreen);
         wlr_xwayland_surface_set_maximized(window->xsurface, window->maximized && !window->fullscreen,
                                            window->maximized && !window->fullscreen);
-        int height = target.height - window_title_height(window);
-        if (window->maximized || window->fullscreen || window->snap)
-            wlr_xwayland_surface_configure(window->xsurface, (int16_t)target.x,
-                                           (int16_t)(target.y + window_title_height(window)),
-                                           (uint16_t)target.width, (uint16_t)(height > 1 ? height : 1));
+        int border = window_border(window), height = target.height - window_title_height(window) - 2 * border,
+            width = target.width - 2 * border;
+        if (window->maximized || window->fullscreen || window->snap || window_tiled(window))
+            wlr_xwayland_surface_configure(window->xsurface, (int16_t)(target.x + border),
+                                           (int16_t)(target.y + border + window_title_height(window)),
+                                           (uint16_t)(width > 1 ? width : 1), (uint16_t)(height > 1 ? height : 1));
         else
-            window_resize(window, target.width, height);
+            window_resize(window, width, height);
         window_restack(window);
         window_position(window);
         decoration_update(window);
         wlr_scene_node_set_enabled(&window->tree->node, window_visible(window));
         return;
     }
+    /* Snapped or tiled, its edges meet others': square corners, no shadows. */
+    bool edges_meet = window_tiled(window) || (window->snap && !window->maximized && !window->fullscreen);
+    uint32_t tiled = edges_meet ? WLR_EDGE_TOP | WLR_EDGE_BOTTOM | WLR_EDGE_LEFT | WLR_EDGE_RIGHT : WLR_EDGE_NONE;
+    bool maximized = window->maximized && !window->fullscreen;
+    int border = window_border(window), width = target.width - 2 * border,
+        height = target.height - window_title_height(window) - 2 * border;
+    width = width > 1 ? width : 1, height = height > 1 ? height : 1;
     wlr_xdg_toplevel_set_fullscreen(window->toplevel, window->fullscreen);
-    wlr_xdg_toplevel_set_maximized(window->toplevel, window->maximized && !window->fullscreen);
-    /* Snapped, its edges meet others': square corners, no shadows. */
-    wlr_xdg_toplevel_set_tiled(window->toplevel,
-                               window->snap && !window->maximized && !window->fullscreen ? WLR_EDGE_TOP | WLR_EDGE_BOTTOM | WLR_EDGE_LEFT | WLR_EDGE_RIGHT : WLR_EDGE_NONE);
-    wlr_xdg_toplevel_set_size(window->toplevel, target.width, target.height - window_title_height(window));
+    wlr_xdg_toplevel_set_maximized(window->toplevel, maximized);
+    wlr_xdg_toplevel_set_tiled(window->toplevel, tiled);
+    wlr_xdg_toplevel_set_size(window->toplevel, width, height);
     window_restack(window);
     window_position(window);
     decoration_update(window);
@@ -348,9 +405,13 @@ void window_activate(struct window *window)
     input_pointer_focus(0);
 }
 
+static void tile_all(void);
+
 /* After the outputs or the bar's exclusive zone change. */
 void window_arrange_all(void)
 {
+    if (livia.tiling)
+        tile_all();
     struct window *window;
     wl_list_for_each(window, &livia.windows, link)
         window_arrange(window);
@@ -531,17 +592,161 @@ void window_resist(const struct window *window, const struct wlr_box *from, int 
     resist_axis(y, from->y, h, top, tops, bottom, bottoms);
 }
 
+/* Tiling */
+
+/* Its share of the gaps: none with one slot, never more than there's room. */
+static int inner_gap(int length, int slots)
+{
+    int gap = livia.gaps_off ? 0 : livia.config.gap_inner + livia.gap_change;
+    if (gap < 0 || slots < 2)
+        return 0;
+    int room = (length - slots) / (slots - 1);
+    return gap < room ? gap : room > 0 ? room : 0;
+}
+
+static int compare_order(const void *a, const void *b)
+{
+    long x = (*(struct window *const *)a)->order, y = (*(struct window *const *)b)->order;
+    return (x > y) - (x < y);
+}
+
+#define TILES_MAX 256
+
+/* dwl's master and stack on one output: the master column at mfact of the
+   width with nmaster windows, the rest stacked beside it, gaps between and
+   round. */
+static void tile_output(struct wlr_output *output)
+{
+    struct window *tiles[TILES_MAX], *window;
+    int n = 0;
+    wl_list_for_each(window, &livia.windows, link) {
+        if (n < TILES_MAX && window_visible(window) && window_tiled(window) && window_output(window) == output)
+            tiles[n++] = window;
+    }
+    if (!n)
+        return;
+    qsort(tiles, (size_t)n, sizeof *tiles, compare_order);
+    struct wlr_box area = output_usable(output);
+    int outer = livia.gaps_off ? 0 : livia.config.gap_outer + livia.gap_change;
+    if (outer > 0) {
+        int x = outer < (area.width - 1) / 2 ? outer : (area.width - 1) / 2;
+        int y = outer < (area.height - 1) / 2 ? outer : (area.height - 1) / 2;
+        area.x += x, area.y += y, area.width -= 2 * x, area.height -= 2 * y;
+    }
+    int masters = n < livia.nmaster ? n : livia.nmaster, stacks = n - masters;
+    bool split = masters && stacks;
+    int column_gap = inner_gap(area.width, split ? 2 : 1);
+    int column_width = area.width - column_gap > 1 ? area.width - column_gap : 1;
+    int master_width = split ? (int)(column_width * livia.mfact + 0.5f) : masters ? column_width : 0;
+    if (split && master_width > column_width - 1)
+        master_width = column_width - 1;
+    int x[2] = {area.x, area.x + (split ? master_width + column_gap : 0)};
+    int widths[2] = {master_width, column_width - master_width > 1 ? column_width - master_width : 1};
+    int remaining[2] = {masters, stacks}, y[2] = {0, 0};
+    int row_gap[2] = {inner_gap(area.height, masters), inner_gap(area.height, stacks)};
+    for (int i = 0; i < n; ++i) {
+        int column = i >= masters;
+        int height = (area.height - y[column] - row_gap[column] * (remaining[column] - 1)) / remaining[column];
+        tiles[i]->tile = (struct wlr_box){x[column], area.y + y[column], widths[column], height > 1 ? height : 1};
+        y[column] += height + row_gap[column];
+        --remaining[column];
+    }
+}
+
+static void tile_all(void)
+{
+    struct output *output;
+    wl_list_for_each(output, &livia.outputs, link)
+        tile_output(output->wlr_output);
+}
+
+/* Tiling, the tiles laid out again, and WINDOW (which may just have left
+   them); floating windows stay as they are. Floating, only WINDOW. */
+static void window_layout_or(struct window *window)
+{
+    if (!livia.tiling) {
+        if (window)
+            window_arrange(window);
+        return;
+    }
+    tile_all();
+    struct window *other;
+    wl_list_for_each(other, &livia.windows, link) {
+        if (other == window || (window_tiled(other) && window_visible(other)))
+            window_arrange(other);
+    }
+}
+
+void window_layout(void)
+{
+    window_layout_or(NULL);
+}
+
+void window_set_floating(struct window *window, bool floating)
+{
+    window->floating = floating;
+    window_layout_or(window);
+    input_pointer_focus(0);
+}
+
+/* Floating or tiling for the whole desktop. Every window keeps its
+   floating box, so floating again puts each back where it was. */
+void window_set_mode(bool tiling)
+{
+    if (livia.tiling == tiling)
+        return;
+    livia.tiling = tiling;
+    window_arrange_all();
+    input_pointer_focus(0);
+    workspaces_changed();
+    mode_changed();
+}
+
+void window_toggle_mode(void)
+{
+    window_set_mode(!livia.tiling);
+}
+
+void window_mfact(int percent)
+{
+    float mfact = livia.mfact + percent / 100.0f;
+    livia.mfact = mfact < 0.1f ? 0.1f : mfact > 0.9f ? 0.9f : mfact;
+    window_layout();
+}
+
+void window_nmaster(int step)
+{
+    livia.nmaster = livia.nmaster + step < 0 ? 0 : livia.nmaster + step;
+    window_layout();
+}
+
+void window_gaps(int step)
+{
+    livia.gap_change += step;
+    int least = livia.config.gap_inner < livia.config.gap_outer ? livia.config.gap_inner : livia.config.gap_outer;
+    if (livia.gap_change < -least)
+        livia.gap_change = -least;
+    livia.gaps_off = false;
+    window_layout();
+}
+
+void window_toggle_gaps(void)
+{
+    livia.gaps_off = !livia.gaps_off;
+    window_layout();
+}
+
 void window_set_maximized(struct window *window, bool maximized)
 {
     window->maximized = maximized;
-    window_arrange(window);
+    window_layout_or(window);
 }
 
 void window_set_fullscreen(struct window *window, bool fullscreen)
 {
     workspaces_changed();
     window->fullscreen = fullscreen;
-    window_arrange(window);
+    window_layout_or(window);
 }
 
 void window_set_on_top(struct window *window, bool on_top)
@@ -553,7 +758,7 @@ void window_set_on_top(struct window *window, bool on_top)
 void window_set_sticky(struct window *window, bool sticky)
 {
     window->sticky = sticky;
-    window_arrange(window);
+    window_layout_or(window);
     if (!window_visible(window) && window_focused() == window)
         focus_top(window);
 }
@@ -567,6 +772,7 @@ void window_set_minimized(struct window *window, bool minimized)
     if (minimized)
         window->minimized_order = ++livia.minimized_count;
     wlr_scene_node_set_enabled(&window->tree->node, window_visible(window));
+    window_layout();
     if (minimized && window_focused() == window)
         focus_top(window);
     else if (!minimized && window_visible(window))
@@ -599,6 +805,7 @@ void window_view(int tag)
         if (window->mapped)
             wlr_scene_node_set_enabled(&window->tree->node, window_visible(window));
     }
+    window_layout();
     struct window *focused = window_focused();
     if (!focused || !window_visible(focused))
         focus_top(NULL);
@@ -611,6 +818,7 @@ void window_tag(struct window *window, int tag)
 {
     window->tags = 1u << tag;
     wlr_scene_node_set_enabled(&window->tree->node, window_visible(window));
+    window_layout();
     if (!window_visible(window) && window_focused() == window)
         focus_top(window);
     input_pointer_focus(0);
@@ -664,6 +872,14 @@ void window_swap_direction(enum direction direction)
     struct window *focused = window_focused(), *target = focused ? window_toward(focused, direction) : NULL;
     if (!target)
         return;
+    if (window_tiled(focused) && window_tiled(target)) {
+        /* Tiled, they trade places in the order. */
+        long order = focused->order;
+        focused->order = target->order, target->order = order;
+        window_layout();
+        input_pointer_focus(0);
+        return;
+    }
     struct wlr_box box = focused->box;
     focused->box = target->box;
     target->box = box;
@@ -697,7 +913,10 @@ void window_show(struct window *window, struct window *parent, int width, int he
 {
     window->mapped = true;
     window->tags = parent ? parent->tags : livia.tags;
-    window->box.width = width, window->box.height = height + window_title_height(window);
+    window->box.width = width, window->box.height = height + window_box_title(window);
+    window->order = --livia.next_order;
+    /* In tiling mode a dialog, or a window of one size, floats. */
+    window->floating = window->floating || parent || config_floats(window_app_id(window));
     double x, y;
     box_centre(&window->box, &x, &y);
     if (parent) {
@@ -714,7 +933,7 @@ void window_show(struct window *window, struct window *parent, int width, int he
     wlr_log(WLR_DEBUG, "livia: mapped %s (%s), %dx%d at %d,%d%s%s", app_id ? app_id : "?", title ? title : "", width,
             height, window->box.x, window->box.y, window->decorated ? ", with a title bar" : "",
             window->xsurface ? ", X11" : "");
-    window_arrange(window);
+    window_layout_or(window);
     if (window_visible(window))
         window_focus(window);
     input_pointer_focus(0);
@@ -727,6 +946,9 @@ static void window_map(struct wl_listener *listener, void *data)
     struct window *window = wl_container_of(listener, window, map);
     struct wlr_xdg_toplevel *toplevel = window->toplevel;
     struct wlr_box geometry = toplevel->base->geometry;
+    const struct wlr_xdg_toplevel_state *state = &toplevel->current;
+    if (state->min_width > 0 && state->min_width == state->max_width && state->min_height == state->max_height)
+        window->floating = true; /* One size only: it floats over the tiles. */
     window_show(window, window_from_toplevel(toplevel->parent), geometry.width, geometry.height,
                 toplevel->requested.maximized, toplevel->requested.fullscreen);
 }
@@ -745,6 +967,7 @@ void window_hide(struct window *window, bool remember)
         places_remember(app_id, &window->box);
     wlr_log(WLR_DEBUG, "livia: unmapped %s", app_id ? app_id : "?");
     wlr_scene_node_set_enabled(&window->tree->node, false);
+    window_layout(); /* The tiles close up. */
     if (focused)
         focus_top(window); /* To the one focused before it. */
     input_pointer_focus(0);
@@ -762,8 +985,8 @@ static void window_unmap(struct wl_listener *listener, void *data)
    the box takes it; resized from the left or top, the opposite edge stays. */
 void window_committed(struct window *window, int width, int height)
 {
-    if (!window->maximized && !window->fullscreen && !window->snap) {
-        height += window_title_height(window);
+    if (!window->maximized && !window->fullscreen && !window->snap && !window_tiled(window)) {
+        height += window_box_title(window);
         if (livia.grab.mode == GRAB_RESIZE && livia.grab.window == window) {
             if (livia.grab.edges & WLR_EDGE_LEFT)
                 window->box.x = livia.grab.box.x + livia.grab.box.width - width;
@@ -787,9 +1010,9 @@ static void window_commit(struct wl_listener *listener, void *data)
         decoration_configure(window);
         /* Its last size, when the app has a place; else 0 by 0, its own. */
         window->placed = toplevel->app_id && !toplevel->parent && places_find(toplevel->app_id, &window->box) &&
-                         window->box.height > window_title_height(window);
+                         window->box.height > window_box_title(window);
         if (window->placed)
-            wlr_xdg_toplevel_set_size(toplevel, window->box.width, window->box.height - window_title_height(window));
+            wlr_xdg_toplevel_set_size(toplevel, window->box.width, window->box.height - window_box_title(window));
         else
             wlr_xdg_toplevel_set_size(toplevel, 0, 0);
         return;

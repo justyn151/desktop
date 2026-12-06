@@ -39,14 +39,25 @@ static void x_map(struct wl_listener *listener, void *data)
     struct window *window = wl_container_of(listener, window, map);
     struct wlr_xwayland_surface *xsurface = window->xsurface;
     window->decorated = wants_title_bar(xsurface);
+    /* Over the tiles: dialogs, splash screens, utility windows, and those of
+       one size only. */
+    xcb_size_hints_t *hints = xsurface->size_hints;
+    static const enum wlr_xwayland_net_wm_window_type floating_types[] = {
+        WLR_XWAYLAND_NET_WM_WINDOW_TYPE_DIALOG, WLR_XWAYLAND_NET_WM_WINDOW_TYPE_SPLASH,
+        WLR_XWAYLAND_NET_WM_WINDOW_TYPE_UTILITY, WLR_XWAYLAND_NET_WM_WINDOW_TYPE_TOOLBAR,
+    };
+    window->floating = xsurface->modal || (hints && hints->min_width > 0 && hints->min_width == hints->max_width &&
+                                           hints->min_height == hints->max_height);
+    for (size_t i = 0; i < sizeof floating_types / sizeof *floating_types; ++i)
+        window->floating |= wlr_xwayland_surface_has_window_type(xsurface, floating_types[i]);
     struct window *parent = xsurface->parent ? xsurface->parent->data : NULL;
     int width = xsurface->width, height = xsurface->height;
     /* Its last place, when the app has one; X11 apps don't ask for a size
        before mapping, so it's given now. */
     window->placed = !parent && xsurface->class && places_find(xsurface->class, &window->box) &&
-                     window->box.height > window_title_height(window);
+                     window->box.height > window_box_title(window);
     if (window->placed)
-        width = window->box.width, height = window->box.height - window_title_height(window);
+        width = window->box.width, height = window->box.height - window_box_title(window);
     window_show(window, parent, width, height, xsurface->maximized_vert && xsurface->maximized_horz,
                 xsurface->fullscreen);
 }
@@ -101,7 +112,11 @@ static void x_request_configure(struct wl_listener *listener, void *data)
         window_arrange(window);
         return;
     }
-    int title = window_title_height(window);
+    if (window_tiled(window)) {
+        window_arrange(window); /* Tiled, it's told its tile again. */
+        return;
+    }
+    int title = window_box_title(window);
     window->box = (struct wlr_box){event->x, event->y - title, event->width, event->height + title};
     window_arrange(window);
 }
