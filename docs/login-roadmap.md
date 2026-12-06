@@ -52,6 +52,8 @@ It is not the authentication. greetd does that, through PAM, as root; login asks
 
 - **The default theme is the desktop's look.** `breeze` is SDDM's default; login's default theme, `callia`, reads the same `style` as the shell, so with nothing configured the login screen looks like the desktop and the lock screen.
 - **The user's own look, shared on purpose.** The greeter can't read anyone's home. A user who wants their wallpaper, colours and avatar on the login screen gets them through `/var/lib/login/USER/`, a folder they own and `greeter` can read, which callia writes when the wallpaper, palette or style changes. Themes see it as `greeter.users[i].wallpaper` and `.palette` and choose whether to use it. The install script creates the folder ([arch-install-roadmap.md](arch-install-roadmap.md)).
+- **Copied, and cleaned up.** What's shared there is a plain copy, videos included: no links or bind mounts. callia writes the new copy under a new name, points `/var/lib/login/USER/` at it, then deletes the old one, so a changed wallpaper, a wallpaper set back to a colour, or sharing turned off leaves nothing behind; the folder only ever holds what's in use now. A copy still being written is never what the greeter reads. Deleting a user removes their folder.
+- **The lock screen uses the same themes.** lock (project 10) stays a small C program for the part that must be certain: it holds the session lock (`ext-session-lock`) and checks the password through PAM, and if the drawing dies the screen stays locked. What's on screen is drawn by callia from the current login theme, in the same restricted environment, with `greeter.login` unlocking instead of logging in (one user, no session menu). So one theme, chosen once in Settings, styles both screens.
 - **Avatars** from `/var/lib/AccountsService/icons/USER` when it exists (where SDDM and GNOME look), else `/var/lib/login/USER/avatar.png`, else the user's initials on a palette colour.
 - **Never a dead end.** greetd's config runs a wrapper, not the greeter directly. A theme that fails to load or throws is replaced by the built-in fallback theme (a plain field on a plain background, embedded in callia, no options), with the error on screen for the admin. If callia or livia themselves exit with an error three times running, the wrapper runs `agreety`, greetd's text greeter. A TTY on tty2 stays as well.
 - **Wayland sessions only.** `xsessions` isn't read; an X session would need an X server started by greetd's session wrapper, and nothing on this desktop needs one.
@@ -115,9 +117,4 @@ It is not the authentication. greetd does that, through PAM, as root; login asks
 - Fingerprint (fprintd through PAM; greetd passes its prompts on, and `greeter.prompt` shows them).
 - A theme gallery: themes from a git repository listed in Settings, installed with the same check.
 - Porting a few popular SDDM themes' looks (by hand, in Lua) to show what's possible.
-- The lock screen using the same themes, if callia's lock question is settled that way: the same folder, `greeter.login` unlocking instead of logging in.
-
-## Open questions
-
-- Whether livia's greeter mode should also be what lock uses, so one theme draws both.
-- Whether to share the user's wallpaper by copying (now) or by a bind mount the session sets up, for large videos.
+- The lock screen drawn from these themes, when lock (project 10) is written (decided above).

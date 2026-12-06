@@ -455,4 +455,4 @@ If these miss the target, the fallback is one process hosting several apps, whic
 
 - Settled (2026-12-05): components share code with `require`, from `lib/` and then the modules callia ships; saving a file in `lib/` runs everything again.
 - How much of bar.conf-style configuration survives, or whether editing the Lua is the configuration.
-- Whether lock's appearance should be a callia component after all, with the locking itself in a separate small C program.
+- Settled (2026-12-06): lock's appearance is drawn by callia from the current login theme, with the locking itself (`ext-session-lock`, PAM) in a separate small C program; see [login-roadmap.md](login-roadmap.md).
