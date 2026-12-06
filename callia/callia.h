@@ -529,12 +529,18 @@ void app_quit(void);
    login.conf names (the caller's to free), or NULL. */
 char *greetd_start(void);
 int greetd_fd(void);
+/* When callia goes, the theme's exit played, or -1; past it, callia stops. */
+double greetd_deadline(void);
 void greetd_dispatch(short revents);
 /* The theme failed and the fallback took over: why, for greeter.theme_error. */
 void greetd_theme_failed(const char *message);
 /* Read a theme's metadata.conf (refusing one that needs a newer API) and
    theme.conf; false with why in error. */
 bool greetd_theme(const char *directory, char *error, size_t error_size);
+/* The theme's options followed: three descriptors to poll, then whether
+   the options are different now, so the theme runs again. */
+void greetd_watch_pollfds(struct pollfd *fds);
+bool greetd_watch_dispatch(const struct pollfd *fds);
 void greetd_finish(void);
 void greeter_lua(struct lua_State *L);
 /* Once the compositor is bound: login.conf's keyboard and Num Lock. */
@@ -635,6 +641,16 @@ void wallpaper_pollfd(struct pollfd *fd);
 double wallpaper_deadline(void);
 void wallpaper_dispatch(bool readable, double now);
 void wallpaper_lua(struct lua_State *L);
+/* The wallpaper's path and its mode ("solid" for none), or NULL. */
+const char *wallpaper_current(const char **mode);
+
+/* share.c: the user's wallpaper and palette copied where the login screen
+   can read them, when the user has a folder there. */
+void share_look(void);
+extern bool callia_share_login; /* callia.conf's [login] share. */
+void share_stop(void);
+/* callia.c: wall's palette file, or NULL. */
+const char *callia_palette_path(void);
 
 /* gallery.c: the wallpapers for the picker, and decoding on a worker. */
 void gallery_start(void (*full_ready)(const char *path, const char *image, const char *map, const char *soft,

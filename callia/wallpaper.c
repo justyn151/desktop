@@ -83,6 +83,7 @@ static void decoded(const char *path, const char *image, const char *map, const 
     }
     free(w.decoding);
     w.decoding = NULL;
+    share_look(); /* The login screen's copy follows. */
     if (w.previous) {
         render_image_drop(w.previous);
         free(w.previous);
@@ -309,8 +310,16 @@ static bool set(const char *path, const char *mode, char *error, size_t size)
     selection_save();
     colors_publish();
     decode();
+    if (strcmp(w.mode, "solid") == 0)
+        share_look(); /* No picture to decode: the login screen's copy goes now. */
     services_changed(WATCH_WALLPAPER);
     return true;
+}
+
+const char *wallpaper_current(const char **mode)
+{
+    *mode = w.mode;
+    return w.path;
 }
 
 /* The socket */

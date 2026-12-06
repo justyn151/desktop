@@ -125,6 +125,11 @@ too.
   # Buttons that destroy something.
   danger = #d93a3f
 
+  [login]
+  # Your wallpaper and colours copied to /var/lib/login/USER/ for the
+  # login screen (when that folder is yours). false empties it.
+  share = true
+
   [bar]
   # island (one across the top) or capsules (the workspaces, the clock and
   # the status apart, the wallpaper between them).
@@ -220,8 +225,15 @@ theme `/etc/login.conf` names in `/usr/share/login/themes/`. The theme runs
 in a sandbox with the `greeter` table (greetd's conversation, in
 [greetd.c](greetd.c)), and a built-in fallback
 ([greeter/fallback.lua](greeter/fallback.lua)) takes over if the theme
-fails. It holds none of the shell's services and doesn't reload on save.
-The theme API is in [login/README.md](../login/README.md).
+fails. It holds none of the shell's services. It runs the theme again when
+its options change (`theme.conf.user`, `/etc/login.conf.d/`), not when its
+Lua does. The theme API is in [login/README.md](../login/README.md).
+
+In a session, callia shares the user's look with the login screen
+([share.c](share.c)): it copies the wallpaper into `/var/lib/login/USER/`
+with a `look.conf` naming it and holding the palette. It does this at
+start and on every change of wallpaper or palette, deleting the old copy
+once the new one is in place.
 
 ## Writing components
 

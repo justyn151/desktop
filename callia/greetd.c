@@ -23,6 +23,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <systemd/sd-bus.h>
@@ -37,11 +38,17 @@
 #ifndef LOGIN_STATE
 #define LOGIN_STATE "/var/lib/login/greeter/state"
 #endif
+#ifndef LOGIN_SHARED
+#define LOGIN_SHARED "/var/lib/login" /* Each user's shared look: USER/look.conf. */
+#endif
 #define USERS_MAX 128
+#define IMAGES_MAX 8      /* Backgrounds decoded and kept at once. */
+#define FOLDER_MAX 500    /* Images greeter.images lists. */
+#define LEAVE_MAX 3.0     /* The longest a theme may hold the session back for its exit. */
 #define REMEMBERED_MAX 128
 #define SESSIONS_MAX 64
 #define OPTIONS_MAX 256
-#define LOGIN_API 1 /* The greeter table's version: a theme's metadata.conf names the one it needs. */
+#define LOGIN_API 2 /* The greeter table's version: a theme's metadata.conf names the one it needs. */
 #define MESSAGE_MAX (64 * 1024)
 
 bool callia_greeter;
@@ -49,7 +56,19 @@ bool callia_greeter;
 struct user {
     char *name, *real_name;
     char *avatar; /* A picture's path, or NULL: the theme draws initials. */
+    char *wallpaper; /* Their shared wallpaper's copy, or NULL. */
+    char *palette[16][2]; /* Their shared palette: role and #rrggbb. */
+    int palette_count;
     uid_t uid;
+};
+
+/* A background asked for by path: the gallery's decoded image, and its
+   blurred copy. */
+struct image {
+    char *path, *image, *soft;
+    int width, height;
+    bool failed;
+    unsigned long used; /* For dropping the least recently asked for. */
 };
 
 /* What the state file remembers: the session each user last started. */
@@ -89,7 +108,10 @@ static struct {
     int failures;
     struct session sessions[SESSIONS_MAX];
     int session_count;
-    char *options[OPTIONS_MAX][2]; /* theme.conf's, for greeter.config. */
+    char *options[OPTIONS_MAX][2]; /* theme.conf's and its overrides', for greeter.config. */
+    char *theme_directory;
+    char option_paths[3][4096];
+    DeskWatch watches[3]; /* Each of option_paths. */
     struct user users[USERS_MAX];
     int user_count;
     struct remembered remembered[REMEMBERED_MAX];
@@ -103,11 +125,15 @@ static struct {
     int numlock; /* -1: left as it is. */
     char *layout, *variant, *xkb_options;
     sd_bus *system; /* For logind's power actions; NULL when there's no system bus. */
+    struct image images[IMAGES_MAX];
+    unsigned long image_clock;
+    double leave_after; /* Seconds the theme holds the session back for its exit animation. */
+    double leave_at;    /* When callia goes, once the session's started; 0 before. */
     bool can[POWER_COUNT];
     int option_count;
     unsigned char *in; /* What's come in, not yet a whole message. */
     size_t in_used, in_size;
-} g = {.fd = -1};
+} g = {.fd = -1, .watches = {{.fd = -1}, {.fd = -1}, {.fd = -1}}};
 
 /* Strings */
 
@@ -521,7 +547,12 @@ static void handle_reply(struct reply *reply)
         } else if (g.phase == STARTING) {
             g.phase = DONE;
             state_save(g.login_user, g.session->id);
-            app_quit(); /* greetd starts the session once the greeter is gone. */
+            /* greetd starts the session once the greeter is gone: now, or
+               once the theme's exit has played. */
+            if (g.leave_after > 0)
+                g.leave_at = now_seconds() + g.leave_after;
+            else
+                app_quit();
         }
         services_changed(WATCH_GREETER);
         return;
@@ -551,6 +582,68 @@ static void handle_reply(struct reply *reply)
         return;
     }
     fprintf(stderr, "callia: greetd: unexpected %s\n", reply->type);
+}
+
+double greetd_deadline(void)
+{
+    if (g.leave_at > 0 && now_seconds() >= g.leave_at)
+        app_quit();
+    return g.leave_at > 0 ? g.leave_at : -1;
+}
+
+/* Backgrounds, decoded by the gallery's worker as the wallpaper is. */
+
+static void image_decoded(const char *path, const char *image, const char *map, const char *soft, const char *error)
+{
+    if (map)
+        render_image_drop(map);
+    struct image *slot = NULL;
+    for (int i = 0; i < IMAGES_MAX && !slot; ++i)
+        if (g.images[i].path && strcmp(g.images[i].path, path) == 0 && !g.images[i].image)
+            slot = &g.images[i];
+    if (!slot) { /* Dropped while it decoded. */
+        if (image)
+            render_image_drop(image);
+        if (soft)
+            render_image_drop(soft);
+        return;
+    }
+    if (!image) {
+        fprintf(stderr, "callia: %s: %s\n", path, error ? error : "can't decode it");
+        slot->failed = true;
+    } else {
+        slot->image = strdup(image);
+        slot->soft = soft ? strdup(soft) : NULL;
+        render_image_size(image, &slot->width, &slot->height);
+    }
+    services_changed(WATCH_GREETER);
+}
+
+/* The decoded image for path, or NULL while it decodes (or if it can't):
+   the least recently asked for makes room. */
+static const struct image *image_get(const char *path)
+{
+    struct image *slot = NULL, *oldest = &g.images[0];
+    for (int i = 0; i < IMAGES_MAX; ++i) {
+        if (g.images[i].path && strcmp(g.images[i].path, path) == 0)
+            slot = &g.images[i];
+        if (g.images[i].used < oldest->used)
+            oldest = &g.images[i];
+    }
+    if (!slot) {
+        slot = oldest;
+        if (slot->image)
+            render_image_drop(slot->image);
+        if (slot->soft)
+            render_image_drop(slot->soft);
+        free(slot->path), free(slot->image), free(slot->soft);
+        *slot = (struct image){.path = strdup(path)};
+        if (!slot->path)
+            return NULL;
+        gallery_decode(path);
+    }
+    slot->used = ++g.image_clock;
+    return slot->image ? slot : NULL;
 }
 
 int greetd_fd(void)
@@ -854,6 +947,58 @@ static char *avatar_of(const char *name)
     return NULL;
 }
 
+/* What a user shares in LOGIN_SHARED/USER/look.conf (callia writes it):
+   wallpaper = FILE beside it, and the [colors] of their palette. */
+struct look {
+    struct user *user;
+    const char *directory;
+};
+
+static void look_line(void *data, const char *section, const char *key, const char *value, int line)
+{
+    (void)line;
+    struct look *look = data;
+    struct user *user = look->user;
+    if ((!section || !section[0]) && strcmp(key, "wallpaper") == 0 && value[0] && !strchr(value, '/') &&
+        value[0] != '.') {
+        free(user->wallpaper);
+        user->wallpaper = NULL;
+        if (asprintf(&user->wallpaper, "%s/%s", look->directory, value) < 0 || access(user->wallpaper, R_OK) != 0) {
+            free(user->wallpaper);
+            user->wallpaper = NULL;
+        }
+    } else if (section && strcmp(section, "colors") == 0 && user->palette_count < 16 && value[0] == '#' &&
+               strlen(value) == 7) {
+        char *k = strdup(key), *v = strdup(value);
+        if (k && v) {
+            user->palette[user->palette_count][0] = k;
+            user->palette[user->palette_count++][1] = v;
+        } else {
+            free(k), free(v);
+        }
+    }
+}
+
+static const char *shared_base(void)
+{
+    const char *base = getenv("LOGIN_SHARED");
+    return base && base[0] ? base : LOGIN_SHARED;
+}
+
+static void look_load(struct user *user)
+{
+    char directory[4096], path[4200], why[256];
+    snprintf(directory, sizeof directory, "%s/%s", shared_base(), user->name);
+    snprintf(path, sizeof path, "%s/look.conf", directory);
+    size_t size = 0;
+    char *text = script_read(path, &size, why, sizeof why);
+    if (!text)
+        return;
+    struct look look = {user, directory};
+    desk_ini_parse(text, size, look_line, &look);
+    free(text);
+}
+
 static int user_compare(const void *a, const void *b)
 {
     const struct user *x = a, *y = b;
@@ -875,8 +1020,10 @@ static void users_scan(void)
                               .real_name = real ? strndup(entry->pw_gecos, real) : strdup(entry->pw_name),
                               .avatar = avatar_of(entry->pw_name),
                               .uid = entry->pw_uid};
-        if (user->name && user->real_name)
+        if (user->name && user->real_name) {
+            look_load(user);
             ++g.user_count;
+        }
         else
             free(user->name), free(user->real_name), free(user->avatar);
     }
@@ -933,6 +1080,7 @@ char *greetd_start(void)
     }
     users_scan();
     power_scan();
+    gallery_start(image_decoded);
     sessions_scan("/usr/share/wayland-sessions");
     sessions_scan("/usr/local/share/wayland-sessions");
     qsort(g.sessions, (size_t)g.session_count, sizeof *g.sessions, session_compare);
@@ -988,6 +1136,30 @@ static void option_line(void *data, const char *section, const char *key, const 
     g.options[g.option_count++][1] = v;
 }
 
+/* The theme's options: theme.conf, then theme.conf.user beside it, then
+   login.conf.d/NAME.conf beside login.conf, each over the one before, so
+   an update to the theme keeps what's been changed. */
+static void options_load(void)
+{
+    const char *slash = strrchr(g.theme_directory, '/');
+    const char *name = slash && slash[1] ? slash + 1 : g.theme_directory;
+    const char *conf = getenv("LOGIN_CONF");
+    if (!conf || !conf[0])
+        conf = LOGIN_CONF;
+    snprintf(g.option_paths[0], sizeof g.option_paths[0], "%s/theme.conf", g.theme_directory);
+    snprintf(g.option_paths[1], sizeof g.option_paths[1], "%s/theme.conf.user", g.theme_directory);
+    snprintf(g.option_paths[2], sizeof g.option_paths[2], "%s.d/%s.conf", conf, name);
+    for (int i = 0; i < 3; ++i) {
+        size_t size = 0;
+        char why[256];
+        char *text = script_read(g.option_paths[i], &size, why, sizeof why);
+        if (text) {
+            desk_ini_parse(text, size, option_line, NULL);
+            free(text);
+        }
+    }
+}
+
 bool greetd_theme(const char *directory, char *error, size_t error_size)
 {
     char path[4096], why[256];
@@ -1006,12 +1178,46 @@ bool greetd_theme(const char *directory, char *error, size_t error_size)
                  metadata.has_api ? "it needs a newer login (its api is past this one's)" : "it has no api line");
         return false;
     }
-    snprintf(path, sizeof path, "%s/theme.conf", directory);
-    if ((text = script_read(path, &size, why, sizeof why))) {
-        desk_ini_parse(text, size, option_line, NULL);
-        free(text);
-    }
+    set_string(&g.theme_directory, directory);
+    options_load();
+    for (int i = 0; i < 3; ++i)
+        desk_watch_open(&g.watches[i], g.option_paths[i]);
     return true;
+}
+
+/* The options again: true when they're different now (the theme runs again). */
+static bool options_changed(void)
+{
+    char *before[OPTIONS_MAX][2];
+    int count = g.option_count;
+    memcpy(before, g.options, sizeof before);
+    g.option_count = 0;
+    memset(g.options, 0, sizeof g.options);
+    options_load();
+    bool changed = count != g.option_count;
+    for (int i = 0; i < count; ++i) {
+        changed |= i >= g.option_count || strcmp(before[i][0], g.options[i][0]) != 0 ||
+                   strcmp(before[i][1], g.options[i][1]) != 0;
+        free(before[i][0]), free(before[i][1]);
+    }
+    if (changed)
+        fprintf(stderr, "callia: the theme's options changed\n");
+    return changed;
+}
+
+void greetd_watch_pollfds(struct pollfd *fds)
+{
+    for (int i = 0; i < 3; ++i)
+        fds[i] = (struct pollfd){g.watches[i].fd, POLLIN, 0};
+}
+
+bool greetd_watch_dispatch(const struct pollfd *fds)
+{
+    bool touched = false;
+    for (int i = 0; i < 3; ++i)
+        if (fds[i].revents)
+            touched |= desk_watch_changed(&g.watches[i], fds[i].revents);
+    return touched && g.theme_directory && options_changed();
 }
 
 void greetd_theme_failed(const char *message)
@@ -1037,8 +1243,16 @@ void greetd_finish(void)
     for (int i = 0; i < g.option_count; ++i)
         free(g.options[i][0]), free(g.options[i][1]);
     g.option_count = 0;
-    for (int i = 0; i < g.user_count; ++i)
-        free(g.users[i].name), free(g.users[i].real_name), free(g.users[i].avatar);
+    free(g.theme_directory);
+    for (int i = 0; i < 3; ++i)
+        desk_watch_close(&g.watches[i]);
+    for (int i = 0; i < g.user_count; ++i) {
+        free(g.users[i].name), free(g.users[i].real_name), free(g.users[i].avatar), free(g.users[i].wallpaper);
+        for (int j = 0; j < g.users[i].palette_count; ++j)
+            free(g.users[i].palette[j][0]), free(g.users[i].palette[j][1]);
+    }
+    for (int i = 0; i < IMAGES_MAX; ++i)
+        free(g.images[i].path), free(g.images[i].image), free(g.images[i].soft);
     g.user_count = 0;
     for (int i = 0; i < g.remembered_count; ++i)
         free(g.remembered[i].user), free(g.remembered[i].session);
@@ -1158,6 +1372,69 @@ static int greeter_power_action(lua_State *L)
     return 1;
 }
 
+static int greeter_leave_after(lua_State *L)
+{
+    double seconds = luaL_checknumber(L, 1);
+    g.leave_after = seconds > LEAVE_MAX ? LEAVE_MAX : seconds > 0 ? seconds : 0;
+    return 0;
+}
+
+/* greeter.image(path): { image, soft, width, height } to draw, or nil
+   while it decodes or when it can't be. */
+static int greeter_image(lua_State *L)
+{
+    const char *path = luaL_checkstring(L, 1);
+    script_reads(L, WATCH_GREETER);
+    const struct image *image = path[0] == '/' ? image_get(path) : NULL;
+    if (!image)
+        return lua_pushnil(L), 1;
+    lua_createtable(L, 0, 4);
+    lua_pushstring(L, image->image);
+    lua_setfield(L, -2, "image");
+    if (image->soft) {
+        lua_pushstring(L, image->soft);
+        lua_setfield(L, -2, "soft");
+    }
+    lua_pushinteger(L, image->width);
+    lua_setfield(L, -2, "width");
+    lua_pushinteger(L, image->height);
+    lua_setfield(L, -2, "height");
+    return 1;
+}
+
+static int path_compare(const void *a, const void *b)
+{
+    return strcmp(*(char *const *)a, *(char *const *)b);
+}
+
+/* greeter.images(folder): the pictures in it, by name, as paths. */
+static int greeter_images(lua_State *L)
+{
+    const char *folder = luaL_checkstring(L, 1);
+    static const char *const kinds[] = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"};
+    char *names[FOLDER_MAX];
+    int count = 0;
+    DIR *dir = folder[0] == '/' ? opendir(folder) : NULL;
+    for (struct dirent *item; dir && count < FOLDER_MAX && (item = readdir(dir));) {
+        const char *dot = strrchr(item->d_name, '.');
+        bool image = false;
+        for (size_t i = 0; dot && item->d_name[0] != '.' && i < sizeof kinds / sizeof *kinds; ++i)
+            image |= strcasecmp(dot, kinds[i]) == 0;
+        if (image && asprintf(&names[count], "%s/%s", folder, item->d_name) >= 0)
+            ++count;
+    }
+    if (dir)
+        closedir(dir);
+    qsort(names, (size_t)count, sizeof *names, path_compare);
+    lua_createtable(L, count, 0);
+    for (int i = 0; i < count; ++i) {
+        lua_pushstring(L, names[i]);
+        lua_rawseti(L, -2, i + 1);
+        free(names[i]);
+    }
+    return 1;
+}
+
 static void push_or_nil(lua_State *L, const char *value)
 {
     if (value)
@@ -1185,6 +1462,14 @@ static int greeter_index(lua_State *L)
         lua_pushcfunction(L, greeter_set_layout);
         return 1;
     }
+    static const luaL_Reg functions[] = {
+        {"leave_after", greeter_leave_after}, {"image", greeter_image}, {"images", greeter_images}};
+    for (size_t i = 0; i < sizeof functions / sizeof *functions; ++i) {
+        if (strcmp(key, functions[i].name) == 0) {
+            lua_pushcfunction(L, functions[i].func);
+            return 1;
+        }
+    }
     if (strcmp(key, "power") == 0) { /* What logind allows is known at start. */
         lua_createtable(L, 0, 2 * POWER_COUNT);
         for (int i = 0; i < POWER_COUNT; ++i) {
@@ -1211,6 +1496,16 @@ static int greeter_index(lua_State *L)
             lua_setfield(L, -2, "avatar");
             push_or_nil(L, remembered_session(user->name));
             lua_setfield(L, -2, "session");
+            push_or_nil(L, user->wallpaper);
+            lua_setfield(L, -2, "wallpaper");
+            if (user->palette_count) {
+                lua_createtable(L, 0, user->palette_count);
+                for (int j = 0; j < user->palette_count; ++j) {
+                    lua_pushstring(L, user->palette[j][1]);
+                    lua_setfield(L, -2, user->palette[j][0]);
+                }
+                lua_setfield(L, -2, "palette");
+            }
             lua_pushboolean(L, sd_uid_get_sessions(user->uid, 0, NULL) > 0);
             lua_setfield(L, -2, "logged_in");
             lua_rawseti(L, -2, i + 1);
@@ -1224,6 +1519,8 @@ static int greeter_index(lua_State *L)
     script_reads(L, WATCH_GREETER);
     if (strcmp(key, "busy") == 0) {
         lua_pushboolean(L, g.phase != IDLE);
+    } else if (strcmp(key, "leaving") == 0) { /* The session's starting: play the exit. */
+        lua_pushboolean(L, g.phase == DONE);
     } else if (strcmp(key, "error") == 0) {
         push_or_nil(L, g.error);
     } else if (strcmp(key, "message") == 0) {
@@ -1282,7 +1579,8 @@ static int greeter_index(lua_State *L)
         }
     } else {
         return luaL_error(L,
-                          "greeter has login, answer, cancel, set_layout, power, users, list_users, busy, error, "
+                          "greeter has login, answer, cancel, set_layout, leave_after, image, images, power, users, "
+                          "list_users, busy, leaving, error, "
                           "message, prompt, failures, user, session, sessions, layouts, layout, capslock, numlock, "
                           "hostname, config and theme_error, not %s",
                           key);

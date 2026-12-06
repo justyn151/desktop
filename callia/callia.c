@@ -240,7 +240,10 @@ struct config {
     struct fonts fonts;
     struct look look;
     uint64_t sections;
+    bool share; /* [login] share: the wallpaper and colours copied for the login screen. */
 };
+
+bool callia_share_login = true;
 
 static void hash_text(uint64_t *hash, const char *text)
 {
@@ -264,7 +267,8 @@ static bool config_fraction(const char *value, float low, float high, float *out
 static void config_line(void *data, const char *section, const char *key, const char *value, int line)
 {
     struct config *config = data;
-    if (strcmp(section, "animation") != 0 && strcmp(section, "font") != 0 && strcmp(section, "style") != 0) {
+    if (strcmp(section, "animation") != 0 && strcmp(section, "font") != 0 && strcmp(section, "style") != 0 &&
+        strcmp(section, "login") != 0) {
         hash_text(&config->sections, section);
         hash_text(&config->sections, key ? key : "");
         hash_text(&config->sections, key ? value : "");
@@ -303,6 +307,9 @@ static void config_line(void *data, const char *section, const char *key, const 
                                                   : &config->look.opacity;
         if (!config_fraction(value, 0, round ? 2 : 1, field))
             fprintf(stderr, "callia: callia.conf:%d: %s is a number from 0 to %d\n", line, key, round ? 2 : 1);
+    } else if (strcmp(section, "login") == 0 && strcmp(key, "share") == 0) {
+        if (!desk_parse_bool(value, &config->share))
+            fprintf(stderr, "callia: callia.conf:%d: share is true or false\n", line);
     } else if (strcmp(section, "style") == 0 && strcmp(key, "danger") == 0) {
         unsigned rgb;
         char tail;
@@ -320,7 +327,7 @@ static void palette_changed(void);
 static void config_load(void)
 {
     struct config config = {.speed = 1, .enabled = true, .fonts = {DEFAULT_SANS, DEFAULT_MONO}, .look = DEFAULT_LOOK,
-                            .sections = 0xcbf29ce484222325ull};
+                            .sections = 0xcbf29ce484222325ull, .share = true};
     char *path = NULL;
     if (asprintf(&path, "%s/callia.conf", callia.directory) >= 0) {
         int error = desk_ini_load(path, config_line, &config);
@@ -336,6 +343,10 @@ static void config_load(void)
     callia.fonts = config.fonts;
     callia.look = config.look;
     callia.sections = config.sections;
+    if (config.share != callia_share_login) {
+        callia_share_login = config.share;
+        share_look(); /* Shared now, or taken back. */
+    }
     if (gallery_blur(callia.look.blur))
         services_changed(WATCH_WALLPAPER); /* The glass's backdrop, blurred again under its name. */
     if (changed && callia.theme.count)
@@ -901,6 +912,11 @@ static void surface_draw(void *data, DeskWindow *window)
         surface->closing = true; /* It has left: close it from the loop. */
     else if (moving)
         window->dirty = true; /* Draw again on the next frame callback. */
+}
+
+const char *callia_palette_path(void)
+{
+    return callia.palette_path;
 }
 
 void app_quit(void)
@@ -1575,6 +1591,7 @@ static void directory_changed(void)
 static void palette_changed(void)
 {
     theme_load();
+    share_look();
     struct component *component, *next;
     wl_list_for_each_safe(component, next, &callia.components, link) {
         if (!component->script)
@@ -2914,7 +2931,7 @@ static int loop_timeout(void)
             soonest = deadline;
     }
     double services[] = {battery_deadline(), status_deadline(now), audio_deadline(), notifications_deadline(),
-                        wallpaper_deadline()};
+                        wallpaper_deadline(), callia_greeter ? greetd_deadline() : -1};
     for (size_t i = 0; i < sizeof services / sizeof *services; ++i) {
         if (services[i] >= 0 && (soonest < 0 || services[i] < soonest))
             soonest = services[i];
@@ -3081,7 +3098,7 @@ static int run(const char *directory, const char *app)
     errors_update();
 
     enum { FD_DISPLAY, FD_INOTIFY, FD_PALETTE, FD_SIGNAL, FD_AUDIO, FD_BATTERY, FD_REPEAT, FD_IPC, FD_NOTIFY, FD_WALLPAPER, FD_GALLERY,
-           FD_GREETD, FD_STATUS, FD_FIXED = FD_STATUS + STATUS_FDS };
+           FD_GREETD, FD_OPTIONS, FD_OPTIONS_USER, FD_OPTIONS_LOCAL, FD_STATUS, FD_FIXED = FD_STATUS + STATUS_FDS };
     int status = 0;
     while (callia.running) {
         surfaces_update();
@@ -3113,6 +3130,10 @@ static int run(const char *directory, const char *app)
         wallpaper_pollfd(&fds[FD_WALLPAPER]);
         fds[FD_GALLERY] = (struct pollfd){gallery_fd(), POLLIN, 0};
         fds[FD_GREETD] = (struct pollfd){callia_greeter ? greetd_fd() : -1, POLLIN, 0};
+        if (callia_greeter)
+            greetd_watch_pollfds(&fds[FD_OPTIONS]);
+        else
+            fds[FD_OPTIONS] = fds[FD_OPTIONS_USER] = fds[FD_OPTIONS_LOCAL] = (struct pollfd){-1, 0, 0};
         /* Each script's commands and files, in component order. */
         size_t used = FD_FIXED;
         struct component *component, *next;
@@ -3180,6 +3201,13 @@ static int run(const char *directory, const char *app)
         battery_dispatch(fds[FD_BATTERY].revents & POLLIN, now);
         if (callia_greeter) {
             greetd_dispatch(fds[FD_GREETD].revents);
+            gallery_dispatch(fds[FD_GALLERY].revents & POLLIN);
+            greetd_deadline(); /* Past it, the theme's exit has played: go. */
+            if (greetd_watch_dispatch(&fds[FD_OPTIONS]) && !greeter_fell_back) {
+                struct component *main_lua = component_find("main.lua");
+                if (main_lua)
+                    component_load(main_lua); /* The options changed: the theme runs again. */
+            }
         } else {
             audio_tick(now);
             status_dispatch(now);
@@ -3225,6 +3253,7 @@ static int run(const char *directory, const char *app)
     apps_stop();
     notifications_stop();
     wallpaper_stop();
+    share_stop();
     status_stop();
     capture_finish();
     compositor_finish();
