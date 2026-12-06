@@ -631,6 +631,30 @@ static void popup_sync(struct surface *surface, const Node *node, const Node *an
     desk_window_redraw(&popup->window);
 }
 
+/* The ring on the widget Tab went to, and on no other: a subtree copied
+   from the last build may have brought one. */
+static void clear_rings(Node *node)
+{
+    node->ring = false;
+    for (int i = 0; i < node->child_count; ++i)
+        clear_rings(node->children[i]);
+}
+
+static int path_to(Node *node, uint64_t key, Node **path, int depth, int max);
+
+static void surface_ring(struct surface *surface)
+{
+    Node *root = surface->tree.root;
+    if (!root)
+        return;
+    clear_rings(root);
+    uint64_t focus = surface->focus_shown && surface->widgets ? widgets_focus(surface->widgets) : 0;
+    Node *path[MAX_PATH];
+    int count = focus ? path_to(root, focus, path, 0, MAX_PATH) : 0;
+    if (count && path[count - 1]->kind != NODE_INPUT)
+        path[count - 1]->ring = true;
+}
+
 /* Build the surface's own tree from the script, for its output and with
    the pointer's hover. A failure keeps the tree it has. A popup's build
    is its parent's. */
@@ -650,14 +674,14 @@ static bool surface_build(struct surface *surface)
         .widgets = surface->widgets,
     };
     /* What's hovered in its popup counts too: the popup's widgets are built
-       here. So does a widget Tab went to, which looks hovered. */
+       here. So does the item Tab or an arrow key went to in a popup, which
+       looks hovered, as a menu's does (elsewhere it gets a ring). */
     struct surface *popup = surface->popup;
-    uint64_t focus = surface->focus_shown && surface->widgets ? widgets_focus(surface->widgets) : 0;
     uint64_t popup_focus = popup && popup->focus_shown && popup->widgets ? widgets_focus(popup->widgets) : 0;
     uint64_t *both = NULL;
-    if ((popup && popup->hovered_count) || focus || popup_focus) {
+    if ((popup && popup->hovered_count) || popup_focus) {
         size_t extra = popup ? popup->hovered_count : 0;
-        both = malloc(sizeof *both * (surface->hovered_count + extra + 2));
+        both = malloc(sizeof *both * (surface->hovered_count + extra + 1));
         if (both) {
             size_t n = 0;
             if (surface->hovered_count)
@@ -666,8 +690,6 @@ static bool surface_build(struct surface *surface)
             if (extra)
                 memcpy(both + n, popup->hovered, sizeof *both * extra);
             n += extra;
-            if (focus)
-                both[n++] = focus;
             if (popup_focus)
                 both[n++] = popup_focus;
             context.hovered = both;
@@ -694,6 +716,7 @@ static bool surface_build(struct surface *surface)
     tree_free(&old);
     if (surface->anims)
         anim_reconcile(surface->anims, surface->tree.root, now_seconds());
+    surface_ring(surface);
     surface_layout(surface);
     popup_sync(surface, lifted, anchor);
     return true;
@@ -859,6 +882,7 @@ static void surface_draw(void *data, DeskWindow *window)
         moving |= left > 0;
     }
     surface_place(surface);
+    render_ring_color(role_color(DESK_ACCENT));
     render_draw(surface->target, width, height, scale, root, component->error != NULL, role_color(DESK_URGENT));
     desk_window_present(window);
     if (!render_swap(surface->target))

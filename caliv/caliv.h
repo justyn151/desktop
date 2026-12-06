@@ -221,6 +221,7 @@ struct Node {
     Color placeholder_color, selection_color, cursor_color;
     size_t text_cursor, text_anchor; /* Byte offsets into text. */
     bool focused;
+    bool ring;               /* Tab's focus is on it: a ring around it in the accent. */
     bool autofocus;          /* focus = true: takes the keyboard when built. */
     bool secret;         /* An Input showing a dot for each character: passwords. */
     float scroll_x;          /* How far the text is moved left to show the cursor. */
@@ -652,6 +653,8 @@ void render_target_close(RenderTarget *target);
 /* Where the next surface drawn sits on its output, and the output's size,
    in logical pixels; a width of 0 when unknown. */
 void render_set_screen(double x, double y, double width, double height);
+/* The colour of the ring around the widget Tab's focus is on. */
+void render_ring_color(Color color);
 void render_draw(RenderTarget *target, int width, int height, double scale, const Node *root, bool outline,
                  Color outline_color);
 bool render_swap(RenderTarget *target);

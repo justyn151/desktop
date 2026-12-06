@@ -1322,6 +1322,23 @@ static void draw_arc(const Node *node, Rect r, double scale, float opacity)
     quad(r, r, no_uv);
 }
 
+static Color ring_color = {0.5f, 0.6f, 1, 1};
+
+void render_ring_color(Color color)
+{
+    ring_color = color;
+}
+
+/* Tab's focus: a ring 3 pixels outside the widget, following its corners. */
+static void draw_ring(const Node *node, Rect r, double scale, float opacity)
+{
+    float gap = (float)(3 * scale);
+    Node ring = {.kind = NODE_BOX, .opacity = 1, .scale = 1, .border = 2, .border_color = ring_color};
+    for (int i = 0; i < 4; ++i)
+        ring.radius[i] = node->radius[i] > 0 ? node->radius[i] + 3 : 0;
+    draw_shape(&ring, (Rect){r.x - gap, r.y - gap, r.w + 2 * gap, r.h + 2 * gap}, scale, opacity);
+}
+
 static void draw_node(const Node *node, struct draw *draw, float opacity)
 {
     opacity *= node->opacity;
@@ -1418,6 +1435,8 @@ done:
         draw->shaped_count = saved_shaped_count;
         set_clips(draw);
     }
+    if (node->ring && node->reveal > 0)
+        draw_ring(node, r, draw->scale, opacity);
     if (draw->transformed != parent_transformed || memcmp(&draw->matrix, &parent, sizeof parent) != 0) {
         draw->matrix = parent;
         draw->transformed = parent_transformed;

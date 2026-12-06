@@ -424,9 +424,11 @@ the focus through the widgets that take it, in the order they're drawn,
 round from the end: Inputs, and widgets with `on_click` that hold none of
 their own (a backdrop that closes a panel when clicked holds the panel's
 buttons, so Tab skips it). Return or Space then clicks the one it's on
-(`on_click("left")`). The widget it's on looks hovered, its `hovered = {
-... }` applied, until the pointer moves onto another widget. In a `Popup`,
-Down and Up move it too, and Escape closes the popup. A handler that takes
+(`on_click("left")`). The widget it's on has a ring around it in the
+accent, following its corners, until the pointer moves onto another
+widget. In a `Popup`, Down and Up move it too and the item it's on looks
+hovered instead (its `hovered = { ... }` applied), as a menu's does;
+Escape closes the popup. A handler that takes
 Tab, as the launcher's does, keeps it.
 
 Shortcuts are an `on_key` from `ui.keys`, which takes names such as
