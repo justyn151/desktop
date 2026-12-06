@@ -20,7 +20,7 @@ local card_width = 232
 local thumb_width, thumb_height = card_width - 16, 136
 local per_row = 5
 
-local icons = { window = "\u{f05b2}" }
+local icons = { window = "\u{f05b2}", close = "\u{f0156}" }
 
 local open = state(false)
 local order = state({})   -- The window ids when it opened, most recent first.
@@ -41,6 +41,11 @@ local function listed()
   return list
 end
 
+-- The selection, kept to the windows still open as some close.
+local function chosen_index(count)
+  return math.max(1, math.min(selected.value, count))
+end
+
 local function capture_all()
   for _, id in ipairs(order.value) do compositor.capture(id) end
 end
@@ -53,7 +58,7 @@ end
 
 local function commit()
   local list = listed()
-  local w = list[selected.value]
+  local w = list[chosen_index(#list)]
   close()
   if w then compositor.focus(w.id) end
 end
@@ -61,7 +66,7 @@ end
 local function move(by)
   local count = #listed()
   if count == 0 then return end
-  selected.value = (selected.value - 1 + by) % count + 1
+  selected.value = (chosen_index(count) - 1 + by) % count + 1
 end
 
 local function start(by)
@@ -107,15 +112,23 @@ local function thumbnail(w)
   }
 end
 
-local function card(w, i)
+-- Closes the window; the switcher stays open on the others.
+local function close_window(w)
+  compositor.close(w.id)
+end
+
+local function card(w, i, count)
   local app = apps.for_window(w.app_id)
   local title = w.title ~= "" and w.title or (app and app.name) or w.app_id
-  local chosen = i == selected.value
+  local chosen = i == chosen_index(count)
+  -- Fades between versions of one colour: from clear (transparent white)
+  -- a dark colour would pass through grey and flash.
+  local fill = chosen and callia.alpha(primary, 0.16) or callia.alpha(container, 0)
   return Column {
     id = "w" .. w.id,
     width = card_width, padding = 8, gap = 8, radius = style.round(20),
-    background = chosen and callia.alpha(primary, 0.16) or clear,
-    border = 2, border_color = chosen and primary or clear,
+    background = fill,
+    border = 2, border_color = chosen and primary or callia.alpha(primary, 0),
     hovered = not chosen and { background = container } or nil,
     pressed = { scale = 0.97 },
     cursor = "pointer",
@@ -127,11 +140,23 @@ local function card(w, i)
         or Icon { icons.window, size = 16, color = on_variant },
       Text { title, font = font .. (chosen and ":semibold" or ""), size = 13,
              color = chosen and on_surface or on_variant,
-             max_width = card_width - 50, wrap = true, max_lines = 1 },
+             max_width = card_width - 80, wrap = true, max_lines = 1 },
+      Spacer { grow = 1 },
+      Box {
+        id = "close" .. w.id,
+        width = 24, height = 24, radius = style.round(12), justify = "center", align = "center",
+        background = callia.alpha(style.danger, 0),
+        hovered = { background = style.danger },
+        pressed = { scale = 0.9 },
+        animate = { background = style.soft, scale = style.quick },
+        cursor = "pointer",
+        on_click = function() close_window(w) end,
+        Icon { icons.close, size = 14, color = on_variant },
+      },
     },
     Box {
       width = thumb_width, height = thumb_height, radius = style.round(12), clip = true,
-      background = container, justify = "center", align = "center",
+      background = "#00000033", justify = "center", align = "center",
       thumbnail(w),
     },
   }
@@ -144,7 +169,7 @@ local function rows()
       row = { gap = 6, align = "start" }
       out[#out + 1] = row
     end
-    row[#row + 1] = card(w, i)
+    row[#row + 1] = card(w, i, #list)
   end
   for i, r in ipairs(out) do out[i] = Row(r) end
   return out
@@ -157,7 +182,8 @@ return Layer {
   output = "focused",
   keyboard = "exclusive",
   namespace = "callia-switcher",
-  visible = function() return open.value end,
+  -- Hidden once every window in it has closed (its × buttons).
+  visible = function() return open.value and #listed() > 0 end,
   -- Alt let go: switch. Sent on getting the keyboard too, so a quick tap
   -- that let go before it showed switches at once.
   on_mods = function(mods)
