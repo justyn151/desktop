@@ -171,7 +171,8 @@ end
 
 local function font_choice(name)
   local key = picking.value
-  local first = (get("caliv", "font", key or "sans", ""):match("^%s*([^,]*)") or ""):lower()
+  local using = key == "mono" and theme.font or theme.sans
+  local first = (using:match("^%s*([^,:]*)") or ""):lower()
   local chosen = first == name:lower()
   return Row {
     height = 34, padding = { 0, 12 }, gap = 10, radius = style.round(10), cursor = "pointer",
@@ -227,8 +228,13 @@ local function font_picker(key)
                          ui.text("No font is called that", { size = 13, color = style.on_variant }) }
           end
           -- A new search starts at the top: its own Scroll.
+          -- It opens at the font in use.
+          local using = key == "mono" and theme.font or theme.sans -- With the default when unset.
+          local first = (using:match("^%s*([^,:]*)") or ""):lower()
+          local at
+          for i, name in ipairs(list) do if name:lower() == first then at = i break end end
           return Scroll { id = "fonts:" .. font_search.value, height = math.min(340, #list * 36), gap = 2, items = list,
-                          row = font_choice, key = font_name, row_height = 34 }
+                          row = font_choice, key = font_name, row_height = 34, start = at }
         end,
       }
     end,

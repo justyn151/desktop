@@ -302,6 +302,39 @@ static const AnimSpec scroll_spring = {.kind = ANIM_SPRING, .stiffness = 260, .d
 
 /* Before layout */
 
+static Node *find_focusable_id(Node *node, const char *id)
+{
+    if (node->ghost)
+        return NULL;
+    if (node->id && strcmp(node->id, id) == 0 &&
+        (node->kind == NODE_INPUT || (node->events & (EVENT_CLICK | EVENT_DRAG))))
+        return node;
+    for (int i = 0; i < node->child_count; ++i) {
+        Node *found = find_focusable_id(node->children[i], id);
+        if (found)
+            return found;
+    }
+    return NULL;
+}
+
+bool widgets_focus_id(Widgets *widgets, Tree *tree, const char *id)
+{
+    Node *node = tree->root ? find_focusable_id(tree->root, id) : NULL;
+    if (!node)
+        return false;
+    widgets->focus = node->key;
+    mark_focus(widgets, tree->root);
+    return true;
+}
+
+float widgets_start_offset(const Node *node)
+{
+    /* Two rows above it show, so it's plainly where the list opened. */
+    if (!node->virtual_rows || node->start_row <= 0)
+        return 0;
+    return fmaxf(0, (float)(node->start_row - 2) * (node->row_height + node->gap));
+}
+
 static bool apply_scrolls(Widgets *widgets, Node *node, double dt)
 {
     bool moving = false;
@@ -313,6 +346,7 @@ static bool apply_scrolls(Widgets *widgets, Node *node, double dt)
                 widgets->scrolls = grown;
                 scroll = &grown[widgets->scroll_count++];
                 *scroll = (struct scroll){.key = node->key};
+                scroll->offset = scroll->target = widgets_start_offset(node);
             }
         }
         if (scroll) {

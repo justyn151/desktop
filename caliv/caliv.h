@@ -233,6 +233,7 @@ struct Node {
     int virtual_rows;        /* A Scroll of items: how many rows in all, of which only those near the view are built. */
     float row_height;        /* ... each this high, gap between. */
     int row_index;           /* A row of one: its place among them all. */
+    int start_row;           /* A Scroll of items: the row it opens at (start), -1 for the top. */
     bool popup;              /* A Popup: a column shown in a popup surface of its own, next to its parent. */
     int popup_place;         /* ... POPUP_* */
     float popup_offset;      /* ... this far from it. */
@@ -372,6 +373,10 @@ uint64_t widgets_focus(const Widgets *widgets);
    before (-1), round from the end; its key, or 0 for none. */
 uint64_t widgets_focus_move(Widgets *widgets, Tree *tree, int by);
 void widgets_focus_clear(Widgets *widgets, Tree *tree);
+/* The focus to the widget with this id that takes it; whether there was one. */
+bool widgets_focus_id(Widgets *widgets, Tree *tree, const char *id);
+/* Where a Scroll of items with start opens, in pixels from the top. */
+float widgets_start_offset(const Node *node);
 /* The Scrolls around key's widget scroll to show it; whether one moved. */
 bool widgets_show(Widgets *widgets, Tree *tree, uint64_t key);
 /* A key for the focused Input: DESK_TEXT_*, and its text after. */
@@ -441,6 +446,8 @@ void script_forget(Script *script, const void *slot);
 
 /* Something a binding read has changed since the last build. */
 bool script_dirty(const Script *script);
+/* What caliv.focus asked for, the caller's to free; NULL when nothing. */
+char *script_take_focus(Script *script);
 
 enum {
     WATCH_SECOND = 1 << 0,   /* A binding read the clock to the second. */

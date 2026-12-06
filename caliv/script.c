@@ -189,6 +189,7 @@ struct Script {
     int root; /* Registry reference to the Layer table. */
     int on_message; /* Registry reference to caliv.on_message's function, or LUA_NOREF. */
     bool building, dirty;
+    char *focus_request; /* caliv.focus(id): the widget to focus after the next build. */
     unsigned watches;
 
     struct cell **cells;
@@ -779,6 +780,30 @@ static int caliv_send(lua_State *L)
     if (!components_post(count, words))
         return luaL_error(L, "out of memory");
     return 0;
+}
+
+/* caliv.focus(id): the widget with this id takes the keyboard's focus, with
+   its ring, after the next build. For a widget that's replaced when chosen,
+   such as one of a segmented choice's options. */
+static int caliv_focus(lua_State *L)
+{
+    Script *script = script_of(L);
+    const char *id = luaL_checkstring(L, 1);
+    char *copy = strdup(id);
+    if (!copy)
+        return luaL_error(L, "out of memory");
+    free(script->focus_request);
+    script->focus_request = copy;
+    script->dirty = true;
+    return 0;
+}
+
+char *script_take_focus(Script *script)
+{
+    char *id = script ? script->focus_request : NULL;
+    if (script)
+        script->focus_request = NULL;
+    return id;
 }
 
 /* caliv.quit(): an app's window closes and the app ends. Not in the shell. */
@@ -1399,6 +1424,7 @@ static void open_environment(Script *script)
     set_function(L, "on_message", caliv_on_message);
     set_function(L, "send", caliv_send);
     set_function(L, "quit", caliv_quit);
+    set_function(L, "focus", caliv_focus);
     if (caliv_config_directory) {
         lua_pushstring(L, caliv_config_directory);
         lua_setfield(L, -2, "directory");
@@ -1647,7 +1673,7 @@ static const char *const image_keys[] = {"path", "fit", "previous", "map", "prog
 static const char *const input_keys[] = {"value", "placeholder", "font", "size", "color", "placeholder_color",
                                          "selection_color", "cursor_color", "on_change", "on_submit", "focus",
                                          "secret", NULL};
-static const char *const scroll_keys[] = {"follow", "scrollbar", "items", "row", "key", "row_height", NULL};
+static const char *const scroll_keys[] = {"follow", "scrollbar", "items", "row", "key", "row_height", "start", NULL};
 static const char *const popup_keys[] = {"place", "offset", "on_close", NULL};
 static const char *const arc_keys[] = {"from", "to", "thickness", "color", "track", NULL};
 static const char *const layer_keys[] = {"layer", "anchor", "margin", "exclusive", "output",
@@ -2509,12 +2535,16 @@ static void read_rows(Script *script, int t, Node *node)
     int key = type == LUA_TFUNCTION ? lua_gettop(L) : 0;
     int count = (int)lua_rawlen(L, items);
     node->virtual_rows = count;
+    node->start_row = (int)number_field(script, t, "start", 0, 0, (float)(count > 0 ? count : 1)) - 1;
 
     /* What's in view, from the last layout; before one, the top. */
     float pitch = node->row_height + node->gap;
     float top = 0, bottom = node->height > 0 ? node->height : 1080;
-    if (script->context && script->context->widgets)
-        widgets_scroll_view(script->context->widgets, node->key, &top, &bottom);
+    if (!script->context || !script->context->widgets ||
+        !widgets_scroll_view(script->context->widgets, node->key, &top, &bottom)) {
+        top = widgets_start_offset(node); /* Opening: at start. */
+        bottom += top;
+    }
     float margin = bottom - top;
     int first = (int)floorf((top - margin) / pitch), last = (int)ceilf((bottom + margin) / pitch);
     if (first < 0)
@@ -3528,5 +3558,6 @@ void script_close(Script *script)
     free(script->error);
     free(script->taken);
     free(script->name);
+    free(script->focus_request);
     free(script);
 }

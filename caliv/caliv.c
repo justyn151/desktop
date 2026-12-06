@@ -716,6 +716,10 @@ static bool surface_build(struct surface *surface)
     tree_free(&old);
     if (surface->anims)
         anim_reconcile(surface->anims, surface->tree.root, now_seconds());
+    char *wanted = script_take_focus(component->script);
+    if (wanted && surface->widgets && widgets_focus_id(surface->widgets, &surface->tree, wanted))
+        surface->focus_shown = true;
+    free(wanted);
     surface_ring(surface);
     surface_layout(surface);
     popup_sync(surface, lifted, anchor);

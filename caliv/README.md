@@ -296,6 +296,8 @@ item's one widget, `row_height` high; `key(item)`, a string or number of its
 own, follows the item where it moves (without it, an item is its place).
 Each row is a scope: it's built again when the item, `row` or something it
 read changes, so keep an item's table the same while it doesn't change.
+`start = i` opens it at item `i` (two rows above it show), as the font
+picker opens at the font in use; it applies when the Scroll first shows.
 A Scroll with `items` takes no other children, and `follow` doesn't apply.
 
 ### Properties
@@ -574,6 +576,7 @@ pops up when the volume changes:
 |---|---|
 | `caliv.on_change(source, f)` | `source()` runs again whenever what it read changes: a service, a state (`state`, `caliv.keep`, `exec.poll`, `exec.watch`, a watched file); when its value is different, `f(now, before)` runs. Not for the first value |
 | `caliv.on_message(f)` | `f(word, ...)` gets what `caliv msg NAME word ...` sends; an error in it is the sender's error too |
+| `caliv.focus(id)` | The widget with this `id` takes the keyboard's focus, with its ring, after the next build; `ui.segmented` moves it with Left and Right this way |
 | `caliv.quit()` | In an app: its window closes and the app ends. Settings binds it to Ctrl+Q and Ctrl+W |
 | `caliv.send(name, word, ...)` | Hand words to another component's `on_message`, as `caliv msg` does, on the loop's next turn; a failure goes to stderr. The bar opens the mixer this way |
 

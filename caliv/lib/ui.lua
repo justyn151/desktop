@@ -118,10 +118,21 @@ end
 -- A row of choices, one of them selected.
 function ui.segmented(t)
   local items = {}
+  local function id_of(option) return (t.id or "segmented") .. ":" .. tostring(option[1]) end
   for i, option in ipairs(t.options) do
     local chosen = option[1] == t.value
     items[#items + 1] = Box {
-      id = (t.id or "segmented") .. ":" .. tostring(option[1]),
+      id = id_of(option),
+      -- Tab to an option, then Left and Right choose the one beside it, and the focus goes along.
+      on_key = function(key)
+        local next = t.options[i + (key == "Right" and 1 or key == "Left" and -1 or 0)]
+        if next == option or (key ~= "Left" and key ~= "Right") then return false end
+        if next then
+          if t.on_change then t.on_change(next[1]) end
+          caliv.focus(id_of(next))
+        end
+        return true
+      end,
       height = 32, padding = { 0, 14 }, radius = style.round(16), cursor = "pointer",
       background = chosen and style.primary or style.clear,
       hovered = not chosen and { background = caliv.alpha(style.on_surface, 0.08) } or nil,

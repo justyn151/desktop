@@ -84,6 +84,7 @@ void node_defaults(Node *node, enum node_kind kind)
     node->align = kind == NODE_COLUMN || kind == NODE_SCROLL ? ALIGN_STRETCH : ALIGN_CENTER;
     node->justify = ALIGN_START;
     node->grow = kind == NODE_SPACER ? 1 : 0;
+    node->start_row = -1;
     node->color = (Color){1, 1, 1, 1};
     node->size = 14;
     node->fit = FIT_CONTAIN;
