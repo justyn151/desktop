@@ -40,7 +40,7 @@ It is not the authentication. greetd does that, through PAM, as root; login asks
   | `greeter` | What it is |
   |---|---|
   | `greeter.users` | The users: name, real name, avatar, the last session, whether logged in already |
-  | `greeter.sessions` | The sessions from `wayland-sessions` (and `xsessions`, shown only if an X server is installed): name, comment, the default |
+  | `greeter.sessions` | The sessions from `wayland-sessions`: name, comment, the default |
   | `greeter.layouts`, `greeter.layout` | Keyboard layouts and the one in use, settable |
   | `greeter.login(user, password, session)` | Starts greetd's conversation; resolves to success or an error |
   | `greeter.prompt` | For more than a password (a second factor, an expired password, fingerprint): greetd's current message, its kind, and `greeter.answer(text)` |
@@ -54,6 +54,7 @@ It is not the authentication. greetd does that, through PAM, as root; login asks
 - **The user's own look, shared on purpose.** The greeter can't read anyone's home. A user who wants their wallpaper, colours and avatar on the login screen gets them through `/var/lib/login/USER/`, a folder they own and `greeter` can read, which callia writes when the wallpaper, palette or style changes. Themes see it as `greeter.users[i].wallpaper` and `.palette` and choose whether to use it. The install script creates the folder ([arch-install-roadmap.md](arch-install-roadmap.md)).
 - **Avatars** from `/var/lib/AccountsService/icons/USER` when it exists (where SDDM and GNOME look), else `/var/lib/login/USER/avatar.png`, else the user's initials on a palette colour.
 - **Never a dead end.** greetd's config runs a wrapper, not the greeter directly. A theme that fails to load or throws is replaced by the built-in fallback theme (a plain field on a plain background, embedded in callia, no options), with the error on screen for the admin. If callia or livia themselves exit with an error three times running, the wrapper runs `agreety`, greetd's text greeter. A TTY on tty2 stays as well.
+- **Wayland sessions only.** `xsessions` isn't read; an X session would need an X server started by greetd's session wrapper, and nothing on this desktop needs one.
 - **Config in `/etc/login.conf`** (desk's INI): the current theme, the default session and user, whether users are listed or a name is asked, the users hidden from the list (`hide_users`, `min_uid`, `max_uid`), autologin, numlock at start, the keyboard layout. login's state (last user, last session per user) is in `/var/lib/login/greeter/`.
 
 ## 0.1: Log in
@@ -120,4 +121,3 @@ It is not the authentication. greetd does that, through PAM, as root; login asks
 
 - Whether livia's greeter mode should also be what lock uses, so one theme draws both.
 - Whether to share the user's wallpaper by copying (now) or by a bind mount the session sets up, for large videos.
-- Whether X11 sessions should be offered at all (they need an X server started by greetd's session wrapper), or Wayland only.
