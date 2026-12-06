@@ -42,6 +42,7 @@ apps/          the C applications and tools
   deal/ lead/ files/ view/ page/ mark/ shot/ vol/ notify/ wall/
 distro/        the distribution
   lfsdev/ recipes/ pkg/
+  arch/        the Arch install script and its package list (arch-install-roadmap.md)
 legacy/        programs callia or livia replaced; kept to read, not built
   run/ bar/ net/ blue/        (and dwl/ after livia 1.0)
 docs/          roadmaps and notes

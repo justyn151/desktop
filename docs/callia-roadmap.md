@@ -392,7 +392,7 @@ apps      Lua: files.lua, view.lua, page.lua, ... (+ their own C, if any, as mod
 
 1. **vol's mixer, blue and net as windows:** they're already panels in 0.5, so they only need the `Window` root.
 2. **view:** a small app that tests textures, async decoding and zoom gestures.
-3. **files:** the biggest win and the biggest test (11k lines of C, most of it UI), covering lists, text fields, drag and drop and the portal.
+3. **files:** the biggest win and the biggest test (11k lines of C, most of it UI), covering lists, text fields, drag and drop and the portal. The plan is [files-callia-roadmap.md](files-callia-roadmap.md).
 4. **page and mark:** the Lua UI around their C renderers.
 
 **What stays C:** deal and lead (a terminal's grid renderer is the app; their config could move to Lua), lock (security), wall's renderer, shot's capture, clip's daemon and the compositor.

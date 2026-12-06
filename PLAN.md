@@ -535,6 +535,10 @@ Open questions: the name; our own init in place of runit, much later, if ever; t
 
 The programs callia replaced (run, bar, net, blue; vol's mixer window and wall's browser as parts) move to `legacy/`, and dwl joins them after livia 1.0. The rest is grouped into `apps/` and `distro/` beside callia, livia and desk, with one Makefile at the root. The plan is [docs/restructure-roadmap.md](docs/restructure-roadmap.md).
 
+## Installing on Arch (planned 2026-12-06)
+
+One script, run from the Arch ISO, that installs vanilla Arch with only what the desktop needs (NetworkManager, BlueZ, git, PipeWire, the fonts and libraries), then clones, builds and installs this repository, with livia as the session and login (greetd) as the way in. `--desktop` does only the desktop part on an Arch that's already installed. It's the way onto this desktop until the distro (Phase 8) replaces Arch. The plan is [docs/arch-install-roadmap.md](docs/arch-install-roadmap.md); login's is [docs/login-roadmap.md](docs/login-roadmap.md).
+
 ---
 
 ## The 32 projects
@@ -564,13 +568,13 @@ The programs callia replaced (run, bar, net, blue; vol's mixer window and wall's
 | 14 | `power` | Session and power controls: logout, suspend, reboot, shutdown |
 | 15 | `mount` | Storage and removable-device manager (udisks2) |
 | 16 | `view` | Image viewer |
-| 17 | `files` | Graphical file manager, a normal mouse-first explorer; roadmap in `docs/files-roadmap.md` |
+| 17 | `files` | Graphical file manager, a normal mouse-first explorer; roadmap in `docs/files-roadmap.md`, its rewrite in callia (2.0) in `docs/files-callia-roadmap.md` |
 | 18 | `ctl` | Desktop configuration tool for fonts, theme and shared settings; the settings window, callia's first app, in its 0.9 |
 | 19 | `music` | Local music player |
 | 20 | `video` | Video frontend, with mpv as the playback backend |
 | 21 | `page` | PDF and document reader on libmupdf (PDF, EPUB, DOCX, ODT, and markdown through mark); 0.6 done, 1.0 next; roadmap in `docs/page-roadmap.md` |
 | 22 | shell | Lightweight Fish-inspired command interpreter |
-| 23 | `login` | Login screen, as a greetd greeter |
+| 23 | `login` | Login screen, as a greetd greeter: a callia component in livia's greeter mode; roadmap in `docs/login-roadmap.md` |
 | 24 | `pkg` | Build and install tool for the desktop repo, later the distro's package manager (Phase 8); roadmap in `docs/pkg-roadmap.md` |
 | 25 | toolkit | Shared GUI widgets, extracted from `desk` once `files` shows what is really common |
 | 26 | `mark` | Markdown viewer for the terminal: renders headings, emphasis, lists, tables, code blocks and links with deal's text attributes, in a pager |
