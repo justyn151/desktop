@@ -89,9 +89,17 @@ function ui.slider(t)
     if t.on_change and v ~= value then t.on_change(v) end
   end
   return Box {
-    id = t.id, width = width, height = 24, cursor = "pointer",
+    id = t.id, width = width, height = 24, cursor = "pointer", radius = style.round(12), -- For Tab's ring.
     on_drag = function(x) set(x) end,
     on_scroll = function(down) set(value - down * step * 5) end,
+    -- Tab stops at it (it has on_drag): Left and Right move it a twentieth, Home and End to the ends.
+    on_key = function(key)
+      local to = key == "Left" and value - 0.05 or key == "Right" and value + 0.05
+                 or key == "Home" and 0 or key == "End" and 1
+      if not to then return false end
+      set(to)
+      return true
+    end,
     Box {
       width = width, height = 6, radius = style.round(3), background = style.container_high, align = "start",
       Box { width = math.max(6, width * value), height = 6, radius = style.round(3), background = style.primary,

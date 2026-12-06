@@ -90,9 +90,15 @@ local function slider(id, value, muted, set, meter)
   local frac = math.max(0, math.min(1, value))
   local fill = muted and on_variant or primary
   return Box {
-      id = id, width = slider_width, height = 20, cursor = "pointer",
+      id = id, width = slider_width, height = 20, cursor = "pointer", radius = style.round(10), -- For Tab's ring.
       on_drag = function(x) set(math.floor(x * 100 + 0.5) / 100) end,
       on_scroll = function(down) set(math.max(0, math.min(1, value - down * 0.05))) end,
+      -- Tab to it, then Left and Right move this one (with nothing focused they're the volume).
+      on_key = function(key)
+        if key ~= "Left" and key ~= "Right" then return false end
+        set(math.max(0, math.min(1, value + (key == "Right" and 0.05 or -0.05))))
+        return true
+      end,
       -- What's playing (or being heard) now: a thin line under the track.
       meter and Box {
         width = slider_width, height = 2, radius = style.round(1), align = "start", translate_y = 7,

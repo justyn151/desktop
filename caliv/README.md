@@ -421,7 +421,8 @@ it types, if anything. Held keys repeat at the compositor's rate.
 
 A key no handler took does what it does in any app. Tab and Shift+Tab move
 the focus through the widgets that take it, in the order they're drawn,
-round from the end: Inputs, and widgets with `on_click` that hold none of
+round from the end: Inputs, and widgets with `on_click` or `on_drag` (a
+slider, whose `on_key` then moves it) that hold none of
 their own (a backdrop that closes a panel when clicked holds the panel's
 buttons, so Tab skips it). Return or Space then clicks the one it's on
 (`on_click("left")`). The widget it's on has a ring around it in the

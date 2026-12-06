@@ -227,8 +227,8 @@ static void sync_inputs(Widgets *widgets, Tree *tree, Node *node, uint64_t *auto
             *autofocus = node->key;
         if (node->key == widgets->focus)
             *focus_found = true;
-    } else if ((node->events & EVENT_CLICK) && !node->ghost && node->key == widgets->focus) {
-        *focus_found = true; /* A button Tab went to. */
+    } else if ((node->events & (EVENT_CLICK | EVENT_DRAG)) && !node->ghost && node->key == widgets->focus) {
+        *focus_found = true; /* A button or a slider Tab went to. */
     }
     for (int i = 0; i < node->child_count; ++i)
         sync_inputs(widgets, tree, node->children[i], autofocus, focus_found);
@@ -571,7 +571,7 @@ uint64_t widgets_focus(const Widgets *widgets)
 }
 
 /* What Tab stops at, in the order it's drawn: Inputs, and widgets with
-   on_click that hold none of their own (a backdrop that closes a panel
+   on_click or on_drag (a slider: its on_key moves it) that hold none of their own (a backdrop that closes a panel
    when clicked holds the panel's buttons, so it isn't one). */
 static bool focus_stops(Node *node, Node **stops, int *count, int most)
 {
@@ -582,7 +582,7 @@ static bool focus_stops(Node *node, Node **stops, int *count, int most)
         inner |= focus_stops(node->children[i], stops, count, most);
     if (inner)
         return true;
-    if (node->kind != NODE_INPUT && !(node->events & EVENT_CLICK))
+    if (node->kind != NODE_INPUT && !(node->events & (EVENT_CLICK | EVENT_DRAG)))
         return false;
     if (*count < most)
         stops[(*count)++] = node;
