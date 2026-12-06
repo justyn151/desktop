@@ -173,6 +173,7 @@ static void output_destroy(struct wl_listener *listener, void *data)
     struct output *output = wl_container_of(listener, output, destroy);
     layers_close(output);
     workspaces_output_gone(output->wlr_output);
+    toplevels_output_gone(output->wlr_output);
     output->wlr_output->data = NULL;
     wl_list_remove(&output->frame.link);
     wl_list_remove(&output->request_state.link);
@@ -344,7 +345,9 @@ int main(int argc, char **argv)
     livia.scene_layout = wlr_scene_attach_output_layout(livia.scene, livia.layout);
     wlr_xdg_output_manager_v1_create(livia.display, livia.layout);
     protocols_setup();
-    if (!lock_setup() || !workspaces_setup() || !mode_setup())
+    /* The window list before the mode, so a client binding them in order
+       has the handles livia-mode-v1's urgent events name. */
+    if (!lock_setup() || !workspaces_setup() || !toplevels_setup() || !mode_setup())
         return 1;
     livia.new_output.notify = new_output;
     wl_signal_add(&livia.backend->events.new_output, &livia.new_output);

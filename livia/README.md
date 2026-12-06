@@ -15,6 +15,14 @@ picker) float over the tiles; mod + middle click floats or tiles one.
 Switching back puts every window where it was. callia can follow and switch
 the mode through `livia-mode-v1` (`compositor.mode()`).
 
+0.8's compositor side is in: the window list through foreign toplevel
+management (focus, minimize, restore, maximize, fullscreen and close from a
+taskbar) and ext-foreign-toplevel-list; attention instead of stolen focus
+(xdg-activation without a token from the user's input, or X11 from the
+background, marks a window urgent, sent through `livia-mode-v1` version 2
+and the workspaces); and Super tapped alone opening callia's launcher.
+callia's side, the taskbar, is next.
+
 0.6 brought XWayland and games. X11 apps open as livia's windows,
 placed, focused, snapped and maximized like any other, with livia's title
 bar when they leave it to the window manager; their menus and tooltips go

@@ -52,7 +52,8 @@ static bool parse_modifier(const char *name, uint32_t *mod)
     return false;
 }
 
-/* "mod+shift+q": modifiers, then one key by its xkb name, case ignored. */
+/* "mod+shift+q": modifiers, then one key by its xkb name, case ignored; or
+   one modifier alone, "super", for a tap. */
 static bool parse_keys(struct parse *parse, const char *text, int line, uint32_t *mods, xkb_keysym_t *sym)
 {
     char *copy = strdup(text), *save = NULL;
@@ -78,8 +79,10 @@ static bool parse_keys(struct parse *parse, const char *text, int line, uint32_t
             ok = false;
         }
     }
-    if (ok && *sym == XKB_KEY_NoSymbol) {
-        report(parse, line, "'%s' has no key, only modifiers", text);
+    /* One modifier alone ("super") is tapped: pressed and let go with
+       nothing else between. */
+    if (ok && *sym == XKB_KEY_NoSymbol && (!*mods || (*mods & (*mods - 1)))) {
+        report(parse, line, "'%s' has no key, and only one modifier can be tapped alone", text);
         ok = false;
     }
     free(copy);

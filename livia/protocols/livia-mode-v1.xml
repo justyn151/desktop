@@ -4,11 +4,15 @@
     Part of livia, the desktop's compositor. Free to use, copy and change.
   </copyright>
 
-  <interface name="livia_mode_manager_v1" version="1">
+  <interface name="livia_mode_manager_v1" version="2">
     <description summary="the desktop's mode: floating or tiling">
       livia lays the whole desktop out one of two ways: windows floating,
       or tiled as Hyprland's dwindle. A client binds this global to follow the
       mode (callia's bar shows it) and to switch it.
+
+      Since version 2 it also says which windows ask for attention, which
+      wlr-foreign-toplevel-management has no state for: a window that asked
+      for focus without the user's say is urgent until it gets the focus.
     </description>
 
     <enum name="mode">
@@ -30,6 +34,18 @@
     <event name="mode">
       <description summary="the mode, on binding and whenever it changes"/>
       <arg name="mode" type="uint" enum="mode"/>
+    </event>
+
+    <event name="urgent" since="2">
+      <description summary="a window asks for attention, or no longer does">
+        Sent when a window becomes urgent or stops being urgent, and on
+        binding for each window urgent then, for the window's handle from
+        this client's zwlr_foreign_toplevel_manager_v1. A client that binds
+        that manager first has the handles these name; for a window it has
+        no handle for, nothing is sent.
+      </description>
+      <arg name="toplevel" type="object" interface="zwlr_foreign_toplevel_handle_v1"/>
+      <arg name="urgent" type="uint" summary="1 urgent, 0 not"/>
     </event>
   </interface>
 </protocol>

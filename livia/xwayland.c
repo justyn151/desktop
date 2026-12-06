@@ -121,11 +121,19 @@ static void x_request_configure(struct wl_listener *listener, void *data)
     window_arrange(window);
 }
 
+/* X11 has no tokens: an app may bring its own windows forward while it has
+   the focus (a dialog, another of its windows); from the background (Steam,
+   a download done) it only asks for attention. */
 static void x_request_activate(struct wl_listener *listener, void *data)
 {
     struct window *window = wl_container_of(listener, window, request_activate);
-    if (window->mapped)
+    struct window *focused = window_focused();
+    if (!window->mapped || livia.locked)
+        return;
+    if (focused && focused->xsurface && focused->xsurface->pid == window->xsurface->pid)
         window_activate(window);
+    else
+        window_set_urgent(window, true);
 }
 
 static void x_request_move(struct wl_listener *listener, void *data)

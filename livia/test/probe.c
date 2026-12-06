@@ -5,7 +5,10 @@
                              at least MINW by MINH; with move, a left press
                              asks livia to move it, as a title bar does;
                              with deco it asks for livia's title bar, with
-                             csd for none (xdg-decoration),
+                             csd for none (xdg-decoration); with activate,
+                             SIGUSR1 has it ask for focus (xdg-activation)
+                             with a token from no input, with
+                             activate=serial one from the last input it had,
                              printing what happens to it, one line each:
                              output W H, configure W H activated|inactive
                              [maximized] [fullscreen], decoration
@@ -26,6 +29,14 @@
                              frame, the tags as digits, the focused title
    probe mode [MODE]         livia's mode, "mode floating" or "mode tiling" as
                              it changes; MODE (floating, tiling) asked for
+   probe toplevels [ACTION TITLE]
+                             the window list (foreign toplevel management):
+                             "toplevel TITLE", then "state TITLE [activated]
+                             [minimized] [maximized] [fullscreen]" as it
+                             changes, "urgent TITLE 1|0" (livia-mode-v1) and
+                             "closed TITLE"; with ACTION (activate,
+                             minimize, restore, close) asked of TITLE's
+                             window, then it exits
    probe globals             print the globals, "global NAME VERSION" each
    probe input               read commands from stdin and send them through
                              a virtual keyboard and pointer, in the first
@@ -37,6 +48,8 @@
                              each, once livia has had it. */
 #define _GNU_SOURCE
 #include <linux/input-event-codes.h>
+#include <poll.h>
+#include <signal.h>
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -52,6 +65,8 @@
 #include "virtual-keyboard-unstable-v1-client-protocol.h"
 #include "wlr-virtual-pointer-unstable-v1-client-protocol.h"
 #include "dwl-ipc-unstable-v2-client-protocol.h"
+#include "wlr-foreign-toplevel-management-unstable-v1-client-protocol.h"
+#include "xdg-activation-v1-client-protocol.h"
 #include "livia-mode-v1-client-protocol.h"
 #include "pointer-constraints-unstable-v1-client-protocol.h"
 #include "relative-pointer-unstable-v1-client-protocol.h"
@@ -74,6 +89,9 @@ static struct zdwl_ipc_manager_v2 *ipc_manager;
 static struct zwp_pointer_constraints_v1 *constraints;
 static struct livia_mode_manager_v1 *mode_manager;
 static struct zwp_relative_pointer_manager_v1 *relative_manager;
+static struct zwlr_foreign_toplevel_manager_v1 *toplevel_manager;
+static struct xdg_activation_v1 *activation;
+static uint32_t last_serial; /* The last input event's, for activate=serial. */
 static bool lock_pointer; /* "lock": the pointer locked to the window, relative motion printed. */
 static struct ext_session_lock_v1 *session_lock; /* probe lock: Escape unlocks. */
 static const char *name = "probe";
@@ -149,7 +167,11 @@ static void registry_global(void *data, struct wl_registry *registry, uint32_t i
     else if (strcmp(interface, zxdg_decoration_manager_v1_interface.name) == 0)
         decoration_manager = wl_registry_bind(registry, id, &zxdg_decoration_manager_v1_interface, 1);
     else if (strcmp(interface, livia_mode_manager_v1_interface.name) == 0)
-        mode_manager = wl_registry_bind(registry, id, &livia_mode_manager_v1_interface, 1);
+        mode_manager = wl_registry_bind(registry, id, &livia_mode_manager_v1_interface, version < 2 ? version : 2);
+    else if (strcmp(interface, zwlr_foreign_toplevel_manager_v1_interface.name) == 0)
+        toplevel_manager = wl_registry_bind(registry, id, &zwlr_foreign_toplevel_manager_v1_interface, 3);
+    else if (strcmp(interface, xdg_activation_v1_interface.name) == 0)
+        activation = wl_registry_bind(registry, id, &xdg_activation_v1_interface, 1);
     else if (strcmp(interface, zwp_pointer_constraints_v1_interface.name) == 0)
         constraints = wl_registry_bind(registry, id, &zwp_pointer_constraints_v1_interface, 1);
     else if (strcmp(interface, zwp_relative_pointer_manager_v1_interface.name) == 0)
@@ -296,6 +318,7 @@ static const struct wl_keyboard_listener keyboard_listener = {
 static void pointer_enter(void *data, struct wl_pointer *p, uint32_t serial, struct wl_surface *s, wl_fixed_t x,
                           wl_fixed_t y)
 {
+    last_serial = serial;
     say("pointer %d %d", wl_fixed_to_int(x), wl_fixed_to_int(y));
 }
 
@@ -312,6 +335,7 @@ static void pointer_motion(void *data, struct wl_pointer *p, uint32_t time, wl_f
 static void pointer_button(void *data, struct wl_pointer *p, uint32_t serial, uint32_t time, uint32_t button,
                            uint32_t state)
 {
+    last_serial = serial;
     say("button %u %s", button, state ? "pressed" : "released");
     if (move_on_press && button == BTN_LEFT && state)
         xdg_toplevel_move(toplevel, seat, serial);
@@ -394,6 +418,37 @@ static void decoration_configure(void *data, struct zxdg_toplevel_decoration_v1 
 
 static const struct zxdg_toplevel_decoration_v1_listener decoration_listener = {.configure = decoration_configure};
 
+/* activate: SIGUSR1 has the window ask for focus. */
+static int activate_on; /* 1 with no input's serial, 2 with the last one. */
+static int signal_pipe[2] = {-1, -1};
+
+static void on_usr1(int signal)
+{
+    if (write(signal_pipe[1], "a", 1) < 0) {
+    }
+}
+
+static void token_done(void *data, struct xdg_activation_token_v1 *token, const char *text)
+{
+    xdg_activation_v1_activate(activation, text, surface);
+    xdg_activation_token_v1_destroy(token);
+    say("activation asked");
+}
+
+static const struct xdg_activation_token_v1_listener token_listener = {.done = token_done};
+
+static void request_activation(void)
+{
+    if (!activation)
+        return;
+    struct xdg_activation_token_v1 *token = xdg_activation_v1_get_activation_token(activation);
+    xdg_activation_token_v1_add_listener(token, &token_listener, NULL);
+    if (activate_on == 2)
+        xdg_activation_token_v1_set_serial(token, last_serial, seat);
+    xdg_activation_token_v1_set_surface(token, surface);
+    xdg_activation_token_v1_commit(token);
+}
+
 static int window(int argc, char **argv, struct wl_display *display)
 {
     /* Numbers: the size, then the minimum; words: what it does. */
@@ -408,6 +463,10 @@ static int window(int argc, char **argv, struct wl_display *display)
             client_side = true;
         else if (strcmp(argv[i], "lock") == 0)
             lock_pointer = true;
+        else if (strcmp(argv[i], "activate") == 0)
+            activate_on = 1;
+        else if (strcmp(argv[i], "activate=serial") == 0)
+            activate_on = 2;
         else if (count < 4)
             numbers[count++] = atoi(argv[i]);
     }
@@ -435,8 +494,42 @@ static int window(int argc, char **argv, struct wl_display *display)
                                                                      : ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE);
     }
     wl_surface_commit(surface);
-    while (running && wl_display_dispatch(display) != -1)
-        ;
+    if (!activate_on) {
+        while (running && wl_display_dispatch(display) != -1)
+            ;
+        say("gone");
+        return 0;
+    }
+    /* SIGUSR1 through a pipe, so the loop wakes for it. */
+    if (pipe(signal_pipe) < 0)
+        return 1;
+    struct sigaction action = {.sa_handler = on_usr1};
+    sigaction(SIGUSR1, &action, NULL);
+    while (running) {
+        while (wl_display_prepare_read(display) != 0)
+            wl_display_dispatch_pending(display);
+        wl_display_flush(display);
+        struct pollfd fds[2] = {{wl_display_get_fd(display), POLLIN, 0}, {signal_pipe[0], POLLIN, 0}};
+        if (poll(fds, 2, -1) < 0) {
+            wl_display_cancel_read(display);
+            continue;
+        }
+        if (fds[0].revents & POLLIN) {
+            if (wl_display_read_events(display) < 0)
+                break;
+        } else {
+            wl_display_cancel_read(display);
+        }
+        if (fds[0].revents & (POLLERR | POLLHUP))
+            break;
+        if (wl_display_dispatch_pending(display) < 0)
+            break;
+        if (fds[1].revents & POLLIN) {
+            char byte;
+            if (read(signal_pipe[0], &byte, 1) == 1)
+                request_activation();
+        }
+    }
     say("gone");
     return 0;
 }
@@ -572,7 +665,13 @@ static void mode_event(void *data, struct livia_mode_manager_v1 *m, uint32_t mod
     say("%s", mode == LIVIA_MODE_MANAGER_V1_MODE_TILING ? "tiling" : "floating");
 }
 
-static const struct livia_mode_manager_v1_listener mode_listener = {.mode = mode_event};
+static void mode_urgent_ignored(void *data, struct livia_mode_manager_v1 *m,
+                                struct zwlr_foreign_toplevel_handle_v1 *h, uint32_t urgent)
+{
+}
+
+static const struct livia_mode_manager_v1_listener mode_listener = {.mode = mode_event,
+                                                                     .urgent = mode_urgent_ignored};
 
 static int mode(int argc, char **argv, struct wl_display *display)
 {
@@ -581,6 +680,173 @@ static int mode(int argc, char **argv, struct wl_display *display)
         livia_mode_manager_v1_set_mode(mode_manager, strcmp(argv[2], "tiling") == 0
                                                          ? LIVIA_MODE_MANAGER_V1_MODE_TILING
                                                          : LIVIA_MODE_MANAGER_V1_MODE_FLOATING);
+    while (running && wl_display_dispatch(display) != -1)
+        ;
+    return 0;
+}
+
+/* probe toplevels: the window list */
+
+struct handle {
+    struct zwlr_foreign_toplevel_handle_v1 *handle;
+    char title[128];
+    char state[64];
+    char said[200];
+    bool announced;
+};
+
+static struct handle handles[32];
+static int handle_count;
+
+static struct handle *handle_of(struct zwlr_foreign_toplevel_handle_v1 *h)
+{
+    for (int i = 0; i < handle_count; ++i)
+        if (handles[i].handle == h)
+            return &handles[i];
+    return NULL;
+}
+
+static void handle_title(void *data, struct zwlr_foreign_toplevel_handle_v1 *h, const char *title)
+{
+    struct handle *handle = handle_of(h);
+    if (handle)
+        snprintf(handle->title, sizeof handle->title, "%s", title);
+}
+
+static void handle_app_id(void *data, struct zwlr_foreign_toplevel_handle_v1 *h, const char *app_id)
+{
+}
+
+static void handle_output_enter(void *data, struct zwlr_foreign_toplevel_handle_v1 *h, struct wl_output *o)
+{
+}
+
+static void handle_output_leave(void *data, struct zwlr_foreign_toplevel_handle_v1 *h, struct wl_output *o)
+{
+}
+
+static void handle_state(void *data, struct zwlr_foreign_toplevel_handle_v1 *h, struct wl_array *states)
+{
+    struct handle *handle = handle_of(h);
+    if (!handle)
+        return;
+    static const char *const names[] = {"maximized", "minimized", "activated", "fullscreen"};
+    static const int order[] = {2, 1, 0, 3}; /* activated, minimized, maximized, fullscreen */
+    bool on[4] = {false};
+    uint32_t *state;
+    wl_array_for_each(state, states) {
+        if (*state < 4)
+            on[*state] = true;
+    }
+    handle->state[0] = 0;
+    for (int i = 0; i < 4; ++i) {
+        if (on[order[i]]) {
+            strcat(handle->state, " ");
+            strcat(handle->state, names[order[i]]);
+        }
+    }
+}
+
+static void handle_done(void *data, struct zwlr_foreign_toplevel_handle_v1 *h)
+{
+    struct handle *handle = handle_of(h);
+    if (!handle)
+        return;
+    if (!handle->announced) {
+        handle->announced = true;
+        say("toplevel %s", handle->title);
+    }
+    char line[200];
+    snprintf(line, sizeof line, "state %s%s", handle->title, handle->state);
+    if (strcmp(line, handle->said) != 0) {
+        snprintf(handle->said, sizeof handle->said, "%s", line);
+        say("%s", line);
+    }
+}
+
+static void handle_closed(void *data, struct zwlr_foreign_toplevel_handle_v1 *h)
+{
+    struct handle *handle = handle_of(h);
+    if (handle) {
+        say("closed %s", handle->title);
+        handle->handle = NULL;
+    }
+    zwlr_foreign_toplevel_handle_v1_destroy(h);
+}
+
+static void handle_parent(void *data, struct zwlr_foreign_toplevel_handle_v1 *h,
+                          struct zwlr_foreign_toplevel_handle_v1 *parent)
+{
+}
+
+static const struct zwlr_foreign_toplevel_handle_v1_listener handle_listener = {
+    .title = handle_title,
+    .app_id = handle_app_id,
+    .output_enter = handle_output_enter,
+    .output_leave = handle_output_leave,
+    .state = handle_state,
+    .done = handle_done,
+    .closed = handle_closed,
+    .parent = handle_parent,
+};
+
+static void manager_toplevel(void *data, struct zwlr_foreign_toplevel_manager_v1 *m,
+                             struct zwlr_foreign_toplevel_handle_v1 *h)
+{
+    if (handle_count == (int)(sizeof handles / sizeof *handles)) {
+        zwlr_foreign_toplevel_handle_v1_destroy(h);
+        return;
+    }
+    handles[handle_count++] = (struct handle){.handle = h};
+    zwlr_foreign_toplevel_handle_v1_add_listener(h, &handle_listener, NULL);
+}
+
+static void manager_finished(void *data, struct zwlr_foreign_toplevel_manager_v1 *m)
+{
+}
+
+static const struct zwlr_foreign_toplevel_manager_v1_listener toplevel_manager_listener = {
+    .toplevel = manager_toplevel, .finished = manager_finished};
+
+static void toplevels_urgent(void *data, struct livia_mode_manager_v1 *m, struct zwlr_foreign_toplevel_handle_v1 *h,
+                             uint32_t urgent)
+{
+    struct handle *handle = handle_of(h);
+    if (handle)
+        say("urgent %s %u", handle->title, urgent);
+}
+
+static void toplevels_mode(void *data, struct livia_mode_manager_v1 *m, uint32_t value)
+{
+}
+
+static const struct livia_mode_manager_v1_listener toplevels_mode_listener = {.mode = toplevels_mode,
+                                                                               .urgent = toplevels_urgent};
+
+static int toplevels(int argc, char **argv, struct wl_display *display)
+{
+    zwlr_foreign_toplevel_manager_v1_add_listener(toplevel_manager, &toplevel_manager_listener, NULL);
+    if (mode_manager)
+        livia_mode_manager_v1_add_listener(mode_manager, &toplevels_mode_listener, NULL);
+    wl_display_roundtrip(display);
+    wl_display_roundtrip(display);
+    if (argc > 3) {
+        for (int i = 0; i < handle_count; ++i) {
+            struct zwlr_foreign_toplevel_handle_v1 *h = handles[i].handle;
+            if (!h || strcmp(handles[i].title, argv[3]) != 0)
+                continue;
+            if (strcmp(argv[2], "activate") == 0)
+                zwlr_foreign_toplevel_handle_v1_activate(h, seat);
+            else if (strcmp(argv[2], "minimize") == 0)
+                zwlr_foreign_toplevel_handle_v1_set_minimized(h);
+            else if (strcmp(argv[2], "restore") == 0)
+                zwlr_foreign_toplevel_handle_v1_unset_minimized(h);
+            else if (strcmp(argv[2], "close") == 0)
+                zwlr_foreign_toplevel_handle_v1_close(h);
+        }
+        wl_display_roundtrip(display);
+        return 0;
+    }
     while (running && wl_display_dispatch(display) != -1)
         ;
     return 0;
@@ -784,7 +1050,7 @@ int main(int argc, char **argv)
     bool usage = argc < 2 || (strcmp(argv[1], "window") != 0 && strcmp(argv[1], "input") != 0 &&
                               strcmp(argv[1], "layer") != 0 && strcmp(argv[1], "globals") != 0 &&
                               strcmp(argv[1], "lock") != 0 && strcmp(argv[1], "ipc") != 0 &&
-                              strcmp(argv[1], "mode") != 0) ||
+                              strcmp(argv[1], "mode") != 0 && strcmp(argv[1], "toplevels") != 0) ||
                  (strcmp(argv[1], "window") == 0 && argc < 3) || (strcmp(argv[1], "layer") == 0 && argc < 7);
     if (usage) {
         fprintf(stderr, "Usage: probe window NAME [W H [MINW MINH]] [move] [deco|csd]\n"
@@ -793,7 +1059,8 @@ int main(int argc, char **argv)
                         "       probe globals\n"
                         "       probe lock\n"
                         "       probe ipc\n"
-                        "       probe mode [floating|tiling]\n");
+                        "       probe mode [floating|tiling]\n"
+                        "       probe toplevels [activate|minimize|restore|close TITLE]\n");
         return 2;
     }
     struct wl_display *display = wl_display_connect(NULL);
@@ -822,6 +1089,13 @@ int main(int argc, char **argv)
             return 1;
         }
         status = mode(argc, argv, display);
+    } else if (strcmp(argv[1], "toplevels") == 0) {
+        name = "toplevels";
+        if (!toplevel_manager || !seat) {
+            fprintf(stderr, "probe: missing a global\n");
+            return 1;
+        }
+        status = toplevels(argc, argv, display);
     } else if (strcmp(argv[1], "ipc") == 0) {
         name = "ipc";
         if (!ipc_manager || !output) {

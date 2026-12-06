@@ -172,6 +172,7 @@ void window_focus(struct window *window)
         if (window) {
             window_set_activated(window, true);
             decoration_update(window);
+            window_set_urgent(window, false);
         }
     }
     /* The keyboard follows, unless the lock or an exclusive layer surface
@@ -919,6 +920,7 @@ void window_toggle_gaps(void)
 
 void window_set_maximized(struct window *window, bool maximized)
 {
+    workspaces_changed();
     window->maximized = maximized;
     window_layout_or(window);
 }
@@ -1114,6 +1116,7 @@ void window_show(struct window *window, struct window *parent, int width, int he
             height, window->box.x, window->box.y, window->decorated ? ", with a title bar" : "",
             window->xsurface ? ", X11" : "");
     window_layout_or(window);
+    toplevels_add(window);
     if (window_visible(window))
         window_focus(window);
     input_pointer_focus(0);
@@ -1149,6 +1152,7 @@ void window_hide(struct window *window, bool remember)
     wlr_scene_node_set_enabled(&window->tree->node, false);
     if (livia.grab.mode == GRAB_SPLIT || livia.grab.mode == GRAB_SWAP)
         input_grab_end();
+    toplevels_remove(window);
     split_detach(window);
     window_layout(); /* The tiles close up. */
     if (focused)

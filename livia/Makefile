@@ -15,9 +15,9 @@ LDLIBS = `$(PKG_CONFIG) --libs $(PKGS)`
 # canvas) and its fonts, for the title bars.
 DESK = ../desk
 BUILD = .build
-SOURCES = livia.c window.c input.c config.c places.c decoration.c title.c layer.c protocols.c lock.c workspaces.c xwayland.c games.c mode.c
+SOURCES = livia.c window.c input.c config.c places.c decoration.c title.c layer.c protocols.c lock.c workspaces.c xwayland.c games.c mode.c toplevels.c
 OBJECTS = $(SOURCES:%.c=$(BUILD)/%.o) $(BUILD)/desk.o $(BUILD)/dwl-ipc-unstable-v2-protocol.o \
-	$(BUILD)/livia-mode-v1-protocol.o
+	$(BUILD)/livia-mode-v1-protocol.o $(BUILD)/wlr-foreign-toplevel-management-unstable-v1-protocol.o
 
 WAYLAND_SCANNER = `$(PKG_CONFIG) --variable=wayland_scanner wayland-scanner`
 WAYLAND_PROTOCOLS = `$(PKG_CONFIG) --variable=pkgdatadir wayland-protocols`
@@ -63,6 +63,11 @@ $(BUILD)/livia-mode-v1-protocol.o: $(BUILD)/livia-mode-v1-protocol.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) -std=c11 `$(PKG_CONFIG) --cflags wayland-server` -c -o $@ $<
 $(BUILD)/dwl-ipc-unstable-v2-protocol.o: $(BUILD)/dwl-ipc-unstable-v2-protocol.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) -std=c11 `$(PKG_CONFIG) --cflags wayland-server` -c -o $@ $<
+# For the interface livia-mode-v1's urgent event names; wlroots keeps its own hidden.
+$(BUILD)/wlr-foreign-toplevel-management-unstable-v1-protocol.c: | $(BUILD)
+	$(WAYLAND_SCANNER) private-code $(WLR_PROTOCOLS)/unstable/wlr-foreign-toplevel-management-unstable-v1.xml $@
+$(BUILD)/wlr-foreign-toplevel-management-unstable-v1-protocol.o: $(BUILD)/wlr-foreign-toplevel-management-unstable-v1-protocol.c
+	$(CC) $(CPPFLAGS) $(CFLAGS) -std=c11 `$(PKG_CONFIG) --cflags wayland-server` -c -o $@ $<
 $(BUILD)/wlr-output-power-management-unstable-v1-protocol.h: | $(BUILD)
 	$(WAYLAND_SCANNER) server-header $(WLR_PROTOCOLS)/unstable/wlr-output-power-management-unstable-v1.xml $@
 
@@ -84,6 +89,9 @@ PROBE_PROTOCOLS = $(BUILD)/xdg-shell-client-protocol.h $(BUILD)/xdg-shell-protoc
 	$(BUILD)/wlr-layer-shell-unstable-v1-client-protocol.h $(BUILD)/wlr-layer-shell-unstable-v1-protocol.c \
 	$(BUILD)/ext-session-lock-v1-client-protocol.h $(BUILD)/ext-session-lock-v1-protocol.c \
 	$(BUILD)/dwl-ipc-unstable-v2-client-protocol.h $(BUILD)/dwl-ipc-unstable-v2-protocol.c \
+	$(BUILD)/wlr-foreign-toplevel-management-unstable-v1-client-protocol.h \
+	$(BUILD)/wlr-foreign-toplevel-management-unstable-v1-protocol.c \
+	$(BUILD)/xdg-activation-v1-client-protocol.h $(BUILD)/xdg-activation-v1-protocol.c \
 	$(BUILD)/pointer-constraints-unstable-v1-client-protocol.h $(BUILD)/pointer-constraints-unstable-v1-protocol.c \
 	$(BUILD)/relative-pointer-unstable-v1-client-protocol.h $(BUILD)/relative-pointer-unstable-v1-protocol.c \
 	$(BUILD)/livia-mode-v1-client-protocol.h $(BUILD)/livia-mode-v1-protocol.c
@@ -95,9 +103,9 @@ $(BUILD)/xprobe: test/xprobe.c | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -std=c11 -Wall -Wextra -o $@ test/xprobe.c `$(PKG_CONFIG) --cflags --libs xcb`
 
 $(BUILD)/livia-asan: $(SOURCES) $(DESK)/desk.c $(HEADERS) $(BUILD)/default-config.h $(BUILD)/dwl-ipc-unstable-v2-protocol.c \
-		$(BUILD)/livia-mode-v1-protocol.c
+		$(BUILD)/livia-mode-v1-protocol.c $(BUILD)/wlr-foreign-toplevel-management-unstable-v1-protocol.c
 	$(CC) $(CPPFLAGS) $(ASAN) $(LIVIA_CFLAGS) -o $@ $(SOURCES) $(DESK)/desk.c $(BUILD)/dwl-ipc-unstable-v2-protocol.c \
-		$(BUILD)/livia-mode-v1-protocol.c \
+		$(BUILD)/livia-mode-v1-protocol.c $(BUILD)/wlr-foreign-toplevel-management-unstable-v1-protocol.c \
 		$(LDLIBS) -lm
 
 $(BUILD)/probe: test/probe.c $(PROBE_PROTOCOLS)
@@ -107,6 +115,7 @@ $(BUILD)/probe: test/probe.c $(PROBE_PROTOCOLS)
 		$(BUILD)/wlr-layer-shell-unstable-v1-protocol.c $(BUILD)/ext-session-lock-v1-protocol.c \
 		$(BUILD)/dwl-ipc-unstable-v2-protocol.c $(BUILD)/pointer-constraints-unstable-v1-protocol.c \
 		$(BUILD)/relative-pointer-unstable-v1-protocol.c $(BUILD)/livia-mode-v1-protocol.c \
+		$(BUILD)/wlr-foreign-toplevel-management-unstable-v1-protocol.c $(BUILD)/xdg-activation-v1-protocol.c \
 		`$(PKG_CONFIG) --libs wayland-client xkbcommon`
 
 $(BUILD)/dwl-ipc-unstable-v2-client-protocol.h: protocols/dwl-ipc-unstable-v2.xml | $(BUILD)
@@ -115,6 +124,12 @@ $(BUILD)/%-unstable-v1-client-protocol.h: | $(BUILD)
 	$(WAYLAND_SCANNER) client-header $(WAYLAND_PROTOCOLS)/unstable/$(subst -unstable-v1,,$*)/$*-unstable-v1.xml $@
 $(BUILD)/%-unstable-v1-protocol.c: | $(BUILD)
 	$(WAYLAND_SCANNER) private-code $(WAYLAND_PROTOCOLS)/unstable/$(subst -unstable-v1,,$*)/$*-unstable-v1.xml $@
+$(BUILD)/wlr-foreign-toplevel-management-unstable-v1-client-protocol.h: | $(BUILD)
+	$(WAYLAND_SCANNER) client-header $(WLR_PROTOCOLS)/unstable/wlr-foreign-toplevel-management-unstable-v1.xml $@
+$(BUILD)/xdg-activation-v1-client-protocol.h: | $(BUILD)
+	$(WAYLAND_SCANNER) client-header $(WAYLAND_PROTOCOLS)/staging/xdg-activation/xdg-activation-v1.xml $@
+$(BUILD)/xdg-activation-v1-protocol.c: | $(BUILD)
+	$(WAYLAND_SCANNER) private-code $(WAYLAND_PROTOCOLS)/staging/xdg-activation/xdg-activation-v1.xml $@
 $(BUILD)/ext-session-lock-v1-client-protocol.h: | $(BUILD)
 	$(WAYLAND_SCANNER) client-header $(WAYLAND_PROTOCOLS)/staging/ext-session-lock/ext-session-lock-v1.xml $@
 $(BUILD)/ext-session-lock-v1-protocol.c: | $(BUILD)

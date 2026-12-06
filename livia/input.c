@@ -99,10 +99,45 @@ static bool vt_binding(struct wlr_keyboard *keyboard, uint32_t keycode)
     return count > 0 && switch_vt(syms[0]);
 }
 
+/* A modifier key's bit, or 0 for any other key. */
+static uint32_t modifier_of(xkb_keysym_t sym)
+{
+    switch (sym) {
+    case XKB_KEY_Super_L: case XKB_KEY_Super_R: return WLR_MODIFIER_LOGO;
+    case XKB_KEY_Alt_L: case XKB_KEY_Alt_R: return WLR_MODIFIER_ALT;
+    case XKB_KEY_Control_L: case XKB_KEY_Control_R: return WLR_MODIFIER_CTRL;
+    case XKB_KEY_Shift_L: case XKB_KEY_Shift_R: return WLR_MODIFIER_SHIFT;
+    default: return 0;
+    }
+}
+
+/* A modifier tapped alone ("super = spawn ..."): pressed with nothing else
+   held, let go before another key or a click. */
+static uint32_t tap_mod;
+
+static void tap_key(struct wlr_keyboard *keyboard, struct wlr_keyboard_key_event *event)
+{
+    xkb_keysym_t sym = xkb_state_key_get_one_sym(keyboard->xkb_state, event->keycode + 8);
+    uint32_t mod = modifier_of(sym);
+    if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
+        uint32_t held = wlr_keyboard_get_modifiers(keyboard) &
+                        (WLR_MODIFIER_SHIFT | WLR_MODIFIER_CTRL | WLR_MODIFIER_ALT | WLR_MODIFIER_LOGO);
+        tap_mod = mod && !(held & ~mod) ? mod : 0;
+        return;
+    }
+    if (mod && mod == tap_mod && !livia.locked) {
+        const struct binding *binding = config_binding(mod, XKB_KEY_NoSymbol);
+        if (binding)
+            run_binding(binding);
+    }
+    tap_mod = 0;
+}
+
 static void keyboard_key(struct wlr_keyboard *keyboard, struct wlr_keyboard_key_event *event)
 {
     protocols_activity();
     uint32_t code = event->keycode;
+    tap_key(keyboard, event);
     /* Locked, only VT switching: no binding reaches past the locker. */
     if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED &&
         (livia.locked ? vt_binding(keyboard, code + 8) : handle_binding(keyboard, code + 8))) {
@@ -449,6 +484,7 @@ static void cursor_button(struct wl_listener *listener, void *data)
 {
     protocols_activity();
     struct wlr_pointer_button_event *event = data;
+    tap_mod = 0; /* Super + click isn't a tap. */
     if (event->state == WL_POINTER_BUTTON_STATE_RELEASED && livia.grab.mode != GRAB_NONE) {
         bool swallow = livia.grab.swallow_release;
         struct window *window = livia.grab.window;

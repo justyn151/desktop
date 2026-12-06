@@ -170,6 +170,8 @@ super+5 = view 5
 super+6 = view 6
 super+shift+6 = tag 6
 super+7 = view 7
+super+8 = view 8
+super = spawn touch "$D/tapped"
 super+space = toggle-mode
 super+shift+space = toggle-floating
 super+o = toggle-split
@@ -793,6 +795,69 @@ for w in T1 T2 T3; do
     send "key super+7"
 done
 pkill -f "probe window T[1234]" 2>/dev/null
+send "key super+1"
+
+# 0.8: the window list, attention and super alone, on tag 8, floating.
+# U1 and U2 300x200, centred: 490,260 to 790,460; U3 500x400 under them,
+# 390,160 to 890,560.
+echo "-- 0.8"
+send "key super+8"
+send "move 1 1"
+"$PROBE" toplevels > "$D/TL.log" 2>&1 &
+pids="$pids $!"
+"$PROBE" window U1 300 200 > "$D/U1.log" 2>&1 &
+pids="$pids $!"
+check "a window opened is in the list" "$D/TL.log" "toplevel U1"
+check "focused, it's activated" "$D/TL.log" "state U1 activated$"
+"$PROBE" window U2 300 200 activate > "$D/U2.log" 2>&1 &
+u2=$!
+pids="$pids $u2"
+wait_for "$D/U2.log" "U2 focus" || fail "U2 opened"
+check "another focused: the first isn't" "$D/TL.log" "state U1$"
+m=$(mark "$D/U1.log")
+"$PROBE" toplevels activate U1 > /dev/null
+check_since "activate from the list focuses it" "$D/U1.log" "$m" "U1 focus"
+m=$(mark "$D/TL.log"); m2=$(mark "$D/U2.log")
+kill -USR1 "$u2"
+check_since "a window asking for focus with no input behind it" "$D/U2.log" "$m2" "activation asked"
+check_since "is urgent" "$D/TL.log" "$m" "urgent U2 1"
+none_since "and doesn't get the focus" "$D/U2.log" "$m2" "U2 focus"
+m=$(mark "$D/TL.log")
+"$PROBE" toplevels activate U2 > /dev/null
+check_since "activated from the list, it gets it" "$D/U2.log" "$m2" "U2 focus"
+check_since "and isn't urgent any more" "$D/TL.log" "$m" "urgent U2 0"
+"$PROBE" window U3 500 400 activate=serial > "$D/U3.log" 2>&1 &
+u3=$!
+pids="$pids $u3"
+wait_for "$D/U3.log" "U3 focus" || fail "U3 opened"
+"$PROBE" toplevels activate U1 > /dev/null
+wait_for "$D/U3.log" "U3 unfocus" || fail "U3 unfocused"
+m3=$(mark "$D/U3.log"); m=$(mark "$D/TL.log")
+send "move 400 170"
+wait_for "$D/U3.log" "U3 pointer" || fail "the pointer over U3"
+kill -USR1 "$u3"
+check_since "asking with a token from its own input: focused" "$D/U3.log" "$m3" "U3 focus"
+none_since "not urgent" "$D/TL.log" "$m" "urgent U3 1"
+m=$(mark "$D/TL.log")
+"$PROBE" toplevels minimize U3 > /dev/null
+check_since "minimize from the list" "$D/TL.log" "$m" "state U3 minimized"
+"$PROBE" toplevels restore U3 > /dev/null
+check_since "restore from the list" "$D/TL.log" "$m" "state U3\( activated\)\?$"
+"$PROBE" toplevels close U2 > /dev/null
+check "close from the list" "$D/U2.log" "U2 close"
+check "and it leaves the list" "$D/TL.log" "closed U2"
+rm -f "$D/tapped"
+send "down super"
+send "up super"
+if wait_for "$D/tapped" "" 30 || [ -e "$D/tapped" ]; then pass "super alone runs its binding"; else fail "super alone runs its binding"; fi
+rm -f "$D/tapped"
+send "key super+8"
+send "down super"
+send "click left"
+send "up super"
+sleep 0.3
+if [ -e "$D/tapped" ]; then fail "super with a key or a click runs nothing"; else pass "super with a key or a click runs nothing"; fi
+pkill -f "probe window U[123]" 2>/dev/null
 send "key super+1"
 
 send "key super+shift+q"

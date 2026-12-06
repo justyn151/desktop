@@ -216,15 +216,20 @@ static void set_shape(struct wl_listener *listener, void *data)
         wlr_cursor_set_xcursor(livia.cursor, livia.cursor_manager, wlr_cursor_shape_v1_name(event->shape));
 }
 
-/* Activation: a window asking for focus (an app opened from another, a
-   link opening in Helium) gets it, its tag shown. 0.8 makes this attention
-   instead, in callia's taskbar. */
+/* Activation: a window asking for focus. With a token from what the user
+   just did (a key or click wlroots checked the serial of: a link clicked in
+   deal, an app started from callia's launcher) it gets it, its tag shown;
+   without one, it only asks for attention, in callia's taskbar. */
 static void activate(struct wl_listener *listener, void *data)
 {
     struct wlr_xdg_activation_v1_request_activate_event *event = data;
     struct window *window = window_from_surface(event->surface);
-    if (window && window->mapped && !livia.locked)
+    if (!window || !window->mapped || livia.locked)
+        return;
+    if (event->token && event->token->seat)
         window_activate(window);
+    else
+        window_set_urgent(window, true);
 }
 
 void protocols_setup(void)

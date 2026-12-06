@@ -133,6 +133,13 @@ struct window {
     struct wl_listener set_title, decoration_request_mode, decoration_destroy;
     /* X11's (xwayland.c): the wl_surface comes and goes with associate. */
     struct wl_listener associate, dissociate, request_configure, request_activate, set_decorations;
+
+    /* In the window list (toplevels.c), while mapped. */
+    struct wlr_foreign_toplevel_handle_v1 *handle;
+    struct wlr_ext_foreign_toplevel_handle_v1 *ext_handle;
+    struct wlr_output *handle_output; /* The output the handle was last said to be on. */
+    struct wl_listener handle_maximize, handle_minimize, handle_activate, handle_fullscreen, handle_close;
+    bool urgent; /* Asked for focus without the user's say: shown, not focused. */
 };
 
 /* What's under a point. */
@@ -264,6 +271,14 @@ void window_float_from_tile(struct window *window);
 /* mode.c: livia-mode-v1, the mode for callia. */
 bool mode_setup(void);
 void mode_changed(void);
+void mode_urgent(struct window *window);
+
+bool toplevels_setup(void);
+void toplevels_add(struct window *window);
+void toplevels_remove(struct window *window);
+void toplevels_sync(void);
+void toplevels_output_gone(struct wlr_output *output);
+void window_set_urgent(struct window *window, bool urgent);
 
 /* games.c: pointer constraints, relative pointer, tearing. */
 struct wlr_pointer_motion_event;

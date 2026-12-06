@@ -67,6 +67,18 @@ static void ipc_text(char *out, size_t size, const char *text)
     out[length] = 0;
 }
 
+/* The tags with a window asking for attention. */
+static uint32_t urgent_tags(void)
+{
+    uint32_t tags = 0;
+    struct window *window;
+    wl_list_for_each(window, &livia.windows, link) {
+        if (window->mapped && window->urgent)
+            tags |= window->tags;
+    }
+    return tags;
+}
+
 static void ipc_send(struct ipc_output *ipc, struct wlr_output *active)
 {
     struct window *focused = window_focused(), *window;
@@ -80,7 +92,9 @@ static void ipc_send(struct ipc_output *ipc, struct wlr_output *active)
                 ++count;
         }
         zdwl_ipc_output_v2_send_tag(ipc->resource, tag,
-                                    livia.tags & bit ? ZDWL_IPC_OUTPUT_V2_TAG_STATE_ACTIVE : 0, count,
+                                    (livia.tags & bit ? ZDWL_IPC_OUTPUT_V2_TAG_STATE_ACTIVE : 0) |
+                                        (urgent_tags() & bit ? ZDWL_IPC_OUTPUT_V2_TAG_STATE_URGENT : 0),
+                                    count,
                                     focused && (focused->tags & bit));
     }
     char title[4000], app_id[256];
@@ -110,10 +124,14 @@ static void send_all(void *data)
         if (ipc->output)
             ipc_send(ipc, active);
     }
+    uint32_t urgent = urgent_tags();
     for (int i = 0; i < TAG_COUNT; ++i) {
-        if (w.workspaces[i])
+        if (w.workspaces[i]) {
             wlr_ext_workspace_handle_v1_set_active(w.workspaces[i], livia.tags & (1u << i));
+            wlr_ext_workspace_handle_v1_set_urgent(w.workspaces[i], urgent & (1u << i));
+        }
     }
+    toplevels_sync();
 }
 
 /* Something the status shows changed: sent once the event loop is idle, so a
