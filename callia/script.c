@@ -3099,10 +3099,18 @@ static int build_protected(lua_State *L)
     script->depth = 0;
     bool window = script->tree->root->type && strcmp(script->tree->root->type, "Window") == 0;
     script->path[0] = window ? "Window" : "Layer";
-    if (window)
+    if (window) {
         read_window(script, t, &script->tree->layer);
-    else
+    } else if (callia_greeter && callia_greeter_mode == GREETER_TEST) {
+        /* login-theme test: the login screen in a window of the session. */
+        read_window(script, t, &script->tree->layer);
+        script->tree->layer.title = "Login screen (test)";
+        script->tree->layer.app_id = "login-test";
+        script->tree->layer.size[0] = 1280;
+        script->tree->layer.size[1] = 800;
+    } else {
         read_layer(script, t, &script->tree->layer);
+    }
     if (script->handlers) {
         /* It worked: these are the slot's handlers now. */
         lua_rawgetp(L, LUA_REGISTRYINDEX, &handlers_key);

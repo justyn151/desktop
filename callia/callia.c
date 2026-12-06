@@ -929,7 +929,7 @@ static void surface_closed(void *data, DeskWindow *window)
     (void)window;
     struct surface *surface = data;
     surface->closed = true;
-    if (callia_app && surface_tree(surface)->layer.window)
+    if ((callia_app || callia_greeter) && surface_tree(surface)->layer.window)
         callia.running = false; /* An app ends with its window. */
 }
 
@@ -1480,7 +1480,8 @@ static void greeter_fallback(struct component *component, const char *why)
 static void greeter_check(void)
 {
     struct component *component = component_find("main.lua");
-    if (component && component->error && callia.running)
+    /* A test shows the mistake in callia's error panel, to fix and save. */
+    if (component && component->error && callia.running && callia_greeter_mode != GREETER_TEST)
         greeter_fallback(component, component->error);
 }
 
@@ -1559,6 +1560,14 @@ static void directory_changed(void)
                 fprintf(stderr, "callia: lib/%s changed: reloading everything\n", event->name);
                 struct component *component, *following;
                 wl_list_for_each_safe(component, following, &callia.components, link) component_load(component);
+                continue;
+            }
+            if (callia_greeter) { /* login-theme test: any of the theme's Lua runs main.lua again. */
+                struct component *main_lua = component_find("main.lua");
+                if (is_component(event->name) && main_lua && !(event->mask & (IN_DELETE | IN_MOVED_FROM))) {
+                    fprintf(stderr, "callia: %s changed: running the theme again\n", event->name);
+                    component_load(main_lua);
+                }
                 continue;
             }
             bool in_apps = callia.app_file && event->wd == callia.app_watch;
@@ -3022,7 +3031,8 @@ static int run(const char *directory, const char *app)
     wl_list_init(&callia.errors.surfaces);
     callia.errors.name = "";
     callia.errors.anims = anim_new();
-    callia.palette_path = desk_palette_path();
+    /* The greeter user has no palette: a test shows the same colours. */
+    callia.palette_path = callia_greeter ? NULL : desk_palette_path();
     config_load();
     theme_load();
     callia.second = time(NULL);
@@ -3047,9 +3057,11 @@ static int run(const char *directory, const char *app)
         return 1;
     }
 
-    /* The greeter doesn't reload: its theme is installed, not edited here. */
-    callia.inotify = callia_greeter ? -1 : inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
-    if (!callia_greeter && (callia.inotify < 0 ||
+    /* The greeter doesn't reload: its theme is installed, not edited here.
+       A test does, as the theme's written. */
+    bool watching = !callia_greeter || callia_greeter_mode == GREETER_TEST;
+    callia.inotify = watching ? inotify_init1(IN_NONBLOCK | IN_CLOEXEC) : -1;
+    if (watching && (callia.inotify < 0 ||
                             inotify_add_watch(callia.inotify, callia.directory,
                                               IN_CLOSE_WRITE | IN_MOVED_TO | IN_MOVED_FROM | IN_DELETE | IN_DELETE_SELF) < 0))
         fprintf(stderr, "callia: can't watch %s, so saving won't reload: %s\n", callia.directory, strerror(errno));
@@ -3363,6 +3375,124 @@ static int snapshot(const char *path, const char *png, int width, int height, do
 #define LOGIN_THEMES "/usr/share/login/themes"
 #endif
 
+/* Pictures a built tree names that can't be read, each said once. */
+static int missing_pictures(const Node *node, const char *state, char seen[][512], int *seen_count)
+{
+    if (!node)
+        return 0;
+    int missing = 0;
+    if (node->image && strncmp(node->image, "memory:", 7) != 0 && access(node->image, R_OK) != 0) {
+        bool said = false;
+        for (int i = 0; i < *seen_count && !said; ++i)
+            said = strcmp(seen[i], node->image) == 0;
+        if (!said) {
+            printf("  a picture it shows can't be read (%s): %s\n", state, node->image);
+            if (*seen_count < 32)
+                snprintf(seen[(*seen_count)++], 512, "%s", node->image);
+            missing = 1;
+        }
+    }
+    for (int i = 0; i < node->child_count; ++i)
+        missing += missing_pictures(node->children[i], state, seen, seen_count);
+    return missing;
+}
+
+/* callia greeter --check: the theme run offscreen once in each state the
+   greeter table can be in, with made-up users, and what's wrong with it
+   printed; with png, the usual screen drawn there (a preview). */
+static int greeter_checkup(const char *directory, const char *png, int width, int height)
+{
+    wl_list_init(&callia.outputs);
+    wl_list_init(&callia.components);
+    wl_list_init(&callia.errors.surfaces);
+    callia.directory = strdup(directory);
+    callia_config_directory = callia.directory;
+    if (asprintf(&callia.lib_directory, "%s/lib", directory) >= 0)
+        callia_lib_directory = callia.lib_directory;
+    theme_load();
+    battery_start();
+    char *named = greetd_start();
+    free(named);
+    char error[2048];
+    const char *slash = strrchr(directory, '/');
+    printf("%s\n", slash && slash[1] ? slash + 1 : directory);
+    int problems = 0;
+    if (!greetd_theme(directory, error, sizeof error)) {
+        printf("  %s\n", error);
+        greetd_finish();
+        battery_stop();
+        return 1;
+    }
+    printf("  api %d (this login's is %d)\n", greetd_theme_api(), LOGIN_API);
+    problems += greetd_check_options();
+    if (!render_init(NULL, error, sizeof error)) {
+        fprintf(stderr, "callia: %s\n", error);
+        greetd_finish();
+        battery_stop();
+        return 1;
+    }
+    char path[4200], reason[1024], seen[32][512];
+    int seen_count = 0;
+    snprintf(path, sizeof path, "%s/main.lua", directory);
+    size_t length = 0;
+    char *source = script_read(path, &length, reason, sizeof reason);
+    if (!source) {
+        printf("  main.lua: %s\n", reason);
+        ++problems;
+    }
+    const char *state;
+    for (int n = 0; source && (state = greetd_check_state(n)); ++n) {
+        KeepStore *keep = keep_new();
+        Script *script = script_open("main.lua", source, length, &callia.theme, keep, error, sizeof error);
+        Tree tree = {0};
+        BuildContext context = {.first = true};
+        if (!script || !script_build(script, &tree, &context, error, sizeof error)) {
+            printf("  %s (%s)\n", error, state);
+            ++problems;
+        } else {
+            problems += missing_pictures(tree.root, state, seen, &seen_count);
+            if (n == 0 && png) {
+                float w = width > 0 ? (float)width : 1280, h = height > 0 ? (float)height : 800;
+                tree_layout(tree.root, w, h, 1);
+                unsigned char *pixels = render_offscreen((int)w, (int)h, 1, tree.root);
+                png_image image = {.version = PNG_IMAGE_VERSION, .width = (png_uint_32)w, .height = (png_uint_32)h,
+                                   .format = PNG_FORMAT_RGBA};
+                if (!pixels || !png_image_write_to_file(&image, png, 0, pixels, (int)w * 4, NULL)) {
+                    printf("  can't write %s: %s\n", png, pixels ? image.message : "out of memory");
+                    ++problems;
+                } else {
+                    printf("  drew the usual screen into %s\n", png);
+                }
+                free(pixels);
+            }
+        }
+        tree_free(&tree);
+        script_close(script);
+        keep_free(keep);
+    }
+    free(source);
+    if (problems)
+        printf("  %d problem%s\n", problems, problems == 1 ? "" : "s");
+    else
+        printf("  no problems, in %d states\n", 7);
+    render_finish();
+    greetd_finish();
+    battery_stop();
+    return problems ? 1 : 0;
+}
+
+/* A theme given by name is one of the installed ones; a folder is itself. */
+static char *theme_directory(const char *theme)
+{
+    struct stat info;
+    char *directory = NULL;
+    if (strchr(theme, '/') || theme[0] == '.' || (stat(theme, &info) == 0 && S_ISDIR(info.st_mode)))
+        directory = realpath(theme, NULL);
+    else if (asprintf(&directory, "%s/%s", LOGIN_THEMES, theme) < 0)
+        directory = NULL;
+    return directory;
+}
+
 /* callia greeter: the theme's folder is the components' directory, its
    lib/ the modules'. A theme that can't be found or read, or needs a newer
    API, leaves the fallback to show why. */
@@ -3370,9 +3500,10 @@ static int greeter(const char *theme)
 {
     char *named = greetd_start(), *directory = NULL, problem[1024] = "";
     const char *name = named && named[0] ? named : "callia";
-    if (theme)
-        directory = strdup(theme);
-    else if (strchr(name, '/') || name[0] == '.')
+    if (theme) {
+        if (!(directory = theme_directory(theme)))
+            snprintf(problem, sizeof problem, "%s: %s", theme, strerror(errno));
+    } else if (strchr(name, '/') || name[0] == '.')
         snprintf(problem, sizeof problem, "login.conf: theme = %s isn't a theme's name", name);
     else if (asprintf(&directory, "%s/%s", LOGIN_THEMES, name) < 0)
         directory = NULL;
@@ -3383,6 +3514,11 @@ static int greeter(const char *theme)
     }
     if (directory && !greetd_theme(directory, problem, sizeof problem))
         fprintf(stderr, "callia: %s\n", problem);
+    if (problem[0] && callia_greeter_mode == GREETER_TEST) { /* Nothing to try: say why. */
+        free(directory);
+        greetd_finish();
+        return 1;
+    }
     if (problem[0])
         greeter_theme_problem = problem;
     int status = run(directory ? directory : "/", NULL);
@@ -3397,7 +3533,7 @@ static void usage(FILE *stream)
             "Usage: callia [-d DIRECTORY]\n"
             "       callia msg COMPONENT [WORD...]\n"
             "       callia app NAME [-d DIRECTORY]\n"
-            "       callia greeter [-t THEME]\n"
+            "       callia greeter [--test | --check [-o PREVIEW.png]] [-t THEME]\n"
             "       callia --snapshot COMPONENT.lua OUT.png [-w WIDTH] [-H HEIGHT] [-s SCALE]\n"
             "\n"
             "Draw the desktop's panels from the Lua components in DIRECTORY\n"
@@ -3409,7 +3545,14 @@ static void usage(FILE *stream)
             "  app NAME              run DIRECTORY/apps/NAME.lua, a Window, as an app of its own\n"
             "  greeter               the login screen, under greetd (in livia --greeter): the\n"
             "                        theme login.conf names, sandboxed, with the greeter table\n"
-            "  -t, --theme DIR       the greeter's theme folder, in place of login.conf's\n"
+            "  -t, --theme THEME     the greeter's theme, a folder or an installed one's name,\n"
+            "                        in place of login.conf's\n"
+            "      --test            the login screen in a window of the session, with made-up\n"
+            "                        users, reloading as it's saved: \"fail\" fails, \"otp\" asks\n"
+            "                        a second question, any other password pretends to log in\n"
+            "      --check           run the theme offscreen in each state it can be in, and\n"
+            "                        say what's wrong with it; -o draws its usual screen\n"
+            "  -o, --output PNG      with --check, the preview to draw\n"
             "  -d, --directory DIR   load components from DIR\n"
             "      --snapshot        draw one component offscreen into a PNG and exit\n"
             "  -w, --width N         the snapshot's width (default the component's, or 1280)\n"
@@ -3446,6 +3589,9 @@ int main(int argc, char **argv)
         {"directory", required_argument, NULL, 'd'},
         {"theme", required_argument, NULL, 't'},
         {"snapshot", no_argument, NULL, 'S'},
+        {"test", no_argument, NULL, 'T'},
+        {"check", no_argument, NULL, 'C'},
+        {"output", required_argument, NULL, 'o'},
         {"width", required_argument, NULL, 'w'},
         {"height", required_argument, NULL, 'H'},
         {"scale", required_argument, NULL, 's'},
@@ -3453,12 +3599,12 @@ int main(int argc, char **argv)
         {"version", no_argument, NULL, 'v'},
         {NULL, 0, NULL, 0},
     };
-    const char *directory = NULL, *theme = NULL;
+    const char *directory = NULL, *theme = NULL, *output = NULL;
     bool snap = false;
     int width = 0, height = 0;
     double scale = 1;
     int option;
-    while ((option = getopt_long(argc, argv, "d:t:w:H:s:hv", options, NULL)) != -1) {
+    while ((option = getopt_long(argc, argv, "d:t:o:w:H:s:hv", options, NULL)) != -1) {
         char *end;
         switch (option) {
         case 'd':
@@ -3469,6 +3615,18 @@ int main(int argc, char **argv)
             break;
         case 'S':
             snap = true;
+            break;
+        case 'T':
+        case 'C':
+            if (!callia_greeter) {
+                fprintf(stderr, "callia: --%s is the greeter's: callia greeter --%s\n", option == 'T' ? "test" : "check",
+                        option == 'T' ? "test" : "check");
+                return 2;
+            }
+            callia_greeter_mode = option == 'T' ? GREETER_TEST : GREETER_CHECK;
+            break;
+        case 'o':
+            output = optarg;
             break;
         case 'w':
         case 'H': {
@@ -3508,6 +3666,20 @@ int main(int argc, char **argv)
     if (optind != argc || (theme && !callia_greeter) || (callia_greeter && (directory || snap))) {
         usage(stderr);
         return 2;
+    }
+    if (output && callia_greeter_mode != GREETER_CHECK) {
+        usage(stderr);
+        return 2;
+    }
+    if (callia_greeter && callia_greeter_mode == GREETER_CHECK) {
+        char *checked = theme_directory(theme ? theme : "callia");
+        if (!checked) {
+            fprintf(stderr, "callia: %s: %s\n", theme ? theme : "callia", strerror(errno));
+            return 1;
+        }
+        int status = greeter_checkup(checked, output, width, height);
+        free(checked);
+        return status;
     }
     if (callia_greeter)
         return greeter(theme);

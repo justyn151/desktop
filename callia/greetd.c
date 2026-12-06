@@ -48,10 +48,10 @@
 #define REMEMBERED_MAX 128
 #define SESSIONS_MAX 64
 #define OPTIONS_MAX 256
-#define LOGIN_API 2 /* The greeter table's version: a theme's metadata.conf names the one it needs. */
 #define MESSAGE_MAX (64 * 1024)
 
 bool callia_greeter;
+int callia_greeter_mode;
 
 struct user {
     char *name, *real_name;
@@ -129,6 +129,10 @@ static struct {
     unsigned long image_clock;
     double leave_after; /* Seconds the theme holds the session back for its exit animation. */
     double leave_at;    /* When callia goes, once the session's started; 0 before. */
+    int api;            /* metadata.conf's. */
+    /* --test: the pretend login's next step, at test_at, and how it ends. */
+    double test_at;
+    enum { TEST_PASS, TEST_FAIL, TEST_ASK } test_result;
     bool can[POWER_COUNT];
     int option_count;
     unsigned char *in; /* What's come in, not yet a whole message. */
@@ -584,11 +588,49 @@ static void handle_reply(struct reply *reply)
     fprintf(stderr, "callia: greetd: unexpected %s\n", reply->type);
 }
 
+/* --test: the pretend login's next step. */
+static void test_step(void)
+{
+    if (g.phase == CREATING) {
+        if (g.test_result == TEST_FAIL) {
+            fail("That password isn't right");
+            return;
+        }
+        if (g.test_result == TEST_ASK) {
+            set_string(&g.prompt, "Verification code");
+            set_string(&g.prompt_kind, "visible");
+            set_string(&g.message, "Test mode: a second question, as for a one-time code");
+            g.phase = ASKING;
+        } else {
+            char message[512];
+            snprintf(message, sizeof message, "Test mode: %s would start %s now", g.login_user,
+                     g.session ? g.session->name : "a session");
+            set_string(&g.message, message);
+            printf("%s\n", message); /* The way out may hide it. */
+            fflush(stdout);
+            g.phase = DONE; /* The way out plays; then it all comes back, to try again. */
+            g.test_at = now_seconds() + g.leave_after + 2;
+        }
+    } else if (g.phase == DONE) {
+        g.phase = IDLE;
+        set_string(&g.message, NULL);
+    }
+    services_changed(WATCH_GREETER);
+}
+
 double greetd_deadline(void)
 {
-    if (g.leave_at > 0 && now_seconds() >= g.leave_at)
+    double now = now_seconds();
+    if (g.leave_at > 0 && now >= g.leave_at)
         app_quit();
-    return g.leave_at > 0 ? g.leave_at : -1;
+    if (g.test_at > 0 && now >= g.test_at) {
+        g.test_at = 0;
+        test_step();
+    }
+    double soonest = g.leave_at > 0 ? g.leave_at : -1;
+    if (g.test_at > 0 && (soonest < 0 || g.test_at < soonest))
+        soonest = g.test_at;
+    return soonest;
 }
 
 /* Backgrounds, decoded by the gallery's worker as the wallpaper is. */
@@ -871,6 +913,8 @@ static bool state_safe(const char *text)
    only said, never in the way of the login. */
 static void state_save(const char *user, const char *session)
 {
+    if (callia_greeter_mode != GREETER_LOGIN)
+        return; /* A test remembers nothing. */
     if (!user || !session || !state_safe(user) || !state_safe(session))
         return;
     bool found = false;
@@ -1031,6 +1075,32 @@ static void users_scan(void)
     qsort(g.users, (size_t)g.user_count, sizeof *g.users, user_compare);
 }
 
+/* --test and --check: whoever runs it, with their picture and look, and
+   two made up, so a theme shows several. */
+static void users_fake(void)
+{
+    struct passwd *me = getpwuid(getuid());
+    if (me) {
+        size_t real = me->pw_gecos ? strcspn(me->pw_gecos, ",") : 0;
+        g.users[0] = (struct user){.name = strdup(me->pw_name),
+                                   .real_name = real ? strndup(me->pw_gecos, real) : strdup(me->pw_name),
+                                   .avatar = avatar_of(me->pw_name),
+                                   .uid = me->pw_uid};
+        if (g.users[0].name && g.users[0].real_name) {
+            look_load(&g.users[0]);
+            g.user_count = 1;
+        }
+    }
+    static const char *const made_up[][2] = {{"alice", "Alice Example"}, {"robin", "Robin Example"}};
+    for (size_t i = 0; i < sizeof made_up / sizeof *made_up; ++i) {
+        struct user *user = &g.users[g.user_count];
+        *user = (struct user){.name = strdup(made_up[i][0]), .real_name = strdup(made_up[i][1]),
+                              .uid = (uid_t)(60001 + i)};
+        if (user->name && user->real_name)
+            ++g.user_count;
+    }
+}
+
 /* Power, through logind on the system bus. */
 
 static void power_scan(void)
@@ -1052,6 +1122,8 @@ static void power_scan(void)
 
 void greetd_keyboard(void)
 {
+    if (callia_greeter_mode != GREETER_LOGIN)
+        return; /* The session's keyboard is the user's. */
     if ((g.layout || g.variant || g.xkb_options) && !compositor_keyboard_keymap(g.layout, g.variant, g.xkb_options))
         fprintf(stderr, "callia: the compositor can't set the keyboard; login.conf's layout doesn't apply\n");
     if (g.numlock >= 0)
@@ -1074,15 +1146,27 @@ char *greetd_start(void)
         desk_ini_parse(text, size, conf_line, &conf);
         free(text);
     }
-    if ((text = script_read(state_path(), &size, why, sizeof why))) {
-        desk_ini_parse(text, size, state_line, NULL);
-        free(text);
+    if (callia_greeter_mode == GREETER_LOGIN) {
+        if ((text = script_read(state_path(), &size, why, sizeof why))) {
+            desk_ini_parse(text, size, state_line, NULL);
+            free(text);
+        }
+        users_scan();
+        power_scan();
+    } else {
+        users_fake();
+        for (int i = 0; i < POWER_COUNT; ++i)
+            g.can[i] = true; /* Pretend: every button shows. */
     }
-    users_scan();
-    power_scan();
-    gallery_start(image_decoded);
+    if (callia_greeter_mode != GREETER_CHECK)
+        gallery_start(image_decoded);
     sessions_scan("/usr/share/wayland-sessions");
     sessions_scan("/usr/local/share/wayland-sessions");
+    if (!g.session_count && callia_greeter_mode != GREETER_LOGIN) { /* Something to show in a menu. */
+        g.sessions[0] = (struct session){strdup("livia"), strdup("livia"), strdup("livia -s callia"), NULL};
+        g.sessions[1] = (struct session){strdup("dwl"), strdup("dwl"), strdup("dwl"), NULL};
+        g.session_count = 2;
+    }
     qsort(g.sessions, (size_t)g.session_count, sizeof *g.sessions, session_compare);
     char host[256] = "";
     if (gethostname(host, sizeof host - 1) == 0)
@@ -1178,6 +1262,7 @@ bool greetd_theme(const char *directory, char *error, size_t error_size)
                  metadata.has_api ? "it needs a newer login (its api is past this one's)" : "it has no api line");
         return false;
     }
+    g.api = metadata.api;
     set_string(&g.theme_directory, directory);
     options_load();
     for (int i = 0; i < 3; ++i)
@@ -1218,6 +1303,110 @@ bool greetd_watch_dispatch(const struct pollfd *fds)
         if (fds[i].revents)
             touched |= desk_watch_changed(&g.watches[i], fds[i].revents);
     return touched && g.theme_directory && options_changed();
+}
+
+int greetd_theme_api(void)
+{
+    return g.api;
+}
+
+/* The keys a file sets, for greetd_check_options. */
+struct keys {
+    char *names[OPTIONS_MAX];
+    int count, lines[OPTIONS_MAX];
+};
+
+static void key_line(void *data, const char *section, const char *key, const char *value, int line)
+{
+    (void)section, (void)value;
+    struct keys *keys = data;
+    if (key && keys->count < OPTIONS_MAX && (keys->names[keys->count] = strdup(key)))
+        keys->lines[keys->count++] = line;
+}
+
+static void keys_read(const char *path, struct keys *keys)
+{
+    size_t size = 0;
+    char why[256];
+    char *text = script_read(path, &size, why, sizeof why);
+    if (text) {
+        desk_ini_parse(text, size, key_line, keys);
+        free(text);
+    }
+}
+
+static void keys_free(struct keys *keys)
+{
+    for (int i = 0; i < keys->count; ++i)
+        free(keys->names[i]);
+    keys->count = 0;
+}
+
+int greetd_check_options(void)
+{
+    struct keys known = {0};
+    keys_read(g.option_paths[0], &known);
+    int unknown = 0;
+    for (int f = 1; f < 3; ++f) {
+        struct keys set = {0};
+        keys_read(g.option_paths[f], &set);
+        for (int i = 0; i < set.count; ++i) {
+            bool found = false;
+            for (int j = 0; j < known.count && !found; ++j)
+                found = strcmp(set.names[i], known.names[j]) == 0;
+            if (!found) {
+                printf("  %s:%d: %s isn't one of theme.conf's options\n", g.option_paths[f], set.lines[i], set.names[i]);
+                ++unknown;
+            }
+        }
+        keys_free(&set);
+    }
+    keys_free(&known);
+    return unknown;
+}
+
+const char *greetd_check_state(int n)
+{
+    static bool saved_list;
+    static bool saved;
+    if (!saved)
+        saved_list = g.list_users, saved = true;
+    g.phase = IDLE;
+    g.list_users = saved_list;
+    set_string(&g.error, NULL);
+    set_string(&g.message, NULL);
+    set_string(&g.prompt, NULL);
+    set_string(&g.prompt_kind, NULL);
+    switch (n) {
+    case 0:
+        return "the usual screen";
+    case 1:
+        set_string(&g.error, "That password isn't right");
+        g.failures = 1;
+        return "a wrong password";
+    case 2:
+        set_string(&g.prompt, "New password");
+        set_string(&g.prompt_kind, "secret");
+        g.phase = ASKING;
+        return "a second secret question";
+    case 3:
+        set_string(&g.message, "Touch the security key");
+        set_string(&g.prompt, "Verification code");
+        set_string(&g.prompt_kind, "visible");
+        g.phase = ASKING;
+        return "a message and a visible question";
+    case 4:
+        g.phase = CREATING;
+        return "logging in";
+    case 5:
+        g.phase = DONE;
+        return "going into the session";
+    case 6:
+        g.list_users = false;
+        return "list_users = false";
+    default:
+        return NULL;
+    }
 }
 
 void greetd_theme_failed(const char *message)
@@ -1285,6 +1474,18 @@ static int greeter_login(lua_State *L)
         set_string(&g.error, "Type a user name");
     } else if (!session) {
         set_string(&g.error, wanted ? "There's no such session" : "There are no sessions installed");
+    } else if (callia_greeter_mode != GREETER_LOGIN) {
+        /* Pretend, after a moment as PAM takes: "fail" fails, "otp" asks
+           a second question, anything else logs in. */
+        g.session = session;
+        set_string(&g.login_user, user);
+        set_string(&g.error, NULL);
+        g.test_result = strcmp(password, "fail") == 0 ? TEST_FAIL : strcmp(password, "otp") == 0 ? TEST_ASK : TEST_PASS;
+        g.test_at = now_seconds() + 0.6;
+        g.phase = CREATING;
+        services_changed(WATCH_GREETER);
+        lua_pushboolean(L, true);
+        return 1;
     } else if (connect_greetd()) {
         wipe_password();
         g.password = strdup(password);
@@ -1317,8 +1518,13 @@ static int greeter_answer(lua_State *L)
     set_string(&g.prompt, NULL);
     set_string(&g.prompt_kind, NULL);
     g.phase = CREATING;
-    if (!send_request("post_auth_message_response", "response", text))
+    if (callia_greeter_mode != GREETER_LOGIN) {
+        set_string(&g.message, NULL);
+        g.test_result = strcmp(text, "fail") == 0 ? TEST_FAIL : TEST_PASS;
+        g.test_at = now_seconds() + 0.4;
+    } else if (!send_request("post_auth_message_response", "response", text)) {
         fail("lost greetd");
+    }
     services_changed(WATCH_GREETER);
     return 0;
 }
@@ -1327,6 +1533,7 @@ static int greeter_cancel(lua_State *L)
 {
     script_no_binding(L, "greeter.cancel()");
     if (g.phase == CREATING || g.phase == ASKING) {
+        g.test_at = 0;
         wipe_password();
         if (send_request("cancel_session", NULL, NULL))
             ++g.ignore;
@@ -1353,6 +1560,14 @@ static int greeter_power_action(lua_State *L)
 {
     int which = (int)lua_tointeger(L, lua_upvalueindex(1));
     script_no_binding(L, "greeter.power's actions");
+    if (callia_greeter_mode != GREETER_LOGIN) {
+        char message[256];
+        snprintf(message, sizeof message, "Test mode: the machine would %s now", power_names[which]);
+        set_string(&g.message, message);
+        services_changed(WATCH_GREETER);
+        lua_pushboolean(L, true);
+        return 1;
+    }
     if (!g.system || !g.can[which]) {
         lua_pushboolean(L, false);
         return 1;
@@ -1385,7 +1600,9 @@ static int greeter_image(lua_State *L)
 {
     const char *path = luaL_checkstring(L, 1);
     script_reads(L, WATCH_GREETER);
-    const struct image *image = path[0] == '/' ? image_get(path) : NULL;
+    /* --check builds once: nothing waits for a picture to decode. */
+    const struct image *image =
+        path[0] == '/' && callia_greeter_mode != GREETER_CHECK ? image_get(path) : NULL;
     if (!image)
         return lua_pushnil(L), 1;
     lua_createtable(L, 0, 4);
@@ -1519,6 +1736,8 @@ static int greeter_index(lua_State *L)
     script_reads(L, WATCH_GREETER);
     if (strcmp(key, "busy") == 0) {
         lua_pushboolean(L, g.phase != IDLE);
+    } else if (strcmp(key, "directory") == 0) { /* The theme's folder, for its own pictures. */
+        push_or_nil(L, g.theme_directory);
     } else if (strcmp(key, "leaving") == 0) { /* The session's starting: play the exit. */
         lua_pushboolean(L, g.phase == DONE);
     } else if (strcmp(key, "error") == 0) {
@@ -1580,7 +1799,7 @@ static int greeter_index(lua_State *L)
     } else {
         return luaL_error(L,
                           "greeter has login, answer, cancel, set_layout, leave_after, image, images, power, users, "
-                          "list_users, busy, leaving, error, "
+                          "list_users, busy, leaving, directory, error, "
                           "message, prompt, failures, user, session, sessions, layouts, layout, capslock, numlock, "
                           "hostname, config and theme_error, not %s",
                           key);

@@ -227,7 +227,11 @@ in a sandbox with the `greeter` table (greetd's conversation, in
 ([greeter/fallback.lua](greeter/fallback.lua)) takes over if the theme
 fails. It holds none of the shell's services. It runs the theme again when
 its options change (`theme.conf.user`, `/etc/login.conf.d/`), not when its
-Lua does. The theme API is in [login/README.md](../login/README.md).
+Lua does. `callia greeter --test` runs it in a window of the session
+instead, with made-up users and a pretend login, reloading as it's
+saved; `--check` runs it offscreen in each state it can be in and says
+what's wrong (`login-theme` wraps both). Writing a theme is in
+[docs/login-themes.md](../docs/login-themes.md).
 
 In a session, callia shares the user's look with the login screen
 ([share.c](share.c)): it copies the wallpaper into `/var/lib/login/USER/`

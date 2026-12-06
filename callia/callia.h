@@ -21,6 +21,12 @@ extern bool callia_app;
 /* Running as the login screen (`callia greeter`): one theme in a sandbox,
    the greeter table, and none of the shell's services. */
 extern bool callia_greeter;
+/* How the greeter runs: logging in through greetd; `--test`, in a window in
+   the session with made-up users and a pretend login; `--check`, offscreen,
+   once in each state, to report a theme's mistakes. */
+enum { GREETER_LOGIN, GREETER_TEST, GREETER_CHECK };
+#define LOGIN_API 2 /* The greeter table's version: a theme's metadata.conf names the one it needs. */
+extern int callia_greeter_mode;
 /* Where shared modules can be overridden: DIRECTORY/lib, NULL when unknown. */
 extern const char *callia_lib_directory;
 /* The components' directory, where callia.conf is: callia.directory in Lua. */
@@ -537,6 +543,12 @@ void greetd_theme_failed(const char *message);
 /* Read a theme's metadata.conf (refusing one that needs a newer API) and
    theme.conf; false with why in error. */
 bool greetd_theme(const char *directory, char *error, size_t error_size);
+/* --check: the api metadata.conf names; options set in theme.conf.user or
+   login.conf.d that theme.conf doesn't have (printed, and counted); and
+   the made-up state each build is checked in, 0 up, NULL past the last. */
+int greetd_theme_api(void);
+int greetd_check_options(void);
+const char *greetd_check_state(int n);
 /* The theme's options followed: three descriptors to poll, then whether
    the options are different now, so the theme runs again. */
 void greetd_watch_pollfds(struct pollfd *fds);
