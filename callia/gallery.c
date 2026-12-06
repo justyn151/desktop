@@ -151,7 +151,8 @@ static void hues_load(void)
             hues_add(key, hue);
     if (file)
         fclose(file);
-    qsort(g.hues, g.hue_count, sizeof *g.hues, hue_compare);
+    if (g.hue_count) /* None yet (a new cache): g.hues is NULL, which qsort mustn't get. */
+        qsort(g.hues, g.hue_count, sizeof *g.hues, hue_compare);
 }
 
 static int hue_find(uint64_t key)

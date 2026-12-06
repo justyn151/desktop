@@ -972,6 +972,9 @@ static void surface_create(struct component *component, struct output *output)
     surface->component = component;
     surface->output = output;
     surface->widgets = widgets_new();
+    /* desk_window_open starts at 1 too, but the first layout (below) comes
+       before it: at 0, text measured nothing and fonts failed to open. */
+    surface->window.buffer_scale = 1;
     if (component->script) {
         /* New: everything in it plays its enter. */
         surface->anims = anim_new();
@@ -3081,6 +3084,10 @@ static int run(const char *directory, const char *app)
    animations have settled. */
 static int snapshot(const char *path, const char *png, int width, int height, double scale)
 {
+    /* Empty, but services walk them when a component calls one (notifications.setup). */
+    wl_list_init(&callia.outputs);
+    wl_list_init(&callia.components);
+    wl_list_init(&callia.errors.surfaces);
     callia.palette_path = desk_palette_path();
     theme_load();
     battery_start();
