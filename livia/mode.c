@@ -1,7 +1,8 @@
 /* livia-mode-v1: the desktop's mode, floating or tiling, for callia to show
    and switch, since version 2 the windows asking for attention, and since
    version 3 each window's ext-foreign-toplevel-list identifier, for
-   capturing it (protocols/livia-mode-v1.xml). */
+   capturing it, and since version 4 the greeter's keyboard
+   (protocols/livia-mode-v1.xml). */
 #include "livia.h"
 
 #include <wayland-server-core.h>
@@ -23,7 +24,29 @@ static void set_mode(struct wl_client *client, struct wl_resource *resource, uin
         window_set_mode(mode == LIVIA_MODE_MANAGER_V1_MODE_TILING);
 }
 
-static const struct livia_mode_manager_v1_interface implementation = {.destroy = destroy, .set_mode = set_mode};
+/* The keyboard: the login screen's to set, never a session client's. */
+static void set_keyboard(struct wl_client *client, struct wl_resource *resource, const char *layout,
+                         const char *variant, const char *options)
+{
+    if (livia.greeter)
+        input_set_keymap(layout, variant, options);
+}
+
+static void set_layout(struct wl_client *client, struct wl_resource *resource, uint32_t index)
+{
+    if (livia.greeter)
+        input_set_layout(index);
+}
+
+static void set_numlock(struct wl_client *client, struct wl_resource *resource, uint32_t on)
+{
+    if (livia.greeter)
+        input_set_numlock(on != 0);
+}
+
+static const struct livia_mode_manager_v1_interface implementation = {
+    .destroy = destroy, .set_mode = set_mode, .set_keyboard = set_keyboard, .set_layout = set_layout,
+    .set_numlock = set_numlock};
 
 static void unbind(struct wl_resource *resource)
 {
@@ -107,5 +130,5 @@ void mode_changed(void)
 
 bool mode_setup(void)
 {
-    return wl_global_create(livia.display, &livia_mode_manager_v1_interface, 3, NULL, bind) != NULL;
+    return wl_global_create(livia.display, &livia_mode_manager_v1_interface, 4, NULL, bind) != NULL;
 }

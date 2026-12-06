@@ -22,7 +22,10 @@ For login, livia has a greeter mode: `livia --greeter CMD` runs CMD alone,
 as greetd's greeter (login's wrapper runs `callia greeter` in it). It reads
 no `livia.conf` and writes nothing into the greeter user's home, so it has
 no bindings but VT switching. It has no XWayland and no title bars, and it
-exits when CMD does, with CMD's status. See [login/](../login/README.md).
+exits when CMD does, with CMD's status. In greeter mode, and only there,
+`livia-mode-v1` version 4 lets the login screen set the keyboard: the
+layouts, which one is in use, and Num Lock. See
+[login/](../login/README.md).
 
 0.7 brought tiling. mod + space switches the whole desktop between
 floating and tiling as Hyprland's dwindle: a new window splits the focused

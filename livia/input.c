@@ -14,6 +14,7 @@
 #include <wlr/types/wlr_data_device.h>
 #include <wlr/types/wlr_input_device.h>
 #include <wlr/types/wlr_keyboard.h>
+#include <wlr/interfaces/wlr_keyboard.h>
 #include <wlr/types/wlr_keyboard_group.h>
 #include <wlr/types/wlr_pointer.h>
 #include <wlr/types/wlr_primary_selection.h>
@@ -671,6 +672,56 @@ void input_configure(const struct config *old)
        one typed last keeps its own), so the windows have them now. */
     if (repeat || livia.keyboards->keyboard.keymap != keymap_before)
         wlr_seat_set_keyboard(livia.seat, &livia.keyboards->keyboard);
+}
+
+void input_set_keymap(const char *layout, const char *variant, const char *options)
+{
+    struct config old = livia.config; /* input_configure reads only old.input. */
+    const char *given[3] = {layout, variant, options};
+    char **slots[3] = {&livia.config.input.layout, &livia.config.input.variant, &livia.config.input.options};
+    char *before[3];
+    for (int i = 0; i < 3; ++i) {
+        before[i] = *slots[i];
+        *slots[i] = given[i] && given[i][0] ? strdup(given[i]) : NULL;
+    }
+    input_configure(&old);
+    for (int i = 0; i < 3; ++i)
+        free(before[i]);
+}
+
+/* A keyboard's locked modifiers and group, as given: the group's
+   keyboards first, so a key typed on one doesn't bring the old back, then
+   the group itself, which tells the seat. */
+static void set_state(uint32_t locked, uint32_t group)
+{
+    struct device *device;
+    wl_list_for_each(device, &livia.devices, link) {
+        if (device->device->type != WLR_INPUT_DEVICE_KEYBOARD)
+            continue;
+        struct wlr_keyboard *keyboard = wlr_keyboard_from_input_device(device->device);
+        wlr_keyboard_notify_modifiers(keyboard, keyboard->modifiers.depressed, keyboard->modifiers.latched, locked,
+                                      group);
+    }
+    struct wlr_keyboard *keyboard = &livia.keyboards->keyboard;
+    wlr_keyboard_notify_modifiers(keyboard, keyboard->modifiers.depressed, keyboard->modifiers.latched, locked, group);
+}
+
+void input_set_layout(uint32_t index)
+{
+    struct wlr_keyboard *keyboard = &livia.keyboards->keyboard;
+    if (keyboard->keymap && index < xkb_keymap_num_layouts(keyboard->keymap))
+        set_state(keyboard->modifiers.locked, index);
+}
+
+void input_set_numlock(bool on)
+{
+    struct wlr_keyboard *keyboard = &livia.keyboards->keyboard;
+    xkb_mod_index_t num = keyboard->keymap ? xkb_keymap_mod_get_index(keyboard->keymap, XKB_MOD_NAME_NUM)
+                                           : XKB_MOD_INVALID;
+    if (num == XKB_MOD_INVALID)
+        return;
+    uint32_t locked = on ? keyboard->modifiers.locked | 1u << num : keyboard->modifiers.locked & ~(1u << num);
+    set_state(locked, keyboard->modifiers.group);
 }
 
 static void device_destroy(struct wl_listener *listener, void *data)

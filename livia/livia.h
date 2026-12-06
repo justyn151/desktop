@@ -381,6 +381,11 @@ void window_swap_direction(enum direction direction);
 void input_setup(void);
 void input_finish(void);
 void input_configure(const struct config *old);
+/* The greeter's keyboard, as livia-mode-v1 version 4 sets it: the keymap
+   (empty strings are xkb's defaults), the layout in use, Num Lock. */
+void input_set_keymap(const char *layout, const char *variant, const char *options);
+void input_set_layout(uint32_t index);
+void input_set_numlock(bool on);
 void input_pointer_focus(uint32_t time);
 void input_grab(struct window *window, enum grab mode, uint32_t edges, bool swallow_release);
 void input_grab_end(void);
