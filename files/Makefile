@@ -91,7 +91,8 @@ default:
 
 # The file dialog for other applications, through xdg-desktop-portal: the
 # D-Bus service (activated on demand), the portal description, and
-# dwl-portals.conf sending file dialogs to files. Portal descriptions are
+# dwl-portals.conf and livia-portals.conf sending file dialogs to files (and
+# the rest, screen sharing included, to xdg-desktop-portal-wlr). Portal descriptions are
 # only read from the system's data directory, so this needs root for that
 # part: make portal PREFIX=/usr/local PORTALDIR=/usr/share/xdg-desktop-portal/portals
 DBUSDIR ?= $(DATADIR)/dbus-1/services
@@ -104,5 +105,6 @@ portal: install
 		> "$(DESTDIR)$(DBUSDIR)/org.freedesktop.impl.portal.desktop.files.service"
 	install -Dm644 files.portal "$(DESTDIR)$(PORTALDIR)/files.portal"
 	install -Dm644 dwl-portals.conf "$(PORTALCONF)/dwl-portals.conf"
+	install -Dm644 livia-portals.conf "$(PORTALCONF)/livia-portals.conf"
 
 .PHONY: all clean install uninstall default portal

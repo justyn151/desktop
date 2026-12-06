@@ -79,6 +79,17 @@ livia -s callia
 manager offers it, running the same. Put callia, deal, run and the rest on
 the session's `PATH` first, as for dwl.
 
+As the session, livia sets `XDG_CURRENT_DESKTOP=livia` (unless a display
+manager did) and hands `WAYLAND_DISPLAY`, `DISPLAY` and it to D-Bus and
+systemd activation, as dwl does, so xdg-desktop-portal (screen sharing, the
+file dialog) opens on livia's screen. `make -C ../files portal` installs
+`livia-portals.conf` beside dwl's.
+
+Run one desktop at a time. Both share the user's D-Bus session, so with
+dwl still running on another TTY its callia keeps the notifications (the
+other callia waits its turn), its xdg-desktop-portal shares dwl's screen,
+and an app that allows one copy, Steam or Helium, opens in dwl.
+
 Inside dwl, from a terminal, livia runs nested instead:
 
 ```sh

@@ -387,6 +387,17 @@ int main(int argc, char **argv)
     }
     setenv("WAYLAND_DISPLAY", socket, true);
     fprintf(stderr, "livia: running on %s\n", socket);
+    /* As the session: named, and its displays handed to D-Bus and systemd
+       activation, so services started on demand (xdg-desktop-portal and its
+       screen sharing, files --portal) open here and pick livia's portals.
+       Nested or headless it leaves the outer session's alone. */
+    if (livia.session) {
+        if (!getenv("XDG_CURRENT_DESKTOP"))
+            setenv("XDG_CURRENT_DESKTOP", "livia", true);
+        setenv("XDG_SESSION_TYPE", "wayland", true);
+        spawn("dbus-update-activation-environment --systemd WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP "
+              "XDG_SESSION_TYPE");
+    }
     if (startup)
         livia.startup = spawn(startup);
 
