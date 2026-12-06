@@ -417,7 +417,7 @@ local function window_button(w)
                                    opacity = w.minimized and 0.55 or 1 }
         or Icon { icons.window, size = 18, color = ink },
       Text { title, font = font .. (w.focused and ":semibold" or ""), size = 13, color = ink,
-             max_width = 180, max_lines = 1 },
+             max_width = 180, wrap = true, max_lines = 1 },
     },
     -- Under it: a pill, long for the focused window, a dot for the others,
     -- none when minimized.
