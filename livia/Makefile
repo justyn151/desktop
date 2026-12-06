@@ -1,0 +1,91 @@
+CC ?= cc
+PREFIX ?= /usr/local
+BINDIR ?= $(PREFIX)/bin
+PKG_CONFIG ?= pkg-config
+
+CFLAGS ?= -O2 -g
+PKGS = wlroots-0.20 wayland-server xkbcommon
+LIVIA_CFLAGS = -std=c11 -Wall -Wextra -Wpedantic -Wno-unused-parameter -Wshadow \
+	-DWLR_USE_UNSTABLE -D_POSIX_C_SOURCE=200809L -I$(BUILD) -I$(DESK) \
+	`$(PKG_CONFIG) --cflags $(PKGS)`
+LDLIBS = `$(PKG_CONFIG) --libs $(PKGS)`
+
+# desk's Layer 0 only: the INI parser, the config path and the file watch.
+DESK = ../desk
+BUILD = .build
+OBJECTS = $(BUILD)/livia.o $(BUILD)/window.o $(BUILD)/input.o $(BUILD)/config.o $(BUILD)/desk.o
+
+WAYLAND_SCANNER = `$(PKG_CONFIG) --variable=wayland_scanner wayland-scanner`
+WAYLAND_PROTOCOLS = `$(PKG_CONFIG) --variable=pkgdatadir wayland-protocols`
+HEADERS = livia.h $(BUILD)/xdg-shell-protocol.h
+
+all: livia
+
+livia: $(OBJECTS)
+	$(CC) $(LDFLAGS) -o $@ $(OBJECTS) $(LDLIBS)
+
+$(BUILD)/%.o: %.c $(HEADERS) | $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LIVIA_CFLAGS) -c -o $@ $<
+
+$(BUILD)/config.o: $(BUILD)/default-config.h $(DESK)/desk.h
+
+$(BUILD)/desk.o: $(DESK)/desk.c $(DESK)/desk.h | $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -std=c11 -Wall -Wextra -Wpedantic -c -o $@ $(DESK)/desk.c
+
+# wlroots' xdg-shell header includes the protocol's server header.
+$(BUILD)/xdg-shell-protocol.h: | $(BUILD)
+	$(WAYLAND_SCANNER) server-header $(WAYLAND_PROTOCOLS)/stable/xdg-shell/xdg-shell.xml $@
+
+# The default livia.conf, embedded so livia can write it on first start.
+$(BUILD)/default-config.h: livia.conf | $(BUILD)
+	LC_ALL=C od -An -v -tu1 livia.conf | awk '{ for (i = 1; i <= NF; ++i) printf "%s,", $$i; print "" }' > "$@.tmp"
+	mv -f "$@.tmp" "$@"
+
+$(BUILD):
+	mkdir -p $@
+
+# The checks: livia under ASan and UBSan, driven headless by test/probe.
+ASAN = -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer
+WLR_PROTOCOLS = `$(PKG_CONFIG) --variable=pkgdatadir wlr-protocols`
+PROBE_PROTOCOLS = $(BUILD)/xdg-shell-client-protocol.h $(BUILD)/xdg-shell-protocol.c \
+	$(BUILD)/virtual-keyboard-unstable-v1-client-protocol.h $(BUILD)/virtual-keyboard-unstable-v1-protocol.c \
+	$(BUILD)/wlr-virtual-pointer-unstable-v1-client-protocol.h $(BUILD)/wlr-virtual-pointer-unstable-v1-protocol.c
+
+check: $(BUILD)/livia-asan $(BUILD)/probe
+	sh test/check.sh $(BUILD)/livia-asan $(BUILD)/probe
+
+$(BUILD)/livia-asan: livia.c window.c input.c config.c $(DESK)/desk.c $(HEADERS) $(BUILD)/default-config.h
+	$(CC) $(CPPFLAGS) $(ASAN) $(LIVIA_CFLAGS) -o $@ livia.c window.c input.c config.c $(DESK)/desk.c $(LDLIBS)
+
+$(BUILD)/probe: test/probe.c $(PROBE_PROTOCOLS)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -std=c11 -Wall -Wextra -Wno-unused-parameter -I$(BUILD) -o $@ test/probe.c \
+		$(BUILD)/xdg-shell-protocol.c $(BUILD)/virtual-keyboard-unstable-v1-protocol.c \
+		$(BUILD)/wlr-virtual-pointer-unstable-v1-protocol.c `$(PKG_CONFIG) --libs wayland-client xkbcommon`
+
+$(BUILD)/xdg-shell-client-protocol.h: | $(BUILD)
+	$(WAYLAND_SCANNER) client-header $(WAYLAND_PROTOCOLS)/stable/xdg-shell/xdg-shell.xml $@
+$(BUILD)/xdg-shell-protocol.c: | $(BUILD)
+	$(WAYLAND_SCANNER) private-code $(WAYLAND_PROTOCOLS)/stable/xdg-shell/xdg-shell.xml $@
+$(BUILD)/virtual-keyboard-unstable-v1-client-protocol.h: test/virtual-keyboard-unstable-v1.xml | $(BUILD)
+	$(WAYLAND_SCANNER) client-header test/virtual-keyboard-unstable-v1.xml $@
+$(BUILD)/virtual-keyboard-unstable-v1-protocol.c: test/virtual-keyboard-unstable-v1.xml | $(BUILD)
+	$(WAYLAND_SCANNER) private-code test/virtual-keyboard-unstable-v1.xml $@
+$(BUILD)/wlr-virtual-pointer-unstable-v1-client-protocol.h: | $(BUILD)
+	$(WAYLAND_SCANNER) client-header $(WLR_PROTOCOLS)/unstable/wlr-virtual-pointer-unstable-v1.xml $@
+$(BUILD)/wlr-virtual-pointer-unstable-v1-protocol.c: | $(BUILD)
+	$(WAYLAND_SCANNER) private-code $(WLR_PROTOCOLS)/unstable/wlr-virtual-pointer-unstable-v1.xml $@
+
+# The source lines the 5,000-line budget counts: generated headers aren't.
+lines:
+	@wc -l livia.h livia.c window.c input.c config.c | tail -1
+
+install: livia
+	install -Dm755 livia "$(DESTDIR)$(BINDIR)/livia"
+
+uninstall:
+	rm -f "$(DESTDIR)$(BINDIR)/livia"
+
+clean:
+	rm -rf livia $(BUILD)
+
+.PHONY: all check lines install uninstall clean

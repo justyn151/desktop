@@ -1,6 +1,6 @@
 # pkg roadmap
 
-Implementation plan for `pkg`, the distro's package manager (project 24 in [PLAN.md](../PLAN.md#the-30-projects), and versions 0.3 and 0.4 of [docs/distro-roadmap.md](distro-roadmap.md)), from 0.1 to 1.0. Noted 2026-12-01, after distro 0.2. Reworked the same day: source-based, with the recipes in this repo.
+Implementation plan for `pkg`, the distro's package manager (project 24 in [PLAN.md](../PLAN.md#the-32-projects), and versions 0.3 and 0.4 of [docs/distro-roadmap.md](distro-roadmap.md)), from 0.1 to 1.0. Noted 2026-12-01, after distro 0.2. Reworked the same day: source-based, with the recipes in this repo.
 
 `pkg` builds packages from source on the machine they're installed on, installs and removes them, keeps track of every file, and upgrades only when told to. That last part is the reason the distro exists: nothing changes on the system unless the user decides it should, and when a library changes, everything that links to it is rebuilt in the same upgrade, so nothing is left asking for a library that's gone (as page did when libmupdf moved from 28.6 to 28.7 on Arch).
 

@@ -1,6 +1,6 @@
 # callia roadmap
 
-Implementation plan for callia, the desktop shell (project 31 in [PLAN.md](../PLAN.md#the-30-projects)), from 0.1 to 1.0. Decided on 2026-12-03, and first in the order: the existing system is rebuilt in callia before anything new starts, then clip, power, cal and todo are written as callia components. callia takes after [Quickshell](https://quickshell.org): one process in C draws every panel, popup and bar on the edge of the screen, and the panels themselves are Lua scripts that reload the moment they're saved, with animations as fluid as Quickshell's.
+Implementation plan for callia, the desktop shell (project 31 in [PLAN.md](../PLAN.md#the-32-projects)), from 0.1 to 1.0. Decided on 2026-12-03, and first in the order: the existing system is rebuilt in callia before anything new starts, then clip, power, cal and todo are written as callia components. callia takes after [Quickshell](https://quickshell.org): one process in C draws every panel, popup and bar on the edge of the screen, and the panels themselves are Lua scripts that reload the moment they're saved, with animations as fluid as Quickshell's.
 
 It was called caliv until 2026-12-06 (the commits before then say caliv); the compositor it will run on is livia ([compositor-roadmap.md](compositor-roadmap.md)).
 

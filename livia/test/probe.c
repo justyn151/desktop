@@ -1,0 +1,458 @@
+/* probe: livia's test client.
+
+   probe window NAME [W H]   a window of that size (app ID and title NAME),
+                             printing what happens to it, one line each:
+                             output W H, configure W H activated|inactive,
+                             focus, unfocus, key CODE pressed|released,
+                             pointer X Y, button CODE pressed|released, close
+   probe input               read commands from stdin and send them through
+                             a virtual keyboard and pointer, in the first
+                             output's pixels (printed first, as output W H):
+                             move X Y, press|release|click
+                             left|right, key [MODS+]KEY (mods: super, alt,
+                             ctrl, shift), and wait MS. Prints "ok" after
+                             each, once livia has had it. */
+#define _GNU_SOURCE
+#include <linux/input-event-codes.h>
+#include <stdarg.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <sys/mman.h>
+#include <time.h>
+#include <unistd.h>
+#include <wayland-client.h>
+#include <xkbcommon/xkbcommon.h>
+
+#include "virtual-keyboard-unstable-v1-client-protocol.h"
+#include "wlr-virtual-pointer-unstable-v1-client-protocol.h"
+#include "xdg-shell-client-protocol.h"
+
+static struct wl_compositor *compositor;
+static struct wl_shm *shm;
+static struct xdg_wm_base *wm_base;
+static struct wl_seat *seat;
+static struct wl_output *output;
+static struct zwp_virtual_keyboard_manager_v1 *keyboard_manager;
+static struct zwlr_virtual_pointer_manager_v1 *pointer_manager;
+static const char *name = "probe";
+static bool running = true;
+
+static void say(const char *format, ...) __attribute__((format(printf, 1, 2)));
+static void say(const char *format, ...)
+{
+    va_list args;
+    va_start(args, format);
+    printf("%s ", name);
+    vprintf(format, args);
+    putchar('\n');
+    fflush(stdout);
+    va_end(args);
+}
+
+static void wm_base_ping(void *data, struct xdg_wm_base *base, uint32_t serial)
+{
+    xdg_wm_base_pong(base, serial);
+}
+
+static const struct xdg_wm_base_listener wm_base_listener = {.ping = wm_base_ping};
+
+static void output_geometry(void *data, struct wl_output *o, int32_t x, int32_t y, int32_t pw, int32_t ph,
+                            int32_t subpixel, const char *make, const char *model, int32_t transform)
+{
+}
+
+static int output_w, output_h;
+
+static void output_mode(void *data, struct wl_output *o, uint32_t flags, int32_t w, int32_t h, int32_t refresh)
+{
+    if (flags & WL_OUTPUT_MODE_CURRENT) {
+        output_w = w, output_h = h;
+        say("output %d %d", w, h);
+    }
+}
+
+static void output_done(void *data, struct wl_output *o)
+{
+}
+
+static void output_scale(void *data, struct wl_output *o, int32_t factor)
+{
+}
+
+static const struct wl_output_listener output_listener = {
+    .geometry = output_geometry, .mode = output_mode, .done = output_done, .scale = output_scale};
+
+static void registry_global(void *data, struct wl_registry *registry, uint32_t id, const char *interface,
+                            uint32_t version)
+{
+    if (strcmp(interface, wl_compositor_interface.name) == 0)
+        compositor = wl_registry_bind(registry, id, &wl_compositor_interface, 4);
+    else if (strcmp(interface, wl_shm_interface.name) == 0)
+        shm = wl_registry_bind(registry, id, &wl_shm_interface, 1);
+    else if (strcmp(interface, xdg_wm_base_interface.name) == 0) {
+        wm_base = wl_registry_bind(registry, id, &xdg_wm_base_interface, 1);
+        xdg_wm_base_add_listener(wm_base, &wm_base_listener, NULL);
+    } else if (strcmp(interface, wl_seat_interface.name) == 0)
+        seat = wl_registry_bind(registry, id, &wl_seat_interface, 3); /* No frame or axis_* events. */
+    else if (strcmp(interface, wl_output_interface.name) == 0 && !output)
+        output = wl_registry_bind(registry, id, &wl_output_interface, 2);
+    else if (strcmp(interface, zwp_virtual_keyboard_manager_v1_interface.name) == 0)
+        keyboard_manager = wl_registry_bind(registry, id, &zwp_virtual_keyboard_manager_v1_interface, 1);
+    else if (strcmp(interface, zwlr_virtual_pointer_manager_v1_interface.name) == 0)
+        pointer_manager = wl_registry_bind(registry, id, &zwlr_virtual_pointer_manager_v1_interface, 1);
+}
+
+static void registry_remove(void *data, struct wl_registry *registry, uint32_t id)
+{
+}
+
+static const struct wl_registry_listener registry_listener = {.global = registry_global,
+                                                              .global_remove = registry_remove};
+
+/* The window */
+
+static struct wl_surface *surface;
+static struct xdg_surface *xdg_surface;
+static struct xdg_toplevel *toplevel;
+static int width = 400, height = 300, pending_w, pending_h;
+static bool activated, pending_activated;
+static uint32_t color = 0xff336699;
+
+static struct wl_buffer *buffer_make(int w, int h)
+{
+    int stride = w * 4, size = stride * h;
+    int fd = memfd_create("probe", MFD_CLOEXEC);
+    if (fd < 0 || ftruncate(fd, size) < 0)
+        return NULL;
+    uint32_t *pixels = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (pixels == MAP_FAILED) {
+        close(fd);
+        return NULL;
+    }
+    for (int i = 0; i < w * h; ++i)
+        pixels[i] = activated ? color : 0xff444444;
+    munmap(pixels, size);
+    struct wl_shm_pool *pool = wl_shm_create_pool(shm, fd, size);
+    struct wl_buffer *buffer = wl_shm_pool_create_buffer(pool, 0, w, h, stride, WL_SHM_FORMAT_ARGB8888);
+    wl_shm_pool_destroy(pool);
+    close(fd);
+    return buffer;
+}
+
+static void buffer_release(void *data, struct wl_buffer *buffer)
+{
+    wl_buffer_destroy(buffer);
+}
+
+static const struct wl_buffer_listener buffer_listener = {.release = buffer_release};
+
+static void xdg_surface_configure(void *data, struct xdg_surface *s, uint32_t serial)
+{
+    if (pending_w > 0)
+        width = pending_w;
+    if (pending_h > 0)
+        height = pending_h;
+    activated = pending_activated;
+    say("configure %d %d %s", width, height, activated ? "activated" : "inactive");
+    xdg_surface_ack_configure(s, serial);
+    struct wl_buffer *buffer = buffer_make(width, height);
+    if (!buffer)
+        return;
+    wl_buffer_add_listener(buffer, &buffer_listener, NULL);
+    wl_surface_attach(surface, buffer, 0, 0);
+    wl_surface_damage(surface, 0, 0, width, height);
+    wl_surface_commit(surface);
+}
+
+static const struct xdg_surface_listener xdg_surface_listener = {.configure = xdg_surface_configure};
+
+static void toplevel_configure(void *data, struct xdg_toplevel *t, int32_t w, int32_t h, struct wl_array *states)
+{
+    pending_w = w, pending_h = h;
+    pending_activated = false;
+    uint32_t *state;
+    wl_array_for_each(state, states) {
+        if (*state == XDG_TOPLEVEL_STATE_ACTIVATED)
+            pending_activated = true;
+    }
+}
+
+static void toplevel_close(void *data, struct xdg_toplevel *t)
+{
+    say("close");
+    running = false;
+}
+
+static const struct xdg_toplevel_listener toplevel_listener = {.configure = toplevel_configure,
+                                                               .close = toplevel_close};
+
+static void keyboard_keymap(void *data, struct wl_keyboard *k, uint32_t format, int32_t fd, uint32_t size)
+{
+    close(fd);
+}
+
+static void keyboard_enter(void *data, struct wl_keyboard *k, uint32_t serial, struct wl_surface *s,
+                           struct wl_array *keys)
+{
+    say("focus");
+}
+
+static void keyboard_leave(void *data, struct wl_keyboard *k, uint32_t serial, struct wl_surface *s)
+{
+    say("unfocus");
+}
+
+static void keyboard_key(void *data, struct wl_keyboard *k, uint32_t serial, uint32_t time, uint32_t key,
+                         uint32_t state)
+{
+    say("key %u %s", key, state ? "pressed" : "released");
+}
+
+static void keyboard_modifiers(void *data, struct wl_keyboard *k, uint32_t serial, uint32_t depressed,
+                               uint32_t latched, uint32_t locked, uint32_t group)
+{
+}
+
+static void keyboard_repeat(void *data, struct wl_keyboard *k, int32_t rate, int32_t delay)
+{
+}
+
+static const struct wl_keyboard_listener keyboard_listener = {
+    .keymap = keyboard_keymap, .enter = keyboard_enter, .leave = keyboard_leave,
+    .key = keyboard_key,       .modifiers = keyboard_modifiers, .repeat_info = keyboard_repeat};
+
+static void pointer_enter(void *data, struct wl_pointer *p, uint32_t serial, struct wl_surface *s, wl_fixed_t x,
+                          wl_fixed_t y)
+{
+    say("pointer %d %d", wl_fixed_to_int(x), wl_fixed_to_int(y));
+}
+
+static void pointer_leave(void *data, struct wl_pointer *p, uint32_t serial, struct wl_surface *s)
+{
+}
+
+static void pointer_motion(void *data, struct wl_pointer *p, uint32_t time, wl_fixed_t x, wl_fixed_t y)
+{
+}
+
+static void pointer_button(void *data, struct wl_pointer *p, uint32_t serial, uint32_t time, uint32_t button,
+                           uint32_t state)
+{
+    say("button %u %s", button, state ? "pressed" : "released");
+}
+
+static void pointer_axis(void *data, struct wl_pointer *p, uint32_t time, uint32_t axis, wl_fixed_t value)
+{
+}
+
+static const struct wl_pointer_listener pointer_listener = {.enter = pointer_enter,
+                                                            .leave = pointer_leave,
+                                                            .motion = pointer_motion,
+                                                            .button = pointer_button,
+                                                            .axis = pointer_axis};
+
+/* A keyboard and a pointer once the seat has them (headless starts with
+   neither, until a virtual one comes). */
+static void seat_capabilities(void *data, struct wl_seat *s, uint32_t caps)
+{
+    static struct wl_keyboard *keyboard;
+    static struct wl_pointer *pointer;
+    if ((caps & WL_SEAT_CAPABILITY_KEYBOARD) && !keyboard) {
+        keyboard = wl_seat_get_keyboard(s);
+        wl_keyboard_add_listener(keyboard, &keyboard_listener, NULL);
+    }
+    if ((caps & WL_SEAT_CAPABILITY_POINTER) && !pointer) {
+        pointer = wl_seat_get_pointer(s);
+        wl_pointer_add_listener(pointer, &pointer_listener, NULL);
+    }
+}
+
+static void seat_name(void *data, struct wl_seat *s, const char *seat_name)
+{
+}
+
+static const struct wl_seat_listener seat_listener = {.capabilities = seat_capabilities, .name = seat_name};
+
+static int window(int argc, char **argv, struct wl_display *display)
+{
+    if (argc >= 5)
+        width = atoi(argv[3]), height = atoi(argv[4]);
+    if (output)
+        wl_output_add_listener(output, &output_listener, NULL);
+    wl_seat_add_listener(seat, &seat_listener, NULL);
+    surface = wl_compositor_create_surface(compositor);
+    xdg_surface = xdg_wm_base_get_xdg_surface(wm_base, surface);
+    xdg_surface_add_listener(xdg_surface, &xdg_surface_listener, NULL);
+    toplevel = xdg_surface_get_toplevel(xdg_surface);
+    xdg_toplevel_add_listener(toplevel, &toplevel_listener, NULL);
+    xdg_toplevel_set_app_id(toplevel, name);
+    xdg_toplevel_set_title(toplevel, name);
+    wl_surface_commit(surface);
+    while (running && wl_display_dispatch(display) != -1)
+        ;
+    say("gone");
+    return 0;
+}
+
+/* Input */
+
+static uint32_t now_ms(void)
+{
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return (uint32_t)(now.tv_sec * 1000 + now.tv_nsec / 1000000);
+}
+
+static struct xkb_keymap *keymap;
+
+/* The evdev code of the key whose unshifted sym is sym, or -1. */
+static int key_code(xkb_keysym_t sym)
+{
+    for (xkb_keycode_t code = xkb_keymap_min_keycode(keymap); code <= xkb_keymap_max_keycode(keymap); ++code) {
+        const xkb_keysym_t *syms;
+        if (xkb_keymap_key_get_syms_by_level(keymap, code, 0, 0, &syms) > 0 && syms[0] == sym)
+            return (int)code - 8;
+    }
+    return -1;
+}
+
+static int key_named(const char *text)
+{
+    static const struct {
+        const char *name, *sym;
+    } mods[] = {{"super", "Super_L"}, {"alt", "Alt_L"}, {"ctrl", "Control_L"}, {"shift", "Shift_L"}};
+    for (size_t i = 0; i < sizeof mods / sizeof *mods; ++i) {
+        if (strcasecmp(text, mods[i].name) == 0)
+            text = mods[i].sym;
+    }
+    xkb_keysym_t sym = xkb_keysym_from_name(text, XKB_KEYSYM_CASE_INSENSITIVE);
+    return sym == XKB_KEY_NoSymbol ? -1 : key_code(sym);
+}
+
+static void send_modifiers(struct zwp_virtual_keyboard_v1 *keyboard, struct xkb_state *state, uint32_t code,
+                           enum xkb_key_direction direction)
+{
+    if (!xkb_state_update_key(state, code + 8, direction))
+        return;
+    zwp_virtual_keyboard_v1_modifiers(keyboard, xkb_state_serialize_mods(state, XKB_STATE_MODS_DEPRESSED),
+                                      xkb_state_serialize_mods(state, XKB_STATE_MODS_LATCHED),
+                                      xkb_state_serialize_mods(state, XKB_STATE_MODS_LOCKED),
+                                      xkb_state_serialize_layout(state, XKB_STATE_LAYOUT_EFFECTIVE));
+}
+
+static int input(int argc, char **argv, struct wl_display *display)
+{
+    if (!seat || !output || !keyboard_manager || !pointer_manager) {
+        fprintf(stderr, "probe: input needs a seat, an output and both virtual input managers\n");
+        return 1;
+    }
+    wl_output_add_listener(output, &output_listener, NULL);
+    wl_display_roundtrip(display);
+    uint32_t extent_w = (uint32_t)output_w, extent_h = (uint32_t)output_h;
+    struct xkb_context *context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+    keymap = xkb_keymap_new_from_names(context, NULL, XKB_KEYMAP_COMPILE_NO_FLAGS);
+    struct xkb_state *state = xkb_state_new(keymap);
+    char *text = xkb_keymap_get_as_string(keymap, XKB_KEYMAP_FORMAT_TEXT_V1);
+    size_t size = strlen(text) + 1;
+    int fd = memfd_create("keymap", MFD_CLOEXEC);
+    if (fd < 0 || write(fd, text, size) != (ssize_t)size)
+        return 1;
+    free(text);
+    struct zwp_virtual_keyboard_v1 *keyboard = zwp_virtual_keyboard_manager_v1_create_virtual_keyboard(keyboard_manager, seat);
+    zwp_virtual_keyboard_v1_keymap(keyboard, WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1, fd, (uint32_t)size);
+    close(fd);
+    struct zwlr_virtual_pointer_v1 *pointer = zwlr_virtual_pointer_manager_v1_create_virtual_pointer(pointer_manager, seat);
+    wl_display_roundtrip(display);
+
+    char line[256];
+    while (fgets(line, sizeof line, stdin)) {
+        line[strcspn(line, "\n")] = 0;
+        char command[32] = "", argument[200] = "";
+        int x, y;
+        if (sscanf(line, "%31s %199s", command, argument) < 1)
+            continue;
+        if (strcmp(command, "move") == 0 && sscanf(line, "move %d %d", &x, &y) == 2) {
+            zwlr_virtual_pointer_v1_motion_absolute(pointer, now_ms(), (uint32_t)x, (uint32_t)y, extent_w, extent_h);
+            zwlr_virtual_pointer_v1_frame(pointer);
+        } else if (strcmp(command, "press") == 0 || strcmp(command, "release") == 0 ||
+                   strcmp(command, "click") == 0) {
+            uint32_t button = strcmp(argument, "right") == 0 ? BTN_RIGHT : BTN_LEFT;
+            if (strcmp(command, "release") != 0) {
+                zwlr_virtual_pointer_v1_button(pointer, now_ms(), button, WL_POINTER_BUTTON_STATE_PRESSED);
+                zwlr_virtual_pointer_v1_frame(pointer);
+            }
+            if (strcmp(command, "press") != 0) {
+                zwlr_virtual_pointer_v1_button(pointer, now_ms(), button, WL_POINTER_BUTTON_STATE_RELEASED);
+                zwlr_virtual_pointer_v1_frame(pointer);
+            }
+        } else if (strcmp(command, "key") == 0) {
+            int codes[8], count = 0;
+            for (char *save = NULL, *part = strtok_r(argument, "+", &save); part && count < 8;
+                 part = strtok_r(NULL, "+", &save)) {
+                if ((codes[count] = key_named(part)) < 0) {
+                    fprintf(stderr, "probe: no key '%s'\n", part);
+                    break;
+                }
+                ++count;
+            }
+            /* A virtual keyboard's keys don't move the compositor's modifiers:
+               they're sent after each key, from this side's own state. */
+            for (int i = 0; i < count; ++i) {
+                zwp_virtual_keyboard_v1_key(keyboard, now_ms(), (uint32_t)codes[i], WL_KEYBOARD_KEY_STATE_PRESSED);
+                send_modifiers(keyboard, state, (uint32_t)codes[i], XKB_KEY_DOWN);
+            }
+            for (int i = count - 1; i >= 0; --i) {
+                zwp_virtual_keyboard_v1_key(keyboard, now_ms(), (uint32_t)codes[i], WL_KEYBOARD_KEY_STATE_RELEASED);
+                send_modifiers(keyboard, state, (uint32_t)codes[i], XKB_KEY_UP);
+            }
+        } else if (strcmp(command, "wait") == 0) {
+            usleep((useconds_t)atoi(argument) * 1000);
+        } else {
+            fprintf(stderr, "probe: unknown command '%s'\n", line);
+            continue;
+        }
+        wl_display_roundtrip(display);
+        say("ok %s", line);
+    }
+    zwp_virtual_keyboard_v1_destroy(keyboard);
+    zwlr_virtual_pointer_v1_destroy(pointer);
+    wl_display_roundtrip(display);
+    xkb_state_unref(state);
+    xkb_keymap_unref(keymap);
+    xkb_context_unref(context);
+    return 0;
+}
+
+int main(int argc, char **argv)
+{
+    if (argc < 2 || (strcmp(argv[1], "window") != 0 && strcmp(argv[1], "input") != 0) ||
+        (strcmp(argv[1], "window") == 0 && argc < 3)) {
+        fprintf(stderr, "Usage: probe window NAME [W H] | probe input\n");
+        return 2;
+    }
+    struct wl_display *display = wl_display_connect(NULL);
+    if (!display) {
+        fprintf(stderr, "probe: can't connect\n");
+        return 1;
+    }
+    struct wl_registry *registry = wl_display_get_registry(display);
+    wl_registry_add_listener(registry, &registry_listener, NULL);
+    wl_display_roundtrip(display);
+    int status;
+    if (strcmp(argv[1], "window") == 0) {
+        name = argv[2];
+        if (!compositor || !shm || !wm_base || !seat) {
+            fprintf(stderr, "probe: missing a global\n");
+            return 1;
+        }
+        status = window(argc, argv, display);
+    } else {
+        name = "input";
+        status = input(argc, argv, display);
+    }
+    wl_display_disconnect(display);
+    return status;
+}

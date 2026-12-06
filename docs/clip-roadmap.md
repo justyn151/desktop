@@ -1,6 +1,6 @@
 # clip roadmap
 
-Implementation plan for clip, the clipboard manager (project 12 in [PLAN.md](../PLAN.md#the-30-projects)), from 0.1 to 1.0. It was pulled forward on 2026-11-30, after notify 0.4. clip does two jobs. It keeps the latest copy alive after the app it came from closes, and it keeps a history that a customized `run` can search, where picking an entry puts it back on the clipboard.
+Implementation plan for clip, the clipboard manager (project 12 in [PLAN.md](../PLAN.md#the-32-projects)), from 0.1 to 1.0. It was pulled forward on 2026-11-30, after notify 0.4. clip does two jobs. It keeps the latest copy alive after the app it came from closes, and it keeps a history that a customized `run` can search, where picking an entry puts it back on the clipboard.
 
 ## Starting point (2026-11-30)
 

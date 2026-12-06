@@ -1,6 +1,6 @@
 # notify roadmap
 
-Implementation plan for notify, the notification daemon and the desktop's popups (project 11 in [PLAN.md](../PLAN.md#the-30-projects)), from 0.1 to 1.0. It was pulled forward on 2026-11-29, ahead of `lock`, because the volume and brightness keys have no feedback without it. 0.1 to 0.3 are built and installed (2026-11-29); their hands-on checks are pending.
+Implementation plan for notify, the notification daemon and the desktop's popups (project 11 in [PLAN.md](../PLAN.md#the-32-projects)), from 0.1 to 1.0. It was pulled forward on 2026-11-29, ahead of `lock`, because the volume and brightness keys have no feedback without it. 0.1 to 0.3 are built and installed (2026-11-29); their hands-on checks are pending.
 
 ## Starting point (2026-11-29)
 

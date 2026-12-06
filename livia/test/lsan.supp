@@ -1,0 +1,3 @@
+# Mesa (on the GPU renderer) keeps libdbus connections it never frees;
+# livia itself uses no D-Bus. LSAN_OPTIONS=suppressions=test/lsan.supp
+leak:libdbus-1.so

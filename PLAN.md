@@ -409,7 +409,7 @@ Open questions: whether scenefx's API covers dwl's patches (the IPC, gaps, direc
 
 ## Phase 6: Gaps (last)
 
-These are the pieces a laptop daily driver needs that aren't one of the 31 projects. They come after the core apps exist.
+These are the pieces a laptop daily driver needs that aren't one of the 32 projects. They come after the core apps exist.
 
 | Gap | Current state | Route |
 |---|---|---|
@@ -430,7 +430,7 @@ These are the pieces a laptop daily driver needs that aren't one of the 31 proje
 
 Noted 2026-11-30: replace dwl with a compositor of our own, after everything else is done. It's called livia (named 2026-12-06), and may be moved forward if needed. dwl stays the daily driver until the new one can take over without losing anything.
 
-The versions, from 0.1 to 1.0, are in [docs/compositor-roadmap.md](docs/compositor-roadmap.md).
+The versions, from 0.1 to 1.0, are in [docs/compositor-roadmap.md](docs/compositor-roadmap.md). Started early, on 2026-12-06, as it can't disturb anything: it runs nested in dwl until 0.5. 0.1 (the skeleton: windows, focus on click, keys from `livia.conf` reloaded on save, headless checks with `make check`) is in `livia/`, with the checks nested in dwl left.
 
 What it has to be:
 
@@ -530,7 +530,7 @@ Open questions: the name; our own init in place of runit, much later, if ever; t
 
 ---
 
-## The 31 projects
+## The 32 projects
 
 ### Existing (7)
 
@@ -544,7 +544,7 @@ Open questions: the name; our own init in place of runit, much later, if ever; t
 | 6 | `deal` | Terminal emulator, native Wayland, tabs, wallpaper colors | 0.13.3, Phase 1 |
 | 7 | `lead` | Modal terminal text editor (installed as `editor`) | Early (Phase 0.3) |
 
-### Planned (24)
+### Planned (25)
 
 | # | Project | What it does |
 |---|---|---|
@@ -572,3 +572,4 @@ Open questions: the name; our own init in place of runit, much later, if ever; t
 | 29 | `cal` | Calendar with month, week and day views; shows `todo`'s due tasks once they're connected |
 | 30 | `blue` | Bluetooth manager TUI over BlueZ's D-Bus API: power, scan, pair, connect (0.3 done); roadmap in `docs/sound-roadmap.md` |
 | 31 | `callia` | Desktop shell after Quickshell: one C host with a GPU renderer and built-in animation, panels written in Lua and reloaded on save; bar, run, the popups and panels move into it; roadmap in `docs/callia-roadmap.md` |
+| 32 | `livia` | Our own Wayland compositor, floating first with a tiling mode, callia as its shell; replaces dwl (Phase 7). 0.1 done, nested; roadmap in `docs/compositor-roadmap.md` |

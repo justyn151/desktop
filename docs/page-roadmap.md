@@ -1,6 +1,6 @@
 # page roadmap
 
-Implementation plan for page, the document viewer (project 21 in [PLAN.md](../PLAN.md#the-30-projects)), from 0.1 to 1.0. It is pulled forward in Phase 5, right after `vol` and `blue`. 0.1 to 0.4 are built; their checks on dwl are pending.
+Implementation plan for page, the document viewer (project 21 in [PLAN.md](../PLAN.md#the-32-projects)), from 0.1 to 1.0. It is pulled forward in Phase 5, right after `vol` and `blue`. 0.1 to 0.4 are built; their checks on dwl are pending.
 
 ## Starting point (2026-11-28)
 

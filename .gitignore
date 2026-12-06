@@ -14,6 +14,7 @@
 /vol/vol
 /blue/blue
 /callia/callia
+/livia/livia
 /lead/editor
 /dwl/dwl-*.tar.gz
 *.o
@@ -41,6 +42,7 @@ build/
 !/view/view.conf
 !/mark/mark.conf
 !/page/page.conf
+!/livia/livia.conf
 *.local
 *.local.*
 

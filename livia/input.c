@@ -1,0 +1,318 @@
+/* Keyboards, pointers and the seat: bindings, focus on click, the cursor. */
+#include "livia.h"
+
+#include <stdlib.h>
+#include <wayland-server-protocol.h>
+#include <wlr/backend.h>
+#include <wlr/backend/session.h>
+#include <wlr/types/wlr_cursor.h>
+#include <wlr/types/wlr_data_device.h>
+#include <wlr/types/wlr_input_device.h>
+#include <wlr/types/wlr_keyboard.h>
+#include <wlr/types/wlr_keyboard_group.h>
+#include <wlr/types/wlr_pointer.h>
+#include <wlr/types/wlr_primary_selection.h>
+#include <wlr/types/wlr_seat.h>
+#include <wlr/types/wlr_virtual_keyboard_v1.h>
+#include <wlr/types/wlr_virtual_pointer_v1.h>
+#include <wlr/types/wlr_xcursor_manager.h>
+#include <wlr/types/wlr_xdg_shell.h>
+
+/* Keys a binding took: their releases don't go to the client either. */
+static bool consumed[256];
+
+/* Keyboard */
+
+static bool run_binding(const struct binding *binding)
+{
+    switch (binding->action) {
+    case ACTION_SPAWN: spawn(binding->command); break;
+    case ACTION_CLOSE: {
+        struct window *window = window_focused();
+        if (window)
+            wlr_xdg_toplevel_send_close(window->toplevel);
+        break;
+    }
+    case ACTION_QUIT: wl_display_terminate(livia.display); break;
+    }
+    return true;
+}
+
+/* Ctrl+Alt+F1 to F12 on a real session. The keymap gives them as their own syms. */
+static bool switch_vt(xkb_keysym_t sym)
+{
+    if (!livia.session || sym < XKB_KEY_XF86Switch_VT_1 || sym > XKB_KEY_XF86Switch_VT_12)
+        return false;
+    wlr_session_change_vt(livia.session, sym - XKB_KEY_XF86Switch_VT_1 + 1);
+    return true;
+}
+
+static bool handle_binding(struct wlr_keyboard *keyboard, uint32_t keycode)
+{
+    /* Matched as the key is without Shift (mod+shift+1, not mod+exclam), then as it is. */
+    uint32_t mods = wlr_keyboard_get_modifiers(keyboard) &
+                    (WLR_MODIFIER_SHIFT | WLR_MODIFIER_CTRL | WLR_MODIFIER_ALT | WLR_MODIFIER_LOGO);
+    xkb_layout_index_t layout = xkb_state_key_get_layout(keyboard->xkb_state, keycode);
+    const xkb_keysym_t *syms;
+    for (xkb_level_index_t level = 0; level < 2; ++level) {
+        int count = xkb_keymap_key_get_syms_by_level(keyboard->keymap, keycode, layout, level, &syms);
+        if (count < 1)
+            continue;
+        xkb_keysym_t sym = xkb_keysym_to_lower(syms[0]);
+        const struct binding *binding = config_binding(mods, sym);
+        if (binding)
+            return run_binding(binding);
+    }
+    int count = xkb_state_key_get_syms(keyboard->xkb_state, keycode, &syms);
+    return count > 0 && switch_vt(syms[0]);
+}
+
+static void keyboard_key(struct wlr_keyboard *keyboard, struct wlr_keyboard_key_event *event)
+{
+    uint32_t code = event->keycode;
+    if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED && handle_binding(keyboard, code + 8)) {
+        if (code < sizeof consumed)
+            consumed[code] = true;
+        return;
+    }
+    if (event->state == WL_KEYBOARD_KEY_STATE_RELEASED && code < sizeof consumed && consumed[code]) {
+        consumed[code] = false;
+        return;
+    }
+    wlr_seat_set_keyboard(livia.seat, keyboard);
+    wlr_seat_keyboard_notify_key(livia.seat, event->time_msec, event->keycode, event->state);
+}
+
+static void keyboard_modifiers(struct wlr_keyboard *keyboard)
+{
+    wlr_seat_set_keyboard(livia.seat, keyboard);
+    wlr_seat_keyboard_notify_modifiers(livia.seat, &keyboard->modifiers);
+}
+
+static void group_key(struct wl_listener *listener, void *data)
+{
+    keyboard_key(&livia.keyboards->keyboard, data);
+}
+
+static void group_modifiers(struct wl_listener *listener, void *data)
+{
+    keyboard_modifiers(&livia.keyboards->keyboard);
+}
+
+/* A virtual keyboard (zwp_virtual_keyboard_v1, for tests and on-screen
+   keyboards) brings its own keymap, so it isn't in the group. */
+struct virtual_keyboard {
+    struct wlr_keyboard *keyboard;
+    struct wl_listener key, modifiers, destroy;
+};
+
+static void virtual_key(struct wl_listener *listener, void *data)
+{
+    struct virtual_keyboard *virtual = wl_container_of(listener, virtual, key);
+    keyboard_key(virtual->keyboard, data);
+}
+
+static void virtual_modifiers(struct wl_listener *listener, void *data)
+{
+    struct virtual_keyboard *virtual = wl_container_of(listener, virtual, modifiers);
+    keyboard_modifiers(virtual->keyboard);
+}
+
+static void virtual_destroy(struct wl_listener *listener, void *data)
+{
+    struct virtual_keyboard *virtual = wl_container_of(listener, virtual, destroy);
+    if (livia.seat->keyboard_state.keyboard == virtual->keyboard)
+        wlr_seat_set_keyboard(livia.seat, &livia.keyboards->keyboard);
+    wl_list_remove(&virtual->key.link);
+    wl_list_remove(&virtual->modifiers.link);
+    wl_list_remove(&virtual->destroy.link);
+    free(virtual);
+}
+
+static void new_virtual_keyboard(struct wl_listener *listener, void *data)
+{
+    struct wlr_virtual_keyboard_v1 *keyboard = data;
+    struct virtual_keyboard *virtual = calloc(1, sizeof *virtual);
+    if (!virtual)
+        return;
+    virtual->keyboard = &keyboard->keyboard;
+    virtual->key.notify = virtual_key;
+    wl_signal_add(&keyboard->keyboard.events.key, &virtual->key);
+    virtual->modifiers.notify = virtual_modifiers;
+    wl_signal_add(&keyboard->keyboard.events.modifiers, &virtual->modifiers);
+    virtual->destroy.notify = virtual_destroy;
+    wl_signal_add(&keyboard->keyboard.base.events.destroy, &virtual->destroy);
+    wlr_seat_set_capabilities(livia.seat, livia.seat->capabilities | WL_SEAT_CAPABILITY_KEYBOARD);
+}
+
+static void new_virtual_pointer(struct wl_listener *listener, void *data)
+{
+    struct wlr_virtual_pointer_v1_new_pointer_event *event = data;
+    wlr_cursor_attach_input_device(livia.cursor, &event->new_pointer->pointer.base);
+}
+
+/* Pointer */
+
+/* The surface under the pointer gets it; over the background, the default cursor. */
+void input_pointer_focus(uint32_t time)
+{
+    struct wlr_surface *surface;
+    double sx, sy;
+    window_at(livia.cursor->x, livia.cursor->y, &surface, &sx, &sy);
+    if (!surface) {
+        wlr_cursor_set_xcursor(livia.cursor, livia.cursor_manager, "default");
+        wlr_seat_pointer_clear_focus(livia.seat);
+        return;
+    }
+    wlr_seat_pointer_notify_enter(livia.seat, surface, sx, sy);
+    wlr_seat_pointer_notify_motion(livia.seat, time, sx, sy);
+}
+
+static void cursor_motion(struct wl_listener *listener, void *data)
+{
+    struct wlr_pointer_motion_event *event = data;
+    wlr_cursor_move(livia.cursor, &event->pointer->base, event->delta_x, event->delta_y);
+    input_pointer_focus(event->time_msec);
+}
+
+static void cursor_motion_absolute(struct wl_listener *listener, void *data)
+{
+    struct wlr_pointer_motion_absolute_event *event = data;
+    wlr_cursor_warp_absolute(livia.cursor, &event->pointer->base, event->x, event->y);
+    input_pointer_focus(event->time_msec);
+}
+
+static void cursor_button(struct wl_listener *listener, void *data)
+{
+    struct wlr_pointer_button_event *event = data;
+    if (event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
+        /* Click to focus and raise: the click goes to the window as well. */
+        struct wlr_surface *surface;
+        double sx, sy;
+        struct window *window = window_at(livia.cursor->x, livia.cursor->y, &surface, &sx, &sy);
+        if (window)
+            window_focus(window);
+    }
+    wlr_seat_pointer_notify_button(livia.seat, event->time_msec, event->button, event->state);
+}
+
+static void cursor_axis(struct wl_listener *listener, void *data)
+{
+    struct wlr_pointer_axis_event *event = data;
+    wlr_seat_pointer_notify_axis(livia.seat, event->time_msec, event->orientation, event->delta,
+                                 event->delta_discrete, event->source, event->relative_direction);
+}
+
+static void cursor_frame(struct wl_listener *listener, void *data)
+{
+    wlr_seat_pointer_notify_frame(livia.seat);
+}
+
+/* The seat */
+
+static void request_cursor(struct wl_listener *listener, void *data)
+{
+    struct wlr_seat_pointer_request_set_cursor_event *event = data;
+    if (event->seat_client == livia.seat->pointer_state.focused_client)
+        wlr_cursor_set_surface(livia.cursor, event->surface, event->hotspot_x, event->hotspot_y);
+}
+
+static void request_selection(struct wl_listener *listener, void *data)
+{
+    struct wlr_seat_request_set_selection_event *event = data;
+    wlr_seat_set_selection(livia.seat, event->source, event->serial);
+}
+
+static void request_primary_selection(struct wl_listener *listener, void *data)
+{
+    struct wlr_seat_request_set_primary_selection_event *event = data;
+    wlr_seat_set_primary_selection(livia.seat, event->source, event->serial);
+}
+
+static void seat_capabilities(void)
+{
+    uint32_t caps = WL_SEAT_CAPABILITY_POINTER; /* There's always a cursor. */
+    if (!wl_list_empty(&livia.keyboards->devices))
+        caps |= WL_SEAT_CAPABILITY_KEYBOARD;
+    wlr_seat_set_capabilities(livia.seat, caps);
+}
+
+static void new_input(struct wl_listener *listener, void *data)
+{
+    struct wlr_input_device *device = data;
+    switch (device->type) {
+    case WLR_INPUT_DEVICE_KEYBOARD: {
+        struct wlr_keyboard *keyboard = wlr_keyboard_from_input_device(device);
+        wlr_keyboard_set_keymap(keyboard, livia.keyboards->keyboard.keymap);
+        wlr_keyboard_group_add_keyboard(livia.keyboards, keyboard);
+        break;
+    }
+    case WLR_INPUT_DEVICE_POINTER: wlr_cursor_attach_input_device(livia.cursor, device); break;
+    default: break;
+    }
+    seat_capabilities();
+}
+
+#define LISTEN(signal, listener, function)                                                                             \
+    do {                                                                                                               \
+        (listener)->notify = (function);                                                                               \
+        wl_signal_add((signal), (listener));                                                                           \
+    } while (0)
+
+void input_setup(void)
+{
+    livia.cursor = wlr_cursor_create();
+    wlr_cursor_attach_output_layout(livia.cursor, livia.layout);
+    livia.cursor_manager = wlr_xcursor_manager_create(NULL, 24);
+    LISTEN(&livia.cursor->events.motion, &livia.cursor_motion, cursor_motion);
+    LISTEN(&livia.cursor->events.motion_absolute, &livia.cursor_motion_absolute, cursor_motion_absolute);
+    LISTEN(&livia.cursor->events.button, &livia.cursor_button, cursor_button);
+    LISTEN(&livia.cursor->events.axis, &livia.cursor_axis, cursor_axis);
+    LISTEN(&livia.cursor->events.frame, &livia.cursor_frame, cursor_frame);
+
+    livia.seat = wlr_seat_create(livia.display, "seat0");
+    LISTEN(&livia.seat->events.request_set_cursor, &livia.request_cursor, request_cursor);
+    LISTEN(&livia.seat->events.request_set_selection, &livia.request_selection, request_selection);
+    LISTEN(&livia.seat->events.request_set_primary_selection, &livia.request_primary_selection,
+           request_primary_selection);
+
+    /* Every keyboard in one group, so the seat has one keyboard with one keymap. */
+    livia.keyboards = wlr_keyboard_group_create();
+    struct xkb_context *context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+    struct xkb_keymap *keymap = xkb_keymap_new_from_names(context, NULL, XKB_KEYMAP_COMPILE_NO_FLAGS);
+    wlr_keyboard_set_keymap(&livia.keyboards->keyboard, keymap);
+    xkb_keymap_unref(keymap);
+    xkb_context_unref(context);
+    wlr_keyboard_set_repeat_info(&livia.keyboards->keyboard, 25, 600);
+    LISTEN(&livia.keyboards->keyboard.events.key, &livia.key, group_key);
+    LISTEN(&livia.keyboards->keyboard.events.modifiers, &livia.modifiers, group_modifiers);
+    wlr_seat_set_keyboard(livia.seat, &livia.keyboards->keyboard);
+
+    struct wlr_virtual_keyboard_manager_v1 *keyboards = wlr_virtual_keyboard_manager_v1_create(livia.display);
+    LISTEN(&keyboards->events.new_virtual_keyboard, &livia.new_virtual_keyboard, new_virtual_keyboard);
+    struct wlr_virtual_pointer_manager_v1 *pointers = wlr_virtual_pointer_manager_v1_create(livia.display);
+    LISTEN(&pointers->events.new_virtual_pointer, &livia.new_virtual_pointer, new_virtual_pointer);
+
+    LISTEN(&livia.backend->events.new_input, &livia.new_input, new_input);
+    seat_capabilities();
+}
+
+void input_finish(void)
+{
+    wl_list_remove(&livia.new_input.link);
+    wl_list_remove(&livia.new_virtual_keyboard.link);
+    wl_list_remove(&livia.new_virtual_pointer.link);
+    wl_list_remove(&livia.cursor_motion.link);
+    wl_list_remove(&livia.cursor_motion_absolute.link);
+    wl_list_remove(&livia.cursor_button.link);
+    wl_list_remove(&livia.cursor_axis.link);
+    wl_list_remove(&livia.cursor_frame.link);
+    wl_list_remove(&livia.request_cursor.link);
+    wl_list_remove(&livia.request_selection.link);
+    wl_list_remove(&livia.request_primary_selection.link);
+    wl_list_remove(&livia.key.link);
+    wl_list_remove(&livia.modifiers.link);
+    wlr_keyboard_group_destroy(livia.keyboards);
+    wlr_xcursor_manager_destroy(livia.cursor_manager);
+    wlr_cursor_destroy(livia.cursor);
+}

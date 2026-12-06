@@ -96,12 +96,20 @@ A short list, nothing complicated. Super is the modifier.
 - Keys come from `livia.conf` from day one, with the defaults written out on first start. Spawning, closing and quitting work.
 - Runs nested inside dwl (the wlroots Wayland backend) for all testing until 0.5. callia keeps running on dwl outside it; nothing of the shell runs inside the nested one until 0.5 adds layer shell.
 
+Code done 2026-12-06 (`livia/`, 1,213 lines), the hand checks nested in dwl left. Where it differs from the list above:
+
+- `mod` in a key is Super, or Alt while nested, since dwl takes Super keys first (`mod = super` chooses). Actions so far: `spawn`, `close`, `quit`.
+- Virtual keyboard and pointer (planned for 0.5) came early, so `make check` can drive livia headless: `test/probe` opens windows that print what they get and sends keys and clicks, and `test/check.sh` runs the checks under ASan and UBSan.
+- Maximize and fullscreen requests get a configure that changes nothing until 0.2, as xdg-shell asks; the windows are told livia offers neither.
+
 ### Checks
 
-- [ ] Starts nested in dwl and opens deal, files and Helium (`--ozone-platform=wayland`)
-- [ ] Clicking a window focuses and raises it; typing goes to it
-- [ ] Super + `q` closes the focused window, quitting exits cleanly with no leaks under ASan
-- [ ] Changing a key in `livia.conf` and saving takes effect without a restart
+Automated (`make check`, headless, 2026-12-06): every one below except the nested start, plus the defaults written on first start, SIGTERM, a bad config line reported by number, spawn, and no leaks. deal, files, view and Helium open in a headless livia on the GPU renderer.
+
+- [ ] Starts nested in dwl and opens deal, files and Helium (`--ozone-platform=wayland`): headless done, nested by hand left
+- [x] Clicking a window focuses and raises it; typing goes to it
+- [x] Super + `q` (mod + `q`) closes the focused window, quitting exits cleanly with no leaks under ASan
+- [x] Changing a key in `livia.conf` and saving takes effect without a restart
 
 ## 0.2: Floating
 
