@@ -26,6 +26,18 @@
 #define THUMB_WIDTH 480 /* At most, in pixels: room for the switcher's cards at scale 1.5. */
 #define THUMB_HEIGHT 300
 
+/* The shm formats a frame can come in, best first, and where each byte of
+   a pixel is (wl_shm's formats are little-endian: ARGB8888 is B G R A in
+   memory). A GPU renderer may offer only one, such as BGR888. */
+static const struct pixel_format {
+    uint32_t format;
+    int bytes, r, g, b, a; /* a: -1, opaque. */
+} formats[] = {
+    {WL_SHM_FORMAT_ARGB8888, 4, 2, 1, 0, 3}, {WL_SHM_FORMAT_XRGB8888, 4, 2, 1, 0, -1},
+    {WL_SHM_FORMAT_ABGR8888, 4, 0, 1, 2, 3}, {WL_SHM_FORMAT_XBGR8888, 4, 0, 1, 2, -1},
+    {WL_SHM_FORMAT_BGR888, 3, 0, 1, 2, -1},  {WL_SHM_FORMAT_RGB888, 3, 2, 1, 0, -1},
+};
+
 /* A window in ext-foreign-toplevel-list: only its identifier matters here. */
 struct handle {
     struct wl_list link;
@@ -41,14 +53,14 @@ struct capture {
     struct ext_image_copy_capture_frame_v1 *frame;
     /* What the session takes, from its last done. */
     int width, height;
-    uint32_t format;
-    bool has_format, constrained;
+    const struct pixel_format *format; /* NULL: none offered that callia reads. */
+    bool constrained;
     /* The buffer frames are copied into. */
     struct wl_buffer *buffer;
     void *data;
     size_t size;
     int buffer_width, buffer_height;
-    uint32_t buffer_format;
+    const struct pixel_format *buffer_format;
     bool wanted; /* A frame asked for and not yet started. */
 };
 
@@ -182,7 +194,7 @@ static bool buffer_ready(struct capture *capture)
     struct wl_shm *shm = callia_shm();
     if (!shm || capture->width <= 0 || capture->height <= 0)
         return false;
-    int stride = capture->width * 4;
+    int stride = capture->width * capture->format->bytes;
     size_t size = (size_t)stride * (size_t)capture->height;
     int fd = desk_shm_open(size);
     if (fd < 0)
@@ -193,7 +205,8 @@ static bool buffer_ready(struct capture *capture)
         return false;
     }
     struct wl_shm_pool *pool = wl_shm_create_pool(shm, fd, (int32_t)size);
-    capture->buffer = wl_shm_pool_create_buffer(pool, 0, capture->width, capture->height, stride, capture->format);
+    capture->buffer = wl_shm_pool_create_buffer(pool, 0, capture->width, capture->height, stride,
+                                                capture->format->format);
     wl_shm_pool_destroy(pool);
     close(fd);
     capture->data = data;
@@ -218,8 +231,8 @@ static void frame_start(struct capture *capture)
     ext_image_copy_capture_frame_v1_capture(capture->frame);
 }
 
-/* The frame, ARGB8888 or XRGB8888 (premultiplied, little-endian: B G R A in
-   memory), averaged down into a thumbnail of premultiplied RGBA. */
+/* The frame (premultiplied, in one of formats), averaged down into a
+   thumbnail of premultiplied RGBA. */
 static void thumbnail(struct capture *capture)
 {
     int w = capture->width, h = capture->height;
@@ -234,7 +247,8 @@ static void thumbnail(struct capture *capture)
     if (!out)
         return;
     const unsigned char *in = capture->data;
-    bool opaque = capture->format == WL_SHM_FORMAT_XRGB8888;
+    const struct pixel_format *f = capture->format;
+    size_t stride = (size_t)w * (size_t)f->bytes;
     for (int ty = 0; ty < th; ++ty) {
         int y0 = ty * h / th, y1 = (ty + 1) * h / th;
         y1 = y1 > y0 ? y1 : y0 + 1;
@@ -245,10 +259,10 @@ static void thumbnail(struct capture *capture)
             int sy = (y1 - y0 + 3) / 4, sx = (x1 - x0 + 3) / 4;
             unsigned sum[4] = {0}, n = 0;
             for (int y = y0; y < y1; y += sy) {
-                const unsigned char *row = in + (size_t)y * (size_t)w * 4;
+                const unsigned char *row = in + (size_t)y * stride;
                 for (int x = x0; x < x1; x += sx) {
-                    const unsigned char *p = row + (size_t)x * 4;
-                    sum[0] += p[2], sum[1] += p[1], sum[2] += p[0], sum[3] += opaque ? 255 : p[3];
+                    const unsigned char *p = row + (size_t)x * (size_t)f->bytes;
+                    sum[0] += p[f->r], sum[1] += p[f->g], sum[2] += p[f->b], sum[3] += f->a < 0 ? 255 : p[f->a];
                     ++n;
                 }
             }
@@ -308,18 +322,17 @@ static void session_buffer_size(void *data, struct ext_image_copy_capture_sessio
     (void)session;
     struct capture *capture = data;
     capture->width = (int)width, capture->height = (int)height;
-    capture->has_format = false;
+    capture->format = NULL; /* Offered again before done. */
 }
 
 static void session_shm_format(void *data, struct ext_image_copy_capture_session_v1 *session, uint32_t format)
 {
     (void)session;
     struct capture *capture = data;
-    /* ARGB8888 or XRGB8888, which every compositor has; the first one offered. */
-    if (!capture->has_format && (format == WL_SHM_FORMAT_ARGB8888 || format == WL_SHM_FORMAT_XRGB8888)) {
-        capture->format = format;
-        capture->has_format = true;
-}
+    for (size_t i = 0; i < sizeof formats / sizeof *formats; ++i) {
+        if (formats[i].format == format && (!capture->format || &formats[i] < capture->format))
+            capture->format = &formats[i];
+    }
 }
 
 static void session_dmabuf_device(void *data, struct ext_image_copy_capture_session_v1 *session,
@@ -338,7 +351,7 @@ static void session_done(void *data, struct ext_image_copy_capture_session_v1 *s
 {
     (void)session;
     struct capture *capture = data;
-    capture->constrained = capture->has_format && capture->width > 0 && capture->height > 0;
+    capture->constrained = capture->format && capture->width > 0 && capture->height > 0;
     frame_start(capture);
 }
 
