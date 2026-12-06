@@ -1,7 +1,8 @@
 # login: the login screen's files. The program is livia --greeter running
 # callia greeter (build and install those from livia/ and callia/); this
-# installs the wrapper greetd runs, greetd's config, /etc/login.conf and
-# the themes. Install as root, with PREFIX=/usr (callia looks for themes in
+# installs the wrapper greetd runs, login-theme (for writing and installing
+# themes), greetd's config, /etc/login.conf and the themes. Install as
+# root, with PREFIX=/usr (callia looks for themes in
 # /usr/share/login/themes).
 PREFIX ?= /usr
 BINDIR ?= $(PREFIX)/bin
@@ -32,6 +33,7 @@ users:
 
 install:
 	install -Dm755 login-greeter "$(DESTDIR)$(BINDIR)/login-greeter"
+	install -Dm755 login-theme "$(DESTDIR)$(BINDIR)/login-theme"
 	for f in $(THEME_FILES); do install -Dm644 "$$f" "$(DESTDIR)$(THEMES)/$${f#themes/}"; done
 	install -d -m 755 "$(DESTDIR)$(STATE)"
 	if [ -z "$(DESTDIR)" ] && id greeter > /dev/null 2>&1; then chown greeter:greeter "$(STATE)"; fi
@@ -49,7 +51,7 @@ install:
 # Takes away what install put there, but not login.conf; greetd's own
 # config comes back.
 uninstall:
-	rm -f "$(DESTDIR)$(BINDIR)/login-greeter"
+	rm -f "$(DESTDIR)$(BINDIR)/login-greeter" "$(DESTDIR)$(BINDIR)/login-theme"
 	for f in $(THEME_FILES); do rm -f "$(DESTDIR)$(THEMES)/$${f#themes/}"; done
 	if [ -e "$(DESTDIR)$(SYSCONFDIR)/greetd/config.toml.orig" ]; then \
 		mv "$(DESTDIR)$(SYSCONFDIR)/greetd/config.toml.orig" "$(DESTDIR)$(SYSCONFDIR)/greetd/config.toml"; \

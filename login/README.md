@@ -5,11 +5,11 @@ after SDDM, so the whole screen is a theme. A theme is a folder of Lua,
 written the way callia's components are. The plan, 0.1 to 1.0, is in
 [docs/login-roadmap.md](../docs/login-roadmap.md).
 
-This is 0.3, styling: the shipped theme changed through its options alone
-(the background, where things sit, the colours, the motion, the words),
-options that apply as soon as they're saved, your wallpaper and colours on
-the login screen, and a second theme, `curtain`. 0.2 brought the users,
-sessions, layouts and power; 0.1 was logging in. login doesn't
+This is 0.4: `login-theme`, to try a theme in a window, check it, and
+install it, and [docs/login-themes.md](../docs/login-themes.md) on writing
+one. 0.3 was styling (the shipped theme's options, your look on the login
+screen, `curtain`); 0.2 the users, sessions, layouts and power; 0.1
+logging in. login doesn't
 authenticate anyone itself:
 [greetd](https://sr.ht/~kennylevinsen/greetd/) does that, as root,
 through PAM. login is the screen that asks for what greetd asks for.
@@ -41,6 +41,7 @@ systemctl enable greetd   # after trying it: see below
 `make -C login install` installs:
 
 - `/usr/bin/login-greeter`
+- `/usr/bin/login-theme`, for writing and installing themes
 - the themes in `/usr/share/login/themes/`
 - `/etc/login.conf`, only when there isn't one already
 - `/var/lib/login/greeter/`, owned by `greeter`, where the login screen
@@ -117,55 +118,21 @@ doesn't remove their folder; remove it with them.
 
 ## Themes
 
-A theme is a folder in `/usr/share/login/themes/NAME/`:
+A theme is a folder in `/usr/share/login/themes/NAME/`: a `metadata.conf`,
+a `main.lua` written like a callia component, and its options in
+`theme.conf`. It runs sandboxed, as the `greeter` user, and can draw
+anything but do nothing else. How to write one, the whole `greeter`
+table, and the shipped theme's options are in
+[docs/login-themes.md](../docs/login-themes.md).
 
-| File | What it is |
-|---|---|
-| `metadata.conf` | `name`, `author`, `version`, `description`, `screenshot`, and `api`, the version of the `greeter` table it needs (2 now). A theme with no `api`, or one past this login's, isn't run |
-| `theme.conf` | The theme's options, `key = value`, read as `greeter.config`. Sections only group them |
-| `main.lua` | The screen: returns a `Layer`, as a callia component does |
-| `lib/` | The theme's own modules, for `require` |
+`login-theme` is for writing and installing them:
 
-A theme is written like a callia component, with the same widgets,
-`state`, `style`, `theme`, animation, `clock` and `battery`. It also gets
-the `greeter` table:
-
-| `greeter` | What it is |
-|---|---|
-| `login(user, password[, session])` | Starts a login, returning `true`, or `false` and why. The password goes to greetd's first secret question, and success starts the session (callia exits, then greetd starts it). `session` is an id or a name from `sessions`; the default is login.conf's |
-| `busy` | A login is under way |
-| `error` | Why the last login failed (`"That password isn't right"`), or nil |
-| `failures` | How many logins have failed. It goes up by one each time, so `callia.on_change` on it can shake something |
-| `message` | What greetd said to show (PAM's info and error messages), or nil |
-| `prompt` | A question past the password, `{ text, kind }` with `kind` `"secret"` or `"visible"` (a code, a new password), or nil |
-| `answer(text)` | Answers `prompt` |
-| `cancel()` | Gives up the login under way |
-| `user` | login.conf's `user`, else whoever logged in last, or nil |
-| `users` | The users to list, in uid order, each `{ name, real_name, avatar, session, logged_in, wallpaper, palette }`: `avatar` is a picture's path or nil, `session` the id of the one they last started, `logged_in` whether they have a session open, `wallpaper` the path of their shared wallpaper or nil, `palette` their shared colours by wall's names (`background`, `foreground`, `accent`, `urgent`, …) or nil |
-| `list_users` | Whether login.conf wants the users listed, or a name asked for |
-| `session`, `sessions` | The default session's id, and every session as `{ id, name }`. `login` without a session starts the user's last one, else this |
-| `layouts`, `layout` | The keymap's layouts by name (`English (US)`), and the number of the one in use, from 1 |
-| `set_layout(i)` | Switches to layout `i` |
-| `capslock`, `numlock` | Whether each is on |
-| `power` | `{ can_suspend, can_hibernate, can_reboot, can_poweroff }` as logind allows the greeter, and `suspend()`, `hibernate()`, `reboot()`, `poweroff()`. A refusal goes to `error` |
-| `hostname` | The machine's name |
-| `config` | The theme's options: `true`, `false` and numbers as themselves, the rest as strings. `theme.conf`, then `theme.conf.user` beside it, then `/etc/login.conf.d/THEME.conf`, each over the one before. Saving any of them runs the theme again with the new options, its `state` kept |
-| `image(path)` | A picture to draw, decoded off the main thread: `{ image, soft, width, height }`, `image` for `Image`, `soft` a blurred copy, or nil while it decodes (the binding builds again when it's ready) or if it can't be. The last 8 asked for are kept |
-| `images(folder)` | The pictures in a folder, by name, as paths: for a slideshow |
-| `leave_after(seconds)` | Holds the session back that long (at most 3) once it's started, for the theme's way out |
-| `leaving` | The session has started: play the way out now |
-| `theme_error` | For the fallback theme: why the theme failed |
-
-**The sandbox.** A theme runs as the `greeter` user, in a Lua with only the
-base library, `string`, `table`, `math`, `utf8`, `coroutine`, and from `os`
-only `time`, `date`, `clock` and `difftime`. There's no `io`, `debug`,
-`package`, `dofile` or `loadfile`, and no `string.dump`. `load` takes text
-only, never bytecode. `require` finds the theme's own `lib/NAME.lua`, then
-callia's shipped `ui`, and nothing else: no paths and no C modules. callia's
-`exec`, `files`, `compositor`, `apps`, `audio`, `network`,
-`notifications`, `wallpaper`, `callia.send` and `callia.on_message` aren't
-there. A theme can draw anything and do nothing else. callia's limits still
-apply: 50 ms for each run of a theme's code, and 64 MiB of memory.
+```sh
+login-theme test ~/mytheme      # in a window, with made-up users; reloads on save
+login-theme check ~/mytheme     # every state it can be in, offscreen, and what's wrong
+login-theme install mytheme.tar.gz
+login-theme list
+```
 
 **Never a dead end.** A theme that can't be found, can't be read, needs a
 newer API, fails to load, or throws or hangs later is replaced by a
@@ -261,7 +228,15 @@ screenshots:
   `leave_time` it was given. callia in a session sharing its wallpaper:
   a new wallpaper replaced the old copy, a plain colour removed it, a
   folder without write permission was left alone, and `share = false`
-  emptied the folder (`true` filled it again). curtain lifting on a
+  emptied the folder (`true` filled it again).
+- 0.4: `login-theme test` in a window of a headless session: a wrong
+  password, a second question, a pretend login, the power buttons,
+  reloading on save, a mistake in the error panel, and closing the window.
+  `check` on both shipped themes, the guide's example and a broken theme
+  (a mistake only in the second-question state, a missing picture, an
+  unknown option, a newer api). `install` from an archive, refusing a
+  name clash, a link and a theme that fails its check. Under ASan and
+  UBSan. curtain lifting on a
   key and a click, falling after `idle`, a wrong password, and a login.
   Under ASan and UBSan.
 

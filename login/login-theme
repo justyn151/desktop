@@ -1,0 +1,137 @@
+#!/bin/sh
+# login-theme: for writing and installing the login screen's themes.
+#
+#   login-theme test [THEME]          the theme in a window, with made-up users
+#   login-theme check THEME [-o PNG]  what's wrong with it, and a preview
+#   login-theme install ARCHIVE [--replace]
+#   login-theme list                  the installed themes
+#
+# THEME is a folder, or an installed theme's name. Not named `login`: that's
+# util-linux's console login.
+set -eu
+
+themes=${LOGIN_THEMES:-/usr/share/login/themes}
+
+usage() {
+	sed -n '4,7s/^#   //p' "$0" | sed '1s/^/usage: /;2,$s/^/       /' >&2
+	exit 2
+}
+
+say() { printf 'login-theme: %s\n' "$*" >&2; }
+
+[ $# -ge 1 ] || usage
+command=$1
+shift
+
+case $command in
+test)
+	[ $# -le 1 ] || usage
+	if [ $# -eq 1 ]; then exec callia greeter --test -t "$1"; fi
+	exec callia greeter --test
+	;;
+
+check)
+	[ $# -ge 1 ] || usage
+	theme=$1
+	shift
+	exec callia greeter --check -t "$theme" "$@"
+	;;
+
+list)
+	[ $# -eq 0 ] || usage
+	for dir in "$themes"/*/; do
+		[ -f "$dir/metadata.conf" ] || continue
+		name=$(basename "$dir")
+		description=$(sed -n 's/^description *= *//p' "$dir/metadata.conf" | head -n 1)
+		printf '%-16s %s\n' "$name" "$description"
+	done
+	;;
+
+install)
+	[ $# -ge 1 ] && [ $# -le 2 ] || usage
+	archive=$1
+	replace=no
+	if [ $# -eq 2 ]; then
+		[ "$2" = --replace ] || usage
+		replace=yes
+	fi
+	[ -f "$archive" ] || { say "$archive: no such file"; exit 1; }
+	work=$(mktemp -d)
+	trap 'rm -rf -- "$work"' EXIT
+	# Unpacked as plain files by the user, never as root: tar keeps
+	# members inside the folder and drops their owners.
+	if command -v bsdtar > /dev/null 2>&1; then
+		bsdtar -x -f "$archive" -C "$work" --no-same-owner --no-same-permissions
+	else
+		tar -x -f "$archive" -C "$work" --no-same-owner --no-same-permissions
+	fi
+	# Folders and files only: a link or a device has no place in a theme.
+	odd=$(find "$work" ! -type f ! -type d | head -n 1)
+	if [ -n "$odd" ]; then
+		say "$archive holds ${odd#"$work"/}, which isn't a file or a folder: not installed"
+		exit 1
+	fi
+	# The theme is the archive's one folder with a metadata.conf, or the
+	# archive itself when metadata.conf is at its top.
+	if [ -f "$work/metadata.conf" ]; then
+		name=$(basename "$archive")
+		name=${name%%.*}
+		mkdir "$work/.theme"
+		find "$work" -mindepth 1 -maxdepth 1 ! -name .theme -exec mv {} "$work/.theme/" \;
+		mv "$work/.theme" "$work/$name"
+		source=$work/$name
+	else
+		found=$(find "$work" -mindepth 2 -maxdepth 2 -name metadata.conf)
+		if [ -z "$found" ] || [ "$(printf '%s\n' "$found" | wc -l)" -ne 1 ]; then
+			say "$archive should hold one theme: a folder with a metadata.conf"
+			exit 1
+		fi
+		source=$(dirname "$found")
+		name=$(basename "$source")
+	fi
+	case $name in
+	'' | .* | *[!A-Za-z0-9._-]*)
+		say "$name isn't a theme's name: letters, digits, '.', '_' and '-'"
+		exit 1
+		;;
+	esac
+	if [ -e "$themes/$name" ] && [ $replace = no ]; then
+		say "there's a theme called $name already: add --replace to put this one in its place"
+		exit 1
+	fi
+	# Checked before it goes anywhere: a theme that fails isn't installed.
+	if ! callia greeter --check -t "$source"; then
+		say "$name has problems (above): not installed"
+		exit 1
+	fi
+	chmod -R u=rwX,go=rX "$source"
+	# In place in one move: a login screen starting now sees the old theme
+	# or the new one, never half of it.
+	copy='set -eu
+		themes=$1 name=$2 source=$3
+		mkdir -p "$themes"
+		rm -rf -- "$themes/.$name.new" "$themes/.$name.old"
+		cp -R -- "$source" "$themes/.$name.new"
+		chown -R 0:0 "$themes/.$name.new"
+		if [ -e "$themes/$name" ]; then mv -- "$themes/$name" "$themes/.$name.old"; fi
+		mv -- "$themes/.$name.new" "$themes/$name"
+		rm -rf -- "$themes/.$name.old"'
+	if [ "$(id -u)" -eq 0 ]; then
+		sh -c "$copy" sh "$themes" "$name" "$source"
+	elif [ -w "$themes" ] && [ -n "${LOGIN_THEMES:-}" ]; then
+		# A folder of the user's own (LOGIN_THEMES): no root needed, nor chown.
+		sh -c "$(printf '%s\n' "$copy" | grep -v chown)" sh "$themes" "$name" "$source"
+	else
+		pkexec /bin/sh -c "$copy" sh "$themes" "$name" "$source"
+	fi
+	say "installed $name: choose it with theme = $name in /etc/login.conf"
+	;;
+
+-h | --help | help)
+	usage
+	;;
+
+*)
+	usage
+	;;
+esac
