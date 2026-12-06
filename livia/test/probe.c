@@ -19,6 +19,9 @@
                              that exclusive zone and keyboard none,
                              exclusive or on_demand; printing configure W H
                              and what a window prints
+   probe lock                lock the session, with a surface on the first
+                             output, printing locked, configure W H and what
+                             a window prints; Escape unlocks
    probe globals             print the globals, "global NAME VERSION" each
    probe input               read commands from stdin and send them through
                              a virtual keyboard and pointer, in the first
@@ -44,6 +47,7 @@
 
 #include "virtual-keyboard-unstable-v1-client-protocol.h"
 #include "wlr-virtual-pointer-unstable-v1-client-protocol.h"
+#include "ext-session-lock-v1-client-protocol.h"
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
 #include "xdg-decoration-unstable-v1-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
@@ -57,6 +61,8 @@ static struct zwp_virtual_keyboard_manager_v1 *keyboard_manager;
 static struct zwlr_virtual_pointer_manager_v1 *pointer_manager;
 static struct zxdg_decoration_manager_v1 *decoration_manager;
 static struct zwlr_layer_shell_v1 *layer_shell;
+static struct ext_session_lock_manager_v1 *lock_manager;
+static struct ext_session_lock_v1 *session_lock; /* probe lock: Escape unlocks. */
 static const char *name = "probe";
 static bool running = true;
 
@@ -129,6 +135,8 @@ static void registry_global(void *data, struct wl_registry *registry, uint32_t i
         pointer_manager = wl_registry_bind(registry, id, &zwlr_virtual_pointer_manager_v1_interface, 1);
     else if (strcmp(interface, zxdg_decoration_manager_v1_interface.name) == 0)
         decoration_manager = wl_registry_bind(registry, id, &zxdg_decoration_manager_v1_interface, 1);
+    else if (strcmp(interface, ext_session_lock_manager_v1_interface.name) == 0)
+        lock_manager = wl_registry_bind(registry, id, &ext_session_lock_manager_v1_interface, 1);
     else if (strcmp(interface, zwlr_layer_shell_v1_interface.name) == 0)
         layer_shell = wl_registry_bind(registry, id, &zwlr_layer_shell_v1_interface, 4);
 }
@@ -243,6 +251,12 @@ static void keyboard_key(void *data, struct wl_keyboard *k, uint32_t serial, uin
                          uint32_t state)
 {
     say("key %u %s", key, state ? "pressed" : "released");
+    if (session_lock && key == KEY_ESC && state) {
+        ext_session_lock_v1_unlock_and_destroy(session_lock);
+        session_lock = NULL;
+        say("unlocked");
+        running = false;
+    }
 }
 
 static void keyboard_modifiers(void *data, struct wl_keyboard *k, uint32_t serial, uint32_t depressed,
@@ -435,6 +449,56 @@ static int layer(int argc, char **argv, struct wl_display *display)
     return 0;
 }
 
+/* probe lock: the session locked, a surface on the first output */
+
+static void lock_surface_configure(void *data, struct ext_session_lock_surface_v1 *lock_surface, uint32_t serial,
+                                   uint32_t w, uint32_t h)
+{
+    width = (int)w, height = (int)h;
+    say("configure %d %d", width, height);
+    ext_session_lock_surface_v1_ack_configure(lock_surface, serial);
+    struct wl_buffer *buffer = buffer_make(width, height);
+    if (!buffer)
+        return;
+    wl_buffer_add_listener(buffer, &buffer_listener, NULL);
+    wl_surface_attach(surface, buffer, 0, 0);
+    wl_surface_damage(surface, 0, 0, width, height);
+    wl_surface_commit(surface);
+}
+
+static const struct ext_session_lock_surface_v1_listener lock_surface_listener = {.configure =
+                                                                                     lock_surface_configure};
+
+static void lock_locked(void *data, struct ext_session_lock_v1 *lock)
+{
+    say("locked");
+}
+
+static void lock_finished(void *data, struct ext_session_lock_v1 *lock)
+{
+    say("finished");
+    running = false;
+}
+
+static const struct ext_session_lock_v1_listener lock_listener = {.locked = lock_locked,
+                                                                  .finished = lock_finished};
+
+static int lock(struct wl_display *display)
+{
+    wl_seat_add_listener(seat, &seat_listener, NULL);
+    session_lock = ext_session_lock_manager_v1_lock(lock_manager);
+    ext_session_lock_v1_add_listener(session_lock, &lock_listener, NULL);
+    surface = wl_compositor_create_surface(compositor);
+    struct ext_session_lock_surface_v1 *lock_surface =
+        ext_session_lock_v1_get_lock_surface(session_lock, surface, output);
+    ext_session_lock_surface_v1_add_listener(lock_surface, &lock_surface_listener, NULL);
+    while (running && wl_display_dispatch(display) != -1)
+        ;
+    wl_display_roundtrip(display);
+    say("gone");
+    return 0;
+}
+
 /* Input */
 
 static uint32_t now_ms(void)
@@ -578,13 +642,15 @@ static int input(int argc, char **argv, struct wl_display *display)
 int main(int argc, char **argv)
 {
     bool usage = argc < 2 || (strcmp(argv[1], "window") != 0 && strcmp(argv[1], "input") != 0 &&
-                              strcmp(argv[1], "layer") != 0 && strcmp(argv[1], "globals") != 0) ||
+                              strcmp(argv[1], "layer") != 0 && strcmp(argv[1], "globals") != 0 &&
+                              strcmp(argv[1], "lock") != 0) ||
                  (strcmp(argv[1], "window") == 0 && argc < 3) || (strcmp(argv[1], "layer") == 0 && argc < 7);
     if (usage) {
         fprintf(stderr, "Usage: probe window NAME [W H [MINW MINH]] [move] [deco|csd]\n"
                         "       probe layer NAME LAYER ANCHOR SIZE EXCLUSIVE [KEYBOARD]\n"
                         "       probe input\n"
-                        "       probe globals\n");
+                        "       probe globals\n"
+                        "       probe lock\n");
         return 2;
     }
     struct wl_display *display = wl_display_connect(NULL);
@@ -606,6 +672,13 @@ int main(int argc, char **argv)
             return 1;
         }
         status = window(argc, argv, display);
+    } else if (strcmp(argv[1], "lock") == 0) {
+        name = "lock";
+        if (!compositor || !shm || !lock_manager || !seat || !output) {
+            fprintf(stderr, "probe: missing a global\n");
+            return 1;
+        }
+        status = lock(display);
     } else if (strcmp(argv[1], "layer") == 0) {
         name = argv[2];
         if (!compositor || !shm || !layer_shell || !seat) {

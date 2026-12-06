@@ -540,6 +540,39 @@ check_since "the bar gone, its room goes back to the windows" "$D/W.log" "$m" "W
 send "key super+q"
 wait_for "$D/W.log" "W gone" || fail "W closed"
 
+# The session lock, over a window: the keyboard goes to the locker, no key
+# binding works, and nothing changes until it unlocks.
+"$PROBE" window X 300 200 > "$D/X.log" 2>&1 &
+pids="$pids $!"
+wait_for "$D/X.log" "X focus" || fail "X opened"
+m=$(mark "$D/X.log")
+"$PROBE" lock > "$D/lock.log" 2>&1 &
+locker=$!
+pids="$pids $locker"
+check "the session locks" "$D/lock.log" "lock locked"
+check "its surface covers the output" "$D/lock.log" "lock configure 1280 720"
+check "and has the keyboard" "$D/lock.log" "lock focus"
+check_since "the window loses it" "$D/X.log" "$m" "X unfocus"
+send "key super+q"
+check "locked, keys go to the locker" "$D/lock.log" "lock key 16 pressed"
+none_since "and no binding runs (super+q didn't close the window)" "$D/X.log" "$m" "X close"
+send "move 640 360"; send "click left"
+none_since "the window under the lock gets no pointer" "$D/X.log" "$m" "X pointer\\|X button"
+
+# The locker killed: still locked, and another can take over and unlock.
+kill -KILL "$locker"
+send "wait 300"
+send "key a"
+none_since "a crashed locker leaves it locked" "$D/X.log" "$m" "X key\\|X focus"
+"$PROBE" lock > "$D/lock2.log" 2>&1 &
+pids="$pids $!"
+check "another locker takes over" "$D/lock2.log" "lock focus"
+send "key escape"
+check "and unlocks" "$D/lock2.log" "lock unlocked"
+check_since "the window has the keyboard back" "$D/X.log" "$m" "X focus"
+send "key super+q"
+wait_for "$D/X.log" "X gone" || fail "X closed"
+
 send "key super+shift+q"
 n=0
 while kill -0 "$livia" 2>/dev/null && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done

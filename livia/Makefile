@@ -62,7 +62,8 @@ PROBE_PROTOCOLS = $(BUILD)/xdg-shell-client-protocol.h $(BUILD)/xdg-shell-protoc
 	$(BUILD)/virtual-keyboard-unstable-v1-client-protocol.h $(BUILD)/virtual-keyboard-unstable-v1-protocol.c \
 	$(BUILD)/wlr-virtual-pointer-unstable-v1-client-protocol.h $(BUILD)/wlr-virtual-pointer-unstable-v1-protocol.c \
 	$(BUILD)/xdg-decoration-unstable-v1-client-protocol.h $(BUILD)/xdg-decoration-unstable-v1-protocol.c \
-	$(BUILD)/wlr-layer-shell-unstable-v1-client-protocol.h $(BUILD)/wlr-layer-shell-unstable-v1-protocol.c
+	$(BUILD)/wlr-layer-shell-unstable-v1-client-protocol.h $(BUILD)/wlr-layer-shell-unstable-v1-protocol.c \
+	$(BUILD)/ext-session-lock-v1-client-protocol.h $(BUILD)/ext-session-lock-v1-protocol.c
 
 check: $(BUILD)/livia-asan $(BUILD)/probe
 	sh test/check.sh $(BUILD)/livia-asan $(BUILD)/probe
@@ -74,9 +75,13 @@ $(BUILD)/probe: test/probe.c $(PROBE_PROTOCOLS)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -std=c11 -Wall -Wextra -Wno-unused-parameter -I$(BUILD) -o $@ test/probe.c \
 		$(BUILD)/xdg-shell-protocol.c $(BUILD)/virtual-keyboard-unstable-v1-protocol.c \
 		$(BUILD)/wlr-virtual-pointer-unstable-v1-protocol.c $(BUILD)/xdg-decoration-unstable-v1-protocol.c \
-		$(BUILD)/wlr-layer-shell-unstable-v1-protocol.c \
+		$(BUILD)/wlr-layer-shell-unstable-v1-protocol.c $(BUILD)/ext-session-lock-v1-protocol.c \
 		`$(PKG_CONFIG) --libs wayland-client xkbcommon`
 
+$(BUILD)/ext-session-lock-v1-client-protocol.h: | $(BUILD)
+	$(WAYLAND_SCANNER) client-header $(WAYLAND_PROTOCOLS)/staging/ext-session-lock/ext-session-lock-v1.xml $@
+$(BUILD)/ext-session-lock-v1-protocol.c: | $(BUILD)
+	$(WAYLAND_SCANNER) private-code $(WAYLAND_PROTOCOLS)/staging/ext-session-lock/ext-session-lock-v1.xml $@
 $(BUILD)/wlr-layer-shell-unstable-v1-client-protocol.h: | $(BUILD)
 	$(WAYLAND_SCANNER) client-header $(WLR_PROTOCOLS)/unstable/wlr-layer-shell-unstable-v1.xml $@
 $(BUILD)/wlr-layer-shell-unstable-v1-protocol.c: | $(BUILD)
