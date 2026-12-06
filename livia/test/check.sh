@@ -168,6 +168,10 @@ super+shift+2 = tag 2
 super+h = focus left
 super+l = focus right
 super+shift+l = swap right
+super+left = snap left
+super+right = snap right
+super+up = snap up
+super+down = snap down
 EOF
 "$LIVIA" > "$D/livia2.log" 2>&1 &
 livia=$!
@@ -201,9 +205,10 @@ none_since() { # none_since NAME FILE N PATTERN, after a moment
 }
 # check_hit NAME LOG WINDOW X Y PX PY: the pointer, moved off and back onto
 # X,Y, enters WINDOW at PX,PY of its own: where the window really is.
+OFF="1 1" # Where the pointer goes off a window first: on nothing, or another window.
 check_hit() {
     m=$(mark "$2")
-    send "move 1 1"
+    send "move $OFF"
     send "move $4 $5"
     if since "$2" "$m" "$3 pointer $6 $7"; then pass "$1"; else fail "$1 ($3 not entered at $6,$7 from $4,$5)"; fi
 }
@@ -314,6 +319,75 @@ mc=$(mark "$D/C2.log") me=$(mark "$D/E.log")
 send "key super+shift+l"
 check_since "swap: one takes the other's size" "$D/C2.log" "$mc" "C configure 800 600"
 check_since "and the other this one's" "$D/E.log" "$me" "E configure 300 200"
+
+# 0.3: snapping. C, focused, and E away first.
+send "key super+q"
+wait_for "$D/C2.log" "C gone" || fail "C closed"
+send "key super+q"
+wait_for "$D/E.log" "E gone" || fail "E closed"
+echo "-- 0.3"
+
+# G: 400x300, centred: 440,210.
+"$PROBE" window G 400 300 > "$D/G.log" 2>&1 &
+pids="$pids $!"
+wait_for "$D/G.log" "G focus" || fail "G opened"
+OFF="1279 719"
+m=$(mark "$D/G.log")
+send "down super"; send "move 450 220"; send "press left"; send "move 300 300"; send "move 2 360"
+none_since "dragged to the left edge, it isn't snapped before the release" "$D/G.log" "$m" "G configure 640"
+send "release left"; send "up super"
+check_since "then it snaps to the left half" "$D/G.log" "$m" "G configure 640 720 activated$"
+check_hit "where the half is" "$D/G.log" G 100 100 100 100
+
+# Dragged off, its size before, the pointer as far across it as it was.
+m=$(mark "$D/G.log")
+drag left 300 360 600 400
+check_since "dragged away, it has its size back" "$D/G.log" "$m" "G configure 400 300 activated$"
+check_hit "with the pointer as far across it" "$D/G.log" G 600 400 188 150
+
+# A corner: a quarter. It's then put back by key, whole on the screen.
+m=$(mark "$D/G.log")
+drag left 500 300 1278 1
+check_since "the top-right corner snaps to a quarter" "$D/G.log" "$m" "G configure 640 360 activated$"
+OFF="1 1"
+check_hit "where the quarter is" "$D/G.log" G 1000 100 360 100
+m=$(mark "$D/G.log")
+send "key super+down"
+check_since "mod + down puts it back" "$D/G.log" "$m" "G configure 400 300 activated$"
+check_hit "on the screen, by the corner" "$D/G.log" G 1000 100 120 100
+m=$(mark "$D/G.log")
+drag left 1000 100 640 1
+check_since "the top edge maximizes" "$D/G.log" "$m" "G configure 1280 720 activated maximized$"
+send "key super+down"
+check_since "and mod + down puts that back too" "$D/G.log" "$m" "G configure 400 300 activated$"
+
+# Two halves by key, on a window never dragged: H, 300x200 at 490,260.
+send "key super+left"
+"$PROBE" window H 300 200 > "$D/H.log" 2>&1 &
+pids="$pids $!"
+wait_for "$D/H.log" "H focus" || fail "H opened"
+m=$(mark "$D/H.log")
+send "key super+right"
+check_since "mod + right on a window never dragged" "$D/H.log" "$m" "H configure 640 720 activated$"
+OFF="100 100"
+check_hit "the right half" "$D/H.log" H 700 100 60 100
+OFF="700 100"
+check_hit "beside the left half, filling the screen" "$D/G.log" G 100 100 100 100
+m=$(mark "$D/H.log")
+send "key super+up"
+check_since "mod + up maximizes" "$D/H.log" "$m" "H configure 1280 720 activated maximized$"
+send "key super+down"
+check_since "mod + down, its size before" "$D/H.log" "$m" "H configure 300 200 activated$"
+
+# Edge resistance: H's left edge, 6 pixels past the screen's, stops on it;
+# 30 past, it goes. One on the edge leaves it freely.
+OFF="1279 719"
+drag left 680 300 184 300
+check_hit "a window stops at the screen's edge" "$D/H.log" H 184 300 184 40
+drag left 184 300 384 300
+check_hit "leaves it freely" "$D/H.log" H 384 300 184 40
+drag left 384 300 154 300
+check_hit "and goes past once pushed further" "$D/H.log" H 50 300 80 40
 
 send "key super+shift+q"
 n=0

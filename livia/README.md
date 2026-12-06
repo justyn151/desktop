@@ -5,7 +5,14 @@ on wlroots and its scene graph. callia is its shell; livia draws only what
 belongs to windows. The plan, 0.1 to 1.0, is in
 [docs/compositor-roadmap.md](../docs/compositor-roadmap.md).
 
-This is 0.2, floating. Every window floats: it opens where that app was
+This is 0.3, snapping. A window dragged to the left or right edge of the
+screen snaps to that half, to a corner a quarter, to the top edge it
+maximizes; the place is shaded while the button's held. Dragged off again it
+has its size back. mod + arrows do the same from the keyboard: left and
+right halves, up maximizes, down puts it back. A moved window stops for a
+few pixels at the screen's edges and at the windows beside it.
+
+0.2 made it floating. Every window floats: it opens where that app was
 last, or centred on the output under the pointer, and a dialog over its
 parent. A click focuses and raises a window (the click goes to it too).
 mod + left drag moves a window and mod + right drag resizes it from the
@@ -75,6 +82,7 @@ don't reach the window. Ctrl+Alt+F1 to F12 change VT on a real session.
 | `spawn COMMAND` | Runs COMMAND through `sh -c` |
 | `close`, `quit` | Closes the focused window; quits livia |
 | `view N`, `tag N` | Shows tag N (1 to 9); sends the focused window there |
+| `snap DIR` | `left` or `right`: that half of the screen; `up` maximizes, `down` puts it back |
 | `focus DIR`, `swap DIR` | The nearest window `left`, `right`, `up` or `down`: focus it, or trade places and sizes with it |
 | `fullscreen`, `maximize` | On or off for the focused window |
 | `always-on-top`, `sticky` | On or off: above the other windows; shown on every tag |
@@ -88,11 +96,12 @@ don't reach the window. Ctrl+Alt+F1 to F12 change VT on a real session.
 | mod + `q`, mod + Shift + `q` | Close the window; quit |
 | mod + `h` `j` `k` `l` | Focus left, down, up, right |
 | mod + Shift + `h` `j` `k` `l` | Swap that way |
+| mod + arrows | Snap left, right; maximize; put back |
 | mod + `f`, mod + Shift + `f` | Fullscreen; maximize |
 | mod + `t`, mod + `s` | Always on top; sticky |
 | mod + 1 to 9, mod + Shift + 1 to 9 | Show a tag; send the window to it |
 | Volume and brightness keys | vol; the backlight |
-| mod + left drag, mod + right drag | Move; resize from the nearest corner |
+| mod + left drag, mod + right drag | Move (to an edge or corner to snap); resize from the nearest corner |
 
 A `livia.conf` from before a version keeps its keys: a new default only
 reaches it by hand (or by deleting the file, which writes the new defaults).
@@ -111,14 +120,14 @@ their parent.
 | File | What |
 |---|---|
 | `livia.c` | Startup, outputs, spawning, signals, shutdown |
-| `window.c` | xdg-shell windows and popups: placement, focus, stacking, maximize and fullscreen, tags, on top and sticky, directions |
+| `window.c` | xdg-shell windows and popups: placement, focus, stacking, maximize and fullscreen, snapping, edge resistance, tags, on top and sticky, directions |
 | `input.c` | Keyboards (a group, and virtual ones), pointers, the seat, bindings, moving and resizing |
 | `config.c` | `livia.conf`: the defaults, parsing, the reload |
 | `places.c` | The remembered places |
 | `test/` | `probe`, a test client, and `check.sh` |
 
 `make lines` counts what the 5,000-line budget counts: 1,213 lines at 0.1,
-1,877 at 0.2.
+1,877 at 0.2, 2,155 at 0.3.
 
 ## Checks
 
@@ -135,7 +144,11 @@ For 0.2, in a second livia: moving and resizing by mod + drag (from either
 corner, stopping at the minimum, the clicks not reaching the window), an
 app's own title bar moving it, maximize then fullscreen then out of both
 back to the box, a closed window's place kept and used, tags, sticky,
-always on top, directional focus and swap. Where a window is gets checked
+always on top, directional focus and swap. For 0.3: snapping to the left
+half, a quarter and maximized by drag (only on release), dragging a snapped
+window off with its size back and the pointer as far across it, mod + arrows
+on a window never dragged, two halves filling the screen, and edge
+resistance. Where a window is gets checked
 by moving the pointer off it and back: `probe` prints where it entered.
 
 On the GPU renderer, `LSAN_OPTIONS=suppressions=test/lsan.supp` hides
@@ -146,6 +159,17 @@ livia with no clients shows it on the GPU renderer and not on pixman.
 0.1, automated (2026-12-06): `make check` passes, 20 of 20. deal, files,
 view and Helium (`--ozone-platform=wayland`) open and map in a headless
 livia on the GPU renderer, with no sanitizer reports of livia's own.
+
+0.3, automated (2026-12-06): `make check` passes, 70 of 70, three times
+in a row. files, deal and Helium still open in a headless livia on the GPU
+renderer.
+
+0.3, by hand, nested in dwl:
+
+- [ ] Alt + drag a window to each edge and corner: the shade shows where it goes, and it goes there
+- [ ] Dragged off, it has its old size, under the pointer; Helium's tab strip does the same
+- [ ] Alt + arrows on deal and Helium
+- [ ] The resistance at the edges feels light, not sticky
 
 0.2, automated (2026-12-06): `make check` passes, 51 of 51, twice in a
 row. deal, files and Helium open in a headless livia on the GPU renderer,

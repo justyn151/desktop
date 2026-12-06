@@ -97,6 +97,7 @@ static const struct {
     {"swap", ACTION_SWAP, DIRECTION},       {"fullscreen", ACTION_FULLSCREEN, NONE},
     {"maximize", ACTION_MAXIMIZE, NONE},    {"always-on-top", ACTION_ON_TOP, NONE},
     {"sticky", ACTION_STICKY, NONE},        {"brightness", ACTION_BRIGHTNESS, PERCENT},
+    {"snap", ACTION_SNAP, DIRECTION},
 };
 
 /* "spawn deal", "view 2", "focus left", "brightness -5", "close". */

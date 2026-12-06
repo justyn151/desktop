@@ -107,15 +107,47 @@ static struct wlr_output *window_output(const struct window *window)
     return output_at(x, y);
 }
 
-/* Where it's shown: its output when fullscreen or maximized, else its box. */
-static struct wlr_box window_target(const struct window *window)
+/* The part of an output windows go in. All of it until 0.5's layer
+   surfaces take their exclusive zones (callia's bar). */
+static struct wlr_box output_usable(struct wlr_output *output)
 {
     struct wlr_box area = {0};
-    struct wlr_output *output = window->maximized || window->fullscreen ? window_output(window) : NULL;
-    if (!output)
-        return window->box;
-    wlr_output_layout_get_box(livia.layout, output, &area);
+    if (output)
+        wlr_output_layout_get_box(livia.layout, output, &area);
     return area;
+}
+
+/* A half or a quarter of an area. */
+static struct wlr_box snap_box(struct wlr_box area, uint32_t snap)
+{
+    struct wlr_box box = area;
+    if (snap & WLR_EDGE_LEFT)
+        box.width = area.width / 2;
+    else if (snap & WLR_EDGE_RIGHT)
+        box.x = area.x + area.width / 2, box.width = area.width - area.width / 2;
+    if (snap & WLR_EDGE_TOP)
+        box.height = area.height / 2;
+    else if (snap & WLR_EDGE_BOTTOM)
+        box.y = area.y + area.height / 2, box.height = area.height - area.height / 2;
+    return box;
+}
+
+/* Where it's shown: all of its output fullscreen, the usable part maximized,
+   a half or a quarter of that snapped, else its box. */
+struct wlr_box window_target(const struct window *window)
+{
+    if (window->fullscreen) {
+        struct wlr_box area = {0};
+        struct wlr_output *output = window_output(window);
+        if (output)
+            wlr_output_layout_get_box(livia.layout, output, &area);
+        return area;
+    }
+    if (window->maximized)
+        return output_usable(window_output(window));
+    if (window->snap)
+        return snap_box(output_usable(window_output(window)), window->snap);
+    return window->box;
 }
 
 /* The scene places the surface's origin; its geometry may start inside it (shadows). */
@@ -142,17 +174,20 @@ void window_arrange(struct window *window)
     struct wlr_box target = window_target(window);
     wlr_xdg_toplevel_set_fullscreen(window->toplevel, window->fullscreen);
     wlr_xdg_toplevel_set_maximized(window->toplevel, window->maximized && !window->fullscreen);
+    /* Snapped, its edges meet others': square corners, no shadows. */
+    wlr_xdg_toplevel_set_tiled(window->toplevel,
+                               window->snap && !window->maximized && !window->fullscreen ? WLR_EDGE_TOP | WLR_EDGE_BOTTOM | WLR_EDGE_LEFT | WLR_EDGE_RIGHT : WLR_EDGE_NONE);
     wlr_xdg_toplevel_set_size(window->toplevel, target.width, target.height);
     window_restack(window);
     window_position(window);
     wlr_scene_node_set_enabled(&window->tree->node, window_visible(window));
 }
 
-/* Dragging a maximized or fullscreen window: it goes back to its box under
-   the pointer, which keeps its place across the window. */
+/* Dragging a maximized, fullscreen or snapped window: it goes back to its
+   box under the pointer, which keeps its place across the window. */
 void window_restore_under(struct window *window, double x, double y)
 {
-    if (!window->maximized && !window->fullscreen)
+    if (!window->maximized && !window->fullscreen && !window->snap)
         return;
     struct wlr_box shown = window_target(window);
     double across = shown.width > 0 ? (x - shown.x) / shown.width : 0.5, down = y - shown.y;
@@ -161,7 +196,166 @@ void window_restore_under(struct window *window, double x, double y)
     window->box.x = (int)(x - across * window->box.width);
     window->box.y = (int)(y - down);
     window->maximized = window->fullscreen = false;
+    window->snap = 0;
     window_arrange(window);
+}
+
+/* A snapped window becomes a floating one of the same place and size: before
+   it's resized. */
+void window_float_in_place(struct window *window)
+{
+    if (!window->snap || window->maximized || window->fullscreen)
+        return;
+    window->box = window_target(window);
+    window->snap = 0;
+    window_arrange(window);
+}
+
+/* Snapping */
+
+#define SNAP_EDGE 8 /* The pointer this near an edge snaps to it, */
+#define SNAP_CORNER 96 /* and this near a corner, along an edge, to a quarter. */
+
+/* Where a window dragged with the pointer at x, y would snap, and the box
+   it would take; 0 for nowhere. Only at an edge with no output past it. */
+uint32_t window_snap_zone(double x, double y, struct wlr_box *shown)
+{
+    struct wlr_output *output = wlr_output_layout_output_at(livia.layout, x, y);
+    if (!output)
+        return 0;
+    struct wlr_box full;
+    wlr_output_layout_get_box(livia.layout, output, &full);
+    int right = full.x + full.width, bottom = full.y + full.height;
+    bool at_left = x < full.x + SNAP_EDGE && !wlr_output_layout_contains_point(livia.layout, NULL, full.x - 1, y);
+    bool at_right = x >= right - SNAP_EDGE && !wlr_output_layout_contains_point(livia.layout, NULL, right, y);
+    bool at_top = y < full.y + SNAP_EDGE && !wlr_output_layout_contains_point(livia.layout, NULL, x, full.y - 1);
+    bool at_bottom = y >= bottom - SNAP_EDGE && !wlr_output_layout_contains_point(livia.layout, NULL, x, bottom);
+    bool near_top = y < full.y + SNAP_CORNER, near_bottom = y >= bottom - SNAP_CORNER;
+    bool near_left = x < full.x + SNAP_CORNER, near_right = x >= right - SNAP_CORNER;
+    uint32_t zone = 0;
+    if (at_left || at_right) {
+        zone = at_left ? WLR_EDGE_LEFT : WLR_EDGE_RIGHT;
+        zone |= near_top ? WLR_EDGE_TOP : near_bottom ? WLR_EDGE_BOTTOM : 0;
+    } else if (at_top || at_bottom) {
+        uint32_t edge = at_top ? WLR_EDGE_TOP : WLR_EDGE_BOTTOM;
+        zone = near_left ? edge | WLR_EDGE_LEFT : near_right ? edge | WLR_EDGE_RIGHT : at_top ? SNAP_MAXIMIZE : 0;
+    }
+    struct wlr_box area = output_usable(output);
+    *shown = zone == SNAP_MAXIMIZE ? area : snap_box(area, zone);
+    return zone;
+}
+
+static int clamp_start(int start, int size, int area_start, int area_size)
+{
+    if (size >= area_size || start < area_start)
+        return area_start;
+    return start + size > area_start + area_size ? area_start + area_size - size : start;
+}
+
+/* Snapped on an output. Its box moves onto it, centred if it was on another,
+   so restoring it later brings it back there whole. */
+void window_snap(struct window *window, uint32_t zone, struct wlr_output *output)
+{
+    if (!zone || !output)
+        return;
+    struct wlr_box area = output_usable(output);
+    if (window_output(window) != output) {
+        window->box.x = area.x + (area.width - window->box.width) / 2;
+        window->box.y = area.y + (area.height - window->box.height) / 2;
+    }
+    window->box.x = clamp_start(window->box.x, window->box.width, area.x, area.width);
+    window->box.y = clamp_start(window->box.y, window->box.height, area.y, area.height);
+    window->fullscreen = false;
+    window->maximized = zone == SNAP_MAXIMIZE;
+    window->snap = zone == SNAP_MAXIMIZE ? 0 : zone;
+    window_arrange(window);
+}
+
+/* From the keyboard: left and right halves, up maximizes, down restores. */
+void window_snap_direction(enum direction direction)
+{
+    struct window *window = window_focused();
+    if (!window || window->fullscreen)
+        return;
+    switch (direction) {
+    case DIRECTION_LEFT: window_snap(window, WLR_EDGE_LEFT, window_output(window)); break;
+    case DIRECTION_RIGHT: window_snap(window, WLR_EDGE_RIGHT, window_output(window)); break;
+    case DIRECTION_UP: window_snap(window, SNAP_MAXIMIZE, window_output(window)); break;
+    case DIRECTION_DOWN:
+        window->maximized = false;
+        window->snap = 0;
+        window_arrange(window);
+        break;
+    }
+    input_pointer_focus(0);
+}
+
+/* Edge resistance: an edge moving across a line stops on it until it's
+   RESIST pixels past. */
+
+#define RESIST 12
+
+static bool resist_edge(int start, int *edge, int line)
+{
+    if ((start > line && *edge < line && line - *edge <= RESIST) ||
+        (start < line && *edge > line && *edge - line <= RESIST)) {
+        *edge = line;
+        return true;
+    }
+    return false;
+}
+
+/* Along one axis: a box from START (FROM before the drag) of SIZE, against
+   the lines a low edge stops at (LOW) and a high edge (HIGH). */
+static void resist_axis(int *start, int from, int size, const int *low, size_t lows, const int *high, size_t highs)
+{
+    int edge = *start;
+    for (size_t i = 0; i < lows; ++i) {
+        if (resist_edge(from, &edge, low[i])) {
+            *start = edge;
+            return;
+        }
+    }
+    edge = *start + size;
+    for (size_t i = 0; i < highs; ++i) {
+        if (resist_edge(from + size, &edge, high[i])) {
+            *start = edge - size;
+            return;
+        }
+    }
+}
+
+#define LINES_MAX 64
+
+/* A moved window, to go to x, y from FROM: stopped at the outputs' edges
+   and the edges of the windows beside it. */
+void window_resist(const struct window *window, const struct wlr_box *from, int *x, int *y)
+{
+    int left[LINES_MAX], right[LINES_MAX], top[LINES_MAX], bottom[LINES_MAX];
+    size_t lefts = 0, rights = 0, tops = 0, bottoms = 0;
+    int w = from->width, h = from->height;
+    struct output *output;
+    wl_list_for_each(output, &livia.outputs, link) {
+        struct wlr_box o;
+        wlr_output_layout_get_box(livia.layout, output->wlr_output, &o);
+        if (lefts < LINES_MAX && o.y < *y + h && *y < o.y + o.height)
+            left[lefts++] = o.x, right[rights++] = o.x + o.width;
+        if (tops < LINES_MAX && o.x < *x + w && *x < o.x + o.width)
+            top[tops++] = o.y, bottom[bottoms++] = o.y + o.height;
+    }
+    /* Another window's right edge stops this one's left, and so on. */
+    struct window *other;
+    wl_list_for_each(other, &livia.windows, link) {
+        if (other == window || !window_visible(other) || other->fullscreen)
+            continue;
+        struct wlr_box b = window_target(other);
+        if (lefts < LINES_MAX && b.y < *y + h && *y < b.y + b.height)
+            left[lefts++] = b.x + b.width, right[rights++] = b.x;
+        if (tops < LINES_MAX && b.x < *x + w && *x < b.x + b.width)
+            top[tops++] = b.y + b.height, bottom[bottoms++] = b.y;
+    }
+    resist_axis(x, from->x, w, left, lefts, right, rights);
+    resist_axis(y, from->y, h, top, tops, bottom, bottoms);
 }
 
 void window_set_maximized(struct window *window, bool maximized)
@@ -220,14 +414,16 @@ void window_tag(struct window *window, int tag)
 static struct window *window_toward(const struct window *from, enum direction direction)
 {
     double fx, fy;
-    box_centre(&from->box, &fx, &fy);
+    struct wlr_box shown = window_target(from);
+    box_centre(&shown, &fx, &fy);
     struct window *best = NULL, *window;
     double best_score = 0;
     wl_list_for_each(window, &livia.windows, link) {
         if (window == from || !window_visible(window))
             continue;
         double x, y;
-        box_centre(&window->box, &x, &y);
+        shown = window_target(window);
+        box_centre(&shown, &x, &y);
         double ahead, aside;
         switch (direction) {
         case DIRECTION_LEFT: ahead = fx - x, aside = y - fy; break;
@@ -253,7 +449,7 @@ void window_focus_direction(enum direction direction)
     }
 }
 
-/* Floating, a swap trades places and sizes. */
+/* Floating, a swap trades places and sizes, snapped and maximized too. */
 void window_swap_direction(enum direction direction)
 {
     struct window *focused = window_focused(), *target = focused ? window_toward(focused, direction) : NULL;
@@ -262,6 +458,10 @@ void window_swap_direction(enum direction direction)
     struct wlr_box box = focused->box;
     focused->box = target->box;
     target->box = box;
+    uint32_t snap = focused->snap;
+    focused->snap = target->snap, target->snap = snap;
+    bool maximized = focused->maximized;
+    focused->maximized = target->maximized, target->maximized = maximized;
     window_arrange(focused);
     window_arrange(target);
     input_pointer_focus(0);
@@ -347,7 +547,8 @@ static void window_commit(struct wl_listener *listener, void *data)
         return;
     /* Floating, the box takes the size the window chose. Resizing from the
        left or top, the opposite edge stays where it was. */
-    if (!toplevel->current.maximized && !toplevel->current.fullscreen && !window->maximized && !window->fullscreen) {
+    if (!toplevel->current.maximized && !toplevel->current.fullscreen && !toplevel->current.tiled &&
+        !window->maximized && !window->fullscreen && !window->snap) {
         struct wlr_box geometry = toplevel->base->geometry;
         if (livia.grab.mode == GRAB_RESIZE && livia.grab.window == window) {
             if (livia.grab.edges & WLR_EDGE_LEFT)

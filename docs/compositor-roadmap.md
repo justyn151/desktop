@@ -147,12 +147,28 @@ Automated (`make check`, headless, 2026-12-06): all four below, with the places 
 - Light edge resistance: a moved window sticks for a few pixels at the screen's edges and at other windows' edges.
 - Snapping respects the exclusive zones of layer surfaces (callia's bar), so a half never goes under the taskbar.
 
+Code done 2026-12-06 (2,155 lines in all). Where it differs from the list above, or adds to it:
+
+- The usable area is the whole output until 0.5 brings the layer shell; snapping, maximize and the halves already go through one function for it (`output_usable`), which 0.5 shrinks by the exclusive zones.
+- No gaps yet: two halves meet edge to edge. A gap setting waits for the tiling settings (0.6).
+- The target is shaded (a translucent `wlr_scene_rect` under the dragged window) rather than outlined.
+- An edge snaps only where no output continues past it, so dragging between monitors doesn't snap. The pointer within 8 px of an edge snaps; within 96 px of a corner, along an edge, a quarter. The bottom edge's middle does nothing.
+- A snapped, maximized or fullscreen window comes out only once the pointer has moved 4 px, so mod + click alone leaves it be. Resizing a snapped window makes it float where it is first.
+- Snapped windows are told they're tiled (xdg-shell's tiled states), so apps draw square corners. A swap trades snaps and maximize too, and directional focus goes by what's shown.
+- Snapping by drag moves the floating box onto that output whole, so mod + down later brings it back on screen.
+- Resistance: 12 px, at outputs' edges and at the facing edges of windows beside it (a left edge at another's right edge). A window already on an edge leaves it freely.
+- New action `snap DIR`, defaults mod + arrows.
+
 ### Checks
 
-- [ ] Each edge and corner snaps where the outline showed
-- [ ] A snapped window dragged off the edge has its old size again
-- [ ] Two windows snapped left and right fill the screen above the taskbar with the gap between
-- [ ] Super + arrows work on a window that was never dragged
+Automated (`make check`, headless, 2026-12-06), with the halves filling the whole screen until there's a taskbar and gaps:
+
+- [x] Each edge and corner snaps where the outline showed (the left edge, the top-right corner, the top edge; not before the release)
+- [x] A snapped window dragged off the edge has its old size again, the pointer as far across it
+- [ ] Two windows snapped left and right fill the screen above the taskbar with the gap between: filling the screen is checked; the taskbar and the gap wait for 0.5 and 0.6
+- [x] Super + arrows work on a window that was never dragged
+
+Plus mod + down putting a corner-snapped window back whole on screen, and edge resistance (stopping, leaving an edge freely, going once pushed).
 
 ## 0.4: Title bars
 

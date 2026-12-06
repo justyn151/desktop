@@ -17,6 +17,7 @@
 #include <wlr/types/wlr_virtual_keyboard_v1.h>
 #include <wlr/types/wlr_virtual_pointer_v1.h>
 #include <wlr/types/wlr_xcursor_manager.h>
+#include <wlr/types/wlr_scene.h>
 #include <wlr/types/wlr_xdg_shell.h>
 #include <wlr/util/edges.h>
 
@@ -34,6 +35,10 @@ static bool run_binding(const struct binding *binding)
     case ACTION_VIEW: window_view(binding->argument); return true;
     case ACTION_FOCUS: window_focus_direction((enum direction)binding->argument); return true;
     case ACTION_SWAP: window_swap_direction((enum direction)binding->argument); return true;
+    case ACTION_SNAP:
+        if (!livia.grab.window)
+            window_snap_direction((enum direction)binding->argument);
+        return true;
     case ACTION_BRIGHTNESS: brightness(binding->argument); return true;
     default: break;
     }
@@ -199,14 +204,16 @@ static const char *resize_cursor(uint32_t edges)
     }
 }
 
-/* A maximized or fullscreen window moved goes back to its box first; one
-   can't be resized. */
+/* A maximized, fullscreen or snapped window moved goes back to its box once
+   the pointer has really moved. Maximized or fullscreen, one can't be
+   resized; snapped, it floats where it is first. */
 void input_grab(struct window *window, enum grab mode, uint32_t edges, bool swallow_release)
 {
-    if (mode == GRAB_MOVE)
-        window_restore_under(window, livia.cursor->x, livia.cursor->y);
-    else if (window->maximized || window->fullscreen)
-        return;
+    if (mode == GRAB_RESIZE) {
+        if (window->maximized || window->fullscreen)
+            return;
+        window_float_in_place(window);
+    }
     window_focus(window);
     livia.grab.mode = mode;
     livia.grab.window = window;
@@ -214,14 +221,48 @@ void input_grab(struct window *window, enum grab mode, uint32_t edges, bool swal
     livia.grab.box = window->box;
     livia.grab.edges = edges;
     livia.grab.swallow_release = swallow_release;
+    livia.grab.moved = false;
+    livia.grab.zone = 0;
     wlr_seat_pointer_clear_focus(livia.seat);
     wlr_cursor_set_xcursor(livia.cursor, livia.cursor_manager, mode == GRAB_MOVE ? "grabbing" : resize_cursor(edges));
 }
 
 void input_grab_end(void)
 {
+    if (livia.grab.outline)
+        wlr_scene_node_destroy(&livia.grab.outline->node);
+    livia.grab.outline = NULL;
     livia.grab.mode = GRAB_NONE;
     livia.grab.window = NULL;
+    livia.grab.zone = 0;
+}
+
+#define DRAG_THRESHOLD 4 /* Pixels the pointer moves before a press is a drag. */
+
+/* The zone a dragged window snaps to, shaded under it while the button's
+   held. */
+static void show_zone(struct window *window)
+{
+    struct wlr_box shown;
+    livia.grab.zone = window_snap_zone(livia.cursor->x, livia.cursor->y, &shown);
+    if (!livia.grab.zone) {
+        if (livia.grab.outline)
+            wlr_scene_node_set_enabled(&livia.grab.outline->node, false);
+        return;
+    }
+    if (!livia.grab.outline) {
+        static const float colour[4] = {0.65f * 0.3f, 0.78f * 0.3f, 1.0f * 0.3f, 0.3f}; /* Premultiplied. */
+        livia.grab.outline = wlr_scene_rect_create(window->tree->node.parent, 0, 0, colour);
+        if (!livia.grab.outline)
+            return;
+    }
+    struct wlr_scene_node *node = &livia.grab.outline->node;
+    if (node->parent != window->tree->node.parent)
+        wlr_scene_node_reparent(node, window->tree->node.parent);
+    wlr_scene_node_place_below(node, &window->tree->node);
+    wlr_scene_rect_set_size(livia.grab.outline, shown.width, shown.height);
+    wlr_scene_node_set_position(node, shown.x, shown.y);
+    wlr_scene_node_set_enabled(node, true);
 }
 
 static int clamp_size(int size, int minimum, int maximum)
@@ -239,8 +280,20 @@ static void grab_motion(void)
     int dx = (int)(livia.cursor->x - livia.grab.x), dy = (int)(livia.cursor->y - livia.grab.y);
     struct wlr_box from = livia.grab.box;
     if (livia.grab.mode == GRAB_MOVE) {
-        window->box.x = from.x + dx, window->box.y = from.y + dy;
+        if (!livia.grab.moved) {
+            if (abs(dx) < DRAG_THRESHOLD && abs(dy) < DRAG_THRESHOLD)
+                return;
+            livia.grab.moved = true;
+            if (window->maximized || window->fullscreen || window->snap) {
+                window_restore_under(window, livia.grab.x, livia.grab.y);
+                from = livia.grab.box = window->box;
+            }
+        }
+        int x = from.x + dx, y = from.y + dy;
+        window_resist(window, &from, &x, &y);
+        window->box.x = x, window->box.y = y;
         window_position(window);
+        show_zone(window);
         return;
     }
     /* Resizing: the size asked for; the window's commit moves the left or top edge. */
@@ -288,6 +341,9 @@ static bool mod_click(struct window *window, uint32_t button)
         return true;
     }
     if (button == BTN_RIGHT) {
+        if (window->maximized || window->fullscreen)
+            return false;
+        window_float_in_place(window);
         double x = livia.cursor->x - window->box.x, y = livia.cursor->y - window->box.y;
         uint32_t edges = (x < window->box.width / 2.0 ? WLR_EDGE_LEFT : WLR_EDGE_RIGHT) |
                          (y < window->box.height / 2.0 ? WLR_EDGE_TOP : WLR_EDGE_BOTTOM);
@@ -302,7 +358,11 @@ static void cursor_button(struct wl_listener *listener, void *data)
     struct wlr_pointer_button_event *event = data;
     if (event->state == WL_POINTER_BUTTON_STATE_RELEASED && livia.grab.mode != GRAB_NONE) {
         bool swallow = livia.grab.swallow_release;
+        struct window *window = livia.grab.window;
+        uint32_t zone = livia.grab.mode == GRAB_MOVE ? livia.grab.zone : 0;
         input_grab_end();
+        if (zone)
+            window_snap(window, zone, output_at(livia.cursor->x, livia.cursor->y));
         input_pointer_focus(event->time_msec);
         if (swallow)
             return;

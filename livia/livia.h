@@ -17,7 +17,7 @@ struct wlr_output;
 
 enum action {
     ACTION_SPAWN, ACTION_CLOSE, ACTION_QUIT, ACTION_VIEW, ACTION_TAG, ACTION_FOCUS, ACTION_SWAP,
-    ACTION_FULLSCREEN, ACTION_MAXIMIZE, ACTION_ON_TOP, ACTION_STICKY, ACTION_BRIGHTNESS,
+    ACTION_FULLSCREEN, ACTION_MAXIMIZE, ACTION_ON_TOP, ACTION_STICKY, ACTION_BRIGHTNESS, ACTION_SNAP,
 };
 
 enum direction { DIRECTION_LEFT, DIRECTION_RIGHT, DIRECTION_UP, DIRECTION_DOWN };
@@ -48,6 +48,10 @@ struct window {
        Maximized and fullscreen are on top of it, so leaving them returns here. */
     struct wlr_box box;
     bool maximized, fullscreen, on_top, sticky;
+    /* Snapped to a half or a quarter of its output: WLR_EDGE_LEFT or RIGHT,
+       with TOP or BOTTOM for a quarter; 0 when it isn't. On top of the box
+       too. */
+    uint32_t snap;
     uint32_t tags;
     bool placed; /* Its box came from the remembered places. */
     struct wl_listener map, unmap, commit, destroy;
@@ -62,6 +66,9 @@ struct output {
 };
 
 enum grab { GRAB_NONE, GRAB_MOVE, GRAB_RESIZE };
+
+/* A drag's snap zone, beside the edges: the top edge maximizes. */
+#define SNAP_MAXIMIZE (1u << 8)
 
 struct livia {
     struct wl_display *display;
@@ -91,6 +98,9 @@ struct livia {
         struct wlr_box box; /* The window's box then. */
         uint32_t edges; /* WLR_EDGE_*, resizing. */
         bool swallow_release; /* Started by mod+click: the release isn't the window's. */
+        bool moved; /* Past the few pixels that make a click a drag. */
+        uint32_t zone; /* Moving: where it snaps if let go now, or 0. */
+        struct wlr_scene_rect *outline; /* That zone, shown. */
     } grab;
 
     struct config config;
@@ -115,7 +125,13 @@ void window_focus(struct window *window);
 struct window *window_focused(void);
 void window_arrange(struct window *window);
 void window_position(struct window *window);
+struct wlr_box window_target(const struct window *window);
+void window_float_in_place(struct window *window);
 void window_restore_under(struct window *window, double x, double y);
+uint32_t window_snap_zone(double x, double y, struct wlr_box *shown);
+void window_snap(struct window *window, uint32_t zone, struct wlr_output *output);
+void window_snap_direction(enum direction direction);
+void window_resist(const struct window *window, const struct wlr_box *from, int *x, int *y);
 void window_set_maximized(struct window *window, bool maximized);
 void window_set_fullscreen(struct window *window, bool fullscreen);
 void window_set_on_top(struct window *window, bool on_top);
