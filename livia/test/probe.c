@@ -22,6 +22,8 @@
    probe lock                lock the session, with a surface on the first
                              output, printing locked, configure W H and what
                              a window prints; Escape unlocks
+   probe ipc                 dwl's IPC: "ipc A=SHOWN O=OCCUPIED TITLE" each
+                             frame, the tags as digits, the focused title
    probe globals             print the globals, "global NAME VERSION" each
    probe input               read commands from stdin and send them through
                              a virtual keyboard and pointer, in the first
@@ -47,6 +49,7 @@
 
 #include "virtual-keyboard-unstable-v1-client-protocol.h"
 #include "wlr-virtual-pointer-unstable-v1-client-protocol.h"
+#include "dwl-ipc-unstable-v2-client-protocol.h"
 #include "ext-session-lock-v1-client-protocol.h"
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
 #include "xdg-decoration-unstable-v1-client-protocol.h"
@@ -62,6 +65,7 @@ static struct zwlr_virtual_pointer_manager_v1 *pointer_manager;
 static struct zxdg_decoration_manager_v1 *decoration_manager;
 static struct zwlr_layer_shell_v1 *layer_shell;
 static struct ext_session_lock_manager_v1 *lock_manager;
+static struct zdwl_ipc_manager_v2 *ipc_manager;
 static struct ext_session_lock_v1 *session_lock; /* probe lock: Escape unlocks. */
 static const char *name = "probe";
 static bool running = true;
@@ -135,6 +139,8 @@ static void registry_global(void *data, struct wl_registry *registry, uint32_t i
         pointer_manager = wl_registry_bind(registry, id, &zwlr_virtual_pointer_manager_v1_interface, 1);
     else if (strcmp(interface, zxdg_decoration_manager_v1_interface.name) == 0)
         decoration_manager = wl_registry_bind(registry, id, &zxdg_decoration_manager_v1_interface, 1);
+    else if (strcmp(interface, zdwl_ipc_manager_v2_interface.name) == 0)
+        ipc_manager = wl_registry_bind(registry, id, &zdwl_ipc_manager_v2_interface, 2);
     else if (strcmp(interface, ext_session_lock_manager_v1_interface.name) == 0)
         lock_manager = wl_registry_bind(registry, id, &ext_session_lock_manager_v1_interface, 1);
     else if (strcmp(interface, zwlr_layer_shell_v1_interface.name) == 0)
@@ -449,6 +455,58 @@ static int layer(int argc, char **argv, struct wl_display *display)
     return 0;
 }
 
+/* probe ipc: dwl's IPC on the first output, "ipc A=SHOWN O=OCCUPIED TITLE" a
+   frame: the shown and occupied tags as digits, the focused window's title. */
+
+static uint32_t ipc_active_mask, ipc_occupied;
+static char ipc_title[256];
+
+static void ipc_toggle_visibility(void *data, struct zdwl_ipc_output_v2 *o) {}
+static void ipc_active(void *data, struct zdwl_ipc_output_v2 *o, uint32_t active) {}
+static void ipc_tag(void *data, struct zdwl_ipc_output_v2 *o, uint32_t tag, uint32_t state, uint32_t clients,
+                    uint32_t focused)
+{
+    uint32_t bit = 1u << tag;
+    ipc_active_mask = state & ZDWL_IPC_OUTPUT_V2_TAG_STATE_ACTIVE ? ipc_active_mask | bit : ipc_active_mask & ~bit;
+    ipc_occupied = clients ? ipc_occupied | bit : ipc_occupied & ~bit;
+}
+static void ipc_layout(void *data, struct zdwl_ipc_output_v2 *o, uint32_t layout) {}
+static void ipc_title_event(void *data, struct zdwl_ipc_output_v2 *o, const char *title)
+{
+    snprintf(ipc_title, sizeof ipc_title, "%s", title);
+}
+static void ipc_appid(void *data, struct zdwl_ipc_output_v2 *o, const char *app_id) {}
+static void ipc_layout_symbol(void *data, struct zdwl_ipc_output_v2 *o, const char *symbol) {}
+static void ipc_frame(void *data, struct zdwl_ipc_output_v2 *o)
+{
+    char active[10] = "", occupied[10] = "";
+    for (int tag = 0, a = 0, o = 0; tag < 9; ++tag) {
+        if (ipc_active_mask & (1u << tag))
+            active[a++] = (char)('1' + tag);
+        if (ipc_occupied & (1u << tag))
+            occupied[o++] = (char)('1' + tag);
+    }
+    say("A=%s O=%s %s", active, occupied, ipc_title[0] ? ipc_title : "-");
+}
+static void ipc_fullscreen(void *data, struct zdwl_ipc_output_v2 *o, uint32_t fullscreen) {}
+static void ipc_floating(void *data, struct zdwl_ipc_output_v2 *o, uint32_t floating) {}
+static void ipc_geometry(void *data, struct zdwl_ipc_output_v2 *o, int32_t x, int32_t y, int32_t w, int32_t h) {}
+
+static const struct zdwl_ipc_output_v2_listener ipc_listener = {
+    .toggle_visibility = ipc_toggle_visibility, .active = ipc_active, .tag = ipc_tag, .layout = ipc_layout,
+    .title = ipc_title_event, .appid = ipc_appid, .layout_symbol = ipc_layout_symbol, .frame = ipc_frame,
+    .fullscreen = ipc_fullscreen, .floating = ipc_floating, .focused_geometry = ipc_geometry,
+};
+
+static int ipc(struct wl_display *display)
+{
+    struct zdwl_ipc_output_v2 *o = zdwl_ipc_manager_v2_get_output(ipc_manager, output);
+    zdwl_ipc_output_v2_add_listener(o, &ipc_listener, NULL);
+    while (running && wl_display_dispatch(display) != -1)
+        ;
+    return 0;
+}
+
 /* probe lock: the session locked, a surface on the first output */
 
 static void lock_surface_configure(void *data, struct ext_session_lock_surface_v1 *lock_surface, uint32_t serial,
@@ -643,14 +701,15 @@ int main(int argc, char **argv)
 {
     bool usage = argc < 2 || (strcmp(argv[1], "window") != 0 && strcmp(argv[1], "input") != 0 &&
                               strcmp(argv[1], "layer") != 0 && strcmp(argv[1], "globals") != 0 &&
-                              strcmp(argv[1], "lock") != 0) ||
+                              strcmp(argv[1], "lock") != 0 && strcmp(argv[1], "ipc") != 0) ||
                  (strcmp(argv[1], "window") == 0 && argc < 3) || (strcmp(argv[1], "layer") == 0 && argc < 7);
     if (usage) {
         fprintf(stderr, "Usage: probe window NAME [W H [MINW MINH]] [move] [deco|csd]\n"
                         "       probe layer NAME LAYER ANCHOR SIZE EXCLUSIVE [KEYBOARD]\n"
                         "       probe input\n"
                         "       probe globals\n"
-                        "       probe lock\n");
+                        "       probe lock\n"
+                        "       probe ipc\n");
         return 2;
     }
     struct wl_display *display = wl_display_connect(NULL);
@@ -672,6 +731,13 @@ int main(int argc, char **argv)
             return 1;
         }
         status = window(argc, argv, display);
+    } else if (strcmp(argv[1], "ipc") == 0) {
+        name = "ipc";
+        if (!ipc_manager || !output) {
+            fprintf(stderr, "probe: missing a global\n");
+            return 1;
+        }
+        status = ipc(display);
     } else if (strcmp(argv[1], "lock") == 0) {
         name = "lock";
         if (!compositor || !shm || !lock_manager || !seat || !output) {

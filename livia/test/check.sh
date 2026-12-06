@@ -165,6 +165,9 @@ super+s = sticky
 super+1 = view 1
 super+2 = view 2
 super+shift+2 = tag 2
+super+5 = view 5
+super+6 = view 6
+super+shift+6 = tag 6
 super+h = focus left
 super+l = focus right
 super+shift+l = swap right
@@ -483,10 +486,30 @@ for global in zwlr_layer_shell_v1 ext_session_lock_manager_v1 zwlr_screencopy_ma
     zwp_idle_inhibit_manager_v1 zwlr_gamma_control_manager_v1 zwlr_output_manager_v1 \
     zwlr_output_power_manager_v1 wp_cursor_shape_manager_v1 xdg_activation_v1 wp_viewporter \
     wp_fractional_scale_manager_v1 wp_presentation wp_single_pixel_buffer_manager_v1 \
-    zwp_virtual_keyboard_manager_v1 zwlr_virtual_pointer_manager_v1; do # ext_workspace_manager_v1: part 4
+    zwp_virtual_keyboard_manager_v1 zwlr_virtual_pointer_manager_v1 ext_workspace_manager_v1 zdwl_ipc_manager_v2; do
     grep -q "^global $global " "$D/globals.log" || missing="$missing $global"
 done
 [ -z "$missing" ] && pass "every protocol the desktop uses is offered" || fail "protocols missing:$missing"
+
+# The tags as workspaces, through dwl's IPC (callia's backend today). Tags
+# 5 and 6, which the earlier checks leave empty.
+send "key super+5"
+"$PROBE" ipc > "$D/ipc.log" 2>&1 &
+pids="$pids $!"
+check "dwl's IPC: tag 5 shown and empty" "$D/ipc.log" "ipc A=5 O=[0-46-9]* -"
+"$PROBE" window V 200 100 > "$D/V.log" 2>&1 &
+pids="$pids $!"
+check "a window opened: tag 5 occupied, its title" "$D/ipc.log" "ipc A=5 O=[0-9]*5[0-9]* V"
+send "key super+6"
+check "tag 6 shown: tag 5 still occupied, no title" "$D/ipc.log" "ipc A=6 O=[0-9]*5[0-9]* -"
+send "key super+5"
+send "key super+shift+6"
+check "the window sent to tag 6" "$D/ipc.log" "ipc A=5 O=[0-46-9]*6[0-9]* -"
+send "key super+6"
+wait_for "$D/ipc.log" "ipc A=6 O=[0-9]* V" || fail "tag 6 shown with V"
+send "key super+q"
+check "closed: tags 5 and 6 empty" "$D/ipc.log" "ipc A=6 O=[0-4789]* -"
+send "key super+1"
 
 # The layer shell.
 "$PROBE" layer bar top bottom 40 40 > "$D/bar.log" 2>&1 &

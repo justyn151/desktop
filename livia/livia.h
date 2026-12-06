@@ -235,6 +235,15 @@ void protocols_activity(void);
 void protocols_idle_check(void);
 void protocols_outputs_changed(void);
 
+/* workspaces.c: the tags as workspaces, for callia (dwl-ipc-unstable-v2)
+   and others (ext-workspace-v1). */
+bool workspaces_setup(void);
+void workspaces_finish(void);
+void workspaces_changed(void);
+void workspaces_pointer_moved(void);
+void workspaces_output_new(struct wlr_output *output);
+void workspaces_output_gone(struct wlr_output *output);
+
 /* lock.c: ext-session-lock-v1. */
 bool lock_setup(void);
 void lock_finish(void);

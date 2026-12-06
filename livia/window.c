@@ -53,6 +53,7 @@ void window_focus(struct window *window)
     }
     livia.focused = window;
     if (previous != window) {
+        workspaces_changed();
         if (previous && previous->mapped) { /* One being unmapped gets no more configures. */
             wlr_xdg_toplevel_set_activated(previous->toplevel, false);
             decoration_update(previous);
@@ -429,6 +430,7 @@ void window_set_maximized(struct window *window, bool maximized)
 
 void window_set_fullscreen(struct window *window, bool fullscreen)
 {
+    workspaces_changed();
     window->fullscreen = fullscreen;
     window_arrange(window);
 }
@@ -462,6 +464,7 @@ void window_set_minimized(struct window *window, bool minimized)
         window_focus(window);
     input_pointer_focus(0);
     protocols_idle_check();
+    workspaces_changed();
 }
 
 /* The one minimized last, of those on the tag shown. */
@@ -492,6 +495,7 @@ void window_view(int tag)
         focus_top(NULL);
     input_pointer_focus(0);
     protocols_idle_check();
+    workspaces_changed();
 }
 
 void window_tag(struct window *window, int tag)
@@ -502,6 +506,7 @@ void window_tag(struct window *window, int tag)
         focus_top(window);
     input_pointer_focus(0);
     protocols_idle_check();
+    workspaces_changed();
 }
 
 /* Directions: the nearest window whose centre is that way, sideways
@@ -605,6 +610,7 @@ static void window_map(struct wl_listener *listener, void *data)
         window_focus(window);
     input_pointer_focus(0);
     protocols_idle_check();
+    workspaces_changed();
 }
 
 static void window_unmap(struct wl_listener *listener, void *data)
@@ -624,6 +630,7 @@ static void window_unmap(struct wl_listener *listener, void *data)
         focus_top(window); /* To the one focused before it. */
     input_pointer_focus(0);
     protocols_idle_check();
+    workspaces_changed();
 }
 
 static void window_commit(struct wl_listener *listener, void *data)
@@ -676,6 +683,7 @@ static void window_set_title(struct wl_listener *listener, void *data)
     struct window *window = wl_container_of(listener, window, set_title);
     window->drawn.stale = true;
     decoration_update(window);
+    workspaces_changed();
 }
 
 static void window_request_maximize(struct wl_listener *listener, void *data)

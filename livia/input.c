@@ -341,6 +341,7 @@ static void grab_motion(void)
 static void cursor_moved(uint32_t time)
 {
     protocols_activity();
+    workspaces_pointer_moved();
     if (livia.grab.mode != GRAB_NONE)
         grab_motion();
     else
