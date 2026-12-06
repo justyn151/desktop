@@ -39,7 +39,7 @@ callia --snapshot COMPONENT.lua OUT.png [-w WIDTH] [-H HEIGHT] [-s SCALE]
 `callia` loads every `*.lua` in `~/.config/callia/` (or `DIRECTORY`) in name
 order and draws each on its layer surfaces. The shipped components
 ([shell/](shell/): `bar.lua`, `bluetooth.lua`, `history.lua`, `launcher.lua`,
-`mixer.lua`, `notifications.lua`, `osd.lua`, `wallpaper.lua`, `wallpapers.lua`, `wifi.lua`) are written there
+`mixer.lua`, `notifications.lua`, `osd.lua`, `switcher.lua`, `wallpaper.lua`, `wallpapers.lua`, `wifi.lua`) are written there
 the first time a callia that has them starts. The directory's `.shipped`
 lists them with a hash of what was written: a new callia adds the components
 it brings and replaces the ones still exactly as an earlier callia wrote
@@ -442,6 +442,10 @@ case; the modifiers held must be exactly those):
 on_key = ui.keys { ["ctrl+q"] = callia.quit, ["ctrl+f"] = function() searching.value = true end },
 ```
 
+A `Layer` with the keyboard also hears `on_mods(mods)` whenever the
+modifiers held change (`mods` as `on_key`'s), and once as it gets the
+keyboard: the switcher switches when Alt is let go.
+
 ### Services
 
 Read in a binding, these build the component again when they change.
@@ -453,8 +457,9 @@ Read in a binding, these build the component again when they change.
 | `compositor.layout()`, `compositor.focused()` | The layout's symbol, such as `[]=`; whether the screen has focus |
 | `compositor.view(i)`, `toggle_view(i)`, `move_window(i)`, `set_layout(i)` | Show workspace `i` alone; add or take it from the view; move the focused window there; dwl's layout by number |
 | `compositor.mode()`, `compositor.set_mode(name)` | livia's mode, `"floating"` or `"tiling"` (`nil` under another compositor), and switching it, through `livia-mode-v1` |
-| `compositor.windows()` | Every window, in the order they opened: `{ id, title, app_id, focused, minimized, maximized, fullscreen, urgent }`, from foreign toplevel management (livia; empty under dwl), `urgent` through `livia-mode-v1` version 2 |
+| `compositor.windows()` | Every window, in the order they opened: `{ id, title, app_id, focused, minimized, maximized, fullscreen, urgent, recent }`, from foreign toplevel management (livia; empty under dwl), `urgent` through `livia-mode-v1` version 2; `recent` is higher for the more recently focused (livia-mode-v1 version 3 gives the order from before callia started), and a captured window has `thumbnail` (an image name for `Image`), `thumbnail_width` and `thumbnail_height` |
 | `compositor.focus(id)`, `minimize(id)`, `restore(id)`, `close(id)` | Bring a window forward (restored, its workspace shown), minimize it, restore it, ask it to close |
+| `compositor.capture(id)`, `release_captures()`, `can_capture()` | Ask for a new thumbnail of a window (it comes in `windows()`), stop every capture and drop the thumbnails, and whether the compositor can capture windows (livia 0.10: ext-image-copy-capture of a toplevel) |
 | `audio.output.volume`, `.muted`, `.name`, `.present` | The default output (1 is 100%); `audio.input` the same for the microphone |
 | `audio.set_volume(v)`, `change_volume(d)`, `set_muted(b)`, `toggle_muted()` | Change it; `change_volume` stops at 100%. `set_input_volume` and the rest for the microphone |
 | `battery.present`, `.percent`, `.status`, `.charging`, `.plugged`, `.seconds` | The batteries together; `seconds` until empty or full, when known |

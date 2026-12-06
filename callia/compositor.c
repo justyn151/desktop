@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include "callia.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -202,7 +203,16 @@ struct window {
     bool focused, minimized, maximized, fullscreen, urgent;
     bool pending_focused, pending_minimized, pending_maximized, pending_fullscreen;
     bool done; /* Its first done has come: it's shown. */
+    char *identifier; /* Its ext-foreign-toplevel-list identifier (livia-mode-v1 3), for capturing it. */
+    lua_Integer recent; /* Higher for the more recently focused; 0 never seen focused. */
+    char *thumbnail; /* Its image's name among render's, once captured. */
+    int thumbnail_width, thumbnail_height;
+    unsigned thumbnail_count;
 };
+
+/* Focus order: each window focused gets the next. livia names the windows
+   most recently focused first on binding, below every focus seen since. */
+static lua_Integer recent_clock = 0, recent_seed = 0;
 
 static struct zwlr_foreign_toplevel_manager_v1 *toplevel_manager;
 static struct wl_list windows = {&windows, &windows};
@@ -253,10 +263,13 @@ static void window_done(void *data, struct zwlr_foreign_toplevel_handle_v1 *hand
 {
     (void)handle;
     struct window *window = data;
+    bool was_focused = window->focused && window->done;
     window->focused = window->pending_focused;
     window->minimized = window->pending_minimized;
     window->maximized = window->pending_maximized;
     window->fullscreen = window->pending_fullscreen;
+    if (window->focused && !was_focused)
+        window->recent = ++recent_clock;
     window->done = true;
     services_changed(WATCH_COMPOSITOR);
 }
@@ -265,6 +278,10 @@ static void window_free(struct window *window)
 {
     zwlr_foreign_toplevel_handle_v1_destroy(window->handle);
     wl_list_remove(&window->link);
+    if (window->thumbnail)
+        render_image_drop(window->thumbnail);
+    free(window->thumbnail);
+    free(window->identifier);
     free(window->title);
     free(window->app_id);
     free(window);
@@ -353,7 +370,22 @@ static void mode_urgent(void *data, struct livia_mode_manager_v1 *manager,
     }
 }
 
-static const struct livia_mode_manager_v1_listener mode_listener = {.mode = mode_event, .urgent = mode_urgent};
+/* Since version 3: a window's identifier in ext-foreign-toplevel-list, on
+   binding (the most recently focused first) and as each window comes. */
+static void mode_identifier(void *data, struct livia_mode_manager_v1 *manager,
+                            struct zwlr_foreign_toplevel_handle_v1 *handle, const char *identifier)
+{
+    (void)data, (void)manager;
+    struct window *window = handle ? window_of(handle) : NULL;
+    if (!window)
+        return;
+    replace(&window->identifier, identifier);
+    if (!window->recent)
+        window->recent = --recent_seed; /* Below any focus seen, in livia's order. */
+}
+
+static const struct livia_mode_manager_v1_listener mode_listener = {
+    .mode = mode_event, .urgent = mode_urgent, .identifier = mode_identifier};
 
 bool compositor_bind(struct wl_registry *registry, uint32_t name, const char *interface, uint32_t version)
 {
@@ -366,7 +398,7 @@ bool compositor_bind(struct wl_registry *registry, uint32_t name, const char *in
         return true;
     }
     if (strcmp(interface, livia_mode_manager_v1_interface.name) == 0 && !mode_manager) {
-        mode_manager = wl_registry_bind(registry, name, &livia_mode_manager_v1_interface, version < 2 ? version : 2);
+        mode_manager = wl_registry_bind(registry, name, &livia_mode_manager_v1_interface, version < 3 ? version : 3);
         livia_mode_manager_v1_add_listener(mode_manager, &mode_listener, NULL);
         return true;
     }
@@ -613,7 +645,9 @@ static int compositor_set_mode(lua_State *L)
 }
 
 /* compositor.windows(): every window, in the order they opened: { id,
-   title, app_id, focused, minimized, maximized, fullscreen, urgent }.
+   title, app_id, focused, minimized, maximized, fullscreen, urgent,
+   recent (higher for the more recently focused), and once captured
+   thumbnail (an image name for Image), thumbnail_width, thumbnail_height }.
    Empty where the compositor has no window list (dwl). */
 static int compositor_windows(lua_State *L)
 {
@@ -636,6 +670,16 @@ static int compositor_windows(lua_State *L)
         set_bool(L, "maximized", window->maximized);
         set_bool(L, "fullscreen", window->fullscreen);
         set_bool(L, "urgent", window->urgent);
+        lua_pushinteger(L, window->recent);
+        lua_setfield(L, -2, "recent");
+        if (window->thumbnail) {
+            lua_pushstring(L, window->thumbnail);
+            lua_setfield(L, -2, "thumbnail");
+            lua_pushinteger(L, window->thumbnail_width);
+            lua_setfield(L, -2, "thumbnail_width");
+            lua_pushinteger(L, window->thumbnail_height);
+            lua_setfield(L, -2, "thumbnail_height");
+        }
         lua_rawseti(L, -2, ++i);
     }
     return 1;
@@ -687,6 +731,61 @@ static int compositor_close(lua_State *L)
     return 0;
 }
 
+/* compositor.capture(id): a new thumbnail of the window, which comes in
+   windows()'s thumbnail when it's ready. Nothing where the compositor
+   can't capture windows. */
+static int compositor_capture(lua_State *L)
+{
+    struct window *window = window_arg(L, "compositor.capture()");
+    if (window && window->identifier)
+        capture_window((long long)window->id, window->identifier);
+    return 0;
+}
+
+/* compositor.release_captures(): every capture stopped and every thumbnail
+   dropped, when the switcher closes. */
+static int compositor_release_captures(lua_State *L)
+{
+    script_no_binding(L, "compositor.release_captures()");
+    capture_stop_all();
+    struct window *window;
+    wl_list_for_each(window, &windows, link) {
+        if (window->thumbnail)
+            render_image_drop(window->thumbnail);
+        free(window->thumbnail);
+        window->thumbnail = NULL;
+    }
+    services_changed(WATCH_COMPOSITOR);
+    return 0;
+}
+
+/* compositor.can_capture(): whether thumbnails can come. */
+static int compositor_can_capture(lua_State *L)
+{
+    lua_pushboolean(L, capture_available() && mode_manager &&
+                           livia_mode_manager_v1_get_version(mode_manager) >= LIVIA_MODE_MANAGER_V1_IDENTIFIER_SINCE_VERSION);
+    return 1;
+}
+
+void compositor_thumbnail(long long id, const unsigned char *pixels, int width, int height)
+{
+    struct window *window;
+    wl_list_for_each(window, &windows, link) {
+        if (window->id != id)
+            continue;
+        char name[64];
+        snprintf(name, sizeof name, "memory:window/%lld/%u", id, ++window->thumbnail_count);
+        if (!render_image_put(name, pixels, width, height))
+            return;
+        if (window->thumbnail)
+            render_image_drop(window->thumbnail);
+        replace(&window->thumbnail, name);
+        window->thumbnail_width = width, window->thumbnail_height = height;
+        services_changed(WATCH_COMPOSITOR);
+        return;
+    }
+}
+
 void compositor_lua(lua_State *L)
 {
     static const luaL_Reg functions[] = {
@@ -698,6 +797,8 @@ void compositor_lua(lua_State *L)
         {"set_mode", compositor_set_mode},     {"windows", compositor_windows},
         {"focus", compositor_focus},           {"minimize", compositor_minimize},
         {"restore", compositor_restore},       {"close", compositor_close},
+        {"capture", compositor_capture},       {"release_captures", compositor_release_captures},
+        {"can_capture", compositor_can_capture},
         {NULL, NULL},
     };
     luaL_newlib(L, functions);

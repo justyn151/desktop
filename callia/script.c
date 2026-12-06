@@ -1665,7 +1665,7 @@ static const char *const common_keys[] = {
     "align", "justify", "self", "background", "gradient", "radius", "border", "border_color", "opacity", "clip",
     "shadow", "translate_x", "translate_y", "scale", "rotation", "skew_x", "skew_y", "tilt", "perspective",
     "reveal", "reveal_x", "reveal_y", "origin_x", "origin_y", "animate", "enter", "exit", "on_click",
-    "on_scroll", "on_hover", "on_press", "on_release", "on_key", "on_drag", "cursor", "hovered", "pressed", NULL};
+    "on_scroll", "on_hover", "on_press", "on_release", "on_key", "on_mods", "on_drag", "cursor", "hovered", "pressed", NULL};
 static const char *const text_keys[] = {"text", "font",      "size",       "color",   "bold", "italic", "markup",
                                         "wrap", "max_lines", "link_color", "on_link", NULL};
 static const char *const icon_keys[] = {"icon", "font", "size", "color", NULL};
@@ -1914,7 +1914,7 @@ static void read_events(Script *script, int t, Node *node)
     } handlers[] = {{"on_click", EVENT_CLICK},   {"on_scroll", EVENT_SCROLL}, {"on_hover", EVENT_HOVER},
                     {"on_press", EVENT_PRESS},   {"on_release", EVENT_PRESS}, {"on_key", EVENT_KEY},
                     {"on_change", EVENT_TEXT},  {"on_submit", EVENT_TEXT}, {"on_drag", EVENT_DRAG},
-                    {"on_link", EVENT_LINK},     {"on_close", EVENT_CLOSE}};
+                    {"on_link", EVENT_LINK},     {"on_close", EVENT_CLOSE}, {"on_mods", EVENT_MODS}};
     for (size_t i = 0; i < sizeof handlers / sizeof *handlers; ++i) {
         int type = lua_getfield(L, t, handlers[i].name);
         if (type == LUA_TFUNCTION)
@@ -3450,6 +3450,14 @@ bool script_key(Script *script, const void *slot, uint64_t key, const char *name
     push_mods(script->L, mods);
     lua_pushstring(script->L, text);
     return call_callback_result(script, 3);
+}
+
+void script_mods(Script *script, const void *slot, uint64_t key, unsigned mods)
+{
+    if (!push_handler(script, slot, key, "on_mods"))
+        return;
+    push_mods(script->L, mods);
+    call_callback(script, 1);
 }
 
 bool script_text(Script *script, const void *slot, uint64_t key, const char *handler, const char *text)

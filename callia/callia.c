@@ -2230,6 +2230,12 @@ static void keyboard_modifiers(void *data, struct wl_keyboard *keyboard, uint32_
 {
     (void)data, (void)keyboard, (void)serial;
     desk_keyboard_modifiers(&callia.keyboard.xkb, depressed, latched, locked, group);
+    /* The Layer with the keyboard hears of it (the switcher: Alt let go).
+       The compositor sends these right after enter too. */
+    struct surface *surface = callia.keyboard.focus;
+    if (surface && surface->component->script && surface->tree.root && (surface->tree.root->events & EVENT_MODS))
+        script_mods(surface->component->script, slot_of(surface), surface->tree.root->key,
+                    desk_keyboard_mods(&callia.keyboard.xkb));
 }
 
 static void keyboard_repeat_info(void *data, struct wl_keyboard *keyboard, int32_t rate, int32_t delay)
@@ -2435,6 +2441,11 @@ struct wl_seat *callia_seat(void)
     return callia.seat;
 }
 
+struct wl_shm *callia_shm(void)
+{
+    return callia.globals.shm;
+}
+
 /* The token, or NULL without xdg-activation. Asked for on a queue of its
    own, so waiting for it dispatches nothing else. */
 char *activation_token(void)
@@ -2471,6 +2482,8 @@ static void registry_global(void *data, struct wl_registry *registry, uint32_t n
 {
     (void)data;
     if (desk_globals_bind(&callia.globals, registry, name, interface, version))
+        return;
+    if (capture_bind(registry, name, interface, version))
         return;
     if (compositor_bind(registry, name, interface, version))
         return;
@@ -3107,6 +3120,7 @@ static int run(const char *directory, const char *app)
     notifications_stop();
     wallpaper_stop();
     status_stop();
+    capture_finish();
     compositor_finish();
     pointer_release();
     keyboard_release();

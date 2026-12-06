@@ -136,6 +136,7 @@ enum {
     EVENT_DRAG = 1 << 6,  /* on_drag(x, y, phase): fractions of the widget, "start", "move", "end" */
     EVENT_LINK = 1 << 7,  /* A Text's on_link(url): a link in its markup clicked */
     EVENT_CLOSE = 1 << 8, /* A Popup's on_close(why): a click outside it, or Escape */
+    EVENT_MODS = 1 << 9,  /* A Layer's on_mods(mods): the modifiers held changed */
 };
 
 /* Where a Popup shows: on a side of the widget it's in (DESK_PLACE_* order), or at the pointer. */
@@ -436,6 +437,7 @@ void script_hover(Script *script, const void *slot, uint64_t key, bool inside);
 void script_drag(Script *script, const void *slot, uint64_t key, double x, double y, const char *phase);
 /* on_key(name, mods, text) of the widget keyed key: whether it took the key. */
 bool script_key(Script *script, const void *slot, uint64_t key, const char *name, unsigned mods, const char *text);
+void script_mods(Script *script, const void *slot, uint64_t key, unsigned mods);
 /* An Input's on_change or on_submit (handler) with its text; false if it has none. */
 bool script_text(Script *script, const void *slot, uint64_t key, const char *handler, const char *text);
 /* callia.on_message's function with the words of `callia msg`; 0 when it has none. */
@@ -522,6 +524,7 @@ const char *output_name(struct wl_output *output); /* NULL until it has one. */
    started now (malloc'd), or NULL. */
 char *activation_token(void);
 struct wl_seat *callia_seat(void); /* NULL without one. */
+struct wl_shm *callia_shm(void);
 
 /* compositor.c: workspaces, the focused window and the layout. */
 bool compositor_bind(struct wl_registry *registry, uint32_t name, const char *interface, uint32_t version);
@@ -529,6 +532,15 @@ void compositor_output_add(struct wl_output *output);
 void compositor_output_remove(struct wl_output *output);
 void compositor_finish(void);
 void compositor_lua(struct lua_State *L);
+/* A thumbnail of window ID, premultiplied RGBA, from capture.c. */
+void compositor_thumbnail(long long id, const unsigned char *pixels, int width, int height);
+
+/* capture.c: window thumbnails through ext-image-copy-capture. */
+bool capture_bind(struct wl_registry *registry, uint32_t name, const char *interface, uint32_t version);
+bool capture_available(void);
+void capture_window(long long id, const char *identifier);
+void capture_stop_all(void);
+void capture_finish(void);
 
 /* audio.c: the default output's and input's volume and mute. */
 bool audio_start(void);
