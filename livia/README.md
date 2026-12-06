@@ -209,6 +209,7 @@ headless livia, captured by grim and shot.
 
 0.5, by hand, from a TTY:
 
+- [x] livia runs as the session with callia (2026-12-06)
 - [ ] callia as under dwl: the bar, the launcher, the OSD, notifications, the mixer, the Bluetooth and Wi-Fi panels, the wallpaper picker, the bar's menu, Settings as a window
 - [ ] The workspace pill follows mod + 1 to 9, and clicking it switches
 - [ ] lock covers every output and unlocks

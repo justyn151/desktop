@@ -27,19 +27,7 @@ What stays outside callia and talks to the compositor itself: lock, shot, clip's
 ### Decisions
 
 - **On wlroots and `wlr_scene`, like dwl.** Our own renderer, input handling and DRM code are out: they alone would be far past the line budget. wlroots does the hard parts, and most protocols are a single `_create` call.
-- **Under 5,000 lines for the window manager.** Any number of files (an exception to the one `.c`/`.h` rule). Not counted: generated protocol headers, the effects, the extensions, and anything in callia (the taskbar, the launcher, the switchers: those are callia's code). The rough budget, 2026-11-30:
-
-  | Part | Lines |
-  |---|---|
-  | Core: outputs, input, focus, xdg-shell windows, tags | 1,500 |
-  | Floating: move, resize, snapping, placement, title bars, on top, sticky | 900 |
-  | Tiling and the toggle | 250 |
-  | Layer shell, session lock and the other protocols | 500 |
-  | XWayland | 300 |
-  | IPC, the window list, attention | 430 |
-  | Config: keys, rules, input settings, live reload | 300 |
-  | **Total** | **about 4,200** |
-
+- **A small binary: under 5 MB, under 1 MB better** (decided 2026-12-06, replacing the 5,000-line budget, which 0.5 passed the pace of). Lines don't count; the installed `livia` does. At 0.5 it is 547 KB with debug info, 117 KB stripped. Any number of files (an exception to the one `.c`/`.h` rule).
 - **No input methods.** dwl's `ime.h` relays an input method like fcitx5 for Chinese, Japanese or Korean. English and Indonesian both type straight from the US layout, so it's left out. Keyboard layouts through xkb still work, and the relay can come back if that changes.
 - **The mode is global, not per tag.** Floating or tiling applies to the whole desktop, so callia's bar doesn't jump between the bottom and the top when changing tags. Windows that float in dwl today (dialogs, page, blue, rule-floated apps) still float over the tiles in tiling mode.
 - **Floating behaves like a regular desktop.** Click to focus and raise. New windows open centered on the monitor under the mouse, or where that app was last. Title bars for apps that don't draw their own. Tiling keeps dwl's focus-follows-mouse and borders only.
@@ -179,7 +167,7 @@ Plus mod + down putting a corner-snapped window back whole on screen, and edge r
 
 ### Checks
 
-Code done 2026-12-06 (2,895 lines in all). Floating and title bars have taken about 1,700 lines against the 900 budgeted for them, so the budget table needs another look before 0.5. Where it differs from the list above, or adds to it:
+Code done 2026-12-06 (2,895 lines in all). Floating and title bars have taken about 1,700 lines against the 900 budgeted for them,; the line budget has since been replaced by the binary size. Where it differs from the list above, or adds to it:
 
 - Only apps that speak xdg-decoration and ask for server-side (or ask nothing) get a title bar. An app without the protocol is taken to draw its own: GTK doesn't speak it and draws its own, so "don't speak the protocol" can't mean a title bar. deal, files, view, page, vol and callia's settings window didn't speak it either; they do now and ask for livia's (desk's window layer for the five, deal's own code, where `decorations = false` in `deal.conf` asks for none). wall's `--browse` window doesn't yet.
 - The bar is 32 px: the title on the left in desk's font (`sans-serif:medium`, 14 px), cut with an ellipsis; minimize, maximize (restore when maximized) and close on the right, 46 px each, their icons drawn as anti-aliased lines. The focused bar is tinted 14% toward the accent, an unfocused one's title muted; a hovered button lit, close in the urgent colour. Drawn at the output's scale.
@@ -207,7 +195,7 @@ Automated (`make check`, headless, 2026-12-06): what each side asks for (a serve
 - Screencopy and `ext-image-copy-capture` for shot, data control and primary selection for clip and callia, idle notify and idle inhibit, gamma control, output management and output power, cursor shape, xdg-activation (focus for now, attention in 0.8), viewporter, fractional scale, presentation time, single-pixel buffers, DRM syncobj, virtual keyboard and pointer.
 - From here it runs as a real session from a TTY, not only nested.
 
-Code done 2026-12-06 (4,099 lines in all, past 3,000 at 0.5; the budget table still needs its look). Where it differs from the list above, or adds to it:
+Code done 2026-12-06 (4,099 lines; the binary 547 KB, 117 KB stripped). Where it differs from the list above, or adds to it:
 
 - The layer shell runs in dwl's order: background, bottom, the windows, top, overlay, then the lock. Exclusive zones shrink the area maximize, snapping and placement use, and give it back when the surface goes. The window that's active is kept apart from the keyboard's focus, so a launcher closing hands the keyboard back to it.
 - callia's workspaces come through `dwl-ipc-unstable-v2` (livia serves the protocol with dwl's XML, in `livia/protocols/`): callia's dwl backend reads it unchanged, so the pill works now. Tags are one view for the whole desktop, so every output gets the same status; asking for several tags shows the lowest. `ext-workspace-v1` is offered too, the nine as one group with activate, but it carries no window counts or titles, so callia's backend over it waits for the window list in 0.8 (foreign toplevels). The IPC is dropped then.
@@ -219,6 +207,7 @@ Automated (`make check`, headless, 2026-12-06, 121 of 121, three times in a row)
 
 ### Checks
 
+- [x] livia runs as the session from a TTY with callia: by hand, 2026-12-06
 - [ ] callia as under dwl: the bar, the launcher, the OSD, notifications and history, the mixer, Bluetooth and Wi-Fi panels, the wallpaper and its picker, the bar's menu, and Settings as a window
 - [ ] callia's workspaces follow the tags, and clicking one switches: through the dwl IPC for now; from `ext-workspace-v1` with the IPC off waits for 0.8
 - [ ] lock covers every output and unlocks
