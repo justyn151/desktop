@@ -47,8 +47,9 @@ Two modes:
 | Bluetooth | `bluez`, `bluez-utils` | callia's Bluetooth panel speaks to BlueZ |
 | Sound | `pipewire`, `pipewire-pulse`, `pipewire-alsa`, `wireplumber`, `rtkit` | vol and callia's mixer (libpulse through pipewire-pulse) |
 | Session | `greetd`, `polkit`, `xdg-desktop-portal`, `xdg-desktop-portal-wlr`, `xorg-xwayland`, `xdg-user-dirs`, `shared-mime-info`, `zram-generator` | login, screen sharing, X11 apps, files' MIME types and folders |
-| Build | `wlroots0.20`, `wayland`, `wayland-protocols`, `libinput`, `libxkbcommon`, `pixman`, `libdrm`, `mesa`, `xcb-util-wm`, `freetype2`, `fontconfig`, `libpng`, `libjpeg-turbo`, `libwebp`, `libmupdf`, `libpulse`, `lua54`, `libarchive` | The C libraries the apps, callia and livia link |
+| Build | `wlroots0.20`, `wayland`, `wayland-protocols`, `libinput`, `libxkbcommon`, `pixman`, `libdrm`, `mesa`, `xcb-util-wm`, `freetype2`, `fontconfig`, `libpng`, `libjpeg-turbo`, `libwebp`, `libmupdf`, `libpulse`, `lua54`, `libarchive`, `ffmpeg` | The C libraries the apps, callia and livia link (FFmpeg for callia 1.1's video wallpapers) |
 | Fonts | `noto-fonts`, `noto-fonts-cjk`, `otf-libertinus`, `ttf-nerd-fonts-symbols-mono` | The desktop's sans, mono, serif and icon glyphs |
+| Video decoding | `libva`, `intel-media-driver` (Intel), `nvidia-vaapi-driver` (NVIDIA, if found) | VA-API for video wallpapers on the GPU |
 | NVIDIA (if found) | `nvidia-open`, `nvidia-utils`, `nvidia-prime` | The discrete GPU, offloaded with `prime-run` |
 | Steam (asked) | `steam`, `steam-devices`, with `[multilib]` enabled | Games |
 

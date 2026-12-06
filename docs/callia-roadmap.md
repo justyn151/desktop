@@ -353,6 +353,39 @@ Checks run headless in livia (its `make check` probe gets a callia window) and b
 - A component written to fail in every way (errors, loops, huge trees) never takes down the others or the host.
 - README, tag `callia-1.0.0`.
 
+## 1.1: Video wallpapers (asked 2026-12-06)
+
+The wallpaper can move: a short looping clip (an MP4 or WebM of a few seconds), an animated GIF or WebP, or a longer ordinary video, played behind the windows on every output. Everything 0.7 built around the still wallpaper keeps working: the picker, the palette, the transition, the frosted bar, and later login's background ([login-roadmap.md](login-roadmap.md)).
+
+**Decisions:**
+
+- **Decoding with FFmpeg's libraries** (`libavformat`, `libavcodec`), already on the system as mpv's dependency. Not libmpv: it would bring a player, its Lua and its config into the shell for what is only a muted loop.
+- **On the GPU, without copies.** Video is decoded by VA-API (Intel's `intel-media-driver`; NVIDIA through `nvidia-vaapi-driver`, or the Intel GPU while the NVIDIA one sleeps), exported as a dmabuf and imported into GLES as an `EGLImage` (`EGL_EXT_image_dma_buf_import`), so a frame never passes through the CPU. Without VA-API, or for a codec it can't do, decoding falls back to the CPU on the worker thread with frames uploaded as textures; above 1080p that fallback is refused and the poster frame shown instead, with a note in the log.
+- **GIF and animated WebP through desk,** which already decodes them for view (`-DDESK_IMAGE_GIF`, libwebp). Their frames are uploaded once and looped from the GPU; they're small.
+- **Muted, always.** No audio track is decoded. Ordinary videos play muted too; a wallpaper with sound is not a wallpaper.
+- **A loop without a seam.** The decoder runs ahead a few frames on the worker, and at the end it seeks to the start before the last frame is shown. Frames are timed by their timestamps against the output's presentation time, not by frame callbacks, so a 24 fps video doesn't play fast on a 144 Hz screen.
+- **It stops when no one can see it.** livia (and dwl) stop sending frame callbacks to a background covered by opaque windows, and callia pauses decoding when they stop: a maximized window or a game costs the video nothing. Also paused: while the session is locked, during the greeter's handoff, and when idle notify says the user is away. `[wallpaper] video_on_battery` chooses between playing, a lower frame rate (`half`), or the poster frame (the default, `still`).
+- **One decode for every output.** Outputs showing the same video share its frames; each draws them with its own fit.
+- **The poster frame is the still.** Each video gets a poster frame chosen once (a frame a second in, or one chosen in the picker), cached with its thumbnail. It's what wall's palette is made from, what the transition's edge map and subject come from, and what the frosted bar blurs, so none of those run per frame.
+
+**What changes elsewhere:**
+
+- `wallpaper` service: `wallpaper.video` with `playing`, `position`, `duration`, `pause()` and `play()`; `Video { source, fit, loop, playing }`, a widget beside `Image` that any component can use.
+- `wallpaper.lua` draws a `Video` when the current wallpaper is one; the modes (`fill`, `fit`, `center`) apply to it unchanged.
+- The picker (`wallpapers.lua`): videos are listed with the images (`.mp4`, `.webm`, `.mkv`, `.gif`, `.webp` that animates), their strips showing the poster frame, the selected card playing a low-resolution preview the worker made when it scanned the folder. A small badge marks them as video.
+- The transition: the sketch-and-reveal runs on the poster frame and the video takes over when it finishes, starting from that frame, so the change reads as one movement.
+- The frosted bar blurs the poster frame by default. `[style] live_frost = true` blurs the playing video instead, at a quarter of its frame rate, for those who want it and can spend the GPU time.
+- `wall --set` accepts a video path, and `wall --generate-colors` gets the poster frame from callia.
+- Settings' Wallpaper page: play on battery, the poster frame chooser, and whether the frosted bar follows the video.
+
+**Done when:**
+
+- A 10-second 1080p H.264 loop plays without a visible seam on the laptop's screen and on an external one at once.
+- On the Intel GPU, callia's CPU use while it plays stays under 2% of one core, and drops to nothing with a maximized window over it.
+- A 4K HEVC video and a 30 MB GIF both play, or fall back to their poster frame, without a hitch in the bar's animations.
+- On battery with the default setting, only the poster frame is shown.
+- The palette, transition and frosted bar behave as they do for a still wallpaper.
+
 ## After 1.0: new components
 
 - clip (its own roadmap): the daemon in C, then `clipboard` and `clipboard.lua` on Super+V as its 0.3.

@@ -362,6 +362,7 @@ The desktop shell, after Quickshell. Today every surface on the edge of the scre
 | 0.9 | The app toolkit (`Window`, partial rebuilds, menus, virtualised lists, shared widgets, the keyboard) and the settings window | Done 2026-12-06, ahead of 0.8 (submenus and menu shadows left for later) |
 | 0.10 | A title bar for callia's apps, drawn by callia and tied to livia: its look from livia's `livia-mode-v1` (version 2), every move, snap and resize done by livia, room in it for the app's own widgets | Planned (asked 2026-12-06) |
 | 1.0 | A week of use, fuzzing, failure checks, README, tag | Planned |
+| 1.1 | Video wallpapers: short loops, GIFs and ordinary videos, muted, decoded on the GPU (FFmpeg and VA-API), paused when covered, on battery or locked; the poster frame for the palette, the transition and the frosted bar | Planned (asked 2026-12-06) |
 | 2.0 | The existing C apps ported to callia's toolkit: the mixer, blue and net as windows, then view, files, page and mark | Decided, after 1.0 |
 
 ### note (idea, not scheduled)
@@ -574,7 +575,7 @@ One script, run from the Arch ISO, that installs vanilla Arch with only what the
 | 20 | `video` | Video frontend, with mpv as the playback backend |
 | 21 | `page` | PDF and document reader on libmupdf (PDF, EPUB, DOCX, ODT, and markdown through mark); 0.6 done, 1.0 next; roadmap in `docs/page-roadmap.md` |
 | 22 | shell | Lightweight Fish-inspired command interpreter |
-| 23 | `login` | Login screen, as a greetd greeter: a callia component in livia's greeter mode; roadmap in `docs/login-roadmap.md` |
+| 23 | `login` | Login manager after SDDM: greetd for the logging in, themes as Lua folders drawn by callia in livia's greeter mode, styled through options or written whole, a test mode; roadmap in `docs/login-roadmap.md` |
 | 24 | `pkg` | Build and install tool for the desktop repo, later the distro's package manager (Phase 8); roadmap in `docs/pkg-roadmap.md` |
 | 25 | toolkit | Shared GUI widgets, extracted from `desk` once `files` shows what is really common |
 | 26 | `mark` | Markdown viewer for the terminal: renders headings, emphasis, lists, tables, code blocks and links with deal's text attributes, in a pager |
