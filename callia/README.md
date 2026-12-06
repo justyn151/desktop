@@ -453,6 +453,8 @@ Read in a binding, these build the component again when they change.
 | `compositor.layout()`, `compositor.focused()` | The layout's symbol, such as `[]=`; whether the screen has focus |
 | `compositor.view(i)`, `toggle_view(i)`, `move_window(i)`, `set_layout(i)` | Show workspace `i` alone; add or take it from the view; move the focused window there; dwl's layout by number |
 | `compositor.mode()`, `compositor.set_mode(name)` | livia's mode, `"floating"` or `"tiling"` (`nil` under another compositor), and switching it, through `livia-mode-v1` |
+| `compositor.windows()` | Every window, in the order they opened: `{ id, title, app_id, focused, minimized, maximized, fullscreen, urgent }`, from foreign toplevel management (livia; empty under dwl), `urgent` through `livia-mode-v1` version 2 |
+| `compositor.focus(id)`, `minimize(id)`, `restore(id)`, `close(id)` | Bring a window forward (restored, its workspace shown), minimize it, restore it, ask it to close |
 | `audio.output.volume`, `.muted`, `.name`, `.present` | The default output (1 is 100%); `audio.input` the same for the microphone |
 | `audio.set_volume(v)`, `change_volume(d)`, `set_muted(b)`, `toggle_muted()` | Change it; `change_volume` stops at 100%. `set_input_volume` and the rest for the microphone |
 | `battery.present`, `.percent`, `.status`, `.charging`, `.plugged`, `.seconds` | The batteries together; `seconds` until empty or full, when known |
@@ -483,9 +485,10 @@ Read in a binding, these build the component again when they change.
 | `brightness.present`, `.percent` | The first backlight, 0 to 100 |
 | `brightness.set(p)`, `brightness.change(d)` | Set it to `p` percent, or move it by `d` percent as dwl's keys step (a percent at a time below 10%), through logind's `SetBrightness`; it never goes dark |
 | `apps.search(query, { limit = 50, commands })` | The desktop's applications, and the commands on `PATH` (by default only when `query` isn't empty), matched as `run` matches; a list of `{ id, name, generic, icon, terminal, command }` and the count before `limit`. `icon` is a path from the icon theme (GTK's, then hicolor, Adwaita, breeze), or `nil` |
-| `apps.launch(id)`, `apps.run("line")` | Start a result, in the terminal when it asks for one, or a command line through `sh`; `true`, or `false` and why |
+| `apps.launch(id)`, `apps.run("line")` | Start a result, in the terminal when it asks for one, or a command line through `sh`; `true`, or `false` and why. The app gets an xdg-activation token from the last key or click (`XDG_ACTIVATION_TOKEN`, `DESKTOP_STARTUP_ID`), so it opens focused |
 | `apps.refresh()` | Read the applications again if any changed (the launcher calls it on opening) |
 | `apps.icon(name)` | An icon theme name's file, such as a stream's icon, or `nil` |
+| `apps.for_window(app_id)` | `{ name, icon }` for a window: the application its app ID names (desktop file, `StartupWMClass`, program or name, case ignored), else the icon theme's icon of that name; `nil` for nothing known |
 | `audio.outputs()`, `audio.inputs()` | Every output, and every microphone (`inputs { monitors = true }` adds the outputs' monitors): `{ id, name, kind, volume, muted, default, playing, meter }`. `kind` is `speaker`, `headphones`, `headset`, `hdmi`, `bluetooth`, `usb` or `microphone` |
 | `audio.streams()` | What applications play: `{ id, app, title, icon, volume, muted, output, playing, adjustable }`; `output` is the id of the output it plays on |
 | `audio.cards()` | Sound cards: `{ id, name, profile, profiles = { { name, label, available } } }` |

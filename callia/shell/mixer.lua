@@ -398,7 +398,10 @@ return Layer {
 
   -- Anywhere but the card closes it; nothing is dimmed.
   Column {
-    self = "stretch", align = "end", padding = { 6, 6, 0, 0 },
+    self = "stretch", align = "end",
+    -- Under the bar at the top, or over the taskbar at the bottom (livia, floating).
+    justify = function() return compositor.mode() == "floating" and "end" or "start" end,
+    padding = function() return compositor.mode() == "floating" and { 0, 6, 6, 0 } or { 6, 6, 0, 0 } end,
     on_click = close,
     cursor = "default",
     Column {
@@ -410,9 +413,13 @@ return Layer {
       clip = true,
       on_click = function() end, -- Clicks on the card stay on it.
       -- Grows out of the bar's corner, and shrinks back into it on closing.
-      origin_x = 1, origin_y = 0,
-      enter = { opacity = 0, scale = 0.9, translate_y = -12 },
-      exit = { opacity = 0, scale = 0.92, translate_y = -10 },
+      origin_x = 1, origin_y = function() return compositor.mode() == "floating" and 1 or 0 end,
+      enter = function()
+        return { opacity = 0, scale = 0.9, translate_y = compositor.mode() == "floating" and 12 or -12 }
+      end,
+      exit = function()
+        return { opacity = 0, scale = 0.92, translate_y = compositor.mode() == "floating" and 10 or -10 }
+      end,
       animate = {
         opacity = ease { duration = 0.22, curve = "out" },
         scale = spring { stiffness = 340, damping = 28 },

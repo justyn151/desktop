@@ -2,6 +2,7 @@
 #include "callia.h"
 
 #include <ctype.h>
+#include <strings.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -48,6 +49,7 @@ struct application {
     wchar_t *search;
     bool terminal;
     char *icon_name, *generic;
+    char *desktop_id, *wm_class; /* For matching a window's app ID to it. */
     char *icon;       /* The icon's file, once looked up. */
     bool icon_looked; /* Looked up, found or not. */
 };
@@ -319,7 +321,7 @@ enum desktop_key {
     ENTRY_NAME, ENTRY_GENERIC, ENTRY_KEYWORDS, ENTRY_ICON,
     ENTRY_EXEC, ENTRY_TRY_EXEC, ENTRY_TYPE, ENTRY_TERMINAL, ENTRY_HIDDEN,
     ENTRY_NO_DISPLAY, ENTRY_PATH, ENTRY_ONLY_SHOW, ENTRY_NOT_SHOW,
-    ENTRY_DBUS, ENTRY_FLATPAK, ENTRY_KEY_COUNT,
+    ENTRY_DBUS, ENTRY_FLATPAK, ENTRY_WM_CLASS, ENTRY_KEY_COUNT,
 };
 
 enum { LOCALIZED_KEYS = ENTRY_ICON + 1, DESKTOP_FILE_LIMIT = 1024 * 1024,
@@ -381,6 +383,7 @@ static bool desktop_field(struct desktop_entry *entry, const struct desktop_loca
         [ENTRY_NO_DISPLAY] = "NoDisplay", [ENTRY_PATH] = "Path",
         [ENTRY_ONLY_SHOW] = "OnlyShowIn", [ENTRY_NOT_SHOW] = "NotShowIn", [ENTRY_ICON] = "Icon",
         [ENTRY_DBUS] = "DBusActivatable", [ENTRY_FLATPAK] = "X-Flatpak",
+        [ENTRY_WM_CLASS] = "StartupWMClass",
     };
 
     char *localized = strchr(key, '[');
@@ -877,6 +880,8 @@ static wchar_t *desktop_search(const char *name, const char *program, const char
 static void free_application(struct application *app)
 {
     free(app->icon_name);
+    free(app->desktop_id);
+    free(app->wm_class);
     free(app->icon);
     free(app->generic);
     free(app->name);
@@ -952,6 +957,14 @@ static enum desktop_status build_application(const struct launcher *run,
         app->icon_name = strdup(icon);
     if (generic && *generic)
         app->generic = strdup(generic);
+    const char *file = strrchr(desktop_path, '/');
+    file = file ? file + 1 : desktop_path;
+    size_t file_length = strlen(file);
+    if (file_length > 8 && strcmp(file + file_length - 8, ".desktop") == 0)
+        app->desktop_id = strndup(file, file_length - 8);
+    char *wm_class = value[ENTRY_WM_CLASS];
+    if (wm_class && decode_desktop_value(wm_class, false) && *wm_class)
+        app->wm_class = strdup(wm_class);
     app->search = desktop_search(name, basename ? basename + 1 : program,
                                  generic, keywords, keywords_end, run->config.case_sensitive);
     if (directory && *directory)
@@ -1514,14 +1527,21 @@ static int spawn_command(const char *path, char *const argv[], const char *direc
     int report[2];
     if (pipe2(report, O_CLOEXEC) < 0)
         return errno;
+    /* So the app gets the focus it was started for (xdg-activation). */
+    char *token = activation_token();
     pid_t pid = fork();
     if (pid < 0) {
         int error = errno;
         close(report[0]);
         close(report[1]);
+        free(token);
         return error;
     }
     if (pid == 0) {
+        if (token) {
+            setenv("XDG_ACTIVATION_TOKEN", token, 1);
+            setenv("DESKTOP_STARTUP_ID", token, 1);
+        }
         close(report[0]);
         if (fork() != 0)
             _exit(0);
@@ -1552,6 +1572,7 @@ static int spawn_command(const char *path, char *const argv[], const char *direc
         _exit(127);
     }
     close(report[1]);
+    free(token);
     waitpid(pid, NULL, 0);
     int error = 0;
     ssize_t got;
@@ -2024,6 +2045,63 @@ static int apps_refresh(lua_State *L)
     return 0;
 }
 
+/* The application a window's app ID names: by its desktop file (an ID
+   like org.gnome.Nautilus, or its last part), StartupWMClass, program or
+   name, case ignored. */
+static const struct application *application_for(const char *app_id)
+{
+    if (!app_id || !*app_id)
+        return NULL;
+    const char *dot = strrchr(app_id, '.');
+    const char *short_id = dot && dot[1] ? dot + 1 : NULL;
+    const struct application *weak = NULL;
+    for (size_t i = 0; i < apps.run.application_count; ++i) {
+        const struct application *app = &apps.run.applications[i];
+        if ((app->desktop_id && strcasecmp(app->desktop_id, app_id) == 0) ||
+            (app->wm_class && strcasecmp(app->wm_class, app_id) == 0))
+            return app;
+        const char *program = strrchr(app->path, '/');
+        program = program ? program + 1 : app->path;
+        if (!weak && (strcasecmp(program, app_id) == 0 || strcasecmp(app->name, app_id) == 0 ||
+                      (short_id && app->desktop_id && strcasecmp(app->desktop_id, short_id) == 0)))
+            weak = app;
+    }
+    return weak;
+}
+
+/* apps.for_window(app_id): { name, icon } for a window, from the
+   application it belongs to, or the icon theme's icon of that name; nil
+   for nothing known. */
+static int apps_for_window(lua_State *L)
+{
+    const char *app_id = luaL_checkstring(L, 1);
+    ensure_loaded();
+    const struct application *app = application_for(app_id);
+    const char *icon = app ? app_icon(app) : NULL;
+    if (!icon && *app_id) {
+        char lower[256];
+        size_t i = 0;
+        for (; app_id[i] && i < sizeof lower - 1; ++i)
+            lower[i] = (char)tolower((unsigned char)app_id[i]);
+        lower[i] = 0;
+        icon = cached_icon(app_id);
+        if (!icon)
+            icon = cached_icon(lower);
+    }
+    if (!app && !icon) {
+        lua_pushnil(L);
+        return 1;
+    }
+    lua_createtable(L, 0, 2);
+    lua_pushstring(L, app ? app->name : app_id);
+    lua_setfield(L, -2, "name");
+    if (icon) {
+        lua_pushstring(L, icon);
+        lua_setfield(L, -2, "icon");
+    }
+    return 1;
+}
+
 /* apps.icon(name): an icon theme name's file, or nil. */
 static int apps_icon(lua_State *L)
 {
@@ -2048,6 +2126,8 @@ void apps_lua(lua_State *L)
     lua_setfield(L, -2, "run");
     lua_pushcfunction(L, apps_refresh);
     lua_setfield(L, -2, "refresh");
+    lua_pushcfunction(L, apps_for_window);
+    lua_setfield(L, -2, "for_window");
     lua_pushcfunction(L, apps_icon);
     lua_setfield(L, -2, "icon");
     lua_setglobal(L, "apps");

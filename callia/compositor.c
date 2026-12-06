@@ -10,11 +10,14 @@
 
 #include "dwl-ipc-unstable-v2-client-protocol.h"
 #include "livia-mode-v1-client-protocol.h"
+#include "wlr-foreign-toplevel-management-unstable-v1-client-protocol.h"
 
 /* The compositor service: workspaces, the focused window and the layout,
-   per output. Components see only the `compositor` table; behind it is
-   one backend per compositor. This is dwl's, over dwl-ipc-unstable-v2; the
-   new compositor's (ext-workspace-v1 and foreign toplevels) comes with it. */
+   per output, and every window. Components see only the `compositor`
+   table. Workspaces come over dwl-ipc-unstable-v2, which dwl and livia
+   both speak; the window list over wlr-foreign-toplevel-management, which
+   livia has (from 0.8), with each window's urgency from livia-mode-v1
+   version 2. */
 
 #define MAX_TAGS 32
 
@@ -188,6 +191,144 @@ static void monitor_watch(struct monitor *monitor)
     zdwl_ipc_output_v2_add_listener(monitor->ipc, &ipc_listener, monitor);
 }
 
+/* The window list: a toplevel handle per window, in the order they
+   opened. */
+
+struct window {
+    struct wl_list link; /* windows */
+    struct zwlr_foreign_toplevel_handle_v1 *handle;
+    lua_Integer id; /* Components name it by this, never reused. */
+    char *title, *app_id;
+    bool focused, minimized, maximized, fullscreen, urgent;
+    bool pending_focused, pending_minimized, pending_maximized, pending_fullscreen;
+    bool done; /* Its first done has come: it's shown. */
+};
+
+static struct zwlr_foreign_toplevel_manager_v1 *toplevel_manager;
+static struct wl_list windows = {&windows, &windows};
+static lua_Integer next_window_id = 1;
+
+static void window_title(void *data, struct zwlr_foreign_toplevel_handle_v1 *handle, const char *title)
+{
+    (void)handle;
+    replace(&((struct window *)data)->title, title);
+}
+
+static void window_app_id(void *data, struct zwlr_foreign_toplevel_handle_v1 *handle, const char *app_id)
+{
+    (void)handle;
+    replace(&((struct window *)data)->app_id, app_id);
+}
+
+static void window_output_enter(void *data, struct zwlr_foreign_toplevel_handle_v1 *handle, struct wl_output *output)
+{
+    (void)data, (void)handle, (void)output;
+}
+
+static void window_output_leave(void *data, struct zwlr_foreign_toplevel_handle_v1 *handle, struct wl_output *output)
+{
+    (void)data, (void)handle, (void)output;
+}
+
+static void window_state(void *data, struct zwlr_foreign_toplevel_handle_v1 *handle, struct wl_array *states)
+{
+    (void)handle;
+    struct window *window = data;
+    window->pending_focused = window->pending_minimized = false;
+    window->pending_maximized = window->pending_fullscreen = false;
+    uint32_t *state;
+    wl_array_for_each(state, states) {
+        if (*state == ZWLR_FOREIGN_TOPLEVEL_HANDLE_V1_STATE_ACTIVATED)
+            window->pending_focused = true;
+        else if (*state == ZWLR_FOREIGN_TOPLEVEL_HANDLE_V1_STATE_MINIMIZED)
+            window->pending_minimized = true;
+        else if (*state == ZWLR_FOREIGN_TOPLEVEL_HANDLE_V1_STATE_MAXIMIZED)
+            window->pending_maximized = true;
+        else if (*state == ZWLR_FOREIGN_TOPLEVEL_HANDLE_V1_STATE_FULLSCREEN)
+            window->pending_fullscreen = true;
+    }
+}
+
+static void window_done(void *data, struct zwlr_foreign_toplevel_handle_v1 *handle)
+{
+    (void)handle;
+    struct window *window = data;
+    window->focused = window->pending_focused;
+    window->minimized = window->pending_minimized;
+    window->maximized = window->pending_maximized;
+    window->fullscreen = window->pending_fullscreen;
+    window->done = true;
+    services_changed(WATCH_COMPOSITOR);
+}
+
+static void window_free(struct window *window)
+{
+    zwlr_foreign_toplevel_handle_v1_destroy(window->handle);
+    wl_list_remove(&window->link);
+    free(window->title);
+    free(window->app_id);
+    free(window);
+}
+
+static void window_closed(void *data, struct zwlr_foreign_toplevel_handle_v1 *handle)
+{
+    (void)handle;
+    window_free(data);
+    services_changed(WATCH_COMPOSITOR);
+}
+
+static void window_parent(void *data, struct zwlr_foreign_toplevel_handle_v1 *handle,
+                          struct zwlr_foreign_toplevel_handle_v1 *parent)
+{
+    (void)data, (void)handle, (void)parent;
+}
+
+static const struct zwlr_foreign_toplevel_handle_v1_listener window_listener = {
+    .title = window_title,
+    .app_id = window_app_id,
+    .output_enter = window_output_enter,
+    .output_leave = window_output_leave,
+    .state = window_state,
+    .done = window_done,
+    .closed = window_closed,
+    .parent = window_parent,
+};
+
+static void manager_toplevel(void *data, struct zwlr_foreign_toplevel_manager_v1 *manager,
+                             struct zwlr_foreign_toplevel_handle_v1 *handle)
+{
+    (void)data, (void)manager;
+    struct window *window = calloc(1, sizeof *window);
+    if (!window) {
+        zwlr_foreign_toplevel_handle_v1_destroy(handle);
+        return;
+    }
+    window->handle = handle;
+    window->id = next_window_id++;
+    wl_list_insert(windows.prev, &window->link);
+    zwlr_foreign_toplevel_handle_v1_add_listener(handle, &window_listener, window);
+}
+
+static void manager_finished(void *data, struct zwlr_foreign_toplevel_manager_v1 *manager)
+{
+    (void)data;
+    zwlr_foreign_toplevel_manager_v1_destroy(manager);
+    toplevel_manager = NULL;
+}
+
+static const struct zwlr_foreign_toplevel_manager_v1_listener toplevel_manager_listener = {
+    .toplevel = manager_toplevel, .finished = manager_finished};
+
+static struct window *window_of(struct zwlr_foreign_toplevel_handle_v1 *handle)
+{
+    struct window *window;
+    wl_list_for_each(window, &windows, link) {
+        if (window->handle == handle)
+            return window;
+    }
+    return NULL;
+}
+
 /* livia's mode, floating or tiling (livia-mode-v1); -1 under another
    compositor. */
 static struct livia_mode_manager_v1 *mode_manager;
@@ -200,13 +341,32 @@ static void mode_event(void *data, struct livia_mode_manager_v1 *manager, uint32
     services_changed(WATCH_COMPOSITOR);
 }
 
-static const struct livia_mode_manager_v1_listener mode_listener = {.mode = mode_event};
+/* Since version 2: a window asking for attention, or no longer. */
+static void mode_urgent(void *data, struct livia_mode_manager_v1 *manager,
+                        struct zwlr_foreign_toplevel_handle_v1 *handle, uint32_t urgent)
+{
+    (void)data, (void)manager;
+    struct window *window = handle ? window_of(handle) : NULL;
+    if (window && window->urgent != (urgent != 0)) {
+        window->urgent = urgent != 0;
+        services_changed(WATCH_COMPOSITOR);
+    }
+}
+
+static const struct livia_mode_manager_v1_listener mode_listener = {.mode = mode_event, .urgent = mode_urgent};
 
 bool compositor_bind(struct wl_registry *registry, uint32_t name, const char *interface, uint32_t version)
 {
+    /* livia advertises the window list before the mode, so its handles are
+       here before the urgent events that name them. */
+    if (strcmp(interface, zwlr_foreign_toplevel_manager_v1_interface.name) == 0 && !toplevel_manager) {
+        toplevel_manager =
+            wl_registry_bind(registry, name, &zwlr_foreign_toplevel_manager_v1_interface, version < 3 ? version : 3);
+        zwlr_foreign_toplevel_manager_v1_add_listener(toplevel_manager, &toplevel_manager_listener, NULL);
+        return true;
+    }
     if (strcmp(interface, livia_mode_manager_v1_interface.name) == 0 && !mode_manager) {
-        (void)version;
-        mode_manager = wl_registry_bind(registry, name, &livia_mode_manager_v1_interface, 1);
+        mode_manager = wl_registry_bind(registry, name, &livia_mode_manager_v1_interface, version < 2 ? version : 2);
         livia_mode_manager_v1_add_listener(mode_manager, &mode_listener, NULL);
         return true;
     }
@@ -266,6 +426,11 @@ void compositor_finish(void)
         livia_mode_manager_v1_destroy(mode_manager);
     mode_manager = NULL;
     mode = -1;
+    struct window *window, *next_window;
+    wl_list_for_each_safe(window, next_window, &windows, link) window_free(window);
+    if (toplevel_manager)
+        zwlr_foreign_toplevel_manager_v1_stop(toplevel_manager);
+    toplevel_manager = NULL;
 }
 
 /* Lua */
@@ -447,6 +612,81 @@ static int compositor_set_mode(lua_State *L)
     return 0;
 }
 
+/* compositor.windows(): every window, in the order they opened: { id,
+   title, app_id, focused, minimized, maximized, fullscreen, urgent }.
+   Empty where the compositor has no window list (dwl). */
+static int compositor_windows(lua_State *L)
+{
+    script_reads(L, WATCH_COMPOSITOR);
+    lua_newtable(L);
+    lua_Integer i = 0;
+    struct window *window;
+    wl_list_for_each(window, &windows, link) {
+        if (!window->done)
+            continue;
+        lua_createtable(L, 0, 8);
+        lua_pushinteger(L, window->id);
+        lua_setfield(L, -2, "id");
+        lua_pushstring(L, window->title ? window->title : "");
+        lua_setfield(L, -2, "title");
+        lua_pushstring(L, window->app_id ? window->app_id : "");
+        lua_setfield(L, -2, "app_id");
+        set_bool(L, "focused", window->focused);
+        set_bool(L, "minimized", window->minimized);
+        set_bool(L, "maximized", window->maximized);
+        set_bool(L, "fullscreen", window->fullscreen);
+        set_bool(L, "urgent", window->urgent);
+        lua_rawseti(L, -2, ++i);
+    }
+    return 1;
+}
+
+static struct window *window_arg(lua_State *L, const char *what)
+{
+    script_no_binding(L, what);
+    lua_Integer id = luaL_checkinteger(L, 1);
+    struct window *window;
+    wl_list_for_each(window, &windows, link) {
+        if (window->id == id)
+            return window;
+    }
+    return NULL; /* Closed since: nothing to do. */
+}
+
+/* compositor.focus(id): bring it forward, restored and its workspace shown. */
+static int compositor_focus(lua_State *L)
+{
+    struct window *window = window_arg(L, "compositor.focus()");
+    struct wl_seat *seat = callia_seat();
+    if (window && seat)
+        zwlr_foreign_toplevel_handle_v1_activate(window->handle, seat);
+    return 0;
+}
+
+static int compositor_minimize(lua_State *L)
+{
+    struct window *window = window_arg(L, "compositor.minimize()");
+    if (window)
+        zwlr_foreign_toplevel_handle_v1_set_minimized(window->handle);
+    return 0;
+}
+
+static int compositor_restore(lua_State *L)
+{
+    struct window *window = window_arg(L, "compositor.restore()");
+    if (window)
+        zwlr_foreign_toplevel_handle_v1_unset_minimized(window->handle);
+    return 0;
+}
+
+static int compositor_close(lua_State *L)
+{
+    struct window *window = window_arg(L, "compositor.close()");
+    if (window)
+        zwlr_foreign_toplevel_handle_v1_close(window->handle);
+    return 0;
+}
+
 void compositor_lua(lua_State *L)
 {
     static const luaL_Reg functions[] = {
@@ -455,7 +695,10 @@ void compositor_lua(lua_State *L)
         {"available", compositor_available},   {"view", compositor_view},
         {"toggle_view", compositor_toggle_view}, {"move_window", compositor_move_window},
         {"set_layout", compositor_set_layout}, {"mode", compositor_mode},
-        {"set_mode", compositor_set_mode},     {NULL, NULL},
+        {"set_mode", compositor_set_mode},     {"windows", compositor_windows},
+        {"focus", compositor_focus},           {"minimize", compositor_minimize},
+        {"restore", compositor_restore},       {"close", compositor_close},
+        {NULL, NULL},
     };
     luaL_newlib(L, functions);
     lua_setglobal(L, "compositor");

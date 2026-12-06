@@ -518,6 +518,10 @@ struct wl_output;
 void services_changed(unsigned what);
 void services_lua(struct lua_State *L);
 const char *output_name(struct wl_output *output); /* NULL until it has one. */
+/* An xdg-activation token from the user's last key or click, to hand an app
+   started now (malloc'd), or NULL. */
+char *activation_token(void);
+struct wl_seat *callia_seat(void); /* NULL without one. */
 
 /* compositor.c: workspaces, the focused window and the layout. */
 bool compositor_bind(struct wl_registry *registry, uint32_t name, const char *interface, uint32_t version);

@@ -11,6 +11,12 @@ local font = style.font
 local rows = 7          -- How many results show before it scrolls.
 local row_height = 56
 
+-- Under livia in floating mode the bar is a taskbar along the bottom, and
+-- the launcher opens from its start button: bottom left, just above it.
+local conf = require "conf"
+local above_taskbar = conf.get("bar", "taskbar_height", 44) + 2 * 6 + 4 -- The taskbar's layer, and a gap.
+local function from_start() return compositor.mode() == "floating" end
+
 local tone = style.tone
 local surface = style.surface
 local container = style.container
@@ -192,7 +198,10 @@ return Layer {
 
   -- Over the scrim, so a click anywhere but the card closes.
   Column {
-    self = "stretch", align = "center", padding = { 120, 0, 0, 0 },
+    self = "stretch",
+    align = function() return from_start() and "start" or "center" end,
+    justify = function() return from_start() and "end" or "start" end,
+    padding = function() return from_start() and { 0, 0, above_taskbar, 8 } or { 120, 0, 0, 0 } end,
     on_click = close,
     cursor = "default",
     Column {
@@ -204,10 +213,16 @@ return Layer {
       border = 1, border_color = style.outline,
       shadow = style.shadow_high,
       clip = true,
-      -- Grows from its top edge on opening, and shrinks back on closing.
-      origin_y = 0,
-      enter = { opacity = 0, scale = 0.94, translate_y = -14 },
-      exit = { opacity = 0, scale = 0.95, translate_y = -10 },
+      -- Grows from its top edge on opening, and shrinks back on closing; from
+      -- the start button, out of its bottom-left corner.
+      origin_x = function() return from_start() and 0 or 0.5 end,
+      origin_y = function() return from_start() and 1 or 0 end,
+      enter = function()
+        return { opacity = 0, scale = 0.94, translate_y = from_start() and 14 or -14 }
+      end,
+      exit = function()
+        return { opacity = 0, scale = 0.95, translate_y = from_start() and 10 or -10 }
+      end,
       animate = {
         opacity = ease { duration = 0.2, curve = "out" },
         scale = spring { stiffness = 380, damping = 30 },

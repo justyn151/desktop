@@ -292,6 +292,14 @@ Done in livia (2026-12-06):
 - A click on a window's button focuses it, or minimizes it if it's already focused. Middle click closes it.
 - In tiling mode the bar is the top bar it is today, with urgent workspaces highlighted.
 
+Done in callia (2026-12-06):
+
+- `compositor.windows()` from `zwlr_foreign_toplevel_manager_v1` (bound before `livia-mode-v1`, at version 2 for each window's `urgent`), with `compositor.focus`, `minimize`, `restore` and `close`. Workspaces still come over dwl's IPC, which livia speaks; ext-workspace can replace it when dwl's backend goes (after 1.0).
+- `apps.launch` and `apps.run` hand the app an xdg-activation token made from callia's last key or click, asked for on a queue of its own so nothing else is dispatched while waiting.
+- `apps.for_window(app_id)` finds a window's application by its desktop file, `StartupWMClass`, program or name, for the icon and the name.
+- `bar.lua` in floating mode is a taskbar island along the bottom (`[bar] taskbar_height`, 44): the start button (the launcher), a button per window (icon, title, a pill under the focused one, minimized ones dimmed, urgent ones pulsing in the urgent colour), then the workspaces, the status and the clock; there's no tray yet, as callia has none. Its layer moves to the bottom with its exclusive zone. In tiling mode, and under dwl, it's the top bar as before.
+- The launcher opens from the start button's corner, above the taskbar; the mixer, Wi-Fi, Bluetooth and history panels open over the taskbar's right end instead of under the top bar.
+
 ### Checks
 
 - [ ] Switching modes moves callia's bar between the bottom and the top, with the right layout

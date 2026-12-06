@@ -1,10 +1,15 @@
 -- The bar: a floating island along the top, or three capsules, in the
--- spirit of Material 3.
+-- spirit of Material 3. Under livia in floating mode it's a taskbar along
+-- the bottom instead: the start button, a button per window, then the
+-- workspaces, the status and the clock.
 -- Save this file and callia redraws it; every colour follows the wallpaper.
 --
---   left    the workspaces
+--   left    the workspaces            (taskbar: start, then the windows)
 --   centre  the clock (click for the date)
 --   right   notifications, Bluetooth, network, volume, battery
+--
+-- Taskbar: a window's button focuses it, or minimizes it when it's the
+-- focused one; middle-click closes it. One asking for attention pulses.
 --
 -- Workspaces: click to go, right-click to add or take one from the view,
 -- scroll to step through. The status icons all work alike: click for the
@@ -17,6 +22,7 @@ local conf = require "conf"
 local height = conf.get("bar", "height", 34)                         -- The bar's own height.
 local workspace_numbers = conf.get("bar", "workspace_numbers", false) -- Each workspace's number in its dot, or plain dots.
 local capsules = conf.get("bar", "layout", "island") == "capsules"   -- One island, or a capsule per group.
+local taskbar_height = conf.get("bar", "taskbar_height", 44)       -- The taskbar's, in floating mode.
 local time_format = (conf.get("bar", "hours", 24) == 12 and "%-I:%M" or "%H:%M")
   .. (conf.get("bar", "seconds", false) and ":%S" or "")
   .. (conf.get("bar", "hours", 24) == 12 and " %p" or "")
@@ -49,7 +55,12 @@ local icons = {
   charging = "\u{f0084}",
   bell = "\u{f009a}", bell_off = "\u{f009b}",
   wallpaper = "\u{f0e09}", settings = "\u{f0493}", check = "\u{f012c}",
+  apps = "\u{f003b}", window = "\u{f05b2}",
 }
+
+-- livia in floating mode: the taskbar along the bottom. Anywhere else
+-- (tiling, dwl) the bar along the top.
+local function taskbar_mode() return compositor.mode() == "floating" end
 
 local quick = style.quick
 local soft = style.soft
@@ -297,14 +308,15 @@ local status = Row {
 
 -- The island's surface, edge and shadow, sliding down into place when
 -- callia starts: around the whole bar, or around one group as a capsule.
-local function surface_box(t)
-  t.radius = style.round(height / 2)
+local function surface_box(t, from_bottom)
+  local h = from_bottom and taskbar_height or height
+  t.radius = t.radius or style.round(h / 2)
   t.background = style.glass and clear or surface
   t.border, t.border_color = style.glass and 0 or 1, style.outline
   t.shadow = style.shadow
-  t.enter = { translate_y = -(height + margin), opacity = 0 }
+  t.enter = { translate_y = from_bottom and (h + margin) or -(h + margin), opacity = 0 }
   t.animate = { translate_y = spring { stiffness = 260, damping = 24 }, opacity = soft }
-  local frost = style.frost(height / 2)
+  local frost = style.frost(from_bottom and 18 or height / 2)
   if frost then table.insert(t, 1, frost) end
   return Box(t)
 end
@@ -352,29 +364,129 @@ local function capsule(id, content, place)
   return surface_box { id = id, self = place, height = height, Row { padding = { 0, 4 }, content } }
 end
 
-local layer = {
-  anchor = "top",
-  height = height + 2 * margin,
-  exclusive = height + margin + 2,
-  padding = { margin, margin + 2, margin, margin + 2 },
+-- The taskbar (livia, floating mode)
+
+local button_height = taskbar_height - 10
+
+-- Windows asking for attention pulse: every button that's urgent swaps
+-- between the urgent colour and its own, all in step.
+local pulse = state(false)
+callia.every(0.7, function()
+  for _, w in ipairs(compositor.windows()) do
+    if w.urgent then pulse.value = not pulse.value return end
+  end
+  pulse.value = false
+end)
+
+-- The start button: the launcher, which opens above it.
+local start = Box {
+  id = "start",
+  width = button_height, height = button_height, radius = style.round(14),
+  background = callia.alpha(primary, 0.16),
+  hovered = { background = callia.alpha(primary, 0.26) },
+  pressed = { scale = 0.92 },
+  animate = { background = soft, scale = quick },
+  on_click = closing(function() callia.send("launcher", "toggle") end),
+  Icon { icons.apps, size = 20, color = primary },
 }
 
-if capsules then
-  -- Three capsules with the wallpaper between them: the workspaces on the
-  -- left, the clock in the centre, the status on the right.
-  layer[1] = Row {
-    self = "stretch",
-    on_click = bar_click, -- Between and around the capsules too.
-    cursor = "default",
-    capsule("left", workspaces),
-    Spacer {},
-    capsule("right", status),
-    bar_menu,
+local function window_button(w)
+  local app = apps.for_window(w.app_id)
+  local title = w.title ~= "" and w.title or (app and app.name) or w.app_id
+  local urgent = w.urgent and pulse.value
+  local ink = w.minimized and on_variant or on_surface
+  return Column {
+    id = "win" .. w.id,
+    height = button_height, padding = { 0, 10 }, gap = 0, radius = style.round(12),
+    justify = "center",
+    background = urgent and callia.alpha(theme.urgent, 0.32)
+      or w.focused and container or clear,
+    hovered = not w.focused and { background = layer_hover } or nil,
+    pressed = { scale = 0.95 },
+    enter = { opacity = 0, scale = 0.8 },
+    exit = { opacity = 0, scale = 0.8 },
+    animate = { background = soft, scale = quick, opacity = soft, width = quick },
+    on_click = closing(function(button)
+      if button == "middle" then compositor.close(w.id)
+      elseif w.focused and not w.minimized then compositor.minimize(w.id)
+      else compositor.focus(w.id) end
+    end),
+    Row {
+      gap = 8, align = "center",
+      app and app.icon and Image { app.icon, width = 20, height = 20, fit = "contain",
+                                   opacity = w.minimized and 0.55 or 1 }
+        or Icon { icons.window, size = 18, color = ink },
+      Text { title, font = font .. (w.focused and ":semibold" or ""), size = 13, color = ink,
+             max_width = 180, max_lines = 1 },
+    },
+    -- Under it: a pill, long for the focused window, a dot for the others,
+    -- none when minimized.
+    Box {
+      self = "center",
+      width = w.focused and 18 or 5, height = 3, radius = style.round(1.5),
+      background = w.minimized and clear
+        or w.urgent and theme.urgent
+        or w.focused and primary or callia.alpha(on_surface, 0.35),
+      translate_y = 4,
+      animate = { width = spring { stiffness = 380, damping = 28 }, background = soft },
+    },
   }
-  -- The clock, centred on the screen whatever the sides hold.
-  layer[2] = capsule("centre", clock_chip, "center")
-else
-  layer[1] = surface_box {
+end
+
+local function window_buttons()
+  local list = {}
+  for _, w in ipairs(compositor.windows()) do list[#list + 1] = window_button(w) end
+  return list
+end
+
+local taskbar_workspaces = Row {
+  id = "tb-workspaces",
+  height = 26, radius = style.round(13), padding = { 0, 6 },
+  on_scroll = function(steps) step_workspace(steps) end,
+  workspace_dots,
+}
+
+local function taskbar()
+  return surface_box({
+    id = "taskbar",
+    self = "stretch",
+    radius = style.round(18),
+    on_click = bar_click,
+    cursor = "default",
+    Row {
+      self = "stretch",
+      padding = { 0, 5 },
+      gap = 6,
+      align = "center",
+      start,
+      Box { width = 1, height = button_height - 14, background = style.outline },
+      Row { id = "windows", gap = 4, align = "center", window_buttons },
+      Spacer {},
+      taskbar_workspaces,
+      status,
+      clock_chip,
+    },
+    bar_menu,
+  }, true)
+end
+
+-- The top bar
+
+local function top_bar()
+  if capsules then
+    -- Three capsules with the wallpaper between them: the workspaces on the
+    -- left, the clock in the centre, the status on the right.
+    return Row {
+      self = "stretch",
+      on_click = bar_click, -- Between and around the capsules too.
+      cursor = "default",
+      capsule("left", workspaces),
+      Spacer {},
+      capsule("right", status),
+      bar_menu,
+    }
+  end
+  return surface_box {
     id = "island",
     self = "stretch",
     on_click = bar_click, -- Between and around the chips too.
@@ -393,4 +505,16 @@ else
   }
 end
 
-return Layer(layer)
+-- Built once, here: the surfaces' frost keeps state of its own.
+local taskbar_box, top_box = taskbar(), top_bar()
+local centre_capsule = capsules and capsule("centre", clock_chip, "center") or nil
+
+return Layer {
+  anchor = function() return taskbar_mode() and "bottom" or "top" end,
+  height = function() return (taskbar_mode() and taskbar_height or height) + 2 * margin end,
+  exclusive = function() return (taskbar_mode() and taskbar_height or height) + margin + 2 end,
+  padding = { margin, margin + 2, margin, margin + 2 },
+  function() return taskbar_mode() and taskbar_box or top_box end,
+  -- The clock, centred on the screen whatever the sides hold.
+  function() return not taskbar_mode() and centre_capsule or nil end,
+}

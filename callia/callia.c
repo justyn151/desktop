@@ -24,6 +24,7 @@
 #include "cursor-shape-v1-client-protocol.h"
 #include "desk.h"
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
+#include "xdg-activation-v1-client-protocol.h"
 #include "xdg-output-unstable-v1-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
 
@@ -2414,6 +2415,57 @@ static void output_destroy(struct output *output)
     free(output);
 }
 
+/* xdg-activation: a token from the user's last key or click, for an app
+   started from the launcher or the bar, so the compositor gives it the
+   focus. */
+static struct xdg_activation_v1 *activation;
+
+static void token_done(void *data, struct xdg_activation_token_v1 *token, const char *text)
+{
+    (void)token;
+    char **out = data;
+    free(*out);
+    *out = strdup(text);
+}
+
+static const struct xdg_activation_token_v1_listener token_listener = {.done = token_done};
+
+struct wl_seat *callia_seat(void)
+{
+    return callia.seat;
+}
+
+/* The token, or NULL without xdg-activation. Asked for on a queue of its
+   own, so waiting for it dispatches nothing else. */
+char *activation_token(void)
+{
+    if (!activation)
+        return NULL;
+    struct wl_event_queue *queue = wl_display_create_queue(callia.display);
+    struct xdg_activation_v1 *wrapper = wl_proxy_create_wrapper(activation);
+    if (!queue || !wrapper) {
+        if (queue)
+            wl_event_queue_destroy(queue);
+        return NULL;
+    }
+    wl_proxy_set_queue((struct wl_proxy *)wrapper, queue);
+    struct xdg_activation_token_v1 *token = xdg_activation_v1_get_activation_token(wrapper);
+    wl_proxy_wrapper_destroy(wrapper);
+    char *text = NULL;
+    xdg_activation_token_v1_add_listener(token, &token_listener, &text);
+    if (callia.seat && callia.input_serial)
+        xdg_activation_token_v1_set_serial(token, callia.input_serial, callia.seat);
+    struct surface *focus = callia.keyboard.focus ? callia.keyboard.focus : callia.pointer.focus;
+    if (focus && focus->window.surface)
+        xdg_activation_token_v1_set_surface(token, focus->window.surface);
+    xdg_activation_token_v1_commit(token);
+    while (!text && wl_display_roundtrip_queue(callia.display, queue) > 0)
+        ;
+    xdg_activation_token_v1_destroy(token);
+    wl_event_queue_destroy(queue);
+    return text;
+}
+
 static void registry_global(void *data, struct wl_registry *registry, uint32_t name, const char *interface,
                             uint32_t version)
 {
@@ -2428,6 +2480,8 @@ static void registry_global(void *data, struct wl_registry *registry, uint32_t n
         wl_seat_add_listener(callia.seat, &seat_listener, NULL);
     } else if (strcmp(interface, wp_cursor_shape_manager_v1_interface.name) == 0 && !callia.cursor_manager) {
         callia.cursor_manager = wl_registry_bind(registry, name, &wp_cursor_shape_manager_v1_interface, 1);
+    } else if (strcmp(interface, xdg_activation_v1_interface.name) == 0 && !activation) {
+        activation = wl_registry_bind(registry, name, &xdg_activation_v1_interface, 1);
     } else if (strcmp(interface, zwlr_layer_shell_v1_interface.name) == 0 && !callia.layer_shell) {
         callia.layer_shell = wl_registry_bind(registry, name, &zwlr_layer_shell_v1_interface, version < 4 ? version : 4);
     } else if (strcmp(interface, wl_output_interface.name) == 0) {
