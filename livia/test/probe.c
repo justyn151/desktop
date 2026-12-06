@@ -15,13 +15,15 @@
                              server|client,
                              focus, unfocus, key CODE pressed|released,
                              pointer X Y, button CODE pressed|released, close
-   probe layer NAME LAYER ANCHOR SIZE EXCLUSIVE [KEYBOARD]
+   probe layer NAME LAYER ANCHOR SIZE EXCLUSIVE [KEYBOARD [popup]]
                              a layer surface in background, bottom, top or
                              overlay, along the top, bottom, left or right
                              edge SIZE thick (or centred, SIZE square), with
                              that exclusive zone and keyboard none,
                              exclusive or on_demand; printing configure W H
-                             and what a window prints
+                             and what a window prints; with popup, an xdg
+                             popup on it as callia's menus are, printing
+                             popup configure W H once it's mapped
    probe lock                lock the session, with a surface on the first
                              output, printing locked, configure W H and what
                              a window prints; Escape unlocks
@@ -536,6 +538,56 @@ static int window(int argc, char **argv, struct wl_display *display)
 
 /* A layer surface */
 
+static bool want_popup;
+static struct zwlr_layer_surface_v1 *the_layer;
+static struct wl_surface *popup_surface;
+
+static void popup_xdg_configure(void *data, struct xdg_surface *xdg, uint32_t serial)
+{
+    xdg_surface_ack_configure(xdg, serial);
+    struct wl_buffer *buffer = buffer_make(60, 40);
+    if (!buffer)
+        return;
+    wl_buffer_add_listener(buffer, &buffer_listener, NULL);
+    wl_surface_attach(popup_surface, buffer, 0, 0);
+    wl_surface_damage(popup_surface, 0, 0, 60, 40);
+    wl_surface_commit(popup_surface);
+}
+
+static const struct xdg_surface_listener popup_xdg_listener = {.configure = popup_xdg_configure};
+
+static void popup_configure(void *data, struct xdg_popup *popup, int32_t x, int32_t y, int32_t w, int32_t h)
+{
+    say("popup configure %d %d", w, h);
+}
+
+static void popup_done(void *data, struct xdg_popup *popup)
+{
+    say("popup done");
+}
+
+static void popup_repositioned(void *data, struct xdg_popup *popup, uint32_t token) {}
+
+static const struct xdg_popup_listener popup_listener = {
+    .configure = popup_configure, .popup_done = popup_done, .repositioned = popup_repositioned};
+
+/* As callia makes its menus: xdg_surface.get_popup without a parent, then
+   the layer surface's get_popup, then the first commit. */
+static void layer_popup(void)
+{
+    popup_surface = wl_compositor_create_surface(compositor);
+    struct xdg_surface *xdg = xdg_wm_base_get_xdg_surface(wm_base, popup_surface);
+    xdg_surface_add_listener(xdg, &popup_xdg_listener, NULL);
+    struct xdg_positioner *positioner = xdg_wm_base_create_positioner(wm_base);
+    xdg_positioner_set_size(positioner, 60, 40);
+    xdg_positioner_set_anchor_rect(positioner, 0, 0, 10, 10);
+    struct xdg_popup *popup = xdg_surface_get_popup(xdg, NULL, positioner);
+    xdg_popup_add_listener(popup, &popup_listener, NULL);
+    zwlr_layer_surface_v1_get_popup(the_layer, popup);
+    xdg_positioner_destroy(positioner);
+    wl_surface_commit(popup_surface);
+}
+
 static void layer_configure(void *data, struct zwlr_layer_surface_v1 *layer, uint32_t serial, uint32_t w, uint32_t h)
 {
     if (w)
@@ -551,6 +603,10 @@ static void layer_configure(void *data, struct zwlr_layer_surface_v1 *layer, uin
     wl_surface_attach(surface, buffer, 0, 0);
     wl_surface_damage(surface, 0, 0, width, height);
     wl_surface_commit(surface);
+    if (want_popup) {
+        want_popup = false;
+        layer_popup();
+    }
 }
 
 static void layer_closed(void *data, struct zwlr_layer_surface_v1 *layer)
@@ -593,6 +649,8 @@ static int layer(int argc, char **argv, struct wl_display *display)
     surface = wl_compositor_create_surface(compositor);
     struct zwlr_layer_surface_v1 *layer_surface =
         zwlr_layer_shell_v1_get_layer_surface(layer_shell, surface, NULL, level, name);
+    the_layer = layer_surface;
+    want_popup = argc > 8 && strcmp(argv[8], "popup") == 0;
     zwlr_layer_surface_v1_add_listener(layer_surface, &layer_listener, NULL);
     zwlr_layer_surface_v1_set_anchor(layer_surface, anchor);
     zwlr_layer_surface_v1_set_size(layer_surface, (uint32_t)w, (uint32_t)h);
@@ -1054,7 +1112,7 @@ int main(int argc, char **argv)
                  (strcmp(argv[1], "window") == 0 && argc < 3) || (strcmp(argv[1], "layer") == 0 && argc < 7);
     if (usage) {
         fprintf(stderr, "Usage: probe window NAME [W H [MINW MINH]] [move] [deco|csd]\n"
-                        "       probe layer NAME LAYER ANCHOR SIZE EXCLUSIVE [KEYBOARD]\n"
+                        "       probe layer NAME LAYER ANCHOR SIZE EXCLUSIVE [KEYBOARD [popup]]\n"
                         "       probe input\n"
                         "       probe globals\n"
                         "       probe lock\n"
@@ -1112,7 +1170,7 @@ int main(int argc, char **argv)
         status = lock(display);
     } else if (strcmp(argv[1], "layer") == 0) {
         name = argv[2];
-        if (!compositor || !shm || !layer_shell || !seat) {
+        if (!compositor || !shm || !layer_shell || !seat || !wm_base) {
             fprintf(stderr, "probe: missing a global\n");
             return 1;
         }

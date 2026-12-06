@@ -571,6 +571,15 @@ send "move 100 100"; send "click left"
 check_since "and a window clicked takes it back" "$D/W.log" "$m" "W focus"
 kill "$panel"
 
+# A layer surface's popup, made as callia makes its menus (parent given by the
+# layer surface after xdg_surface.get_popup): livia used to drop it and crash.
+"$PROBE" layer menu top top 30 0 none popup > "$D/menu.log" 2>&1 &
+menu=$!
+pids="$pids $menu"
+check "a layer surface's popup is configured" "$D/menu.log" "menu popup configure 60 40"
+kill -0 "$livia" 2>/dev/null && pass "livia is still up after it" || fail "livia is still up after it"
+kill "$menu"
+
 m=$(mark "$D/W.log")
 kill "$bar"
 check_since "the bar gone, its room goes back to the windows" "$D/W.log" "$m" "W configure 640 720 activated$"

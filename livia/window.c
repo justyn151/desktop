@@ -1382,13 +1382,32 @@ static void popup_unconstrain(struct wlr_xdg_popup *popup)
     wlr_xdg_popup_unconstrain_from_box(popup, &box);
 }
 
+/* The tree its parent's popups go in: a window's, or a layer surface's. */
+static struct wlr_scene_tree *popup_parent_tree(struct wlr_xdg_popup *xdg)
+{
+    if (!xdg->parent)
+        return NULL;
+    struct wlr_xdg_surface *parent = wlr_xdg_surface_try_from_wlr_surface(xdg->parent);
+    return parent ? parent->data : layer_popup_parent(xdg->parent);
+}
+
 static void popup_commit(struct wl_listener *listener, void *data)
 {
     struct popup *popup = wl_container_of(listener, popup, commit);
-    if (popup->xdg->base->initial_commit) {
-        popup_unconstrain(popup->xdg);
-        wlr_xdg_surface_schedule_configure(popup->xdg->base);
+    if (!popup->xdg->base->initial_commit)
+        return;
+    if (!popup->xdg->base->data) {
+        /* A layer surface's popup has its parent only now: get_popup on the
+           layer surface comes after xdg_surface.get_popup. */
+        struct wlr_scene_tree *tree = popup_parent_tree(popup->xdg);
+        if (!tree) {
+            wlr_xdg_popup_destroy(popup->xdg);
+            return;
+        }
+        popup->xdg->base->data = wlr_scene_xdg_surface_create(tree, popup->xdg->base);
     }
+    popup_unconstrain(popup->xdg);
+    wlr_xdg_surface_schedule_configure(popup->xdg->base);
 }
 
 static void popup_destroy(struct wl_listener *listener, void *data)
@@ -1402,9 +1421,10 @@ static void popup_destroy(struct wl_listener *listener, void *data)
 void window_new_popup(struct wl_listener *listener, void *data)
 {
     struct wlr_xdg_popup *xdg = data;
-    struct wlr_xdg_surface *parent = xdg->parent ? wlr_xdg_surface_try_from_wlr_surface(xdg->parent) : NULL;
-    struct wlr_scene_tree *parent_tree = parent ? parent->data : xdg->parent ? layer_popup_parent(xdg->parent) : NULL;
-    if (!parent_tree) {
+    /* Without a parent yet it may be a layer surface's, given one before its
+       first commit; destroying it now would leave that request a dead popup. */
+    struct wlr_scene_tree *parent_tree = popup_parent_tree(xdg);
+    if (xdg->parent && !parent_tree) {
         /* A parent without a tree yet. */
         wlr_xdg_popup_destroy(xdg);
         return;
@@ -1415,7 +1435,7 @@ void window_new_popup(struct wl_listener *listener, void *data)
         return;
     }
     popup->xdg = xdg;
-    xdg->base->data = wlr_scene_xdg_surface_create(parent_tree, xdg->base);
+    xdg->base->data = parent_tree ? wlr_scene_xdg_surface_create(parent_tree, xdg->base) : NULL;
     LISTEN(&xdg->base->surface->events.commit, &popup->commit, popup_commit);
     LISTEN(&xdg->events.destroy, &popup->destroy, popup_destroy);
 }
