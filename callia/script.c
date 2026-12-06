@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include "callia.h"
 
+#include <ctype.h>
 #include <errno.h>
 #include <fontconfig/fontconfig.h>
 #include <fcntl.h>
@@ -1390,11 +1391,129 @@ static void open_modules(lua_State *L)
     lua_pop(L, 2);
 }
 
+/* The greeter's require: the theme's own lib/NAME.lua, then the shipped
+   modules that need nothing the sandbox lacks. No paths, no C, no
+   bytecode: a name is letters, digits and _, parts joined by dots. */
+static int sandbox_require(lua_State *L)
+{
+    const char *name = luaL_checkstring(L, 1);
+    size_t length = strlen(name);
+    bool valid = length > 0 && length < 100 && name[0] != '.' && name[length - 1] != '.';
+    for (size_t i = 0; valid && i < length; ++i)
+        valid = isalnum((unsigned char)name[i]) || name[i] == '_' || (name[i] == '.' && name[i + 1] != '.');
+    if (!valid)
+        return luaL_error(L, "require: '%s' isn't a module's name", name);
+    lua_getfield(L, LUA_REGISTRYINDEX, "callia.sandbox.loaded");
+    lua_getfield(L, -1, name);
+    if (!lua_isnil(L, -1))
+        return 1;
+    lua_pop(L, 1);
+    char file[128], chunk[160];
+    snprintf(file, sizeof file, "%s.lua", name);
+    for (char *p = file; *p && strcmp(p, ".lua") != 0; ++p)
+        if (*p == '.')
+            *p = '/';
+    char *source = NULL;
+    size_t size = 0;
+    if (callia_lib_directory) {
+        char path[4096], why[256];
+        snprintf(path, sizeof path, "%s/%s", callia_lib_directory, file);
+        source = script_read(path, &size, why, sizeof why);
+    }
+    int status;
+    if (source) {
+        snprintf(chunk, sizeof chunk, "=lib/%s", file);
+        status = luaL_loadbufferx(L, source, size, chunk, "t");
+        free(source);
+    } else {
+        size_t i = 0;
+        while (i < sizeof modules / sizeof *modules &&
+               (strcmp(modules[i].name, file) != 0 || strcmp(file, "conf.lua") == 0)) /* conf reads files. */
+            ++i;
+        if (i == sizeof modules / sizeof *modules)
+            return luaL_error(L, "require: no module '%s' in the theme's lib/ or among callia's", name);
+        snprintf(chunk, sizeof chunk, "=%s", file);
+        status = luaL_loadbufferx(L, (const char *)modules[i].bytes, modules[i].size, chunk, "t");
+    }
+    if (status != LUA_OK)
+        return lua_error(L);
+    lua_pushstring(L, name);
+    lua_call(L, 1, 1);
+    if (lua_isnil(L, -1)) {
+        lua_pop(L, 1);
+        lua_pushboolean(L, true);
+    }
+    lua_pushvalue(L, -1);
+    lua_setfield(L, -3, name);
+    return 1;
+}
+
+/* load, as Lua's but for text only: bytecode can break out of any sandbox. */
+static int sandbox_load(lua_State *L)
+{
+    int top = lua_gettop(L);
+    int count = top >= 4 ? 4 : 3; /* An env given, even nil, is passed on; none isn't. */
+    lua_pushvalue(L, lua_upvalueindex(1));
+    for (int i = 1; i <= count; ++i) {
+        if (i == 3)
+            lua_pushliteral(L, "t");
+        else if (i <= top)
+            lua_pushvalue(L, i);
+        else
+            lua_pushnil(L);
+    }
+    lua_call(L, count, LUA_MULTRET);
+    return lua_gettop(L) - top;
+}
+
+/* A login theme's libraries: Lua's own without io, os (but its clock),
+   debug, package and the ways of loading files or bytecode. */
+static void open_sandbox(lua_State *L)
+{
+    static const luaL_Reg libraries[] = {
+        {LUA_GNAME, luaopen_base},         {LUA_STRLIBNAME, luaopen_string}, {LUA_TABLIBNAME, luaopen_table},
+        {LUA_MATHLIBNAME, luaopen_math},   {LUA_UTF8LIBNAME, luaopen_utf8},  {LUA_COLIBNAME, luaopen_coroutine},
+    };
+    for (size_t i = 0; i < sizeof libraries / sizeof *libraries; ++i) {
+        luaL_requiref(L, libraries[i].name, libraries[i].func, 1);
+        lua_pop(L, 1);
+    }
+    luaL_requiref(L, LUA_OSLIBNAME, luaopen_os, 0);
+    lua_newtable(L);
+    static const char *const clock_names[] = {"time", "date", "clock", "difftime"};
+    for (size_t i = 0; i < sizeof clock_names / sizeof *clock_names; ++i) {
+        lua_getfield(L, -2, clock_names[i]);
+        lua_setfield(L, -2, clock_names[i]);
+    }
+    lua_setglobal(L, "os");
+    lua_pop(L, 1);
+    static const char *const removed[] = {"dofile", "loadfile", "require"};
+    for (size_t i = 0; i < sizeof removed / sizeof *removed; ++i) {
+        lua_pushnil(L);
+        lua_setglobal(L, removed[i]);
+    }
+    lua_getglobal(L, "string");
+    lua_pushnil(L);
+    lua_setfield(L, -2, "dump");
+    lua_pop(L, 1);
+    lua_getglobal(L, "load");
+    lua_pushcclosure(L, sandbox_load, 1);
+    lua_setglobal(L, "load");
+    lua_newtable(L);
+    lua_setfield(L, LUA_REGISTRYINDEX, "callia.sandbox.loaded");
+    lua_pushcfunction(L, sandbox_require);
+    lua_setglobal(L, "require");
+}
+
 static void open_environment(Script *script)
 {
     lua_State *L = script->L;
-    luaL_openlibs(L);
-    open_modules(L);
+    if (callia_greeter) {
+        open_sandbox(L);
+    } else {
+        luaL_openlibs(L);
+        open_modules(L);
+    }
     for (size_t i = 0; i < sizeof widget_names / sizeof *widget_names; ++i) {
         lua_pushstring(L, widget_names[i]);
         lua_pushcclosure(L, widget_new, 1);
@@ -1421,11 +1540,13 @@ static void open_environment(Script *script)
     set_function(L, "every", callia_every);
     set_function(L, "after", callia_after);
     set_function(L, "on_change", callia_on_change);
-    set_function(L, "on_message", callia_on_message);
-    set_function(L, "send", callia_send);
-    set_function(L, "quit", callia_quit);
+    if (!callia_greeter) { /* Nothing a theme could reach other programs or files by. */
+        set_function(L, "on_message", callia_on_message);
+        set_function(L, "send", callia_send);
+        set_function(L, "quit", callia_quit);
+    }
     set_function(L, "focus", callia_focus);
-    if (callia_config_directory) {
+    if (callia_config_directory && !callia_greeter) {
         lua_pushstring(L, callia_config_directory);
         lua_setfield(L, -2, "directory");
     }
@@ -1447,15 +1568,17 @@ static void open_environment(Script *script)
     set_function(L, "time", clock_time);
     lua_setglobal(L, "clock");
 
-    lua_newtable(L);
-    set_function(L, "poll", exec_poll);
-    set_function(L, "watch", exec_watch);
-    set_function(L, "run", exec_run);
-    lua_setglobal(L, "exec");
+    if (!callia_greeter) {
+        lua_newtable(L);
+        set_function(L, "poll", exec_poll);
+        set_function(L, "watch", exec_watch);
+        set_function(L, "run", exec_run);
+        lua_setglobal(L, "exec");
 
-    lua_newtable(L);
-    set_function(L, "read", files_read);
-    lua_setglobal(L, "files");
+        lua_newtable(L);
+        set_function(L, "read", files_read);
+        lua_setglobal(L, "files");
+    }
 
     lua_newtable(L);
     set_function(L, "families", fonts_families);
@@ -1477,7 +1600,12 @@ static void open_environment(Script *script)
     lua_newtable(L);
     lua_rawsetp(L, LUA_REGISTRYINDEX, &handlers_key);
 
-    services_lua(L);
+    if (callia_greeter) {
+        battery_lua(L);
+        greeter_lua(L);
+    } else {
+        services_lua(L);
+    }
 }
 
 /* Reading the returned tables */

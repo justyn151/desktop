@@ -105,6 +105,8 @@ struct component {
     char *last_error;   /* The last error shown, so the same one doesn't pop up again. */
     bool surface_failed; /* A surface's build failed in the latest change. */
     size_t fd_at, fd_count; /* Its script's slice of the loop's pollfds. */
+    const char *embedded; /* Run in place of path's file: the greeter's fallback theme. */
+    size_t embedded_size;
     struct wl_list surfaces;
 };
 
@@ -181,6 +183,7 @@ static struct {
     } look;
     uint64_t sections; /* A hash of callia.conf's other sections: the components' own. */
     bool running;
+    int status; /* What callia exits with, when the loop ends on its own (the greeter's fallback failing). */
 } callia;
 
 #define DEFAULT_SANS "Nunito,Rounded Mplus 1c,NanumGothic,Noto Sans CJK JP,Noto Sans"
@@ -1356,8 +1359,11 @@ static void component_build(struct component *component)
 static void component_load(struct component *component)
 {
     char error[2048], reason[1024];
-    size_t length = 0;
-    char *source = script_read(component->path, &length, reason, sizeof reason);
+    size_t length = component->embedded_size;
+    char *source = component->embedded ? strndup(component->embedded, length)
+                                       : script_read(component->path, &length, reason, sizeof reason);
+    if (!source && component->embedded)
+        snprintf(reason, sizeof reason, "out of memory");
     Script *script = NULL;
     if (!source)
         snprintf(error, sizeof error, "%s: %s", component->name, reason);
@@ -1424,10 +1430,65 @@ static int name_compare(const void *a, const void *b)
     return strcmp(*(char *const *)a, *(char *const *)b);
 }
 
+/* The greeter's fallback: a plain field on a plain background, with no
+   options and nothing to go wrong, for a theme that can't load or throws. */
+static const char fallback_theme[] = {
+#include "fallback-lua.h"
+};
+static char *greeter_theme_problem; /* Why the theme can't even be tried, or NULL. */
+static bool greeter_fell_back;
+
+/* The theme's main.lua failed (or there's no theme to run): the fallback
+   takes its place, told why. The fallback failing too ends callia. */
+static void greeter_fallback(struct component *component, const char *why)
+{
+    if (greeter_fell_back) {
+        fprintf(stderr, "callia: the fallback theme failed: %s\n", why);
+        callia.running = false;
+        callia.status = 1;
+        return;
+    }
+    fprintf(stderr, "callia: the login theme failed, so the fallback shows: %s\n", why);
+    greeter_fell_back = true;
+    greetd_theme_failed(why);
+    component->embedded = fallback_theme;
+    component->embedded_size = sizeof fallback_theme;
+    KeepStore *keep = keep_new();
+    if (keep) { /* The theme's callia.keep values aren't the fallback's. */
+        keep_free(component->keep);
+        component->keep = keep;
+    }
+    component_load(component);
+}
+
+static void greeter_check(void)
+{
+    struct component *component = component_find("main.lua");
+    if (component && component->error && callia.running)
+        greeter_fallback(component, component->error);
+}
+
 /* Load every component in the directory, in name order; an app loads
-   only its own file. */
+   only its own file, the greeter only its theme's main.lua. */
 static void components_scan(void)
 {
+    if (callia_greeter) {
+        if (greeter_theme_problem) { /* No theme to try: the fallback at once, by the same name. */
+            struct component *component = calloc(1, sizeof *component);
+            if (!component || !(component->keep = keep_new()) || !(component->name = strdup("main.lua")) ||
+                !(component->path = strdup("main.lua"))) {
+                callia.running = false, callia.status = 1;
+                return;
+            }
+            wl_list_init(&component->surfaces);
+            wl_list_insert(callia.components.prev, &component->link);
+            greeter_fallback(component, greeter_theme_problem);
+        } else {
+            component_add("main.lua");
+        }
+        greeter_check();
+        return;
+    }
     if (callia.app_file) {
         component_add(callia.app_file);
         return;
@@ -2874,7 +2935,7 @@ static int run(const char *directory, const char *app)
 {
     char problem[512];
     callia_app = app != NULL;
-    if (!callia_app) { /* `callia msg` talks to the shell. */
+    if (!callia_app && !callia_greeter) { /* `callia msg` talks to the shell. */
         int listening = ipc_start(problem, sizeof problem);
         if (listening < 0) {
             fprintf(stderr, "callia: %s\n", problem);
@@ -2936,10 +2997,11 @@ static int run(const char *directory, const char *app)
         return 1;
     }
 
-    callia.inotify = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
-    if (callia.inotify < 0 ||
-        inotify_add_watch(callia.inotify, callia.directory,
-                          IN_CLOSE_WRITE | IN_MOVED_TO | IN_MOVED_FROM | IN_DELETE | IN_DELETE_SELF) < 0)
+    /* The greeter doesn't reload: its theme is installed, not edited here. */
+    callia.inotify = callia_greeter ? -1 : inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+    if (!callia_greeter && (callia.inotify < 0 ||
+                            inotify_add_watch(callia.inotify, callia.directory,
+                                              IN_CLOSE_WRITE | IN_MOVED_TO | IN_MOVED_FROM | IN_DELETE | IN_DELETE_SELF) < 0))
         fprintf(stderr, "callia: can't watch %s, so saving won't reload: %s\n", callia.directory, strerror(errno));
     if (callia_app && callia.inotify >= 0) {
         callia.app_watch = inotify_add_watch(callia.inotify, callia.app_directory,
@@ -2965,24 +3027,26 @@ static int run(const char *directory, const char *app)
     int signal_fd = signalfd(-1, &signals, SFD_NONBLOCK | SFD_CLOEXEC);
     signal(SIGPIPE, SIG_IGN);
 
-    if (!audio_start())
+    if (!callia_greeter && !audio_start())
         fprintf(stderr, "callia: can't start libpulse: audio won't show\n");
     if (desk_keyboard_open(&callia.keyboard.xkb) != 0 || desk_repeat_open(&callia.keyboard.repeat) != 0)
         fprintf(stderr, "callia: can't set up the keyboard\n");
     battery_start();
-    if (!callia_app) { /* One notification server and one wallpaper: the shell's. */
+    if (!callia_app && !callia_greeter) { /* One notification server and one wallpaper: the shell's. */
         notifications_start();
         wallpaper_start();
     }
-    status_dispatch(now_seconds());
-    notifications_dispatch(now_seconds());
+    if (!callia_greeter) { /* The greeter has none of the session's buses. */
+        status_dispatch(now_seconds());
+        notifications_dispatch(now_seconds());
+    }
     wl_display_roundtrip(callia.display); /* Outputs' names, done events and the compositor's state. */
+    callia.running = true;
     components_scan();
     errors_update();
 
     enum { FD_DISPLAY, FD_INOTIFY, FD_PALETTE, FD_SIGNAL, FD_AUDIO, FD_BATTERY, FD_REPEAT, FD_IPC, FD_NOTIFY, FD_WALLPAPER, FD_GALLERY,
-           FD_STATUS, FD_FIXED = FD_STATUS + STATUS_FDS };
-    callia.running = true;
+           FD_GREETD, FD_STATUS, FD_FIXED = FD_STATUS + STATUS_FDS };
     int status = 0;
     while (callia.running) {
         surfaces_update();
@@ -3013,6 +3077,7 @@ static int run(const char *directory, const char *app)
         notifications_pollfd(&fds[FD_NOTIFY]);
         wallpaper_pollfd(&fds[FD_WALLPAPER]);
         fds[FD_GALLERY] = (struct pollfd){gallery_fd(), POLLIN, 0};
+        fds[FD_GREETD] = (struct pollfd){callia_greeter ? greetd_fd() : -1, POLLIN, 0};
         /* Each script's commands and files, in component order. */
         size_t used = FD_FIXED;
         struct component *component, *next;
@@ -3078,11 +3143,15 @@ static int run(const char *directory, const char *app)
         if (fds[FD_AUDIO].revents & POLLIN)
             audio_dispatch();
         battery_dispatch(fds[FD_BATTERY].revents & POLLIN, now);
-        audio_tick(now);
-        status_dispatch(now);
-        notifications_dispatch(now);
-        wallpaper_dispatch(fds[FD_WALLPAPER].revents & POLLIN, now);
-        gallery_dispatch(fds[FD_GALLERY].revents & POLLIN);
+        if (callia_greeter) {
+            greetd_dispatch(fds[FD_GREETD].revents);
+        } else {
+            audio_tick(now);
+            status_dispatch(now);
+            notifications_dispatch(now);
+            wallpaper_dispatch(fds[FD_WALLPAPER].revents & POLLIN, now);
+            gallery_dispatch(fds[FD_GALLERY].revents & POLLIN);
+        }
         if (fds[FD_INOTIFY].revents & POLLIN)
             directory_changed();
         if (fds[FD_PALETTE].revents && desk_watch_changed(&callia.palette_watch, fds[FD_PALETTE].revents))
@@ -3099,6 +3168,8 @@ static int run(const char *directory, const char *app)
             if (script_dirty(component->script))
                 component_build(component);
         }
+        if (callia_greeter)
+            greeter_check();
         if (callia.errors_changed)
             errors_update();
         if (callia.errors_until > 0 && now_seconds() >= callia.errors_until)
@@ -3149,7 +3220,9 @@ static int run(const char *directory, const char *app)
     free(callia.lib_directory);
     free(callia.app_file);
     free(callia.app_directory);
-    return status;
+    if (callia_greeter)
+        greetd_finish();
+    return status ? status : callia.status;
 }
 
 /* --snapshot: draw one component offscreen into a PNG, as it is once its
@@ -3222,12 +3295,45 @@ static int snapshot(const char *path, const char *png, int width, int height, do
     return status;
 }
 
+#ifndef LOGIN_THEMES
+#define LOGIN_THEMES "/usr/share/login/themes"
+#endif
+
+/* callia greeter: the theme's folder is the components' directory, its
+   lib/ the modules'. A theme that can't be found or read, or needs a newer
+   API, leaves the fallback to show why. */
+static int greeter(const char *theme)
+{
+    char *named = greetd_start(), *directory = NULL, problem[1024] = "";
+    const char *name = named && named[0] ? named : "callia";
+    if (theme)
+        directory = strdup(theme);
+    else if (strchr(name, '/') || name[0] == '.')
+        snprintf(problem, sizeof problem, "login.conf: theme = %s isn't a theme's name", name);
+    else if (asprintf(&directory, "%s/%s", LOGIN_THEMES, name) < 0)
+        directory = NULL;
+    free(named);
+    if (!directory && !problem[0]) {
+        fprintf(stderr, "callia: out of memory\n");
+        return 1;
+    }
+    if (directory && !greetd_theme(directory, problem, sizeof problem))
+        fprintf(stderr, "callia: %s\n", problem);
+    if (problem[0])
+        greeter_theme_problem = problem;
+    int status = run(directory ? directory : "/", NULL);
+    greeter_theme_problem = NULL;
+    free(directory);
+    return status;
+}
+
 static void usage(FILE *stream)
 {
     fprintf(stream,
             "Usage: callia [-d DIRECTORY]\n"
             "       callia msg COMPONENT [WORD...]\n"
             "       callia app NAME [-d DIRECTORY]\n"
+            "       callia greeter [-t THEME]\n"
             "       callia --snapshot COMPONENT.lua OUT.png [-w WIDTH] [-H HEIGHT] [-s SCALE]\n"
             "\n"
             "Draw the desktop's panels from the Lua components in DIRECTORY\n"
@@ -3237,6 +3343,9 @@ static void usage(FILE *stream)
             "                        (its callia.on_message), as `callia msg launcher toggle`;\n"
             "                        with no words, succeed if COMPONENT is loaded\n"
             "  app NAME              run DIRECTORY/apps/NAME.lua, a Window, as an app of its own\n"
+            "  greeter               the login screen, under greetd (in livia --greeter): the\n"
+            "                        theme login.conf names, sandboxed, with the greeter table\n"
+            "  -t, --theme DIR       the greeter's theme folder, in place of login.conf's\n"
             "  -d, --directory DIR   load components from DIR\n"
             "      --snapshot        draw one component offscreen into a PNG and exit\n"
             "  -w, --width N         the snapshot's width (default the component's, or 1280)\n"
@@ -3265,9 +3374,13 @@ int main(int argc, char **argv)
         }
         app = argv[2];
         argc -= 2, argv += 2; /* The options after NAME. */
+    } else if (argc >= 2 && strcmp(argv[1], "greeter") == 0) {
+        callia_greeter = true;
+        argc -= 1, argv += 1;
     }
     static const struct option options[] = {
         {"directory", required_argument, NULL, 'd'},
+        {"theme", required_argument, NULL, 't'},
         {"snapshot", no_argument, NULL, 'S'},
         {"width", required_argument, NULL, 'w'},
         {"height", required_argument, NULL, 'H'},
@@ -3276,16 +3389,19 @@ int main(int argc, char **argv)
         {"version", no_argument, NULL, 'v'},
         {NULL, 0, NULL, 0},
     };
-    const char *directory = NULL;
+    const char *directory = NULL, *theme = NULL;
     bool snap = false;
     int width = 0, height = 0;
     double scale = 1;
     int option;
-    while ((option = getopt_long(argc, argv, "d:w:H:s:hv", options, NULL)) != -1) {
+    while ((option = getopt_long(argc, argv, "d:t:w:H:s:hv", options, NULL)) != -1) {
         char *end;
         switch (option) {
         case 'd':
             directory = optarg;
+            break;
+        case 't':
+            theme = optarg;
             break;
         case 'S':
             snap = true;
@@ -3325,10 +3441,12 @@ int main(int argc, char **argv)
         }
         return snapshot(argv[optind], argv[optind + 1], width, height, scale);
     }
-    if (optind != argc) {
+    if (optind != argc || (theme && !callia_greeter) || (callia_greeter && (directory || snap))) {
         usage(stderr);
         return 2;
     }
+    if (callia_greeter)
+        return greeter(theme);
     char *default_directory = NULL;
     if (!directory) {
         default_directory = components_directory();

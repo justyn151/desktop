@@ -18,6 +18,9 @@
 /* Running as an app (`callia app NAME`): one Window, none of the services
    only the shell may hold. */
 extern bool callia_app;
+/* Running as the login screen (`callia greeter`): one theme in a sandbox,
+   the greeter table, and none of the shell's services. */
+extern bool callia_greeter;
 /* Where shared modules can be overridden: DIRECTORY/lib, NULL when unknown. */
 extern const char *callia_lib_directory;
 /* The components' directory, where callia.conf is: callia.directory in Lua. */
@@ -468,6 +471,7 @@ enum {
     WATCH_WIFI = 1 << 13,    /* network.networks() and the Wi-Fi state. */
     WATCH_WALLPAPER = 1 << 14,
     WATCH_GALLERY = 1 << 15, /* The wallpapers found, their hues and thumbnails. */
+    WATCH_GREETER = 1 << 16, /* greetd's conversation, in the greeter. */
 };
 
 /* For services' Lua functions: what = WATCH_* was read; it counts when a
@@ -518,6 +522,21 @@ struct wl_output;
 
 /* callia.c */
 void services_changed(unsigned what);
+void app_quit(void);
+
+/* greetd.c: `callia greeter`'s greetd client and the greeter table.
+   greetd_start reads login.conf and the sessions, and returns the theme
+   login.conf names (the caller's to free), or NULL. */
+char *greetd_start(void);
+int greetd_fd(void);
+void greetd_dispatch(short revents);
+/* The theme failed and the fallback took over: why, for greeter.theme_error. */
+void greetd_theme_failed(const char *message);
+/* Read a theme's metadata.conf (refusing one that needs a newer API) and
+   theme.conf; false with why in error. */
+bool greetd_theme(const char *directory, char *error, size_t error_size);
+void greetd_finish(void);
+void greeter_lua(struct lua_State *L);
 void services_lua(struct lua_State *L);
 const char *output_name(struct wl_output *output); /* NULL until it has one. */
 /* An xdg-activation token from the user's last key or click, to hand an app

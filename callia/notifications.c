@@ -1042,7 +1042,7 @@ double notifications_deadline(void)
 
 void notifications_dispatch(double now)
 {
-    if (callia_app)
+    if (callia_app || callia_greeter)
         return;
     if (!n.bus && now >= n.retry && !bus_open()) {
         bus_close();

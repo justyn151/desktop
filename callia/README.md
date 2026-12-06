@@ -212,6 +212,17 @@ what only the shell may: the notification server, the wallpaper and wall's
 socket, Bluetooth's pairing agent and `callia msg`. The shipped apps are
 written to `apps/` like the shipped components, and updated the same way.
 
+### The greeter
+
+`callia greeter [-t THEME]` is the login screen, run by login's wrapper
+inside `livia --greeter`. It runs one theme's `main.lua`, by default the
+theme `/etc/login.conf` names in `/usr/share/login/themes/`. The theme runs
+in a sandbox with the `greeter` table (greetd's conversation, in
+[greetd.c](greetd.c)), and a built-in fallback
+([greeter/fallback.lua](greeter/fallback.lua)) takes over if the theme
+fails. It holds none of the shell's services and doesn't reload on save.
+The theme API is in [login/README.md](../login/README.md).
+
 ## Writing components
 
 A component is a Lua file that returns one `Layer`. Widgets are functions

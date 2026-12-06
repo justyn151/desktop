@@ -519,7 +519,7 @@ double wallpaper_deadline(void)
 
 void wallpaper_dispatch(bool readable, double now)
 {
-    if (callia_app)
+    if (callia_app || callia_greeter)
         return;
     if (!w.owned && !w.stopped && now >= w.retry_at) {
         take();

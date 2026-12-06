@@ -37,7 +37,7 @@ NAMES = xdg-shell xdg-decoration-unstable-v1 viewporter fractional-scale-v1 wlr-
 	ext-foreign-toplevel-list-v1 ext-image-capture-source-v1 ext-image-copy-capture-v1
 HEADERS = $(NAMES:%=$(BUILD)/%-client-protocol.h)
 PROTOCOLS = $(NAMES:%=$(BUILD)/%-protocol.c)
-SOURCES = callia.c tree.c script.c anim.c render.c rich.c compositor.c capture.c audio.c battery.c status.c apps.c widgets.c ipc.c notifications.c wallpaper.c gallery.c
+SOURCES = callia.c tree.c script.c anim.c render.c rich.c compositor.c capture.c audio.c battery.c status.c apps.c widgets.c ipc.c notifications.c wallpaper.c gallery.c greetd.c
 OBJECTS = $(SOURCES:%.c=$(BUILD)/%.o) $(BUILD)/desk.o $(PROTOCOLS:.c=.o)
 
 all: callia
@@ -47,7 +47,8 @@ callia: $(OBJECTS)
 
 SHELL_FILES = $(sort $(wildcard shell/*.lua)) $(sort $(wildcard apps/*.lua))
 
-$(BUILD)/%.o: %.c callia.h $(HEADERS) $(DESK)/desk.h $(BUILD)/default-shell.h $(BUILD)/style-lua.h $(BUILD)/lib-modules.h
+$(BUILD)/%.o: %.c callia.h $(HEADERS) $(DESK)/desk.h $(BUILD)/default-shell.h $(BUILD)/style-lua.h $(BUILD)/lib-modules.h \
+		$(BUILD)/fallback-lua.h
 	$(CC) $(CPPFLAGS) $(PKG_CFLAGS) $(CFLAGS) $(CALLIA_CFLAGS) -c -o $@ $<
 
 $(BUILD)/desk.o: $(DESK)/desk.c $(DESK)/desk.h $(HEADERS) | $(BUILD)
@@ -68,6 +69,11 @@ $(BUILD)/lib-modules.h: $(LIB_FILES) | $(BUILD)
 		LC_ALL=C od -An -v -tu1 "$$f" | awk '{ for (i = 1; i <= NF; ++i) printf "%s,", $$i }'; \
 		printf '}, %s},\n' "$$(wc -c < "$$f")"; \
 	done > "$@.tmp"
+	mv -f "$@.tmp" "$@"
+
+# The greeter's fallback theme, embedded as bytes.
+$(BUILD)/fallback-lua.h: greeter/fallback.lua | $(BUILD)
+	LC_ALL=C od -An -v -tu1 $< | awk '{ for (i = 1; i <= NF; ++i) printf "%s,", $$i } END { print "" }' > "$@.tmp"
 	mv -f "$@.tmp" "$@"
 
 # The built-in style every component starts with, embedded as bytes.
