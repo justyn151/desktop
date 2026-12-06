@@ -21,7 +21,7 @@ static const unsigned char default_config[] = {
 
 #define MOD_PLACEHOLDER (1u << 31) /* "mod" in a key, until the file says what it is. */
 
-static DeskWatch watch;
+static DeskWatch watch = {.fd = -1};
 
 /* A binding of the last config's, kept for a line with a mistake. */
 struct kept {
@@ -846,6 +846,14 @@ bool config_setup(const char *path)
         fprintf(stderr, "livia: can't watch %s; saving it won't apply until livia starts again\n",
                 livia.config_path);
     return true;
+}
+
+/* The greeter: no file, so no bindings past VT switching, and the
+   defaults for the rest. Nothing is written into the greeter user's home. */
+void config_setup_greeter(void)
+{
+    livia.config = config_defaults();
+    livia.config.mod = WLR_MODIFIER_LOGO;
 }
 
 void config_finish(void)

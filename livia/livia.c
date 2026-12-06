@@ -326,9 +326,17 @@ static int handle_child(int signal, void *data)
 {
     /* Reap every child; -s's command ending doesn't end livia. */
     pid_t pid;
-    while ((pid = waitpid(-1, NULL, WNOHANG)) > 0) {
-        if (pid == livia.startup)
-            livia.startup = 0;
+    int status;
+    while ((pid = waitpid(-1, &status, WNOHANG)) > 0) {
+        if (pid != livia.startup)
+            continue;
+        livia.startup = 0;
+        /* The greeter's command is the session: livia ends with it, and
+           exits as it did, for login's wrapper to count failures. */
+        if (livia.greeter) {
+            livia.greeter_status = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+            wl_display_terminate(livia.display);
+        }
     }
     return 0;
 }
@@ -342,6 +350,7 @@ static void find_nested(struct wlr_backend *backend, void *data)
 static void usage(FILE *stream)
 {
     fprintf(stream, "Usage: livia [-c CONFIG] [-s COMMAND] [-d]\n"
+                    "       livia --greeter COMMAND [-d]\n"
                     "\n"
                     "A floating-first Wayland compositor. Keys come from CONFIG (default\n"
                     "~/.config/livia/livia.conf, written with the defaults on first start),\n"
@@ -350,6 +359,9 @@ static void usage(FILE *stream)
                     "  -c, --config FILE     read the keys from FILE\n"
                     "  -s, --startup CMD     run CMD through sh once livia is up; it's ended\n"
                     "                        when livia quits\n"
+                    "  -g, --greeter CMD     the login screen: run CMD alone, with no config,\n"
+                    "                        no bindings but VT switching, no XWayland and no\n"
+                    "                        title bars; livia exits when CMD does, as it did\n"
                     "  -d, --debug           wlroots' debug log\n"
                     "  -h, --help            show this help\n"
                     "  -v, --version         show the version\n");
@@ -359,23 +371,25 @@ int main(int argc, char **argv)
 {
     static const struct option options[] = {
         {"config", required_argument, NULL, 'c'}, {"startup", required_argument, NULL, 's'},
-        {"debug", no_argument, NULL, 'd'},        {"help", no_argument, NULL, 'h'},
+        {"greeter", required_argument, NULL, 'g'}, {"debug", no_argument, NULL, 'd'},
+        {"help", no_argument, NULL, 'h'},
         {"version", no_argument, NULL, 'v'},      {NULL, 0, NULL, 0},
     };
     const char *config = NULL, *startup = NULL;
     enum wlr_log_importance log = WLR_ERROR;
     int option;
-    while ((option = getopt_long(argc, argv, "c:s:dhv", options, NULL)) != -1) {
+    while ((option = getopt_long(argc, argv, "c:s:g:dhv", options, NULL)) != -1) {
         switch (option) {
         case 'c': config = optarg; break;
         case 's': startup = optarg; break;
+        case 'g': startup = optarg; livia.greeter = true; break;
         case 'd': log = WLR_DEBUG; break;
         case 'h': usage(stdout); return 0;
         case 'v': puts("livia " VERSION); return 0;
         default: usage(stderr); return 2;
         }
     }
-    if (optind < argc) {
+    if (optind < argc || (livia.greeter && config)) {
         usage(stderr);
         return 2;
     }
@@ -394,9 +408,14 @@ int main(int argc, char **argv)
        (no session), and not headless. mod then means alt. */
     if (!livia.session)
         wlr_multi_for_each_backend(livia.backend, find_nested, &livia.nested);
-    if (!config_setup(config))
+    if (livia.greeter) {
+        config_setup_greeter();
+        unsetenv("DISPLAY"); /* No XWayland, and no outer X server either. */
+    }
+    else if (!config_setup(config))
         return 1;
-    places_load();
+    else
+        places_load();
     livia.renderer = wlr_renderer_autocreate(livia.backend);
     if (!livia.renderer) {
         fprintf(stderr, "livia: no renderer\n");
@@ -445,15 +464,19 @@ int main(int argc, char **argv)
         return 1;
     livia.new_layer.notify = layer_new;
     wl_signal_add(&livia.layer_shell->events.new_surface, &livia.new_layer);
-    livia.decoration_manager = wlr_xdg_decoration_manager_v1_create(livia.display);
-    if (!livia.decoration_manager)
-        return 1;
-    livia.new_decoration.notify = decoration_new;
-    wl_signal_add(&livia.decoration_manager->events.new_toplevel_decoration, &livia.new_decoration);
-    decoration_setup();
+    /* The greeter has no title bars: the manager isn't offered at all. */
+    wl_list_init(&livia.new_decoration.link);
+    if (!livia.greeter) {
+        livia.decoration_manager = wlr_xdg_decoration_manager_v1_create(livia.display);
+        if (!livia.decoration_manager)
+            return 1;
+        livia.new_decoration.notify = decoration_new;
+        wl_signal_add(&livia.decoration_manager->events.new_toplevel_decoration, &livia.new_decoration);
+        decoration_setup();
+    }
 
     input_setup();
-    if (!games_setup() || !xwayland_setup())
+    if (!games_setup() || (!livia.greeter && !xwayland_setup()))
         return 1;
 
     struct wl_event_source *signals[] = {
@@ -478,7 +501,7 @@ int main(int argc, char **argv)
        activation, so services started on demand (xdg-desktop-portal and its
        screen sharing, files --portal) open here and pick livia's portals.
        Nested or headless it leaves the outer session's alone. */
-    if (livia.session) {
+    if (livia.session && !livia.greeter) {
         if (!getenv("XDG_CURRENT_DESKTOP"))
             setenv("XDG_CURRENT_DESKTOP", "livia", true);
         setenv("XDG_SESSION_TYPE", "wayland", true);
@@ -487,6 +510,8 @@ int main(int argc, char **argv)
     }
     if (startup)
         livia.startup = spawn(startup);
+    if (livia.greeter && livia.startup <= 0)
+        livia.greeter_status = 1, wl_display_terminate(livia.display);
 
     wl_display_run(livia.display);
 
@@ -521,5 +546,5 @@ int main(int argc, char **argv)
     wlr_scene_node_destroy(&livia.scene->tree.node);
     wlr_allocator_destroy(livia.allocator);
     wlr_renderer_destroy(livia.renderer);
-    return 0;
+    return livia.greeter ? livia.greeter_status : 0;
 }

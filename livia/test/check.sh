@@ -985,7 +985,29 @@ wait "$livia"
 status=$?
 pids=
 [ "$status" -eq 0 ] && pass "quit: exit 0" || fail "quit: exit $status"
-if grep -q -E 'ERROR: (Address|Leak)Sanitizer|runtime error' "$D/livia.log" "$D/livia2.log" "$D/first.log"; then
+echo "-- --greeter"
+# The login screen's compositor: no config read or written, no XWayland,
+# no title bars, and it exits as its command does.
+DISPLAY=:9 XDG_CONFIG_HOME="$D/greeter-config" "$LIVIA" --greeter \
+    "echo \"display \${DISPLAY:-none}\" > '$D/greeter.env'; '$PROBE' globals > '$D/greeter.globals'; exit 3" \
+    > "$D/greeter.log" 2>&1 &
+greeter=$!
+n=0
+while kill -0 "$greeter" 2>/dev/null && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
+if kill -0 "$greeter" 2>/dev/null; then fail "--greeter ends with its command"; kill -KILL "$greeter"; fi
+wait "$greeter"
+status=$?
+[ "$status" -eq 3 ] && pass "--greeter exits as its command did" || fail "--greeter: exit $status, not 3"
+[ ! -e "$D/greeter-config/livia" ] && pass "--greeter writes no config" || fail "--greeter wrote a config"
+check "--greeter: no X display" "$D/greeter.env" "display none"
+check "--greeter: the command could connect" "$D/greeter.globals" "global wl_compositor"
+check_not "--greeter: no title bars offered" "$D/greeter.globals" "zxdg_decoration_manager_v1"
+XDG_CONFIG_HOME="$D/greeter-config" "$LIVIA" --greeter "kill -KILL \$\$" > "$D/greeter2.log" 2>&1
+status=$?
+[ "$status" -eq 137 ] && pass "--greeter: a killed command is 128 + its signal" || fail "--greeter: exit $status, not 137"
+
+if grep -q -E 'ERROR: (Address|Leak)Sanitizer|runtime error' "$D/livia.log" "$D/livia2.log" "$D/first.log" \
+    "$D/greeter.log" "$D/greeter2.log"; then
     fail "clean under the sanitizers (see $D/livia*.log)"
 else
     pass "clean under the sanitizers"

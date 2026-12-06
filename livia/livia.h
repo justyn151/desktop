@@ -279,6 +279,8 @@ struct livia {
     int watch_fd; /* The fd the event loop polls for the config's watch. */
     struct wl_event_source *watch_source;
     pid_t startup; /* -s's command, ended with livia. */
+    bool greeter; /* --greeter: the login screen, ending with its command. */
+    int greeter_status; /* That command's exit status, livia's own. */
 
     struct wl_listener new_output, layout_change, new_input, new_toplevel, new_popup, new_decoration, new_layer;
     struct wl_listener cursor_motion, cursor_motion_absolute, cursor_button, cursor_axis, cursor_frame;
@@ -390,6 +392,7 @@ void outputs_configure(void);
 
 /* config.c */
 bool config_setup(const char *path);
+void config_setup_greeter(void);
 void config_finish(void);
 const struct binding *config_binding(uint32_t mods, xkb_keysym_t sym);
 void config_rules(const char *app_id, const char *title, struct rule_result *result);

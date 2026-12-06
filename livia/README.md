@@ -18,6 +18,12 @@ ext-foreign-toplevel-list identifier in `livia-mode-v1` version 3, most
 recently focused first, so callia's switcher shows live thumbnails in the
 order they were used.
 
+For login, livia has a greeter mode: `livia --greeter CMD` runs CMD alone,
+as greetd's greeter (login's wrapper runs `callia greeter` in it). It reads
+no `livia.conf` and writes nothing into the greeter user's home, so it has
+no bindings but VT switching. It has no XWayland and no title bars, and it
+exits when CMD does, with CMD's status. See [login/](../login/README.md).
+
 0.7 brought tiling. mod + space switches the whole desktop between
 floating and tiling as Hyprland's dwindle: a new window splits the focused
 one's space in half along its longer side (mod + right drag moves a split,
@@ -269,7 +275,9 @@ maximize and snapping use and given back when they go, exclusive and
 on-demand keyboard focus; the workspaces seen through dwl's IPC as tags
 are shown, filled and emptied; and the lock, which holds the keys and the
 pointer, stays locked when its locker is killed, and is unlocked by
-another. For 0.9: a rule by title giving size and position, one by app ID
+another. For login 0.1, `--greeter`: livia exits as its command did (128 +
+the signal when it's killed), writes no config, gives the command no X
+display and offers no title bars. For 0.9: a rule by title giving size and position, one by app ID
 giving a tag, `title_bar = false` refusing a bar asked for, the title bar's
 height, `[input]`'s layout and repeat reaching the windows, open ones
 included, and `[monitor]`'s mode and scale; and mistakes: a bad value
