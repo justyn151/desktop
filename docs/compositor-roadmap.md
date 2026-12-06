@@ -248,6 +248,18 @@ Automated (`make check`, headless, 2026-12-06, 151 of 151, three times in a row)
 - Tiling mode is dwl's: master and stack, directional focus and swap, gaps from the config, focus follows the mouse, borders without title bars. Windows marked floating (rules, super + middle click, dialogs) stay floating over the tiles.
 - The mode protocol: a small protocol of the compositor's own that sends the mode and lets a client switch it. callia's backend reads it into `compositor.mode`, so the bar can follow it (0.8) and a component can switch it. Named `livia-mode-v1`; its version 2 also sends how livia's title bars look (height, buttons, font, tint, the resize margin, the double-click time), again on every `livia.conf` change, so callia's apps draw a bar that matches (callia 0.10, asked 2026-12-06). Tiled windows get xdg-shell's `tiled_*` states, which is how those bars know to hide in tiling mode.
 
+Code done 2026-12-06 (5,268 lines; the binary 676 KB, 141 KB stripped). Where it differs from the list above, or adds to it:
+
+- Tiles are per output, by where each window's floating box is. A new window becomes the master, as in dwl; swapping trades places in the order. mfact starts at 0.55 and nmaster at 1, changed by keys (`mfact`, `nmaster`), not saved.
+- Tiled windows have no title bar and a border in wall's palette (`border_active` focused, `border_inactive` otherwise), `[appearance] border_width` wide, and all four `tiled_*` states. A floating window in tiling mode keeps its title bar, over the tiles in a layer of its own.
+- Floating over the tiles: dialogs (a parent, or X11's dialog, splash, utility and toolbar types, or modal), windows of one size, and `[rule]`s with `floating = true`, which arrive here ahead of 0.9 (only `app_id` and `floating` so far; each rule starts at its `app_id`, since desk's INI reader doesn't mark where a section begins). mod + middle click and `toggle-floating` switch one; dragging or resizing a tiled window floats it from its tile.
+- Focus follows the pointer in tiling mode, raising nothing. Snapping is floating mode's only.
+- `[gaps] inner` and `outer` (8 each), `gaps STEP` and `toggle-gaps` keys; `[mode] default` is what livia starts in, and saving the file leaves the running mode alone.
+- `livia-mode-v1` is version 1 (`livia/protocols/`): a `mode` event on binding and on every change, and `set_mode`; version 2's title-bar look is callia 0.10's. callia binds it: `compositor.mode()` and `compositor.set_mode()`. dwl's IPC carries the mode too, as the layouts `><>` and `[]=`, and its `set_layout` switches it.
+- The default `livia.conf` carries dwl's float rules (net, blue, vol, wall's browser, view, page, the file picker) and dwl's tiling keys: mod + space, mod + shift + space, mod + ctrl + h and l, mod + i and shift + i, mod + minus and equal, mod + shift + g.
+
+Automated (`make check`, headless, 2026-12-06, 176 of 176, three times in a row): the mode protocol both ways and super + space; a lone tile inside the gaps, with its border; a new window taking the master at mfact, the stack sharing the height with a gap; focus following the pointer; swapping into the master; mfact; toggle-floating giving a window its own size back; a rule's window floating centred over the tiles; dragging a tiled window floating it at its tile's size; toggle-gaps; nmaster; back to floating, every window at its floating size.
+
 ### Checks
 
 - [ ] Switching modes with five windows open and back again: every window returns to its floating place
