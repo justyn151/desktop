@@ -329,8 +329,6 @@ int main(int argc, char **argv)
         livia.layers[i] = wlr_scene_tree_create(&livia.scene->tree);
     livia.tags = 1;
     livia.tiling = livia.config.tiling; /* [mode] default; a reload leaves the mode alone. */
-    livia.mfact = 0.55f;
-    livia.nmaster = 1;
     if (wlr_renderer_get_texture_formats(livia.renderer, WLR_BUFFER_CAP_DMABUF))
         wlr_scene_set_linux_dmabuf_v1(livia.scene,
                                       wlr_linux_dmabuf_v1_create_with_renderer(livia.display, 5, livia.renderer));

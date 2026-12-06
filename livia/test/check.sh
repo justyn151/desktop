@@ -173,8 +173,6 @@ super+7 = view 7
 super+space = toggle-mode
 super+shift+space = toggle-floating
 super+shift+h = swap left
-super+ctrl+l = mfact +5
-super+i = nmaster +1
 super+shift+g = toggle-gaps
 
 super+h = focus left
@@ -703,8 +701,9 @@ send "key super+q"
 wait_for "$D/L.log" "L gone" || fail "L closed"
 
 # 0.7: tiling, on tag 7, which nothing else has used. 1280x720, gaps 8
-# round and between, borders 2, mfact 0.55: a lone window's tile is
-# 8,8 1264x704, its inside 1260x700 from 10,10.
+# round and between, borders 2: a lone window's tile is 8,8 1264x704, its
+# inside 1260x700 from 10,10. Hyprland's dwindle: a new window halves the
+# focused one's tile along its longer side, 628 and 628 with a gap of 8.
 echo "-- 0.7"
 send "key super+7"
 send "move 1 1"
@@ -718,27 +717,38 @@ pids="$pids $!"
 check "a lone window fills the screen within the gaps" "$D/T1.log" "T1 configure 1260 700"
 OFF="1 1"
 check_hit "inside its border" "$D/T1.log" T1 20 20 10 10
-# A new window is the master, at 0.55 of 1256 (gaps out): 691 wide; the
-# stack 565 from x 707.
 "$PROBE" window T2 420 310 > "$D/T2.log" 2>&1 &
 pids="$pids $!"
-check "a new window takes the master" "$D/T2.log" "T2 configure 687 700"
-check "the old one goes to the stack" "$D/T1.log" "T1 configure 561 700"
+check "a second window splits the first's tile, side by side" "$D/T2.log" "T2 configure 624 700"
+check "the first keeps the left half" "$D/T1.log" "T1 configure 624 700"
 "$PROBE" window T3 440 320 > "$D/T3.log" 2>&1 &
 pids="$pids $!"
-check "a third: master" "$D/T3.log" "T3 configure 687 700"
-check "the stack shares the height, a gap between" "$D/T1.log" "T1 configure 561 344"
-m=$(mark "$D/T1.log")
-check_hit "the stack's second, under the first" "$D/T1.log" T1 720 380 11 14
+check "a third splits the focused second, one above the other" "$D/T3.log" "T3 configure 624 344"
+check "the second keeps the top" "$D/T2.log" "T2 configure 624 344"
+check_hit "the third under it" "$D/T3.log" T3 700 380 54 14
+m=$(mark "$D/T1.log"); m2=$(mark "$D/T2.log"); m3=$(mark "$D/T3.log")
+check_hit "the first, back on the left" "$D/T1.log" T1 100 380 90 370
 check_since "focus follows the pointer" "$D/T1.log" "$m" "T1 focus"
+"$PROBE" window T4 300 300 > "$D/T4.log" 2>&1 &
+pids="$pids $!"
+check "a fourth splits the focused first, not the last" "$D/T4.log" "T4 configure 624 344"
+check_since "the first keeps its top half" "$D/T1.log" "$m" "T1 configure 624 344"
+check_hit "the others stay where they were: the second's far corner" "$D/T2.log" T2 1269 353 623 343
+check_hit "and the third's" "$D/T3.log" T3 1269 709 623 343
+check_hit "the fourth, under the first" "$D/T4.log" T4 100 600 90 234
+m=$(mark "$D/T1.log")
+send "key super+q"
+wait_for "$D/T4.log" "T4 gone" || fail "T4 closed"
+check_since "closed, its space goes back to the one it split" "$D/T1.log" "$m" "T1 configure 624 700"
+m=$(mark "$D/T1.log"); m3=$(mark "$D/T3.log")
+check_hit "the third, bottom right" "$D/T3.log" T3 900 500 254 134
 send "key super+shift+h"
-check_since "swap left: into the master" "$D/T1.log" "$m" "T1 configure 687 700"
-send "key super+ctrl+l"
-check_since "mfact +5: the master 754 wide" "$D/T1.log" "$m" "T1 configure 750 700"
+check_since "swap left: the third takes the left half" "$D/T3.log" "$m3" "T3 configure 624 700"
+check_since "the first its place" "$D/T1.log" "$m" "T1 configure 624 344"
+m=$(mark "$D/T3.log"); m2=$(mark "$D/T2.log")
 send "key super+shift+space"
-check_since "toggle-floating: back to its own size" "$D/T1.log" "$m" "T1 configure 400 300"
-check "T2 takes the master (the swap put T3 last)" "$D/T2.log" "T2 configure 750 700"
-check "T3 the stack, 502 wide" "$D/T3.log" "T3 configure 498 700"
+check_since "toggle-floating: back to its own size" "$D/T3.log" "$m" "T3 configure 440 320"
+check_since "its space to the one that split it" "$D/T2.log" "$m2" "T2 configure 624 700"
 "$PROBE" window FR 300 200 > "$D/FR.log" 2>&1 &
 pids="$pids $!"
 check "a rule's window opens" "$D/FR.log" "FR focus"
@@ -746,17 +756,16 @@ OFF="1 700"
 check_hit "floating, centred over the tiles" "$D/FR.log" FR 500 270 10 10
 send "key super+q"
 wait_for "$D/FR.log" "FR gone" || fail "FR closed"
-# T3, the stack (770,8 502x704), dragged: it floats, from its tile.
-m2=$(mark "$D/T2.log"); m3=$(mark "$D/T3.log")
+# T1, on the right (644,8 628x704), dragged: it floats, from its tile.
+m1=$(mark "$D/T1.log"); m2=$(mark "$D/T2.log")
 drag left 1000 400 900 300
-check_since "a tiled window dragged floats, its tile's size" "$D/T3.log" "$m3" "T3 configure 502 704"
-check_since "the master has the screen" "$D/T2.log" "$m2" "T2 configure 1260 700"
+check_since "a tiled window dragged floats, its tile's size" "$D/T1.log" "$m1" "T1 configure 628 704"
+check_since "the last tile has the screen" "$D/T2.log" "$m2" "T2 configure 1260 700"
 send "key super+shift+g"
 check_since "toggle-gaps: none" "$D/T2.log" "$m2" "T2 configure 1276 716"
 send "key super+shift+space"
-check_since "tiled again: the stack, 512 wide" "$D/T3.log" "$m3" "T3 configure 508 716"
-send "key super+i"
-check_since "nmaster +1: both masters, one above the other" "$D/T2.log" "$m2" "T2 configure 1276 356"
+check_since "tiled again: back in its half" "$D/T1.log" "$m1" "T1 configure 636 716"
+check_since "the other in the other half" "$D/T2.log" "$m2" "T2 configure 636 716"
 m2=$(mark "$D/T2.log")
 "$PROBE" mode floating > "$D/mode2.log" 2>&1 &
 pids="$pids $!"
@@ -767,7 +776,7 @@ for w in T1 T2 T3; do
     send "move 1 1"
     send "key super+7"
 done
-pkill -f "probe window T[123]" 2>/dev/null
+pkill -f "probe window T[1234]" 2>/dev/null
 send "key super+1"
 
 send "key super+shift+q"

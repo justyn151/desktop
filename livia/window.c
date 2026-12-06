@@ -3,6 +3,7 @@
    and sticky. */
 #include "livia.h"
 
+#include <limits.h>
 #include <stdlib.h>
 #include <wlr/types/wlr_cursor.h>
 #include <wlr/types/wlr_output_layout.h>
@@ -604,28 +605,83 @@ static int inner_gap(int length, int slots)
     return gap < room ? gap : room > 0 ? room : 0;
 }
 
-static int compare_order(const void *a, const void *b)
-{
-    long x = (*(struct window *const *)a)->order, y = (*(struct window *const *)b)->order;
-    return (x > y) - (x < y);
-}
-
 #define TILES_MAX 256
 
-/* dwl's master and stack on one output: the master column at mfact of the
-   width with nmaster windows, the rest stacked beside it, gaps between and
-   round. */
+static bool tiles_on(const struct window *window, struct wlr_output *output)
+{
+    return window->mapped && window_visible(window) && window_tiled(window) && window_output(window) == output;
+}
+
+/* PARENT's next child in the split tree after order AFTER, among those with
+   a tile here or below them. */
+static struct window *next_child(const struct window *parent, long after)
+{
+    struct window *window, *best = NULL;
+    wl_list_for_each(window, &livia.windows, link) {
+        if (window->split_parent == parent && window->split_live && window->order > after &&
+            (!best || window->order < best->order))
+            best = window;
+    }
+    return best;
+}
+
+/* Halves REGION along its longer side: REGION keeps the first half, SECOND
+   gets the other, a gap between. */
+static void split_box(struct wlr_box *region, struct wlr_box *second)
+{
+    *second = *region;
+    bool across = region->width >= region->height;
+    int length = across ? region->width : region->height, gap = inner_gap(length, 2);
+    int first = (length - gap) / 2 > 1 ? (length - gap) / 2 : 1, rest = length - first - gap > 1 ? length - first - gap : 1;
+    if (across)
+        region->width = first, second->x += first + gap, second->width = rest;
+    else
+        region->height = first, second->y += first + gap, second->height = rest;
+}
+
+/* Hyprland's dwindle: WINDOW was split by each of its children in turn,
+   each taking half of what it had left, the child's own children splitting
+   that half. A window without a tile here (another output or tag, floating,
+   minimized) leaves its space to its children, the last of them holding
+   what's left, as Hyprland gives a closed window's space to its sibling. */
+static void tile_tree(struct window *window, struct wlr_box region, struct wlr_output *output, int depth)
+{
+    if (depth > TILES_MAX)
+        return;
+    bool here = window && tiles_on(window, output);
+    struct window *child = next_child(window, LONG_MIN);
+    while (child) {
+        struct window *next = next_child(window, child->order);
+        if (!here && !next) {
+            tile_tree(child, region, output, depth + 1);
+            return;
+        }
+        struct wlr_box second;
+        split_box(&region, &second);
+        tile_tree(child, second, output, depth + 1);
+        child = next;
+    }
+    if (here)
+        window->tile = region;
+}
+
+/* The tiles on one output, within the outer gaps. */
 static void tile_output(struct wlr_output *output)
 {
-    struct window *tiles[TILES_MAX], *window;
-    int n = 0;
+    struct window *window;
+    bool any = false;
+    wl_list_for_each(window, &livia.windows, link)
+        window->split_live = false;
     wl_list_for_each(window, &livia.windows, link) {
-        if (n < TILES_MAX && window_visible(window) && window_tiled(window) && window_output(window) == output)
-            tiles[n++] = window;
+        if (!tiles_on(window, output))
+            continue;
+        any = true;
+        struct window *up = window;
+        for (int depth = 0; up && !up->split_live && depth <= TILES_MAX; ++depth, up = up->split_parent)
+            up->split_live = true;
     }
-    if (!n)
+    if (!any)
         return;
-    qsort(tiles, (size_t)n, sizeof *tiles, compare_order);
     struct wlr_box area = output_usable(output);
     int outer = livia.gaps_off ? 0 : livia.config.gap_outer + livia.gap_change;
     if (outer > 0) {
@@ -633,24 +689,62 @@ static void tile_output(struct wlr_output *output)
         int y = outer < (area.height - 1) / 2 ? outer : (area.height - 1) / 2;
         area.x += x, area.y += y, area.width -= 2 * x, area.height -= 2 * y;
     }
-    int masters = n < livia.nmaster ? n : livia.nmaster, stacks = n - masters;
-    bool split = masters && stacks;
-    int column_gap = inner_gap(area.width, split ? 2 : 1);
-    int column_width = area.width - column_gap > 1 ? area.width - column_gap : 1;
-    int master_width = split ? (int)(column_width * livia.mfact + 0.5f) : masters ? column_width : 0;
-    if (split && master_width > column_width - 1)
-        master_width = column_width - 1;
-    int x[2] = {area.x, area.x + (split ? master_width + column_gap : 0)};
-    int widths[2] = {master_width, column_width - master_width > 1 ? column_width - master_width : 1};
-    int remaining[2] = {masters, stacks}, y[2] = {0, 0};
-    int row_gap[2] = {inner_gap(area.height, masters), inner_gap(area.height, stacks)};
-    for (int i = 0; i < n; ++i) {
-        int column = i >= masters;
-        int height = (area.height - y[column] - row_gap[column] * (remaining[column] - 1)) / remaining[column];
-        tiles[i]->tile = (struct wlr_box){x[column], area.y + y[column], widths[column], height > 1 ? height : 1};
-        y[column] += height + row_gap[column];
-        --remaining[column];
+    tile_tree(NULL, area, output, 0);
+}
+
+/* A new window splits the focused one, or else the newest tiled on OUTPUT. */
+static void split_attach(struct window *window, struct wlr_output *output)
+{
+    struct window *parent = window_focused(), *other;
+    if (!parent || parent == window || !parent->mapped || parent->floating || !window_visible(parent)) {
+        parent = NULL;
+        wl_list_for_each(other, &livia.windows, link) {
+            if (other != window && other->mapped && !other->floating && window_visible(other) &&
+                window_output(other) == output && (!parent || other->order > parent->order))
+                parent = other;
+        }
     }
+    window->split_parent = parent;
+    window->order = ++livia.next_order;
+}
+
+/* Out of the tree, its place to its last child, which takes its earlier
+   siblings as its first children: the other tiles stay where they were. */
+static void split_detach(struct window *window)
+{
+    struct window *last = NULL, *other;
+    wl_list_for_each(other, &livia.windows, link) {
+        if (other->split_parent == window && (!last || other->order > last->order))
+            last = other;
+    }
+    if (last) {
+        wl_list_for_each(other, &livia.windows, link) {
+            if (other->split_parent == window && other != last)
+                other->split_parent = last;
+        }
+        last->split_parent = window->split_parent;
+        last->order = window->order;
+    }
+    window->split_parent = NULL;
+}
+
+/* Two windows trade places in the tree. */
+static void split_swap(struct window *a, struct window *b)
+{
+    struct window *other;
+    wl_list_for_each(other, &livia.windows, link) {
+        if (other == a || other == b)
+            continue;
+        if (other->split_parent == a)
+            other->split_parent = b;
+        else if (other->split_parent == b)
+            other->split_parent = a;
+    }
+    struct window *parent = a->split_parent;
+    a->split_parent = b->split_parent == a ? b : b->split_parent;
+    b->split_parent = parent == b ? a : parent;
+    long order = a->order;
+    a->order = b->order, b->order = order;
 }
 
 static void tile_all(void)
@@ -705,19 +799,6 @@ void window_set_mode(bool tiling)
 void window_toggle_mode(void)
 {
     window_set_mode(!livia.tiling);
-}
-
-void window_mfact(int percent)
-{
-    float mfact = livia.mfact + percent / 100.0f;
-    livia.mfact = mfact < 0.1f ? 0.1f : mfact > 0.9f ? 0.9f : mfact;
-    window_layout();
-}
-
-void window_nmaster(int step)
-{
-    livia.nmaster = livia.nmaster + step < 0 ? 0 : livia.nmaster + step;
-    window_layout();
 }
 
 void window_gaps(int step)
@@ -873,9 +954,8 @@ void window_swap_direction(enum direction direction)
     if (!target)
         return;
     if (window_tiled(focused) && window_tiled(target)) {
-        /* Tiled, they trade places in the order. */
-        long order = focused->order;
-        focused->order = target->order, target->order = order;
+        /* Tiled, they trade places in the tree. */
+        split_swap(focused, target);
         window_layout();
         input_pointer_focus(0);
         return;
@@ -914,7 +994,7 @@ void window_show(struct window *window, struct window *parent, int width, int he
     window->mapped = true;
     window->tags = parent ? parent->tags : livia.tags;
     window->box.width = width, window->box.height = height + window_box_title(window);
-    window->order = --livia.next_order;
+    split_attach(window, output_at(livia.cursor->x, livia.cursor->y));
     /* In tiling mode a dialog, or a window of one size, floats. */
     window->floating = window->floating || parent || config_floats(window_app_id(window));
     double x, y;
@@ -967,6 +1047,7 @@ void window_hide(struct window *window, bool remember)
         places_remember(app_id, &window->box);
     wlr_log(WLR_DEBUG, "livia: unmapped %s", app_id ? app_id : "?");
     wlr_scene_node_set_enabled(&window->tree->node, false);
+    split_detach(window);
     window_layout(); /* The tiles close up. */
     if (focused)
         focus_top(window); /* To the one focused before it. */

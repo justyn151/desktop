@@ -100,7 +100,6 @@ static const struct {
     {"snap", ACTION_SNAP, DIRECTION},       {"minimize", ACTION_MINIMIZE, NONE},
     {"restore", ACTION_RESTORE, NONE},      {"toggle-mode", ACTION_TOGGLE_MODE, NONE},
     {"toggle-floating", ACTION_TOGGLE_FLOATING, NONE},
-    {"mfact", ACTION_MFACT, STEP},          {"nmaster", ACTION_NMASTER, STEP},
     {"gaps", ACTION_GAPS, STEP},            {"toggle-gaps", ACTION_TOGGLE_GAPS, NONE},
 };
 

@@ -28,8 +28,7 @@ struct wlr_compositor;
 enum action {
     ACTION_SPAWN, ACTION_CLOSE, ACTION_QUIT, ACTION_VIEW, ACTION_TAG, ACTION_FOCUS, ACTION_SWAP,
     ACTION_FULLSCREEN, ACTION_MAXIMIZE, ACTION_ON_TOP, ACTION_STICKY, ACTION_BRIGHTNESS, ACTION_SNAP, ACTION_MINIMIZE,
-    ACTION_RESTORE, ACTION_TOGGLE_MODE, ACTION_TOGGLE_FLOATING, ACTION_MFACT, ACTION_NMASTER, ACTION_GAPS,
-    ACTION_TOGGLE_GAPS,
+    ACTION_RESTORE, ACTION_TOGGLE_MODE, ACTION_TOGGLE_FLOATING, ACTION_GAPS, ACTION_TOGGLE_GAPS,
 };
 
 enum direction { DIRECTION_LEFT, DIRECTION_RIGHT, DIRECTION_UP, DIRECTION_DOWN };
@@ -38,7 +37,7 @@ struct binding {
     uint32_t mods; /* WLR_MODIFIER_*. */
     xkb_keysym_t sym;
     enum action action;
-    int argument; /* A tag (0 to 8), a direction, or a step: brightness's, mfact's or gaps' (+5, -2). */
+    int argument; /* A tag (0 to 8), a direction, or a step: brightness's or gaps' (+5, -2). */
     char *command; /* ACTION_SPAWN's, through sh -c. */
 };
 
@@ -96,9 +95,11 @@ struct window {
     unsigned minimized_order; /* Higher for the more recently minimized. */
 
     /* Tiling: marked to float over the tiles (a dialog, a rule, by hand),
-       else tiled in order (lowest first, the master) at tile. */
+       else tiled at tile, in Hyprland's dwindle tree. */
     bool floating;
-    long order;
+    struct window *split_parent; /* The window it split, NULL for a root. */
+    long order; /* Among the windows that split the same one, the earlier first. */
+    bool split_live; /* While tiling: a tile here or below. */
     struct wlr_box tile;
     struct wlr_scene_rect *border[4]; /* Tiled, around it. */
 
@@ -194,13 +195,11 @@ struct livia {
         struct wlr_scene_rect *outline; /* That zone, shown. */
     } grab;
 
-    /* Tiling: the mode, and dwl's master and stack. */
+    /* Tiling: the mode, and Hyprland's dwindle. */
     bool tiling;
-    float mfact;
-    int nmaster;
+    long next_order;
     int gap_change; /* Added to the config's gaps by the gaps keys. */
     bool gaps_off;
-    long next_order; /* Decreasing: a new window becomes the master. */
     struct config config;
     char *config_path;
     int watch_fd; /* The fd the event loop polls for the config's watch. */
@@ -239,8 +238,6 @@ void window_layout(void);
 void window_set_floating(struct window *window, bool floating);
 void window_toggle_mode(void);
 void window_set_mode(bool tiling);
-void window_mfact(int percent);
-void window_nmaster(int step);
 void window_gaps(int step);
 void window_toggle_gaps(void);
 void window_hover(struct window *window);

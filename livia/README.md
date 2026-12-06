@@ -6,8 +6,8 @@ belongs to windows. The plan, 0.1 to 1.0, is in
 [docs/compositor-roadmap.md](../docs/compositor-roadmap.md).
 
 This is 0.7, tiling. mod + space switches the whole desktop between
-floating and dwl's tiling: the newest window the master, the rest stacked
-beside it, gaps between, focus following the pointer, borders in wall's
+floating and tiling as Hyprland's dwindle: a new window splits the focused
+one's space in half along its longer side, gaps between, focus following the pointer, borders in wall's
 palette and no title bars. Dialogs, windows of one size and the apps a
 `[rule]` names (dwl's: net, blue, vol, view, page, wall's browser, the file
 picker) float over the tiles; mod + middle click floats or tiles one.
@@ -215,8 +215,9 @@ resistance. For 0.4: title bars given and not, by what each app asks;
 the bar above the window, its clicks not the window's, dragging, double
 clicking, the three buttons, the edges resizing, snapping by the bar, and a
 palette rewritten mid-run. For 0.7: the mode by key and by protocol;
-tile sizes worked out by hand from dwl's layout (a lone tile, master and
-stack, two in the stack, mfact, nmaster, no gaps); borders; focus following
+tile sizes worked out by hand for dwindle (a lone tile, side by side, the
+second split one above the other, a split after the focused window, no
+gaps); borders; focus following
 the pointer; swapping; floating by key, by rule and by dragging; and every
 window back at its size floating again. For 0.6, with `xprobe`, an X11 client on
 xcb: XWayland started only for the first X11 app; X11 windows placed under
@@ -242,7 +243,7 @@ livia with no clients shows it on the GPU renderer and not on pixman.
 view and Helium (`--ozone-platform=wayland`) open and map in a headless
 livia on the GPU renderer, with no sanitizer reports of livia's own.
 
-0.7, automated (2026-12-06): `make check` passes, 176 of 176, three times
+0.7, automated (2026-12-06): `make check` passes, 183 of 183, four times
 in a row.
 
 0.7, by hand, from a TTY:

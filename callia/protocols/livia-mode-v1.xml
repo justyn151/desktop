@@ -7,13 +7,13 @@
   <interface name="livia_mode_manager_v1" version="1">
     <description summary="the desktop's mode: floating or tiling">
       livia lays the whole desktop out one of two ways: windows floating,
-      or tiled master and stack. A client binds this global to follow the
+      or tiled as Hyprland's dwindle. A client binds this global to follow the
       mode (callia's bar shows it) and to switch it.
     </description>
 
     <enum name="mode">
       <entry name="floating" value="0" summary="windows float where they're put"/>
-      <entry name="tiling" value="1" summary="windows tile, master and stack"/>
+      <entry name="tiling" value="1" summary="windows tile, dwindle"/>
     </enum>
 
     <request name="destroy" type="destructor">

@@ -42,8 +42,6 @@ static bool run_binding(const struct binding *binding)
     case ACTION_BRIGHTNESS: brightness(binding->argument); return true;
     case ACTION_RESTORE: window_restore_minimized(); return true;
     case ACTION_TOGGLE_MODE: window_toggle_mode(); return true;
-    case ACTION_MFACT: window_mfact(binding->argument); return true;
-    case ACTION_NMASTER: window_nmaster(binding->argument); return true;
     case ACTION_GAPS: window_gaps(binding->argument); return true;
     case ACTION_TOGGLE_GAPS: window_toggle_gaps(); return true;
     default: break;
