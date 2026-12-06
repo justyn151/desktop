@@ -201,7 +201,6 @@ screenshots:
   buttons shown from logind's answers (not pressed). All of it under ASan
   and UBSan.
 
-Logging in through greetd itself works on the laptop. Still to check on
-hardware: the layout menu with a real keyboard (headless, probe's virtual
-keyboard brings its own keymap), the power buttons, avatars, and a second
-user.
+On the laptop, through greetd itself: logging in, the layout menu with a
+real keyboard, the power buttons and a second user. Still to check there:
+an avatar picture.

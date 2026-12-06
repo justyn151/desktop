@@ -77,7 +77,7 @@ Built 2026-12-06. The layouts are livia's to set: livia-mode-v1 version 4 has `s
 - Done: `greeter.users` with avatars, `greeter.sessions`, `greeter.layouts`, `greeter.power`, `greeter.capslock`, `greeter.prompt` for conversations beyond one password.
 - Done: the `callia` theme grows SDDM's usual screen: users as a row of avatars (the last one chosen), a session menu, a layout menu, Caps Lock warning, suspend, reboot and power off, the hostname, the battery.
 - Done: `/etc/login.conf` with its options above (but autologin), last user and session remembered.
-- Left: on the laptop, the layout menu with a real keyboard, the power buttons, avatars, a second user.
+- Done: on the laptop (2026-12-07), the layout menu with a real keyboard, the power buttons and a second user. Left: an avatar from AccountsService or `/var/lib/login/USER/`.
 
 ## 0.3: Styling
 
