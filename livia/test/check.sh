@@ -757,26 +757,31 @@ OFF="1 700"
 check_hit "floating, centred over the tiles" "$D/FR.log" FR 500 270 10 10
 send "key super+q"
 wait_for "$D/FR.log" "FR gone" || fail "FR closed"
-# T1, on the right (644,8 628x704), dragged: it floats, from its tile.
+# T1, on the right (644,8 628x704), dragged onto T2 on the left: they
+# trade places, both still tiled.
 m1=$(mark "$D/T1.log"); m2=$(mark "$D/T2.log")
-drag left 1000 400 900 300
-check_since "a tiled window dragged floats, its tile's size" "$D/T1.log" "$m1" "T1 configure 628 704"
+drag left 1000 400 300 400
+check_hit "a tile dropped on another: the other takes its place" "$D/T2.log" T2 1000 400 354 390
+check_hit "and it the other's" "$D/T1.log" T1 300 400 290 390
+none_since "neither floats" "$D/T1.log" "$m1" "T1 configure 628 704"
+send "key super+shift+space"
+check_since "toggle-floating: its own size" "$D/T1.log" "$m1" "T1 configure 400 300"
 check_since "the last tile has the screen" "$D/T2.log" "$m2" "T2 configure 1260 700"
 send "key super+shift+g"
 check_since "toggle-gaps: none" "$D/T2.log" "$m2" "T2 configure 1276 716"
 send "key super+shift+space"
 check_since "tiled again: back in its half" "$D/T1.log" "$m1" "T1 configure 636 716"
 check_since "the other in the other half" "$D/T2.log" "$m2" "T2 configure 636 716"
-# mod + right drag on T2 (0,0 640x720), from near its left edge: the line
+# mod + right drag on T1 (0,0 640x720), from near its left edge: the line
 # at its right edge, the only one, follows the pointer to 960.
 m1=$(mark "$D/T1.log"); m2=$(mark "$D/T2.log")
 drag right 100 360 960 360
-check_since "mod + right drag on a tile moves its split" "$D/T2.log" "$m2" "T2 configure 956 716"
-check_since "the other tile gives up the room" "$D/T1.log" "$m1" "T1 configure 316 716"
-none_since "and stays tiled, not at its floating size" "$D/T1.log" "$m1" "T1 configure 628 704"
+check_since "mod + right drag on a tile moves its split" "$D/T1.log" "$m1" "T1 configure 956 716"
+check_since "the other tile gives up the room" "$D/T2.log" "$m2" "T2 configure 316 716"
+none_since "and stays tiled, not at its floating size" "$D/T2.log" "$m2" "T2 configure 420 310"
 send "key super+o"
-check_since "toggle-split: one above the other, the ratio kept" "$D/T2.log" "$m2" "T2 configure 1276 536"
-check_since "the other below" "$D/T1.log" "$m1" "T1 configure 1276 176"
+check_since "toggle-split: one above the other, the ratio kept" "$D/T1.log" "$m1" "T1 configure 1276 536"
+check_since "the other below" "$D/T2.log" "$m2" "T2 configure 1276 176"
 m2=$(mark "$D/T2.log")
 "$PROBE" mode floating > "$D/mode2.log" 2>&1 &
 pids="$pids $!"

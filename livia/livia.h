@@ -153,7 +153,7 @@ struct output {
     struct wl_listener frame, request_state, destroy;
 };
 
-enum grab { GRAB_NONE, GRAB_MOVE, GRAB_RESIZE, GRAB_SPLIT };
+enum grab { GRAB_NONE, GRAB_MOVE, GRAB_RESIZE, GRAB_SPLIT, GRAB_SWAP };
 
 /* A drag's snap zone, beside the edges: the top edge maximizes. */
 #define SNAP_MAXIMIZE (1u << 8)
@@ -253,6 +253,7 @@ void window_toggle_mode(void);
 void window_set_mode(bool tiling);
 void window_gaps(int step);
 void window_toggle_split(void);
+void window_swap_tiles(struct window *a, struct window *b);
 bool window_splits_near(const struct window *window, double x, double y, struct window **across,
                         struct window **down);
 void window_split_drag(struct window *split, double pos);

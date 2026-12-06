@@ -249,6 +249,16 @@ static const char *resize_cursor(uint32_t edges)
    resized; snapped, it floats where it is first. */
 void input_grab(struct window *window, enum grab mode, uint32_t edges, bool swallow_release)
 {
+    if (mode == GRAB_MOVE && window_tiled(window)) {
+        /* Tiled, as in Hyprland: dropped on another tile, they trade places. */
+        window_focus(window);
+        livia.grab.mode = GRAB_SWAP;
+        livia.grab.window = window;
+        livia.grab.swallow_release = swallow_release;
+        wlr_seat_pointer_clear_focus(livia.seat);
+        wlr_cursor_set_xcursor(livia.cursor, livia.cursor_manager, "grabbing");
+        return;
+    }
     window_float_from_tile(window);
     if (mode == GRAB_RESIZE) {
         if (window->maximized || window->fullscreen)
@@ -281,13 +291,28 @@ void input_grab_end(void)
 
 #define DRAG_THRESHOLD 4 /* Pixels the pointer moves before a press is a drag. */
 
-/* The zone a dragged window snaps to, shaded under it while the button's
-   held. */
+/* The tile a dragged tile would trade places with, under the pointer. */
+static struct window *swap_target(void)
+{
+    struct hit hit;
+    struct window *target = window_at(livia.cursor->x, livia.cursor->y, &hit);
+    return target && target != livia.grab.window && window_tiled(target) ? target : NULL;
+}
+
+/* The zone a dragged window snaps to, or the tile a dragged tile swaps
+   with, shaded under it while the button's held. */
 static void show_zone(struct window *window)
 {
     struct wlr_box shown;
-    /* Snapping is floating mode's; tiling has the tiles. */
-    livia.grab.zone = livia.tiling ? 0 : window_snap_zone(livia.cursor->x, livia.cursor->y, &shown);
+    struct window *target = livia.grab.mode == GRAB_SWAP ? swap_target() : NULL;
+    if (target) {
+        shown = target->tile;
+        livia.grab.zone = 1;
+        window = target;
+    } else {
+        /* Snapping is floating mode's; tiling has the tiles. */
+        livia.grab.zone = livia.tiling ? 0 : window_snap_zone(livia.cursor->x, livia.cursor->y, &shown);
+    }
     if (!livia.grab.zone) {
         if (livia.grab.outline)
             wlr_scene_node_set_enabled(&livia.grab.outline->node, false);
@@ -311,6 +336,10 @@ static void show_zone(struct window *window)
 static void grab_motion(void)
 {
     struct window *window = livia.grab.window;
+    if (livia.grab.mode == GRAB_SWAP) {
+        show_zone(window);
+        return;
+    }
     if (livia.grab.mode == GRAB_SPLIT) {
         if (livia.grab.split_across)
             window_split_drag(livia.grab.split_across, livia.cursor->x);
@@ -424,7 +453,10 @@ static void cursor_button(struct wl_listener *listener, void *data)
         bool swallow = livia.grab.swallow_release;
         struct window *window = livia.grab.window;
         uint32_t zone = livia.grab.mode == GRAB_MOVE ? livia.grab.zone : 0;
+        struct window *target = livia.grab.mode == GRAB_SWAP ? swap_target() : NULL;
         input_grab_end();
+        if (target)
+            window_swap_tiles(window, target);
         if (zone)
             window_snap(window, zone, output_at(livia.cursor->x, livia.cursor->y));
         input_pointer_focus(event->time_msec);

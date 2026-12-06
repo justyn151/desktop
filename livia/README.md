@@ -219,7 +219,7 @@ palette rewritten mid-run. For 0.7: the mode by key and by protocol;
 tile sizes worked out by hand for dwindle (a lone tile, side by side, the
 second split one above the other, a split after the focused window, no
 gaps); borders; focus following
-the pointer; swapping; floating by key, by rule and by dragging; and every
+the pointer; swapping; floating by key and by rule; a tile dropped on another swapping with it; and every
 window back at its size floating again. For 0.6, with `xprobe`, an X11 client on
 xcb: XWayland started only for the first X11 app; X11 windows placed under
 a title bar or without one, as they ask, focused by a click on the bar,
@@ -244,7 +244,7 @@ livia with no clients shows it on the GPU renderer and not on pixman.
 view and Helium (`--ozone-platform=wayland`) open and map in a headless
 livia on the GPU renderer, with no sanitizer reports of livia's own.
 
-0.7, automated (2026-12-06): `make check` passes, 188 of 188, four times
+0.7, automated (2026-12-06): `make check` passes, 191 of 191, four times
 in a row.
 
 0.7, by hand, from a TTY:

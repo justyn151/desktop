@@ -768,6 +768,13 @@ static void split_swap(struct window *a, struct window *b)
     a->split_dir = b->split_dir, b->split_dir = dir;
 }
 
+/* Dropped on B, tiled A trades places with it. */
+void window_swap_tiles(struct window *a, struct window *b)
+{
+    split_swap(a, b);
+    window_layout();
+}
+
 /* The split at one edge of WINDOW's tile, ACROSS (a vertical line) or not:
    the one on the side SIDE (true: right or bottom), else the other. */
 static struct window *split_at_edge(const struct window *window, bool across, bool side)
@@ -1140,7 +1147,7 @@ void window_hide(struct window *window, bool remember)
         places_remember(app_id, &window->box);
     wlr_log(WLR_DEBUG, "livia: unmapped %s", app_id ? app_id : "?");
     wlr_scene_node_set_enabled(&window->tree->node, false);
-    if (livia.grab.mode == GRAB_SPLIT)
+    if (livia.grab.mode == GRAB_SPLIT || livia.grab.mode == GRAB_SWAP)
         input_grab_end();
     split_detach(window);
     window_layout(); /* The tiles close up. */
