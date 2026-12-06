@@ -209,6 +209,8 @@ static void layout_change(struct wl_listener *listener, void *data)
     }
     window_arrange_all();
     input_pointer_focus(0);
+    protocols_outputs_changed();
+    lock_arrange();
 }
 
 /* Signals */
@@ -323,6 +325,9 @@ int main(int argc, char **argv)
     wl_signal_add(&livia.layout->events.change, &livia.layout_change);
     livia.scene_layout = wlr_scene_attach_output_layout(livia.scene, livia.layout);
     wlr_xdg_output_manager_v1_create(livia.display, livia.layout);
+    protocols_setup();
+    if (!lock_setup())
+        return 1;
     livia.new_output.notify = new_output;
     wl_signal_add(&livia.backend->events.new_output, &livia.new_output);
 
@@ -381,6 +386,8 @@ int main(int argc, char **argv)
     wl_display_destroy_clients(livia.display);
     places_finish();
     decoration_finish();
+    protocols_finish();
+    lock_finish();
     wl_list_remove(&livia.new_decoration.link);
     wl_list_remove(&livia.new_layer.link);
     wl_list_remove(&livia.layout_change.link);

@@ -189,6 +189,8 @@ void window_new_popup(struct wl_listener *listener, void *data);
 struct window *window_at(double lx, double ly, struct hit *hit);
 struct window *window_from_toplevel(struct wlr_xdg_toplevel *toplevel);
 void window_arrange_all(void);
+bool window_surface_visible(struct wlr_surface *surface);
+void window_activate(struct window *window);
 struct wlr_box output_usable(struct wlr_output *output);
 int window_title_height(const struct window *window);
 void window_set_minimized(struct window *window, bool minimized);
@@ -225,6 +227,18 @@ void input_keyboard_enter(struct wlr_surface *surface);
 bool config_setup(const char *path);
 void config_finish(void);
 const struct binding *config_binding(uint32_t mods, xkb_keysym_t sym);
+
+/* protocols.c: the desktop's other protocols. */
+void protocols_setup(void);
+void protocols_finish(void);
+void protocols_activity(void);
+void protocols_idle_check(void);
+void protocols_outputs_changed(void);
+
+/* lock.c: ext-session-lock-v1. */
+bool lock_setup(void);
+void lock_finish(void);
+void lock_arrange(void);
 
 /* layer.c: the layer shell. */
 void layer_new(struct wl_listener *listener, void *data);

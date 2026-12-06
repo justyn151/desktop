@@ -210,6 +210,34 @@ void window_arrange(struct window *window)
     wlr_scene_node_set_enabled(&window->tree->node, window_visible(window));
 }
 
+/* Whether a surface is on screen: a window's (or its popup's) only when the
+   window is shown; any other, as far as livia knows. For idle inhibit. */
+bool window_surface_visible(struct wlr_surface *surface)
+{
+    struct wlr_xdg_surface *xdg = wlr_xdg_surface_try_from_wlr_surface(wlr_surface_get_root_surface(surface));
+    while (xdg && xdg->role == WLR_XDG_SURFACE_ROLE_POPUP && xdg->popup->parent)
+        xdg = wlr_xdg_surface_try_from_wlr_surface(wlr_surface_get_root_surface(xdg->popup->parent));
+    struct window *window =
+        xdg && xdg->role == WLR_XDG_SURFACE_ROLE_TOPLEVEL ? window_from_toplevel(xdg->toplevel) : NULL;
+    return window ? window_visible(window) : surface->mapped;
+}
+
+/* Brought forward when it asks (xdg-activation): restored, its tag shown,
+   focused. */
+void window_activate(struct window *window)
+{
+    if (window->minimized)
+        window_set_minimized(window, false);
+    if (!window_visible(window) && window->tags) {
+        int tag = 0;
+        while (!(window->tags & (1u << tag)))
+            ++tag;
+        window_view(tag);
+    }
+    window_focus(window);
+    input_pointer_focus(0);
+}
+
 /* After the outputs or the bar's exclusive zone change. */
 void window_arrange_all(void)
 {
@@ -433,6 +461,7 @@ void window_set_minimized(struct window *window, bool minimized)
     else if (!minimized && window_visible(window))
         window_focus(window);
     input_pointer_focus(0);
+    protocols_idle_check();
 }
 
 /* The one minimized last, of those on the tag shown. */
@@ -462,6 +491,7 @@ void window_view(int tag)
     if (!focused || !window_visible(focused))
         focus_top(NULL);
     input_pointer_focus(0);
+    protocols_idle_check();
 }
 
 void window_tag(struct window *window, int tag)
@@ -471,6 +501,7 @@ void window_tag(struct window *window, int tag)
     if (!window_visible(window) && window_focused() == window)
         focus_top(window);
     input_pointer_focus(0);
+    protocols_idle_check();
 }
 
 /* Directions: the nearest window whose centre is that way, sideways
@@ -573,6 +604,7 @@ static void window_map(struct wl_listener *listener, void *data)
     if (window_visible(window))
         window_focus(window);
     input_pointer_focus(0);
+    protocols_idle_check();
 }
 
 static void window_unmap(struct wl_listener *listener, void *data)
@@ -591,6 +623,7 @@ static void window_unmap(struct wl_listener *listener, void *data)
     if (focused)
         focus_top(window); /* To the one focused before it. */
     input_pointer_focus(0);
+    protocols_idle_check();
 }
 
 static void window_commit(struct wl_listener *listener, void *data)

@@ -19,6 +19,7 @@
                              that exclusive zone and keyboard none,
                              exclusive or on_demand; printing configure W H
                              and what a window prints
+   probe globals             print the globals, "global NAME VERSION" each
    probe input               read commands from stdin and send them through
                              a virtual keyboard and pointer, in the first
                              output's pixels (printed first, as output W H):
@@ -104,9 +105,13 @@ static void output_scale(void *data, struct wl_output *o, int32_t factor)
 static const struct wl_output_listener output_listener = {
     .geometry = output_geometry, .mode = output_mode, .done = output_done, .scale = output_scale};
 
+static bool list_globals;
+
 static void registry_global(void *data, struct wl_registry *registry, uint32_t id, const char *interface,
                             uint32_t version)
 {
+    if (list_globals)
+        printf("global %s %u\n", interface, version);
     if (strcmp(interface, wl_compositor_interface.name) == 0)
         compositor = wl_registry_bind(registry, id, &wl_compositor_interface, 4);
     else if (strcmp(interface, wl_shm_interface.name) == 0)
@@ -573,12 +578,13 @@ static int input(int argc, char **argv, struct wl_display *display)
 int main(int argc, char **argv)
 {
     bool usage = argc < 2 || (strcmp(argv[1], "window") != 0 && strcmp(argv[1], "input") != 0 &&
-                              strcmp(argv[1], "layer") != 0) ||
+                              strcmp(argv[1], "layer") != 0 && strcmp(argv[1], "globals") != 0) ||
                  (strcmp(argv[1], "window") == 0 && argc < 3) || (strcmp(argv[1], "layer") == 0 && argc < 7);
     if (usage) {
         fprintf(stderr, "Usage: probe window NAME [W H [MINW MINH]] [move] [deco|csd]\n"
                         "       probe layer NAME LAYER ANCHOR SIZE EXCLUSIVE [KEYBOARD]\n"
-                        "       probe input\n");
+                        "       probe input\n"
+                        "       probe globals\n");
         return 2;
     }
     struct wl_display *display = wl_display_connect(NULL);
@@ -586,11 +592,14 @@ int main(int argc, char **argv)
         fprintf(stderr, "probe: can't connect\n");
         return 1;
     }
+    list_globals = strcmp(argv[1], "globals") == 0;
     struct wl_registry *registry = wl_display_get_registry(display);
     wl_registry_add_listener(registry, &registry_listener, NULL);
     wl_display_roundtrip(display);
-    int status;
-    if (strcmp(argv[1], "window") == 0) {
+    int status = 0;
+    if (list_globals) {
+        fflush(stdout);
+    } else if (strcmp(argv[1], "window") == 0) {
         name = argv[2];
         if (!compositor || !shm || !wm_base || !seat) {
             fprintf(stderr, "probe: missing a global\n");

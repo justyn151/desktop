@@ -87,10 +87,20 @@ static bool handle_binding(struct wlr_keyboard *keyboard, uint32_t keycode)
     return count > 0 && switch_vt(syms[0]);
 }
 
+static bool vt_binding(struct wlr_keyboard *keyboard, uint32_t keycode)
+{
+    const xkb_keysym_t *syms;
+    int count = xkb_state_key_get_syms(keyboard->xkb_state, keycode, &syms);
+    return count > 0 && switch_vt(syms[0]);
+}
+
 static void keyboard_key(struct wlr_keyboard *keyboard, struct wlr_keyboard_key_event *event)
 {
+    protocols_activity();
     uint32_t code = event->keycode;
-    if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED && handle_binding(keyboard, code + 8)) {
+    /* Locked, only VT switching: no binding reaches past the locker. */
+    if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED &&
+        (livia.locked ? vt_binding(keyboard, code + 8) : handle_binding(keyboard, code + 8))) {
         if (code < sizeof consumed)
             consumed[code] = true;
         return;
@@ -330,6 +340,7 @@ static void grab_motion(void)
 
 static void cursor_moved(uint32_t time)
 {
+    protocols_activity();
     if (livia.grab.mode != GRAB_NONE)
         grab_motion();
     else
@@ -377,6 +388,7 @@ static bool mod_click(struct window *window, uint32_t button)
 
 static void cursor_button(struct wl_listener *listener, void *data)
 {
+    protocols_activity();
     struct wlr_pointer_button_event *event = data;
     if (event->state == WL_POINTER_BUTTON_STATE_RELEASED && livia.grab.mode != GRAB_NONE) {
         bool swallow = livia.grab.swallow_release;
@@ -415,6 +427,7 @@ static void cursor_button(struct wl_listener *listener, void *data)
 
 static void cursor_axis(struct wl_listener *listener, void *data)
 {
+    protocols_activity();
     struct wlr_pointer_axis_event *event = data;
     wlr_seat_pointer_notify_axis(livia.seat, event->time_msec, event->orientation, event->delta,
                                  event->delta_discrete, event->source, event->relative_direction);

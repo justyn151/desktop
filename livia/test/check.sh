@@ -473,8 +473,22 @@ send "move 620 16"; send "click left"
 check_since "the close button" "$D/T.log" "$m" "T close"
 wait_for "$D/T.log" "T gone" || fail "T closed"
 
-# 0.5: the layer shell.
+# 0.5: the desktop's protocols, offered.
 echo "-- 0.5"
+"$PROBE" globals > "$D/globals.log" 2>&1
+missing=
+for global in zwlr_layer_shell_v1 ext_session_lock_manager_v1 zwlr_screencopy_manager_v1 \
+    ext_image_copy_capture_manager_v1 ext_output_image_capture_source_manager_v1 zwlr_data_control_manager_v1 \
+    ext_data_control_manager_v1 zwp_primary_selection_device_manager_v1 ext_idle_notifier_v1 \
+    zwp_idle_inhibit_manager_v1 zwlr_gamma_control_manager_v1 zwlr_output_manager_v1 \
+    zwlr_output_power_manager_v1 wp_cursor_shape_manager_v1 xdg_activation_v1 wp_viewporter \
+    wp_fractional_scale_manager_v1 wp_presentation wp_single_pixel_buffer_manager_v1 \
+    zwp_virtual_keyboard_manager_v1 zwlr_virtual_pointer_manager_v1; do # ext_workspace_manager_v1: part 4
+    grep -q "^global $global " "$D/globals.log" || missing="$missing $global"
+done
+[ -z "$missing" ] && pass "every protocol the desktop uses is offered" || fail "protocols missing:$missing"
+
+# The layer shell.
 "$PROBE" layer bar top bottom 40 40 > "$D/bar.log" 2>&1 &
 bar=$!
 pids="$pids $bar"
