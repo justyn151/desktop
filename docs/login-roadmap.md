@@ -28,7 +28,7 @@ It is not the authentication. greetd does that, through PAM, as root; login asks
   ```text
   metadata.conf     name, author, version, description, the screenshot, the login API version it needs
   theme.conf        the theme's options and their defaults (colours, background, fonts, layout choices)
-  main.lua          the screen, a callia component tree returned from a function
+  main.lua          the screen: returns a Layer, as a callia component does
   lib/              the theme's own modules, found by require
   assets/           images, videos, fonts
   preview.png       what Settings shows in the theme chooser
@@ -61,12 +61,14 @@ It is not the authentication. greetd does that, through PAM, as root; login asks
 
 ## 0.1: Log in
 
-- `livia --greeter CMD`, callia's greeter mode and its greetd service: `create_session`, `post_auth_message_response`, `start_session`, `cancel_session`, every message kind.
-- The theme loader: `metadata.conf`, `theme.conf`, `main.lua` in the restricted environment, `greeter.login`, `greeter.error`, `greeter.busy`.
-- The fallback theme, and the wrapper with `agreety` after three failures.
-- One theme, `callia`, as simple as it can be: background, clock, user field, password field, an error with a shake.
-- greetd's `config.toml` and the wrapper installed by `make install` with `PREFIX=/usr`.
-- Checked in QEMU first: a second user, wrong passwords, a theme with a syntax error, greetd restarted under it.
+Built 2026-12-06; checked against a stand-in for greetd, not yet against greetd itself. The API grew past this plan's 0.1: `greeter.prompt`, `answer` and `cancel` (every message kind needs them), `message`, `failures` (for the shake), `user`, `session`, `sessions`, `hostname`, `config` and `theme_error` (for the fallback). See [login/README.md](../login/README.md).
+
+- Done: `livia --greeter CMD`, callia's greeter mode and its greetd service: `create_session`, `post_auth_message_response`, `start_session`, `cancel_session`, every message kind.
+- Done: the theme loader: `metadata.conf`, `theme.conf`, `main.lua` in the restricted environment, `greeter.login`, `greeter.error`, `greeter.busy`.
+- Done: the fallback theme, and the wrapper with `agreety` after three failures.
+- Done: one theme, `callia`, as simple as it can be: background, clock, user field, password field, an error with a shake.
+- Done: greetd's `config.toml` and the wrapper installed by `make install` with `PREFIX=/usr`.
+- Left: checked in QEMU first: a second user, wrong passwords, a theme with a syntax error, greetd restarted under it.
 
 ## 0.2: Users, sessions and the rest of the API
 
