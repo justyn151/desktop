@@ -7,7 +7,8 @@ belongs to windows. The plan, 0.1 to 1.0, is in
 
 This is 0.7, tiling. mod + space switches the whole desktop between
 floating and tiling as Hyprland's dwindle: a new window splits the focused
-one's space in half along its longer side, gaps between, focus following the pointer, borders in wall's
+one's space in half along its longer side (mod + right drag moves a split,
+mod + o turns it), gaps between, focus following the pointer, borders in wall's
 palette and no title bars. Dialogs, windows of one size and the apps a
 `[rule]` names (dwl's: net, blue, vol, view, page, wall's browser, the file
 picker) float over the tiles; mod + middle click floats or tiles one.
@@ -243,7 +244,7 @@ livia with no clients shows it on the GPU renderer and not on pixman.
 view and Helium (`--ozone-platform=wayland`) open and map in a headless
 livia on the GPU renderer, with no sanitizer reports of livia's own.
 
-0.7, automated (2026-12-06): `make check` passes, 183 of 183, four times
+0.7, automated (2026-12-06): `make check` passes, 188 of 188, four times
 in a row.
 
 0.7, by hand, from a TTY:

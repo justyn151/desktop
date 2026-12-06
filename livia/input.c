@@ -44,6 +44,7 @@ static bool run_binding(const struct binding *binding)
     case ACTION_TOGGLE_MODE: window_toggle_mode(); return true;
     case ACTION_GAPS: window_gaps(binding->argument); return true;
     case ACTION_TOGGLE_GAPS: window_toggle_gaps(); return true;
+    case ACTION_TOGGLE_SPLIT: window_toggle_split(); return true;
     default: break;
     }
     if (!window || livia.grab.window == window)
@@ -275,6 +276,7 @@ void input_grab_end(void)
     livia.grab.mode = GRAB_NONE;
     livia.grab.window = NULL;
     livia.grab.zone = 0;
+    livia.grab.split_across = livia.grab.split_down = NULL;
 }
 
 #define DRAG_THRESHOLD 4 /* Pixels the pointer moves before a press is a drag. */
@@ -309,6 +311,13 @@ static void show_zone(struct window *window)
 static void grab_motion(void)
 {
     struct window *window = livia.grab.window;
+    if (livia.grab.mode == GRAB_SPLIT) {
+        if (livia.grab.split_across)
+            window_split_drag(livia.grab.split_across, livia.cursor->x);
+        if (livia.grab.split_down)
+            window_split_drag(livia.grab.split_down, livia.cursor->y);
+        return;
+    }
     int dx = (int)(livia.cursor->x - livia.grab.x), dy = (int)(livia.cursor->y - livia.grab.y);
     struct wlr_box from = livia.grab.box;
     if (livia.grab.mode == GRAB_MOVE) {
@@ -381,6 +390,21 @@ static bool mod_click(struct window *window, uint32_t button)
     if (button == BTN_RIGHT) {
         if (window->maximized || window->fullscreen)
             return false;
+        if (window_tiled(window)) {
+            /* Tiled, as in Hyprland: the lines at its nearest edges move. */
+            struct window *across, *down;
+            if (!window_splits_near(window, livia.cursor->x, livia.cursor->y, &across, &down))
+                return false;
+            window_focus(window);
+            livia.grab.mode = GRAB_SPLIT;
+            livia.grab.window = window;
+            livia.grab.split_across = across, livia.grab.split_down = down;
+            livia.grab.swallow_release = true;
+            wlr_seat_pointer_clear_focus(livia.seat);
+            wlr_cursor_set_xcursor(livia.cursor, livia.cursor_manager,
+                                   across && down ? "move" : across ? "col-resize" : "row-resize");
+            return true;
+        }
         window_float_from_tile(window);
         window_float_in_place(window);
         double x = livia.cursor->x - window->box.x, y = livia.cursor->y - window->box.y;

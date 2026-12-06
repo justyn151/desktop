@@ -625,18 +625,32 @@ static struct window *next_child(const struct window *parent, long after)
     return best;
 }
 
-/* Halves REGION along its longer side: REGION keeps the first half, SECOND
-   gets the other, a gap between. */
-static void split_box(struct wlr_box *region, struct wlr_box *second)
+/* CHILD's split of REGION: along its longer side, or the way toggle-split
+   set, at CHILD's ratio (a half to start). REGION keeps the first part,
+   SECOND gets the other, a gap between. Kept in CHILD for dragging. */
+static void split_box(struct window *child, struct wlr_box *region, struct wlr_box *second)
 {
     *second = *region;
-    bool across = region->width >= region->height;
+    bool across = child->split_dir == SPLIT_ACROSS   ? true
+                  : child->split_dir == SPLIT_DOWN ? false
+                                                   : region->width >= region->height;
     int length = across ? region->width : region->height, gap = inner_gap(length, 2);
-    int first = (length - gap) / 2 > 1 ? (length - gap) / 2 : 1, rest = length - first - gap > 1 ? length - first - gap : 1;
-    if (across)
+    int first = (int)((length - gap) * child->split_ratio + 0.5);
+    if (first > length - gap - 1)
+        first = length - gap - 1;
+    if (first < 1)
+        first = 1;
+    int rest = length - first - gap > 1 ? length - first - gap : 1;
+    child->split_region = *region;
+    child->split_across = across;
+    child->split_shown = true;
+    if (across) {
         region->width = first, second->x += first + gap, second->width = rest;
-    else
+        child->split_end = region->x + first, child->split_at = second->x;
+    } else {
         region->height = first, second->y += first + gap, second->height = rest;
+        child->split_end = region->y + first, child->split_at = second->y;
+    }
 }
 
 /* Hyprland's dwindle: WINDOW was split by each of its children in turn,
@@ -657,7 +671,7 @@ static void tile_tree(struct window *window, struct wlr_box region, struct wlr_o
             return;
         }
         struct wlr_box second;
-        split_box(&region, &second);
+        split_box(child, &region, &second);
         tile_tree(child, second, output, depth + 1);
         child = next;
     }
@@ -706,6 +720,8 @@ static void split_attach(struct window *window, struct wlr_output *output)
     }
     window->split_parent = parent;
     window->order = ++livia.next_order;
+    window->split_ratio = 0.5f;
+    window->split_dir = SPLIT_AUTO;
 }
 
 /* Out of the tree, its place to its last child, which takes its earlier
@@ -724,6 +740,7 @@ static void split_detach(struct window *window)
         }
         last->split_parent = window->split_parent;
         last->order = window->order;
+        last->split_ratio = window->split_ratio, last->split_dir = window->split_dir;
     }
     window->split_parent = NULL;
 }
@@ -745,11 +762,87 @@ static void split_swap(struct window *a, struct window *b)
     b->split_parent = parent == b ? a : parent;
     long order = a->order;
     a->order = b->order, b->order = order;
+    float ratio = a->split_ratio;
+    a->split_ratio = b->split_ratio, b->split_ratio = ratio;
+    enum split_dir dir = a->split_dir;
+    a->split_dir = b->split_dir, b->split_dir = dir;
+}
+
+/* The split at one edge of WINDOW's tile, ACROSS (a vertical line) or not:
+   the one on the side SIDE (true: right or bottom), else the other. */
+static struct window *split_at_edge(const struct window *window, bool across, bool side)
+{
+    const struct wlr_box *tile = &window->tile;
+    for (int pass = 0; pass < 2; ++pass, side = !side) {
+        struct window *other;
+        wl_list_for_each(other, &livia.windows, link) {
+            if (!other->split_shown || other->split_across != across)
+                continue;
+            const struct wlr_box *r = &other->split_region;
+            int start = across ? tile->x : tile->y, end = start + (across ? tile->width : tile->height);
+            bool along = across ? r->y <= tile->y && tile->y + tile->height <= r->y + r->height
+                                : r->x <= tile->x && tile->x + tile->width <= r->x + r->width;
+            if (along && (side ? end == other->split_end : start == other->split_at))
+                return other;
+        }
+    }
+    return NULL;
+}
+
+/* The splits a drag from X,Y over tiled WINDOW moves: the vertical and the
+   horizontal lines at its edges nearest the pointer. False with neither. */
+bool window_splits_near(const struct window *window, double x, double y, struct window **across,
+                        struct window **down)
+{
+    if (!window_tiled(window))
+        return false;
+    const struct wlr_box *tile = &window->tile;
+    *across = split_at_edge(window, true, x >= tile->x + tile->width / 2.0);
+    *down = split_at_edge(window, false, y >= tile->y + tile->height / 2.0);
+    return *across || *down;
+}
+
+/* SPLIT's line moved to POS (x for one across, y otherwise). */
+void window_split_drag(struct window *split, double pos)
+{
+    const struct wlr_box *r = &split->split_region;
+    int start = split->split_across ? r->x : r->y, length = split->split_across ? r->width : r->height;
+    int gap = split->split_at - split->split_end;
+    if (length - gap < 2)
+        return;
+    float ratio = (float)((pos - start - gap / 2.0) / (length - gap));
+    split->split_ratio = ratio < 0.05f ? 0.05f : ratio > 0.95f ? 0.95f : ratio;
+    window_layout();
+}
+
+/* Hyprland's togglesplit: the focused window's split, side by side or one
+   above the other; a window that split none, the first that split it. */
+void window_toggle_split(void)
+{
+    struct window *window = window_focused(), *split = NULL;
+    if (!window || !window_tiled(window))
+        return;
+    if (window->split_parent && window->split_shown) {
+        split = window;
+    } else {
+        struct window *other;
+        wl_list_for_each(other, &livia.windows, link) {
+            if (other->split_parent == window && other->split_shown && (!split || other->order < split->order))
+                split = other;
+        }
+    }
+    if (!split)
+        return;
+    split->split_dir = split->split_across ? SPLIT_DOWN : SPLIT_ACROSS;
+    window_layout();
 }
 
 static void tile_all(void)
 {
     struct output *output;
+    struct window *window;
+    wl_list_for_each(window, &livia.windows, link)
+        window->split_shown = false;
     wl_list_for_each(output, &livia.outputs, link)
         tile_output(output->wlr_output);
 }
@@ -1047,6 +1140,8 @@ void window_hide(struct window *window, bool remember)
         places_remember(app_id, &window->box);
     wlr_log(WLR_DEBUG, "livia: unmapped %s", app_id ? app_id : "?");
     wlr_scene_node_set_enabled(&window->tree->node, false);
+    if (livia.grab.mode == GRAB_SPLIT)
+        input_grab_end();
     split_detach(window);
     window_layout(); /* The tiles close up. */
     if (focused)

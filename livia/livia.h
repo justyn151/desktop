@@ -29,9 +29,12 @@ enum action {
     ACTION_SPAWN, ACTION_CLOSE, ACTION_QUIT, ACTION_VIEW, ACTION_TAG, ACTION_FOCUS, ACTION_SWAP,
     ACTION_FULLSCREEN, ACTION_MAXIMIZE, ACTION_ON_TOP, ACTION_STICKY, ACTION_BRIGHTNESS, ACTION_SNAP, ACTION_MINIMIZE,
     ACTION_RESTORE, ACTION_TOGGLE_MODE, ACTION_TOGGLE_FLOATING, ACTION_GAPS, ACTION_TOGGLE_GAPS,
+    ACTION_TOGGLE_SPLIT,
 };
 
 enum direction { DIRECTION_LEFT, DIRECTION_RIGHT, DIRECTION_UP, DIRECTION_DOWN };
+
+enum split_dir { SPLIT_AUTO, SPLIT_ACROSS, SPLIT_DOWN };
 
 struct binding {
     uint32_t mods; /* WLR_MODIFIER_*. */
@@ -100,6 +103,15 @@ struct window {
     struct window *split_parent; /* The window it split, NULL for a root. */
     long order; /* Among the windows that split the same one, the earlier first. */
     bool split_live; /* While tiling: a tile here or below. */
+    /* Its split of split_parent's space: the share split_parent keeps, and
+       which way, by its longer side unless toggle-split chose. */
+    float split_ratio;
+    enum split_dir split_dir;
+    /* Laid out last (split_shown): the region it split, which way, where
+       the first part ends and the second starts. */
+    bool split_shown, split_across;
+    struct wlr_box split_region;
+    int split_end, split_at;
     struct wlr_box tile;
     struct wlr_scene_rect *border[4]; /* Tiled, around it. */
 
@@ -141,7 +153,7 @@ struct output {
     struct wl_listener frame, request_state, destroy;
 };
 
-enum grab { GRAB_NONE, GRAB_MOVE, GRAB_RESIZE };
+enum grab { GRAB_NONE, GRAB_MOVE, GRAB_RESIZE, GRAB_SPLIT };
 
 /* A drag's snap zone, beside the edges: the top edge maximizes. */
 #define SNAP_MAXIMIZE (1u << 8)
@@ -193,6 +205,7 @@ struct livia {
         bool moved; /* Past the few pixels that make a click a drag. */
         uint32_t zone; /* Moving: where it snaps if let go now, or 0. */
         struct wlr_scene_rect *outline; /* That zone, shown. */
+        struct window *split_across, *split_down; /* GRAB_SPLIT: the lines dragged. */
     } grab;
 
     /* Tiling: the mode, and Hyprland's dwindle. */
@@ -239,6 +252,10 @@ void window_set_floating(struct window *window, bool floating);
 void window_toggle_mode(void);
 void window_set_mode(bool tiling);
 void window_gaps(int step);
+void window_toggle_split(void);
+bool window_splits_near(const struct window *window, double x, double y, struct window **across,
+                        struct window **down);
+void window_split_drag(struct window *split, double pos);
 void window_toggle_gaps(void);
 void window_hover(struct window *window);
 void window_float_from_tile(struct window *window);

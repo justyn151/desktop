@@ -172,6 +172,7 @@ super+shift+6 = tag 6
 super+7 = view 7
 super+space = toggle-mode
 super+shift+space = toggle-floating
+super+o = toggle-split
 super+shift+h = swap left
 super+shift+g = toggle-gaps
 
@@ -766,6 +767,16 @@ check_since "toggle-gaps: none" "$D/T2.log" "$m2" "T2 configure 1276 716"
 send "key super+shift+space"
 check_since "tiled again: back in its half" "$D/T1.log" "$m1" "T1 configure 636 716"
 check_since "the other in the other half" "$D/T2.log" "$m2" "T2 configure 636 716"
+# mod + right drag on T2 (0,0 640x720), from near its left edge: the line
+# at its right edge, the only one, follows the pointer to 960.
+m1=$(mark "$D/T1.log"); m2=$(mark "$D/T2.log")
+drag right 100 360 960 360
+check_since "mod + right drag on a tile moves its split" "$D/T2.log" "$m2" "T2 configure 956 716"
+check_since "the other tile gives up the room" "$D/T1.log" "$m1" "T1 configure 316 716"
+none_since "and stays tiled, not at its floating size" "$D/T1.log" "$m1" "T1 configure 628 704"
+send "key super+o"
+check_since "toggle-split: one above the other, the ratio kept" "$D/T2.log" "$m2" "T2 configure 1276 536"
+check_since "the other below" "$D/T1.log" "$m1" "T1 configure 1276 176"
 m2=$(mark "$D/T2.log")
 "$PROBE" mode floating > "$D/mode2.log" 2>&1 &
 pids="$pids $!"

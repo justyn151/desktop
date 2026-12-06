@@ -101,6 +101,7 @@ static const struct {
     {"restore", ACTION_RESTORE, NONE},      {"toggle-mode", ACTION_TOGGLE_MODE, NONE},
     {"toggle-floating", ACTION_TOGGLE_FLOATING, NONE},
     {"gaps", ACTION_GAPS, STEP},            {"toggle-gaps", ACTION_TOGGLE_GAPS, NONE},
+    {"toggle-split", ACTION_TOGGLE_SPLIT, NONE},
 };
 
 /* "spawn deal", "view 2", "focus left", "brightness -5", "close". */
