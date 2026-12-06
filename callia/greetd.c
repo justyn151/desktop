@@ -386,6 +386,32 @@ static bool send_request(const char *type, const char *key, const char *value)
     return ok;
 }
 
+/* Exec's next word, unquoted as the desktop entry spec has it ("a b",
+   with \" \` \$ \\ inside quotes): into out, returning where the
+   word after it starts, or NULL with none left. */
+static const char *exec_word(const char *p, char *out)
+{
+    while (*p == ' ' || *p == '\t')
+        ++p;
+    if (!*p)
+        return NULL;
+    bool quoted = false;
+    for (; *p && (quoted || (*p != ' ' && *p != '\t')); ++p) {
+        if (*p == '"')
+            quoted = !quoted;
+        else if (quoted && *p == '\\' && p[1] && strchr("\"`$\\", p[1]))
+            *out++ = *++p;
+        else
+            *out++ = *p;
+    }
+    *out = 0;
+    return p;
+}
+
+/* The command goes as Exec's words. greetd, sourcing the profile as it
+   does by default, joins them with spaces after "exec" in sh -c; without,
+   it runs them as they are. Words work both ways; "sh -c CMD" would lose
+   CMD's own words to the join. */
 static bool send_start(const struct session *session)
 {
     char *buffer = NULL;
@@ -401,8 +427,13 @@ static bool send_start(const struct session *session)
     size_t last = strlen(env[2]);
     if (last && env[2][last - 1] == ':')
         env[2][last - 1] = 0;
-    bool ok = json_literal(&buffer, &used, &size, "{\"type\":\"start_session\",\"cmd\":[\"/bin/sh\",\"-c\",") &&
-              json_string(&buffer, &used, &size, session->exec) && json_literal(&buffer, &used, &size, "],\"env\":[");
+    char *word = malloc(strlen(session->exec) + 1);
+    bool ok = word && json_literal(&buffer, &used, &size, "{\"type\":\"start_session\",\"cmd\":[");
+    const char *p = session->exec;
+    for (int count = 0; ok && (p = exec_word(p, word)); ++count)
+        ok = (count == 0 || json_put(&buffer, &used, &size, ",", 1)) && json_string(&buffer, &used, &size, word);
+    free(word);
+    ok = ok && json_literal(&buffer, &used, &size, "],\"env\":[");
     for (int i = 0; ok && i < 3; ++i)
         ok = (i == 0 || json_put(&buffer, &used, &size, ",", 1)) && json_string(&buffer, &used, &size, env[i]);
     ok = ok && json_put(&buffer, &used, &size, "]}", 2) && send_json(buffer);
