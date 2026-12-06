@@ -420,7 +420,7 @@ These are the pieces a laptop daily driver needs that aren't one of the 32 proje
 | Browser | Helium installed; default and portal dialogs to check | Default for web links, file dialogs through the portal |
 | Brightness keys + OSD | Keys done in dwl (logind `SetBrightness`), the popup through `notify osd brightness` (2026-11-29; needs a dwl restart) | The popup through `notify` (shared with volume); a `[brightness]` bar module could show the level meanwhile |
 | Idle dim/lock/suspend | Missing | `ext-idle-notify-v1` (dwl supports it) → `lock` |
-| Polkit agent | Missing (net's README notes one may be needed) | polkit over D-Bus (sd-bus) |
+| Polkit agent | callia is the agent (2026-12-07): `polkit.c` over sd-bus, the dialog in `shell/polkit.lua`, passwords checked by polkit's helper | Tried headless (the dialog, typing, Cancel and Escape); a real password on the laptop next |
 | Portals | `xdg-desktop-portal` running with files as the FileChooser (files 0.6) | `xdg-desktop-portal-wlr` for screen sharing |
 | Display configuration | Missing | `wlr-output-management` (dwl supports it) |
 | Night light | Missing | `wlr-gamma-control` (dwl supports it) |

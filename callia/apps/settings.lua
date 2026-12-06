@@ -763,8 +763,11 @@ end
 local function login_theme(arguments, done)
   exec.run("login-theme " .. arguments .. " 2>&1", function(output, status)
     if status == 0 then done(nil) return end
-    -- pkexec: 126 when the password dialog is dismissed, 127 when it isn't answered.
-    if (status == 126 or status == 127) and not output:match("login%-theme:") then
+    -- pkexec: 126 when the password dialog is dismissed, 127 when it isn't answered
+    -- or there's no polkit agent to show it.
+    if output:match("No authentication agent") then
+      done("Not applied: no polkit agent is running to ask for the password")
+    elseif (status == 126 or status == 127) and not output:match("login%-theme:") then
       done("Not applied: the password wasn't given")
     else
       done(output:match("login%-theme: ([^\n]*)") or output:match("([^\n]+)") or ("It failed (" .. status .. ")"))

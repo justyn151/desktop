@@ -39,7 +39,7 @@ callia --snapshot COMPONENT.lua OUT.png [-w WIDTH] [-H HEIGHT] [-s SCALE]
 `callia` loads every `*.lua` in `~/.config/callia/` (or `DIRECTORY`) in name
 order and draws each on its layer surfaces. The shipped components
 ([shell/](shell/): `bar.lua`, `bluetooth.lua`, `history.lua`, `launcher.lua`,
-`mixer.lua`, `notifications.lua`, `osd.lua`, `switcher.lua`, `wallpaper.lua`, `wallpapers.lua`, `wifi.lua`) are written there
+`mixer.lua`, `notifications.lua`, `osd.lua`, `polkit.lua`, `switcher.lua`, `wallpaper.lua`, `wallpapers.lua`, `wifi.lua`) are written there
 the first time a callia that has them starts. The directory's `.shipped`
 lists them with a hash of what was written: a new callia adds the components
 it brings and replaces the ones still exactly as an earlier callia wrote
@@ -80,6 +80,17 @@ taken and left to the OSD, which shows the same changes from the services.
 A notification whose `category` hint names a screenshot (shot sends
 `x-desk.screenshot`) shows its image at full card width, in the history
 too.
+
+**Passwords for root (polkit):** callia is the session's polkit
+authentication agent, so `pkexec`, Settings' Apply and anything else asking
+polkit for root get a password dialog (`polkit.lua`): what's asking, who's
+answering, the password, Cancel or Escape. polkit's own helper checks the
+password, through its socket (polkit 126 and later) or the setuid helper;
+callia only passes it along and keeps nothing. The helper starts when the
+password is given, so a dialog cancelled before that isn't a failed login
+for `pam_faillock`. Only polkitd may call the agent. When another agent
+already has the session, callia says so on stderr and leaves it be;
+`CALLIA_NO_POLKIT=1` keeps it from registering.
 
 - **Saving a file reloads that component** and nothing else. Adding a file
   loads it; removing or renaming it away closes it.
@@ -513,6 +524,8 @@ Read in a binding, these build the component again when they change.
 | `notifications.dismiss(id)`, `.dismiss_all()`, `.invoke(id, key)`, `.clear()` | Dismiss a card (it goes to the history, read) or remove a history entry; every card; run an action (`"default"` when no key) and close it unless resident; empty the history |
 | `notifications.set_dnd(b)`, `.toggle_dnd()`, `.hold(b)`, `.set_viewing(b)` | Do not disturb; hold the cards' timers while the pointer is on them (letting go gives each what it had left and a second); the history is on screen (it's all read, and so is what comes meanwhile) |
 | `notifications.setup { timeout, max_visible, history }` | Seconds a card stays (4; low urgency 60%, critical until dismissed), cards at once (4), history entries kept (100) |
+| `polkit.request` | What polkit is asking, or `nil`: `{ action, message, icon, command, user, real_name, prompt, echo, error, info, busy, serial, waiting }`. `prompt` is there while an answer is wanted (empty for the password, before the helper has asked); `echo` says whether the answer may show; `serial` changes with each question; `waiting` counts the requests, this one included |
+| `polkit.respond(text)`, `polkit.cancel()` | Answer the question (`false` when none is asked), or refuse the request |
 | `notifications.open_link(url)` | Open an http, https or mailto link with `xdg-open` |
 | `wallpaper.soft` | The wallpaper small and blurred as `[style] blur` says, for frosted glass: `Image { wallpaper.soft, fit = "screen" }` under a translucent tint, as the bar does (`frost` at the top of bar.lua) |
 | `wallpaper.map` | For `Image`'s transition into `wallpaper.image`: the new wallpaper's edges, when each pixel is revealed (its subject first, then outward in blots shaped by noise) and its subject. The subject comes from `rembg` (or `CALLIA_REMBG`) when it's installed: its cut-out is made in the background the first time a wallpaper is set and kept beside the thumbnails, so it counts from the next time; without one the reveal spreads from the middle |

@@ -478,6 +478,7 @@ enum {
     WATCH_WALLPAPER = 1 << 14,
     WATCH_GALLERY = 1 << 15, /* The wallpapers found, their hues and thumbnails. */
     WATCH_GREETER = 1 << 16, /* greetd's conversation, in the greeter. */
+    WATCH_POLKIT = 1 << 17,  /* A polkit agent's request. */
 };
 
 /* For services' Lua functions: what = WATCH_* was read; it counts when a
@@ -649,6 +650,13 @@ void notifications_pollfd(struct pollfd *fd);
 double notifications_deadline(void);
 void notifications_dispatch(double now);
 void notifications_lua(struct lua_State *L);
+
+/* polkit.c: the session's polkit agent (the shell's only). */
+void polkit_pollfds(struct pollfd *fds); /* Two: the system bus and the helper. */
+double polkit_deadline(void);
+void polkit_dispatch(double now, short helper_events);
+void polkit_stop(void);
+void polkit_lua(struct lua_State *L);
 
 /* wallpaper.c: the wallpaper's state, and wall's control socket. */
 void wallpaper_start(void);
