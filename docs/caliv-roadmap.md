@@ -237,6 +237,8 @@ Progress and deviations (2026-12-05):
 
 Moved from 2.0 (asked 2026-12-05): the settings for 0.8's shared look want a real window, and cal wants the same toolkit, so caliv learns to make app windows before 1.0. What 2.0 describes below as the runtime comes here; porting the existing C apps to it stays in 2.0.
 
+**Done 2026-12-06**, ahead of 0.8, and checked on the real session (the bar's menu, Tab and the ring, sliders and the speed choice by keys, scrolling to the focus, the font picker, Ctrl+Q, the mixer's sliders). Everything below is in: `Window` and `caliv app`, partial rebuilds (scopes), the virtualised `Scroll`, `Popup`, the keyboard and shortcuts, the shared `ui` module, the desk bindings, and Settings. Left for later (under "Later, not scheduled"): submenus, a shadow outside a popup, and Tab past the built rows of a Scroll of items.
+
 - A `Window` root beside `Layer`: xdg_toplevel, title, `app_id`, resizing, dialogs; one process per app (`caliv app NAME`), the same binary as the shell.
 - Partial rebuilds: sub-components with their own state rebuild only their subtree. Designed first; the biggest change to the runtime. The design is below, for review.
 
@@ -288,7 +290,7 @@ A frame at 60 Hz has 16 ms, so a full build is a few percent of one at today's s
 
 **Not part of this.** Drawing only what changed (damage tracking): every frame still draws the whole surface. That's a separate item, to start with measuring GPU time per frame on real hardware.
 - Popups and menus as xdg_popup on windows, shortcuts, and scrolling containers with virtualised lists.
-- Done (2026-12-05): `Popup { place, offset, on_close }`, a menu in an xdg_popup of its own (a layer surface's through `get_popup`), placed against the widget it's in or the pointer, built with its parent and sharing its handlers, with its own animations, scrolls and hover. It grabs, so a click on another client closes it (wlroots does the grab; dwl now places a popup again when it's repositioned, so a growing menu stays on screen); a press on caliv outside it closes it and does nothing else. Its surface takes the keyboard while it's open, for Escape. The bar's first menu: right-click between the chips for the wallpaper, do not disturb and Settings. Not yet: popups from popups (submenus), arrow keys through items, a shadow outside the popup's own size.
+- Done (2026-12-05): `Popup { place, offset, on_close }`, a menu in an xdg_popup of its own (a layer surface's through `get_popup`), placed against the widget it's in or the pointer, built with its parent and sharing its handlers, with its own animations, scrolls and hover. It grabs, so a click on another client closes it (wlroots does the grab; dwl now places a popup again when it's repositioned, so a growing menu stays on screen); a press on caliv outside it closes it and does nothing else. Its surface takes the keyboard while it's open, for Escape. The bar's first menu: right-click between the chips for the wallpaper, do not disturb and Settings. Arrow keys through its items came with the keyboard (below). Not yet: popups from popups (submenus), a shadow outside the popup's own size.
 - Done (2026-12-06): the keyboard and shortcuts. A key no handler took moves the focus with Tab and Shift+Tab, through Inputs and widgets with `on_click` that hold none of their own, and Return or Space clicks the one it's on, until the pointer moves. In a Popup, Down and Up move it too (the arrow keys through a menu's items). `ui.keys { ["ctrl+q"] = ... }` makes shortcuts into an `on_key`; `caliv.quit()` ends an app, and Settings quits on Ctrl+Q and Ctrl+W. Since 2026-12-06 the widget it's on has a ring in the accent (a popup's item looks hovered instead, as a menu's does). Widgets with on_drag are stops too, and a slider (ui's and the mixer's) moves with Left and Right, Home and End. The Scrolls around the focus scroll to show it. Fixed on the way: a Scroll in a column with too much in it took its content's height and ran past the window (Settings' longer pages didn't scroll on a short screen); it now gives up room. Left and Right go through a segmented choice too, the focus with them (`caliv.focus(id)`), and the font picker opens at the font in use (a Scroll of items' `start`). Not yet: Tab in a Scroll of items goes only through the rows built.
 - Shared widget modules (buttons, switches, sliders, lists, dialogs) that the shell's components and the apps both `require`, reading 0.8's style. This settles the `require` question below.
 - Done (2026-12-06): the desk bindings the settings window needs. `config` is the `conf` module (in Lua: caliv.conf, dwl.conf and the rest read and written in place) and the palette is `theme`, both from earlier; the fonts are `fonts.families()` from fontconfig, all or the monospaced ones. Settings has a font picker by each font field: a Popup with a search and the families in a Scroll of items, each with a sample in its own font; choosing one puts it first and keeps the fallbacks after it.
@@ -299,7 +301,7 @@ A frame at 60 Hz has 16 ms, so a full build is a few percent of one at today's s
 - **The settings window** (PLAN's `ctl`), the first app: the shared look (surfaces and glass, tint, tones, radii, fonts, the accent), the bar's options, notification timeout and do not disturb, wallpaper modes. It writes the same files a hand edit would, and the shell redraws as you change them.
 - Done (2026-12-06): the costs from 2.0, measured on the settings window (`CALIV_TIMING=1`, the real session on an RTX 3050 Ti, four runs): the first frame 57 ms after start, under the 100 ms asked; memory 88 MB proportional, 26 MB of it the app's own, of which Lua is 0.3 MB (the rest is the GL driver, fontconfig and the fonts). Headless under Mesa's software renderer: 67 ms and 37 MB of its own.
 - Done (2026-12-05): the frosted glass works again (an Image with `fit = "screen"` has no size of its own now, so it stretches; since the shared style it had been drawn at 0 by 0) and its blur is `[style] blur`, a slider in Settings, redone live from the backdrop kept unblurred. The bar is an island or three capsules (`[bar] layout`), chosen in Settings.
-- Measured (2026-12-05, headless dwl, Mesa in software, five runs): Settings' first frame 67 to 73 ms after launch, at full size by 73 to 79 ms; 111 MB PSS, 44 MB of it anonymous. Under the 100 ms goal; memory is the one to watch as apps multiply.
+- Measured first (2026-12-05, headless dwl, Mesa in software, five runs): Settings' first frame 67 to 73 ms after launch, at full size by 73 to 79 ms; 111 MB PSS, 44 MB of it anonymous. Superseded by the real-session figures above; memory is still the one to watch as apps multiply.
 
 ## 1.0
 
@@ -362,7 +364,7 @@ If these miss the target, the fallback is one process hosting several apps, whic
 **Open questions:**
 
 - Where apps live (`~/.local/share/caliv/apps/<name>/`?) and how their C modules are built and loaded.
-- Whether apps share Lua widget libraries (buttons, lists, dialogs) with the shell. This is tied to the `require` question below.
+- Settled (2026-12-05): apps and the shell share Lua widget libraries through `require` and `lib/` (the `ui` module).
 - Accessibility (AT-SPI): there is none today, in caliv or in the C apps.
 
 ## Later, not scheduled
@@ -370,9 +372,10 @@ If these miss the target, the fallback is one process hosting several apps, whic
 - The floating-mode taskbar layout of `bar.lua`, with the new compositor (Phase 7).
 - Blur behind caliv's surfaces, which comes from the compositor (dwl's effects plan, scenefx), not from caliv.
 - A system tray (`StatusNotifierItem`), if an app that needs one shows up.
+- From 0.9 (left 2026-12-06): submenus (a Popup from a Popup), when a menu needs one; a shadow outside a popup's own size, which means growing its surface around the menu without moving it; Tab past the built rows of a Scroll of items (today it goes through the rows built and wraps).
 
 ## Open questions
 
-- Whether components can share code (`require` of a shared module) and how a reload of the shared module reaches its users.
+- Settled (2026-12-05): components share code with `require`, from `lib/` and then the modules caliv ships; saving a file in `lib/` runs everything again.
 - How much of bar.conf-style configuration survives, or whether editing the Lua is the configuration.
 - Whether lock's appearance should be a caliv component after all, with the locking itself in a separate small C program.
