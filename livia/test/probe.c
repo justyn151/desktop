@@ -44,7 +44,8 @@
                              a virtual keyboard and pointer, in the first
                              output's pixels (printed first, as output W H):
                              move X Y, press|release|click
-                             left|right, key [MODS+]KEY (mods: super, alt,
+                             left|right, wheel N (notches, negative up),
+                             key [MODS+]KEY (mods: super, alt,
                              ctrl, shift), down KEY and up KEY (held), and
                              wait MS. Prints "ok" after
                              each, once livia has had it. */
@@ -1058,6 +1059,12 @@ static int input(int argc, char **argv, struct wl_display *display)
             continue;
         if (strcmp(command, "rel") == 0 && sscanf(line, "rel %d %d", &x, &y) == 2) {
             zwlr_virtual_pointer_v1_motion(pointer, now_ms(), wl_fixed_from_int(x), wl_fixed_from_int(y));
+            zwlr_virtual_pointer_v1_frame(pointer);
+        } else if (strcmp(command, "wheel") == 0 && sscanf(line, "wheel %d", &y) == 1) {
+            /* Notches down (negative: up), as a mouse wheel sends them. */
+            zwlr_virtual_pointer_v1_axis_source(pointer, WL_POINTER_AXIS_SOURCE_WHEEL);
+            zwlr_virtual_pointer_v1_axis_discrete(pointer, now_ms(), WL_POINTER_AXIS_VERTICAL_SCROLL,
+                                                  wl_fixed_from_int(15 * y), y);
             zwlr_virtual_pointer_v1_frame(pointer);
         } else if (strcmp(command, "move") == 0 && sscanf(line, "move %d %d", &x, &y) == 2) {
             zwlr_virtual_pointer_v1_motion_absolute(pointer, now_ms(), (uint32_t)x, (uint32_t)y, extent_w, extent_h);

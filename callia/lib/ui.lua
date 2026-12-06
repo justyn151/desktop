@@ -38,7 +38,7 @@ function ui.button(t)
   local height = t.height or 36
   return Row {
     id = t.id, height = height, padding = { 0, t.icon and 14 or 18, 0, t.icon and 12 or 18 }, gap = 6,
-    radius = style.round(height / 2), justify = "center", grow = t.grow,
+    radius = style.round(height / 2), justify = "center", grow = t.grow, self = t.self,
     background = kind.background, cursor = "pointer",
     hovered = { background = kind.hovered }, pressed = { scale = 0.96 },
     animate = { background = style.soft, scale = style.quick },

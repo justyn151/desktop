@@ -94,6 +94,8 @@ function conf.set(path, section, key, value)
   if not done and entry then
     if last then
       table.insert(lines, last + 1, entry)
+    elseif section == "" then
+      table.insert(lines, 1, entry) -- Outside any section: before the first.
     else
       if #lines > 0 and lines[#lines]:match("%S") then lines[#lines + 1] = "" end
       lines[#lines + 1] = "[" .. section .. "]"

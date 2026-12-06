@@ -687,6 +687,7 @@ static bool surface_build(struct surface *surface)
         .hovered_count = surface->hovered_count,
         .pressed = surface->pressed,
         .widgets = surface->widgets,
+        .popup_widgets = surface->popup ? surface->popup->widgets : NULL,
     };
     /* What's hovered in its popup counts too: the popup's widgets are built
        here. So does the item Tab or an arrow key went to in a popup, which
@@ -2833,6 +2834,8 @@ static void component_surfaces_update(struct component *component)
                 /* Built into the popup: drawn there, or the rows a fling
                    ends on wait for the next thing that redraws it. */
                 popup->rows_wanted = false;
+                if (surface->component->script)
+                    script_touch(surface->component->script, WATCH_ROWS);
                 if (surface_build(surface) && surface->popup)
                     desk_window_redraw(&surface->popup->window);
             }
@@ -2841,6 +2844,8 @@ static void component_surfaces_update(struct component *component)
         }
         if (surface->rows_wanted && !surface->closed && !surface->closing) {
             surface->rows_wanted = false;
+            if (surface->component->script)
+                script_touch(surface->component->script, WATCH_ROWS);
             if (surface_build(surface))
                 desk_window_redraw(&surface->window);
         }

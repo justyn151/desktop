@@ -867,8 +867,12 @@ local function theme_options(text)
     elseif line:match("^%s*[#;]") then
       if following then about, following = {}, false end
       about[#about + 1] = line:gsub("^%s*[#;]%s?", "")
-    elseif current then
+    else
       local key, value = line:match("^%s*([%w_.%-]+)%s*=%s*(.-)%s*$")
+      if key and not current then -- Keys before any [section]: greeter.config has them too.
+        current = { name = "", items = {} }
+        sections[#sections + 1] = current
+      end
       if key then
         local said = table.concat(about, " ")
         -- Keys right under another share its comment: shown on the first.
@@ -1059,7 +1063,7 @@ local function theme_tile(t)
     local chosen = login_value("theme", "callia") == t.name
     local preview = previews[t.name] and previews[t.name].value
     return Column {
-      id = "theme:" .. t.name, gap = 8, padding = 6, radius = style.round(18), cursor = "pointer",
+      id = "theme:" .. t.name, gap = 8, padding = 6, radius = style.round(18), cursor = "pointer", align = "center",
       background = chosen and callia.alpha(style.primary, 0.16) or style.clear,
       hovered = not chosen and { background = callia.alpha(style.on_surface, 0.06) } or nil,
       animate = { background = style.soft },
@@ -1105,14 +1109,12 @@ local function login_page()
             preview and Image { preview, width = 480, height = 300, fit = "contain", radius = style.round(16) }
               or ui.text(themes.value and "Drawing it…" or "Looking for themes…", { color = style.on_variant }),
           },
-          Row {
-            gap = 10,
-            ui.text(said and said[1] or "The preview shows what Apply would give, with made-up users",
-                    { size = 12, grow = 1, wrap = true, max_width = 380, color = said and style.danger or style.on_variant }),
-            ui.button { "Try it", icon = icons.play, on_click = function()
-              exec.run("LOGIN_CONF=" .. quote(stage_conf) .. " login-theme test " .. quote(name))
-            end },
-          },
+          -- What --check found wrong with it, only when it found something.
+          said and ui.text(said[1], { size = 12, wrap = true, max_width = 480, color = style.danger, self = "center" })
+            or Box { height = 0 },
+          ui.button { "Try it", icon = icons.play, self = "center", on_click = function()
+            exec.run("LOGIN_CONF=" .. quote(stage_conf) .. " login-theme test " .. quote(name))
+          end },
         }
       end,
       function()
@@ -1133,7 +1135,7 @@ local function login_page()
       if not f then return Box { height = 0 } end
       local column = { gap = 22, align = "stretch" }
       for _, section in ipairs(theme_options(f.defaults.value)) do
-        local s = { label(section.name) }
+        local s = { section.name ~= "" and label(section.name) or "Options" }
         for _, item in ipairs(section.items) do s[#s + 1] = option_row(name, section.name, item) end
         column[#column + 1] = ui.section(s)
       end

@@ -138,6 +138,8 @@ Settings' Login screen page makes a field of each option, from
   skipped) and the default is one of them, the key is a choice: three or
   fewer as buttons, more as a menu.
 - Anything else is a text field.
+- Each `[section]` is a card titled after it. Keys before any section are
+  in one called "Options".
 
 Options can be set without touching the theme. `theme.conf.user` beside
 `theme.conf`, then `/etc/login.conf.d/NAME.conf`, each win over the one

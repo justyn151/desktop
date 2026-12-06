@@ -2721,10 +2721,19 @@ static void read_rows(Script *script, int t, Node *node)
     /* What's in view, from the last layout; before one, the top. */
     float pitch = node->row_height + node->gap;
     float top = 0, bottom = node->height > 0 ? node->height : 1080;
-    if (!script->context || !script->context->widgets ||
-        !widgets_scroll_view(script->context->widgets, node->key, &top, &bottom)) {
+    /* The Scroll may be in the surface's popup: the popup has its scroll. */
+    const BuildContext *context = script->context;
+    if (!context || !((context->widgets && widgets_scroll_view(context->widgets, node->key, &top, &bottom)) ||
+                      (context->popup_widgets &&
+                       widgets_scroll_view(context->popup_widgets, node->key, &top, &bottom)))) {
         top = widgets_start_offset(node); /* Opening: at start. */
         bottom += top;
+    }
+    /* The binding it's in runs again when it's scrolled past these rows:
+       nothing else it read changes. */
+    if (script->building) {
+        script->watches |= WATCH_ROWS;
+        scope_watch(script, WATCH_ROWS);
     }
     float margin = bottom - top;
     int first = (int)floorf((top - margin) / pitch), last = (int)ceilf((bottom + margin) / pitch);

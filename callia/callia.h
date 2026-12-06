@@ -429,6 +429,7 @@ typedef struct {
     bool pressed;            /* A button is held on hovered. */
     bool first;              /* The first build of a change: what bindings read starts over. */
     const Widgets *widgets;  /* The surface's: where its Scrolls are, for rows of items. */
+    const Widgets *popup_widgets; /* Its popup's, for a Scroll in the popup. */
     bool layer_only;         /* Only the Layer's settings are wanted: Scrolls of items build no rows. */
 } BuildContext;
 
@@ -479,6 +480,7 @@ enum {
     WATCH_GALLERY = 1 << 15, /* The wallpapers found, their hues and thumbnails. */
     WATCH_GREETER = 1 << 16, /* greetd's conversation, in the greeter. */
     WATCH_POLKIT = 1 << 17,  /* A polkit agent's request. */
+    WATCH_ROWS = 1 << 18,    /* A Scroll of items scrolled past the rows it built. */
 };
 
 /* For services' Lua functions: what = WATCH_* was read; it counts when a
