@@ -95,7 +95,7 @@ Built 2026-12-07, and in use on the laptop through greetd the same day; the `gre
 
 ## 0.4: Test mode and writing themes
 
-Built 2026-12-07. The command is `login-theme`, not `login`: `/usr/bin/login` is util-linux's console login.
+Built 2026-12-07, and `login-theme test` tried on the laptop the same day. The command is `login-theme`, not `login`: `/usr/bin/login` is util-linux's console login.
 
 - Done (`login-theme test [THEME]`): like `sddm-greeter --test-mode`: the theme in a normal window in the running session, with fake users and sessions, where any password logs in as "success" and `fail` shows an error. Saving the theme's files reloads it in place, with callia's error overlay on a mistake.
 - Done (`login-theme check THEME [-o PNG]`): loads the theme against every API call without showing it, reports errors, missing assets, unknown options, and the API version.
