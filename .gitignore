@@ -38,6 +38,8 @@ build/
 !/wall/wall.conf
 !/net/net.conf
 !/deal/deal.conf
+!/login/login.conf
+!/login/themes/*/*.conf
 !/shot/shot.conf
 !/view/view.conf
 !/mark/mark.conf
