@@ -5,9 +5,11 @@ after SDDM, so the whole screen is a theme. A theme is a folder of Lua,
 written the way callia's components are. The plan, 0.1 to 1.0, is in
 [docs/login-roadmap.md](../docs/login-roadmap.md).
 
-This is 0.2: the users with their pictures, sessions, keyboard layouts,
-power, Caps Lock and Num Lock, `/etc/login.conf`'s options, and the last
-user and each user's session remembered. 0.1 was logging in. login doesn't
+This is 0.3, styling: the shipped theme changed through its options alone
+(the background, where things sit, the colours, the motion, the words),
+options that apply as soon as they're saved, your wallpaper and colours on
+the login screen, and a second theme, `curtain`. 0.2 brought the users,
+sessions, layouts and power; 0.1 was logging in. login doesn't
 authenticate anyone itself:
 [greetd](https://sr.ht/~kennylevinsen/greetd/) does that, as root,
 through PAM. login is the screen that asks for what greetd asks for.
@@ -43,6 +45,9 @@ systemctl enable greetd   # after trying it: see below
 - `/etc/login.conf`, only when there isn't one already
 - `/var/lib/login/greeter/`, owned by `greeter`, where the login screen
   remembers the last user and each user's session
+- `/var/lib/login/USER/` for each user who can log in, owned by them,
+  where callia shares their look (below). For a user added later, run
+  `make -C login users` as root
 - `/etc/greetd/config.toml`, which runs `login-greeter` as `greeter` on
   tty1. greetd's own config is kept as `config.toml.orig`, and
   `make uninstall` puts it back.
@@ -97,14 +102,27 @@ and GNOME keep them), else `/var/lib/login/USER/avatar.png`. A user with
 neither gets their initials. The greeter user has to be able to read the
 file.
 
+**Your look on the login screen.** The login screen runs as `greeter`,
+which can't read your home. So callia, in your session, copies your
+wallpaper into `/var/lib/login/USER/` and writes `look.conf` there,
+naming the copy and holding your palette's colours. It does this at
+start and whenever the wallpaper or the palette changes. The new copy is
+written first, then `look.conf` is replaced, and only then are older
+copies deleted. The folder only ever holds what's in use now, and a plain
+colour wallpaper leaves no picture there. A theme sees it as
+`greeter.users[i].wallpaper` and `.palette`. Not wanted? Put
+`share = false` under `[login]` in `~/.config/callia/callia.conf`: callia
+empties the folder at once and shares nothing more. Deleting a user
+doesn't remove their folder; remove it with them.
+
 ## Themes
 
 A theme is a folder in `/usr/share/login/themes/NAME/`:
 
 | File | What it is |
 |---|---|
-| `metadata.conf` | `name`, `author`, `version`, `description`, `screenshot`, and `api`, the version of the `greeter` table it needs (1 now). A theme with no `api`, or one past this login's, isn't run |
-| `theme.conf` | The theme's options, `key = value`, read as `greeter.config` |
+| `metadata.conf` | `name`, `author`, `version`, `description`, `screenshot`, and `api`, the version of the `greeter` table it needs (2 now). A theme with no `api`, or one past this login's, isn't run |
+| `theme.conf` | The theme's options, `key = value`, read as `greeter.config`. Sections only group them |
 | `main.lua` | The screen: returns a `Layer`, as a callia component does |
 | `lib/` | The theme's own modules, for `require` |
 
@@ -123,7 +141,7 @@ the `greeter` table:
 | `answer(text)` | Answers `prompt` |
 | `cancel()` | Gives up the login under way |
 | `user` | login.conf's `user`, else whoever logged in last, or nil |
-| `users` | The users to list, in uid order, each `{ name, real_name, avatar, session, logged_in }`: `avatar` is a picture's path or nil, `session` the id of the one they last started, `logged_in` whether they have a session open |
+| `users` | The users to list, in uid order, each `{ name, real_name, avatar, session, logged_in, wallpaper, palette }`: `avatar` is a picture's path or nil, `session` the id of the one they last started, `logged_in` whether they have a session open, `wallpaper` the path of their shared wallpaper or nil, `palette` their shared colours by wall's names (`background`, `foreground`, `accent`, `urgent`, …) or nil |
 | `list_users` | Whether login.conf wants the users listed, or a name asked for |
 | `session`, `sessions` | The default session's id, and every session as `{ id, name }`. `login` without a session starts the user's last one, else this |
 | `layouts`, `layout` | The keymap's layouts by name (`English (US)`), and the number of the one in use, from 1 |
@@ -131,7 +149,11 @@ the `greeter` table:
 | `capslock`, `numlock` | Whether each is on |
 | `power` | `{ can_suspend, can_hibernate, can_reboot, can_poweroff }` as logind allows the greeter, and `suspend()`, `hibernate()`, `reboot()`, `poweroff()`. A refusal goes to `error` |
 | `hostname` | The machine's name |
-| `config` | `theme.conf`'s options: `true`, `false` and numbers as themselves, the rest as strings |
+| `config` | The theme's options: `true`, `false` and numbers as themselves, the rest as strings. `theme.conf`, then `theme.conf.user` beside it, then `/etc/login.conf.d/THEME.conf`, each over the one before. Saving any of them runs the theme again with the new options, its `state` kept |
+| `image(path)` | A picture to draw, decoded off the main thread: `{ image, soft, width, height }`, `image` for `Image`, `soft` a blurred copy, or nil while it decodes (the binding builds again when it's ready) or if it can't be. The last 8 asked for are kept |
+| `images(folder)` | The pictures in a folder, by name, as paths: for a slideshow |
+| `leave_after(seconds)` | Holds the session back that long (at most 3) once it's started, for the theme's way out |
+| `leaving` | The session has started: play the way out now |
 | `theme_error` | For the fallback theme: why the theme failed |
 
 **The sandbox.** A theme runs as the `greeter` user, in a Lua with only the
@@ -167,8 +189,40 @@ The shipped theme, [themes/callia](themes/callia), has the desktop's look
   allows.
 
 With `list_users = false` it asks for a name instead. Escape backs out of
-a question past the password. Its options are `clock_format` and
-`date_format`.
+a question past the password.
+
+Everything else is an option in its
+[theme.conf](themes/callia/theme.conf), which explains each one. Put
+yours in `theme.conf.user` beside it, or in
+`/etc/login.conf.d/callia.conf`, rather than in `theme.conf`, which an
+update replaces. The options cover:
+
+- **Background:** a colour, a gradient, a picture, a slideshow of a
+  folder, or the chosen user's wallpaper (the default, falling back to a
+  colour). It can be blurred, dimmed and tinted. Choosing another user
+  crossfades to their wallpaper.
+- **Layout:** the login box in the centre, on the left or on the right;
+  the users as avatars, a list, or a field to type a name; and what shows
+  in the middle and in each corner (`clock`, `date`, `hostname`,
+  `battery`, `layout`, `session`, `power`, `greeting`).
+- **Look:** the desktop's colours, the chosen user's, or four fixed ones.
+  Fonts and sizes, roundness, a frosted-glass pane behind the login box,
+  and the avatars' shape and size.
+- **Motion:** how the screen comes in, how a user change looks, the shake,
+  and the way into the session (a fade or a zoom).
+- **Text:** the clock and date formats, the greeting (`Welcome back, %n`),
+  and the placeholders.
+
+A video background waits for callia's `Video` widget (callia 1.1).
+Options for each output separately aren't here yet: every screen shows
+the same.
+
+The second theme, [themes/curtain](themes/curtain), is a phone's lock
+screen. A big clock covers the wallpaper; a key or a click lifts it like a
+curtain to show the chosen user, their password over the wallpaper
+blurred, and the other users to switch to. Left alone, the curtain falls
+again (`idle`, 30 seconds). Choose it with `theme = curtain` in
+login.conf.
 
 ## Checks
 
@@ -200,6 +254,16 @@ screenshots:
   written to the state file and chosen again at the next start. Power
   buttons shown from logind's answers (not pressed). All of it under ASan
   and UBSan.
+- 0.3: each option file changed while the screen was up, and the screen
+  redrawn with the new options. The shared wallpaper as the background,
+  the gradient, a folder as a slideshow, glass, left and right, the list
+  of users, fixed colours, the zoom into the session waiting the
+  `leave_time` it was given. callia in a session sharing its wallpaper:
+  a new wallpaper replaced the old copy, a plain colour removed it, a
+  folder without write permission was left alone, and `share = false`
+  emptied the folder (`true` filled it again). curtain lifting on a
+  key and a click, falling after `idle`, a wrong password, and a login.
+  Under ASan and UBSan.
 
 On the laptop, through greetd itself: logging in, the layout menu with a
 real keyboard, the power buttons and a second user. Still to check there:

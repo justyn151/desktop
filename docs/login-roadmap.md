@@ -52,7 +52,7 @@ It is not the authentication. greetd does that, through PAM, as root; login asks
 
 - **The default theme is the desktop's look.** `breeze` is SDDM's default; login's default theme, `callia`, reads the same `style` as the shell, so with nothing configured the login screen looks like the desktop and the lock screen.
 - **The user's own look, shared on purpose.** The greeter can't read anyone's home. A user who wants their wallpaper, colours and avatar on the login screen gets them through `/var/lib/login/USER/`, a folder they own and `greeter` can read, which callia writes when the wallpaper, palette or style changes. Themes see it as `greeter.users[i].wallpaper` and `.palette` and choose whether to use it. The install script creates the folder ([arch-install-roadmap.md](arch-install-roadmap.md)).
-- **Copied, and cleaned up.** What's shared there is a plain copy, videos included: no links or bind mounts. callia writes the new copy under a new name, points `/var/lib/login/USER/` at it, then deletes the old one, so a changed wallpaper, a wallpaper set back to a colour, or sharing turned off leaves nothing behind; the folder only ever holds what's in use now. A copy still being written is never what the greeter reads. Deleting a user removes their folder.
+- **Copied, and cleaned up.** What's shared there is a plain copy, videos included: no links or bind mounts. callia writes the new copy under a new name, points `/var/lib/login/USER/` at it, then deletes the old one, so a changed wallpaper, a wallpaper set back to a colour, or sharing turned off leaves nothing behind; the folder only ever holds what's in use now. A copy still being written is never what the greeter reads. Deleting a user doesn't remove their folder yet (that's for the install script's user tools). Turned off with callia.conf's `[login] share = false`, which empties the folder.
 - **The lock screen uses the same themes.** lock (project 10) stays a small C program for the part that must be certain: it holds the session lock (`ext-session-lock`) and checks the password through PAM, and if the drawing dies the screen stays locked. What's on screen is drawn by callia from the current login theme, in the same restricted environment, with `greeter.login` unlocking instead of logging in (one user, no session menu). So one theme, chosen once in Settings, styles both screens.
 - **Avatars** from `/var/lib/AccountsService/icons/USER` when it exists (where SDDM and GNOME look), else `/var/lib/login/USER/avatar.png`, else the user's initials on a palette colour.
 - **Never a dead end.** greetd's config runs a wrapper, not the greeter directly. A theme that fails to load or throws is replaced by the built-in fallback theme (a plain field on a plain background, embedded in callia, no options), with the error on screen for the admin. If callia or livia themselves exit with an error three times running, the wrapper runs `agreety`, greetd's text greeter. A TTY on tty2 stays as well.
@@ -81,15 +81,17 @@ Built 2026-12-06. The layouts are livia's to set: livia-mode-v1 version 4 has `s
 
 ## 0.3: Styling
 
-- `theme.conf` options read by the theme, with overrides from `theme.conf.user` and `/etc/login.conf.d/`, reloaded when they change, as callia reloads components.
-- The `callia` theme made extensively configurable through options alone, so most people never write Lua:
+Built 2026-12-07; the `greeter` table is api 2. Left for later: a video background (it needs callia 1.1's `Video`), options per output, and fonts per element beyond the clock's.
+
+- Done: `theme.conf` options read by the theme, with overrides from `theme.conf.user` and `/etc/login.conf.d/`, reloaded when they change, as callia reloads components.
+- Done: the `callia` theme made extensively configurable through options alone, so most people never write Lua:
   - **Background:** a colour, a gradient, an image, a video or GIF (callia 1.1's `Video`), a slideshow of a folder, or the chosen user's wallpaper; blur, dim and tint over it.
   - **Layout:** where the login box sits (centre, left, right, per output), the user list as avatars, a list or a name field, what shows in the corners (clock, date, hostname, battery, power, layout).
   - **Look:** the palette (the desktop's, the user's, or fixed colours), fonts and sizes per element, the corners, the glass of the login box, the avatar's shape.
   - **Motion:** the entrance animation, the switch between users (a slide, a fade, the backgrounds crossfading), the error shake, the transition out into the session.
   - **Text:** the clock and date formats, the greeting (`Welcome back, %n`), the placeholders.
 - Themes can define their own options in `theme.conf`, which Settings shows as fields (0.5).
-- A second shipped theme, different in layout, not only colour (a full-screen clock that slides up to reveal the field, as a phone's lock screen), to prove the API is enough.
+- Done (`curtain`): a second shipped theme, different in layout, not only colour (a full-screen clock that slides up to reveal the field, as a phone's lock screen), to prove the API is enough.
 
 ## 0.4: Test mode and writing themes
 
