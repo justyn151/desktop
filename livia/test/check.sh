@@ -42,7 +42,7 @@ check_not() { # check_not NAME FILE PATTERN, after a moment
 }
 
 unset WAYLAND_DISPLAY DISPLAY WAYLAND_SOCKET
-export XDG_RUNTIME_DIR="$D/run" XDG_CONFIG_HOME="$D/config"
+export XDG_RUNTIME_DIR="$D/run" XDG_CONFIG_HOME="$D/config" XDG_STATE_HOME="$D/state"
 export WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_HEADLESS_OUTPUTS=1
 export ASAN_OPTIONS="${ASAN_OPTIONS:-detect_leaks=1:abort_on_error=0}"
 mkdir -m 700 "$D/run"
@@ -53,6 +53,7 @@ first=$!
 wait_for "$D/first.log" "running on" || fail "first start"
 if cmp -s "$D/config/livia/livia.conf" "$(dirname "$0")/../livia.conf"; then
     pass "the defaults written on first start"
+    if grep -q 'livia.conf:[0-9]' "$D/first.log"; then fail "the defaults have no mistakes"; else pass "the defaults have no mistakes"; fi
 else
     fail "the defaults written on first start"
 fi
@@ -77,6 +78,7 @@ pids="$livia"
 wait_for "$D/livia.log" "running on" || { fail "livia started"; exit 1; }
 export WAYLAND_DISPLAY=$(sed -n 's/.*running on //p' "$D/livia.log")
 
+echo "-- 0.1"
 # The input first: the seat has no keyboard until it makes one.
 mkfifo "$D/input"
 "$PROBE" input < "$D/input" > "$D/input.log" 2>&1 &
@@ -147,8 +149,182 @@ wait "$livia"
 status=$?
 pids=
 [ "$status" -eq 0 ] && pass "quit: exit 0" || fail "quit: exit $status"
-if grep -q -E 'ERROR: (Address|Leak)Sanitizer|runtime error' "$D/livia.log" "$D/first.log"; then
-    fail "clean under the sanitizers (see $D/livia.log)"
+exec 3>&-
+
+# 0.2: floating. A livia of its own, with every key the checks use.
+echo "-- 0.2"
+unset WAYLAND_DISPLAY
+cat > "$CONF" <<EOF
+[keys]
+super+q = close
+super+shift+q = quit
+super+f = fullscreen
+super+shift+f = maximize
+super+t = always-on-top
+super+s = sticky
+super+1 = view 1
+super+2 = view 2
+super+shift+2 = tag 2
+super+h = focus left
+super+l = focus right
+super+shift+l = swap right
+EOF
+"$LIVIA" > "$D/livia2.log" 2>&1 &
+livia=$!
+pids="$livia"
+wait_for "$D/livia2.log" "running on" || { fail "livia started again"; exit 1; }
+export WAYLAND_DISPLAY=$(sed -n 's/.*running on //p' "$D/livia2.log")
+mkfifo "$D/input2"
+"$PROBE" input < "$D/input2" > "$D/input2.log" 2>&1 &
+pids="$pids $!"
+exec 3> "$D/input2"
+send() { echo "$1" >&3; wait_for "$D/input2.log" "ok $1" || fail "probe input: $1"; }
+wait_for "$D/input2.log" "input output" || { fail "probe input started again"; exit 1; }
+
+# What a log has after line N, waited for: checks on what came since a mark.
+mark() { wc -l < "$1" 2>/dev/null || echo 0; }
+since() { # since FILE N PATTERN
+    n=0
+    while [ "$n" -lt 50 ]; do
+        tail -n "+$(($2 + 1))" "$1" 2>/dev/null | grep -q -- "$3" && return 0
+        sleep 0.1
+        n=$((n + 1))
+    done
+    return 1
+}
+check_since() { # check_since NAME FILE N PATTERN
+    if since "$2" "$3" "$4"; then pass "$1"; else fail "$1 ($2: nothing like '$4' after line $3)"; fi
+}
+none_since() { # none_since NAME FILE N PATTERN, after a moment
+    sleep 0.3
+    if tail -n "+$(($3 + 1))" "$2" | grep -q -- "$4"; then fail "$1 ($2 has '$4')"; else pass "$1"; fi
+}
+# check_hit NAME LOG WINDOW X Y PX PY: the pointer, moved off and back onto
+# X,Y, enters WINDOW at PX,PY of its own: where the window really is.
+check_hit() {
+    m=$(mark "$2")
+    send "move 1 1"
+    send "move $4 $5"
+    if since "$2" "$m" "$3 pointer $6 $7"; then pass "$1"; else fail "$1 ($3 not entered at $6,$7 from $4,$5)"; fi
+}
+drag() { # drag BUTTON X Y X2 Y2, with super held
+    send "down super"; send "move $2 $3"; send "press $1"; send "move $4 $5"; send "release $1"; send "up super"
+}
+
+# C: 400x300, at least 200x150, centred: 440,210 to 840,510.
+"$PROBE" window C 400 300 200 150 > "$D/C.log" 2>&1 &
+pids="$pids $!"
+wait_for "$D/C.log" "C focus" || fail "C opened"
+m=$(mark "$D/C.log")
+drag left 450 220 350 170
+check_hit "mod + left drag moves a window" "$D/C.log" C 350 170 10 10
+none_since "the drag's clicks aren't the window's" "$D/C.log" "$m" "C button"
+# At 340,160 now. From its bottom-right quarter, + 100 + 80.
+m=$(mark "$D/C.log")
+drag right 730 450 830 530
+check_since "mod + right drag resizes from the nearest corner" "$D/C.log" "$m" "C configure 500 380"
+m=$(mark "$D/C.log")
+drag right 830 530 430 230
+check_since "resizing stops at the window's minimum" "$D/C.log" "$m" "C configure 200 150"
+# 200x150 at 340,160. From the top-left corner, - 100 - 50: the bottom-right stays.
+m=$(mark "$D/C.log")
+drag right 345 165 245 115
+check_since "resizing from the top-left" "$D/C.log" "$m" "C configure 300 200"
+check_hit "keeps the bottom-right corner where it was" "$D/C.log" C 250 120 10 10
+
+m=$(mark "$D/C.log")
+send "key super+shift+f"
+check_since "maximize" "$D/C.log" "$m" "C configure $W $H activated maximized$"
+send "key super+f"
+check_since "then fullscreen" "$D/C.log" "$m" "C configure $W $H activated fullscreen$"
+send "key super+f"
+check_since "out of fullscreen, still maximized" "$D/C.log" "$m" "C configure $W $H activated maximized$"
+send "key super+shift+f"
+check_since "out of both: the size before" "$D/C.log" "$m" "C configure 300 200 activated$"
+check_hit "and the place before" "$D/C.log" C 250 120 10 10
+
+send "key super+q"
+wait_for "$D/C.log" "C gone" || fail "C closed"
+if grep -q '^240 110 300 200 C$' "$D/state/livia/places" 2>/dev/null; then
+    pass "a closed window's place is kept"
+else
+    fail "a closed window's place is kept"
+fi
+"$PROBE" window C 400 300 > "$D/C2.log" 2>&1 &
+pids="$pids $!"
+check "an app opens at its last size" "$D/C2.log" "C configure 300 200 activated"
+check_hit "and its last place" "$D/C2.log" C 250 120 10 10
+
+# An app's own title bar: F asks to be moved when pressed.
+"$PROBE" window F 200 100 move > "$D/F.log" 2>&1 &
+pids="$pids $!"
+wait_for "$D/F.log" "F focus" || fail "F opened"
+send "move 560 320"; send "press left"; send "move 460 270"; send "release left"
+check_hit "a window's own title bar moves it" "$D/F.log" F 460 270 20 10
+send "key super+q"
+wait_for "$D/F.log" "F gone" || fail "F closed"
+
+# Tags: D on tag 2 leaves tag 1; C, focused before it, has the keyboard back.
+"$PROBE" window D 200 150 > "$D/D.log" 2>&1 &
+pids="$pids $!"
+wait_for "$D/D.log" "D focus" || fail "D opened"
+mc=$(mark "$D/C2.log") md=$(mark "$D/D.log")
+send "key super+shift+2"
+check_since "a window sent to another tag leaves" "$D/D.log" "$md" "D unfocus"
+check_since "and the window before has the focus" "$D/C2.log" "$mc" "C focus"
+mc=$(mark "$D/C2.log") md=$(mark "$D/D.log")
+send "key super+2"
+check_since "showing the tag shows it, focused" "$D/D.log" "$md" "D focus"
+check_since "and hides the others" "$D/C2.log" "$mc" "C unfocus"
+check_hit "the other tag's window can't be clicked" "$D/D.log" D 640 360 100 75
+mc=$(mark "$D/C2.log")
+send "key super+1"
+check_since "back to tag 1" "$D/C2.log" "$mc" "C focus"
+
+# Sticky: C stays on screen, and focused, on tag 2.
+send "key super+s"
+mc=$(mark "$D/C2.log")
+send "key super+2"
+none_since "a sticky window stays focused on another tag" "$D/C2.log" "$mc" "C unfocus"
+check_hit "and on screen" "$D/C2.log" C 250 120 10 10
+send "key super+s"
+send "key super+1"
+
+# Always on top: E opens over C's place, focused, but C stays above it.
+send "key super+t"
+"$PROBE" window E 800 600 > "$D/E.log" 2>&1 &
+pids="$pids $!"
+wait_for "$D/E.log" "E focus" || fail "E opened"
+check_hit "an always-on-top window stays over a newer one" "$D/C2.log" C 250 120 10 10
+send "click left"
+check_hit "and over one that's clicked" "$D/C2.log" C 250 120 10 10
+send "move 1000 600"; send "click left"
+wait_for "$D/E.log" "E focus" || true
+send "key super+t"
+
+# Directions: C (centre 390,210) is left of E (centre 640,360).
+mc=$(mark "$D/C2.log") me=$(mark "$D/E.log")
+send "key super+l"
+send "key super+h"
+check_since "focus left" "$D/C2.log" "$mc" "C focus"
+send "key super+l"
+check_since "focus right" "$D/E.log" "$me" "E focus"
+send "key super+h"
+mc=$(mark "$D/C2.log") me=$(mark "$D/E.log")
+send "key super+shift+l"
+check_since "swap: one takes the other's size" "$D/C2.log" "$mc" "C configure 800 600"
+check_since "and the other this one's" "$D/E.log" "$me" "E configure 300 200"
+
+send "key super+shift+q"
+n=0
+while kill -0 "$livia" 2>/dev/null && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
+if kill -0 "$livia" 2>/dev/null; then fail "super+shift+q quits"; kill -KILL "$livia"; fi
+wait "$livia"
+status=$?
+pids=
+[ "$status" -eq 0 ] && pass "quit: exit 0" || fail "quit: exit $status"
+if grep -q -E 'ERROR: (Address|Leak)Sanitizer|runtime error' "$D/livia.log" "$D/livia2.log" "$D/first.log"; then
+    fail "clean under the sanitizers (see $D/livia*.log)"
 else
     pass "clean under the sanitizers"
 fi

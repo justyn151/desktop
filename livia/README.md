@@ -5,12 +5,21 @@ on wlroots and its scene graph. callia is its shell; livia draws only what
 belongs to windows. The plan, 0.1 to 1.0, is in
 [docs/compositor-roadmap.md](../docs/compositor-roadmap.md).
 
-This is 0.1, the skeleton: outputs, xdg-shell windows and their popups,
+This is 0.2, floating. Every window floats: it opens where that app was
+last, or centred on the output under the pointer, and a dialog over its
+parent. A click focuses and raises a window (the click goes to it too).
+mod + left drag moves a window and mod + right drag resizes it from the
+nearest corner, down to its minimum; an app's own title bar does the same.
+Windows maximize and go fullscreen and come back to their box; dragging a
+maximized one puts it back under the pointer. Nine tags work like virtual
+desktops, one view for the whole desktop. A window can be kept always on
+top, or sticky (on every tag). Focus and swap go by direction. Keys come
+from `livia.conf`, read again whenever it's saved.
+
+0.1 was the skeleton: outputs, xdg-shell windows and their popups,
 keyboards and pointers, one seat, the clipboard and the primary selection.
-Every window floats, opening centred on the output under the pointer. A
-click focuses and raises a window (the click goes to it too). Keys come from
-`livia.conf`, read again whenever it's saved. dwl stays the daily driver;
-until 0.5 livia runs nested, as a window inside dwl.
+dwl stays the daily driver; until 0.5 livia runs nested, as a window inside
+dwl.
 
 ## Build
 
@@ -57,31 +66,59 @@ mod+shift+q = quit
 ```
 
 A key is modifiers then one xkb key name, case ignored. `mod` is Super, or
-Alt while livia is nested, since dwl takes Super keys first; `mod = super`
-in `[keys]` chooses. The actions are `spawn COMMAND` (through `sh -c`),
-`close` and `quit`. A binding's key and its release don't reach the window.
-Ctrl+Alt+F1 to F12 change VT on a real session.
+Alt while livia is nested (inside another compositor, which takes Super keys
+first); `mod = super` in `[keys]` chooses. A binding's key and its release
+don't reach the window. Ctrl+Alt+F1 to F12 change VT on a real session.
+
+| Action | What it does |
+|---|---|
+| `spawn COMMAND` | Runs COMMAND through `sh -c` |
+| `close`, `quit` | Closes the focused window; quits livia |
+| `view N`, `tag N` | Shows tag N (1 to 9); sends the focused window there |
+| `focus DIR`, `swap DIR` | The nearest window `left`, `right`, `up` or `down`: focus it, or trade places and sizes with it |
+| `fullscreen`, `maximize` | On or off for the focused window |
+| `always-on-top`, `sticky` | On or off: above the other windows; shown on every tag |
+| `brightness STEP` | The backlight up or down by STEP percent (`+5`, `-5`) through logind, shown by callia's OSD |
 
 | Keys (defaults) | Action |
 |---|---|
 | mod + Return, `e` | deal, files |
 | mod + `d`, `w` | callia's launcher and wallpaper picker (run and wall's browser without callia) |
 | mod + Shift + `s` | shot |
-| mod + `q` | Close the focused window |
-| mod + Shift + `q` | Quit |
-| Volume keys | vol |
+| mod + `q`, mod + Shift + `q` | Close the window; quit |
+| mod + `h` `j` `k` `l` | Focus left, down, up, right |
+| mod + Shift + `h` `j` `k` `l` | Swap that way |
+| mod + `f`, mod + Shift + `f` | Fullscreen; maximize |
+| mod + `t`, mod + `s` | Always on top; sticky |
+| mod + 1 to 9, mod + Shift + 1 to 9 | Show a tag; send the window to it |
+| Volume and brightness keys | vol; the backlight |
+| mod + left drag, mod + right drag | Move; resize from the nearest corner |
+
+A `livia.conf` from before a version keeps its keys: a new default only
+reaches it by hand (or by deleting the file, which writes the new defaults).
+
+## Remembered places
+
+When a window closes, its place and size are kept by app ID in
+`$XDG_STATE_HOME/livia/places` (`~/.local/state/livia/places`), a line
+`X Y WIDTH HEIGHT APP_ID` each, the most recent first, 200 apps at most.
+The app's next window opens there, unless that's off every output now, when
+it's centred. Dialogs (windows with a parent) aren't kept: they open over
+their parent.
 
 ## Files
 
 | File | What |
 |---|---|
 | `livia.c` | Startup, outputs, spawning, signals, shutdown |
-| `window.c` | xdg-shell windows and popups: placement, focus, stacking |
-| `input.c` | Keyboards (a group, and virtual ones), pointers, the seat, bindings |
+| `window.c` | xdg-shell windows and popups: placement, focus, stacking, maximize and fullscreen, tags, on top and sticky, directions |
+| `input.c` | Keyboards (a group, and virtual ones), pointers, the seat, bindings, moving and resizing |
 | `config.c` | `livia.conf`: the defaults, parsing, the reload |
+| `places.c` | The remembered places |
 | `test/` | `probe`, a test client, and `check.sh` |
 
-`make lines` counts what the 5,000-line budget counts: 1,213 lines at 0.1.
+`make lines` counts what the 5,000-line budget counts: 1,213 lines at 0.1,
+1,877 at 0.2.
 
 ## Checks
 
@@ -94,13 +131,33 @@ a new window focused and activated, a click focusing and raising, typing
 reaching the focused window, mod+q closing it and its key not reaching it,
 focus going back to the window before, a saved config applying (with a bad
 line reported by number), spawn, and no sanitizer reports, leaks included.
+For 0.2, in a second livia: moving and resizing by mod + drag (from either
+corner, stopping at the minimum, the clicks not reaching the window), an
+app's own title bar moving it, maximize then fullscreen then out of both
+back to the box, a closed window's place kept and used, tags, sticky,
+always on top, directional focus and swap. Where a window is gets checked
+by moving the pointer off it and back: `probe` prints where it entered.
 
 On the GPU renderer, `LSAN_OPTIONS=suppressions=test/lsan.supp` hides
-Mesa's libdbus leaks, which aren't livia's.
+Mesa's libdbus leaks, which aren't livia's. Mesa also leaks 112 bytes from
+its driver, unloaded before the report so it has no name to suppress: a
+livia with no clients shows it on the GPU renderer and not on pixman.
 
 0.1, automated (2026-12-06): `make check` passes, 20 of 20. deal, files,
 view and Helium (`--ozone-platform=wayland`) open and map in a headless
 livia on the GPU renderer, with no sanitizer reports of livia's own.
+
+0.2, automated (2026-12-06): `make check` passes, 51 of 51, twice in a
+row. deal, files and Helium open in a headless livia on the GPU renderer,
+and their places are written when they close.
+
+0.2, by hand, nested in dwl:
+
+- [ ] Alt + left drag moves a window, Alt + right drag resizes it; Helium's tab strip drags it
+- [ ] files opens where it was closed last time
+- [ ] Alt + Shift + F maximizes, Alt + F fullscreens, and out of both it's back where it was; YouTube's fullscreen button in Helium too
+- [ ] Alt + 2 shows an empty tag, Alt + Shift + 2 sends a window there; Alt + T and Alt + S
+- [ ] On a real session later (0.5): the brightness keys
 
 0.1, by hand, nested in dwl:
 

@@ -1,6 +1,7 @@
 /* Keyboards, pointers and the seat: bindings, focus on click, the cursor. */
 #include "livia.h"
 
+#include <linux/input-event-codes.h>
 #include <stdlib.h>
 #include <wayland-server-protocol.h>
 #include <wlr/backend.h>
@@ -17,6 +18,7 @@
 #include <wlr/types/wlr_virtual_pointer_v1.h>
 #include <wlr/types/wlr_xcursor_manager.h>
 #include <wlr/types/wlr_xdg_shell.h>
+#include <wlr/util/edges.h>
 
 /* Keys a binding took: their releases don't go to the client either. */
 static bool consumed[256];
@@ -25,15 +27,26 @@ static bool consumed[256];
 
 static bool run_binding(const struct binding *binding)
 {
+    struct window *window = window_focused();
     switch (binding->action) {
-    case ACTION_SPAWN: spawn(binding->command); break;
-    case ACTION_CLOSE: {
-        struct window *window = window_focused();
-        if (window)
-            wlr_xdg_toplevel_send_close(window->toplevel);
-        break;
+    case ACTION_SPAWN: spawn(binding->command); return true;
+    case ACTION_QUIT: wl_display_terminate(livia.display); return true;
+    case ACTION_VIEW: window_view(binding->argument); return true;
+    case ACTION_FOCUS: window_focus_direction((enum direction)binding->argument); return true;
+    case ACTION_SWAP: window_swap_direction((enum direction)binding->argument); return true;
+    case ACTION_BRIGHTNESS: brightness(binding->argument); return true;
+    default: break;
     }
-    case ACTION_QUIT: wl_display_terminate(livia.display); break;
+    if (!window || livia.grab.window == window)
+        return true; /* The rest act on the focused window, and not mid-drag. */
+    switch (binding->action) {
+    case ACTION_CLOSE: wlr_xdg_toplevel_send_close(window->toplevel); break;
+    case ACTION_TAG: window_tag(window, binding->argument); break;
+    case ACTION_FULLSCREEN: window_set_fullscreen(window, !window->fullscreen); break;
+    case ACTION_MAXIMIZE: window_set_maximized(window, !window->maximized); break;
+    case ACTION_ON_TOP: window_set_on_top(window, !window->on_top); break;
+    case ACTION_STICKY: window_set_sticky(window, !window->sticky); break;
+    default: break;
     }
     return true;
 }
@@ -156,6 +169,8 @@ static void new_virtual_pointer(struct wl_listener *listener, void *data)
 /* The surface under the pointer gets it; over the background, the default cursor. */
 void input_pointer_focus(uint32_t time)
 {
+    if (livia.grab.mode != GRAB_NONE)
+        return; /* The window being dragged doesn't see the pointer. */
     struct wlr_surface *surface;
     double sx, sy;
     window_at(livia.cursor->x, livia.cursor->y, &surface, &sx, &sy);
@@ -168,28 +183,136 @@ void input_pointer_focus(uint32_t time)
     wlr_seat_pointer_notify_motion(livia.seat, time, sx, sy);
 }
 
+/* Moving and resizing */
+
+static const char *resize_cursor(uint32_t edges)
+{
+    switch (edges) {
+    case WLR_EDGE_TOP: return "n-resize";
+    case WLR_EDGE_BOTTOM: return "s-resize";
+    case WLR_EDGE_LEFT: return "w-resize";
+    case WLR_EDGE_RIGHT: return "e-resize";
+    case WLR_EDGE_TOP | WLR_EDGE_LEFT: return "nw-resize";
+    case WLR_EDGE_TOP | WLR_EDGE_RIGHT: return "ne-resize";
+    case WLR_EDGE_BOTTOM | WLR_EDGE_LEFT: return "sw-resize";
+    default: return "se-resize";
+    }
+}
+
+/* A maximized or fullscreen window moved goes back to its box first; one
+   can't be resized. */
+void input_grab(struct window *window, enum grab mode, uint32_t edges, bool swallow_release)
+{
+    if (mode == GRAB_MOVE)
+        window_restore_under(window, livia.cursor->x, livia.cursor->y);
+    else if (window->maximized || window->fullscreen)
+        return;
+    window_focus(window);
+    livia.grab.mode = mode;
+    livia.grab.window = window;
+    livia.grab.x = livia.cursor->x, livia.grab.y = livia.cursor->y;
+    livia.grab.box = window->box;
+    livia.grab.edges = edges;
+    livia.grab.swallow_release = swallow_release;
+    wlr_seat_pointer_clear_focus(livia.seat);
+    wlr_cursor_set_xcursor(livia.cursor, livia.cursor_manager, mode == GRAB_MOVE ? "grabbing" : resize_cursor(edges));
+}
+
+void input_grab_end(void)
+{
+    livia.grab.mode = GRAB_NONE;
+    livia.grab.window = NULL;
+}
+
+static int clamp_size(int size, int minimum, int maximum)
+{
+    if (maximum > 0 && size > maximum)
+        size = maximum;
+    if (size < (minimum > 1 ? minimum : 1))
+        size = minimum > 1 ? minimum : 1;
+    return size;
+}
+
+static void grab_motion(void)
+{
+    struct window *window = livia.grab.window;
+    int dx = (int)(livia.cursor->x - livia.grab.x), dy = (int)(livia.cursor->y - livia.grab.y);
+    struct wlr_box from = livia.grab.box;
+    if (livia.grab.mode == GRAB_MOVE) {
+        window->box.x = from.x + dx, window->box.y = from.y + dy;
+        window_position(window);
+        return;
+    }
+    /* Resizing: the size asked for; the window's commit moves the left or top edge. */
+    uint32_t edges = livia.grab.edges;
+    int width = from.width + (edges & WLR_EDGE_RIGHT ? dx : edges & WLR_EDGE_LEFT ? -dx : 0);
+    int height = from.height + (edges & WLR_EDGE_BOTTOM ? dy : edges & WLR_EDGE_TOP ? -dy : 0);
+    struct wlr_xdg_toplevel_state *state = &window->toplevel->current;
+    width = clamp_size(width, state->min_width, state->max_width);
+    height = clamp_size(height, state->min_height, state->max_height);
+    wlr_xdg_toplevel_set_size(window->toplevel, width, height);
+}
+
+static void cursor_moved(uint32_t time)
+{
+    if (livia.grab.mode != GRAB_NONE)
+        grab_motion();
+    else
+        input_pointer_focus(time);
+}
+
 static void cursor_motion(struct wl_listener *listener, void *data)
 {
     struct wlr_pointer_motion_event *event = data;
     wlr_cursor_move(livia.cursor, &event->pointer->base, event->delta_x, event->delta_y);
-    input_pointer_focus(event->time_msec);
+    cursor_moved(event->time_msec);
 }
 
 static void cursor_motion_absolute(struct wl_listener *listener, void *data)
 {
     struct wlr_pointer_motion_absolute_event *event = data;
     wlr_cursor_warp_absolute(livia.cursor, &event->pointer->base, event->x, event->y);
-    input_pointer_focus(event->time_msec);
+    cursor_moved(event->time_msec);
+}
+
+/* mod with a click: the left button moves, the right resizes from the
+   nearest corner. */
+static bool mod_click(struct window *window, uint32_t button)
+{
+    struct wlr_keyboard *keyboard = wlr_seat_get_keyboard(livia.seat);
+    uint32_t mods = keyboard ? wlr_keyboard_get_modifiers(keyboard) : 0;
+    if (!window || !livia.config.mod || (mods & livia.config.mod) != livia.config.mod)
+        return false;
+    if (button == BTN_LEFT) {
+        input_grab(window, GRAB_MOVE, 0, true);
+        return true;
+    }
+    if (button == BTN_RIGHT) {
+        double x = livia.cursor->x - window->box.x, y = livia.cursor->y - window->box.y;
+        uint32_t edges = (x < window->box.width / 2.0 ? WLR_EDGE_LEFT : WLR_EDGE_RIGHT) |
+                         (y < window->box.height / 2.0 ? WLR_EDGE_TOP : WLR_EDGE_BOTTOM);
+        input_grab(window, GRAB_RESIZE, edges, true);
+        return livia.grab.mode == GRAB_RESIZE;
+    }
+    return false;
 }
 
 static void cursor_button(struct wl_listener *listener, void *data)
 {
     struct wlr_pointer_button_event *event = data;
-    if (event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
+    if (event->state == WL_POINTER_BUTTON_STATE_RELEASED && livia.grab.mode != GRAB_NONE) {
+        bool swallow = livia.grab.swallow_release;
+        input_grab_end();
+        input_pointer_focus(event->time_msec);
+        if (swallow)
+            return;
+    } else if (event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
         /* Click to focus and raise: the click goes to the window as well. */
         struct wlr_surface *surface;
         double sx, sy;
         struct window *window = window_at(livia.cursor->x, livia.cursor->y, &surface, &sx, &sy);
+        if (mod_click(window, event->button))
+            return;
         if (window)
             window_focus(window);
     }

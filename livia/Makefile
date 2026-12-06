@@ -13,7 +13,7 @@ LDLIBS = `$(PKG_CONFIG) --libs $(PKGS)`
 # desk's Layer 0 only: the INI parser, the config path and the file watch.
 DESK = ../desk
 BUILD = .build
-OBJECTS = $(BUILD)/livia.o $(BUILD)/window.o $(BUILD)/input.o $(BUILD)/config.o $(BUILD)/desk.o
+OBJECTS = $(BUILD)/livia.o $(BUILD)/window.o $(BUILD)/input.o $(BUILD)/config.o $(BUILD)/places.o $(BUILD)/desk.o
 
 WAYLAND_SCANNER = `$(PKG_CONFIG) --variable=wayland_scanner wayland-scanner`
 WAYLAND_PROTOCOLS = `$(PKG_CONFIG) --variable=pkgdatadir wayland-protocols`
@@ -28,6 +28,7 @@ $(BUILD)/%.o: %.c $(HEADERS) | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LIVIA_CFLAGS) -c -o $@ $<
 
 $(BUILD)/config.o: $(BUILD)/default-config.h $(DESK)/desk.h
+$(BUILD)/places.o: $(DESK)/desk.h
 
 $(BUILD)/desk.o: $(DESK)/desk.c $(DESK)/desk.h | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -std=c11 -Wall -Wextra -Wpedantic -c -o $@ $(DESK)/desk.c
@@ -54,8 +55,8 @@ PROBE_PROTOCOLS = $(BUILD)/xdg-shell-client-protocol.h $(BUILD)/xdg-shell-protoc
 check: $(BUILD)/livia-asan $(BUILD)/probe
 	sh test/check.sh $(BUILD)/livia-asan $(BUILD)/probe
 
-$(BUILD)/livia-asan: livia.c window.c input.c config.c $(DESK)/desk.c $(HEADERS) $(BUILD)/default-config.h
-	$(CC) $(CPPFLAGS) $(ASAN) $(LIVIA_CFLAGS) -o $@ livia.c window.c input.c config.c $(DESK)/desk.c $(LDLIBS)
+$(BUILD)/livia-asan: livia.c window.c input.c config.c places.c $(DESK)/desk.c $(HEADERS) $(BUILD)/default-config.h
+	$(CC) $(CPPFLAGS) $(ASAN) $(LIVIA_CFLAGS) -o $@ livia.c window.c input.c config.c places.c $(DESK)/desk.c $(LDLIBS)
 
 $(BUILD)/probe: test/probe.c $(PROBE_PROTOCOLS)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -std=c11 -Wall -Wextra -Wno-unused-parameter -I$(BUILD) -o $@ test/probe.c \
@@ -77,7 +78,7 @@ $(BUILD)/wlr-virtual-pointer-unstable-v1-protocol.c: | $(BUILD)
 
 # The source lines the 5,000-line budget counts: generated headers aren't.
 lines:
-	@wc -l livia.h livia.c window.c input.c config.c | tail -1
+	@wc -l livia.h livia.c window.c input.c config.c places.c | tail -1
 
 install: livia
 	install -Dm755 livia "$(DESTDIR)$(BINDIR)/livia"

@@ -4,8 +4,10 @@
 #define _GNU_SOURCE
 #include "livia.h"
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <getopt.h>
 #include <signal.h>
 #include <stdio.h>
@@ -15,6 +17,8 @@
 #include <time.h>
 #include <unistd.h>
 #include <wlr/backend.h>
+#include <wlr/backend/headless.h>
+#include <wlr/backend/multi.h>
 #include <wlr/render/allocator.h>
 #include <wlr/render/wlr_renderer.h>
 #include <wlr/types/wlr_compositor.h>
@@ -33,7 +37,7 @@
 #include <wlr/util/log.h>
 
 #ifndef VERSION
-#define VERSION "0.1.0"
+#define VERSION "0.2.0"
 #endif
 
 struct livia livia;
@@ -67,7 +71,69 @@ pid_t spawn(const char *command)
     _exit(127);
 }
 
+/* Brightness, as dwl does it: up or down by percent through logind's
+   SetBrightness, so no root or udev rule is needed. Below 10% it moves a
+   percent at a time, and it never goes dark. The level shows in callia's
+   OSD through notify. */
+
+static long backlight_read(const char *name, const char *file)
+{
+    char path[PATH_MAX];
+    snprintf(path, sizeof path, "/sys/class/backlight/%s/%s", name, file);
+    FILE *stream = fopen(path, "r");
+    long value = -1;
+    if (!stream)
+        return -1;
+    if (fscanf(stream, "%ld", &value) != 1)
+        value = -1;
+    fclose(stream);
+    return value;
+}
+
+void brightness(int percent)
+{
+    DIR *directory = opendir("/sys/class/backlight");
+    if (!directory)
+        return;
+    char name[NAME_MAX + 1] = "";
+    struct dirent *entry;
+    while ((entry = readdir(directory))) {
+        if (entry->d_name[0] != '.' && !strchr(entry->d_name, '\'')) {
+            snprintf(name, sizeof name, "%s", entry->d_name);
+            break;
+        }
+    }
+    closedir(directory);
+    long max, current;
+    if (!name[0] || (max = backlight_read(name, "max_brightness")) <= 0 ||
+        (current = backlight_read(name, "brightness")) < 0)
+        return;
+    bool low = percent > 0 ? current * 100 < max * 10 : current * 100 <= max * 10;
+    long step = low ? max / 100 : max * labs(percent) / 100;
+    if (step < 1)
+        step = 1;
+    long next = current + (percent > 0 ? step : -step), floor = max / 100 > 1 ? max / 100 : 1;
+    next = next > max ? max : next < floor ? floor : next;
+    char command[PATH_MAX + 256];
+    snprintf(command, sizeof command,
+             "busctl call org.freedesktop.login1 /org/freedesktop/login1/session/auto "
+             "org.freedesktop.login1.Session SetBrightness ssu backlight '%s' %ld; notify osd brightness %ld",
+             name, next, (next * 100 + max / 2) / max > 1 ? (next * 100 + max / 2) / max : 1);
+    spawn(command);
+}
+
 /* Outputs */
+
+/* The output at a point, or the nearest one; NULL with none. */
+struct wlr_output *output_at(double lx, double ly)
+{
+    struct wlr_output *output = wlr_output_layout_output_at(livia.layout, lx, ly);
+    if (output)
+        return output;
+    double x, y;
+    wlr_output_layout_closest_point(livia.layout, NULL, lx, ly, &x, &y);
+    return wlr_output_layout_output_at(livia.layout, x, y);
+}
 
 static void output_frame(struct wl_listener *listener, void *data)
 {
@@ -146,6 +212,12 @@ static int handle_child(int signal, void *data)
     return 0;
 }
 
+static void find_nested(struct wlr_backend *backend, void *data)
+{
+    if (!wlr_backend_is_headless(backend))
+        *(bool *)data = true;
+}
+
 static void usage(FILE *stream)
 {
     fprintf(stream, "Usage: livia [-c CONFIG] [-s COMMAND] [-d]\n"
@@ -187,20 +259,23 @@ int main(int argc, char **argv)
         return 2;
     }
     wlr_log_init(log, NULL);
-    /* Started inside another compositor, wlroots opens a window in it. */
-    livia.nested = getenv("WAYLAND_DISPLAY") || getenv("DISPLAY");
     wl_list_init(&livia.outputs);
     wl_list_init(&livia.windows);
 
     livia.display = wl_display_create();
     livia.loop = wl_display_get_event_loop(livia.display);
-    if (!config_setup(config))
-        return 1;
     livia.backend = wlr_backend_autocreate(livia.loop, &livia.session);
     if (!livia.backend) {
         fprintf(stderr, "livia: no backend: run it from a TTY or inside another compositor\n");
         return 1;
     }
+    /* Nested: inside another compositor, as a window in it. Not on a TTY
+       (no session), and not headless. mod then means alt. */
+    if (!livia.session)
+        wlr_multi_for_each_backend(livia.backend, find_nested, &livia.nested);
+    if (!config_setup(config))
+        return 1;
+    places_load();
     livia.renderer = wlr_renderer_autocreate(livia.backend);
     if (!livia.renderer) {
         fprintf(stderr, "livia: no renderer\n");
@@ -213,6 +288,9 @@ int main(int argc, char **argv)
         return 1;
     }
     livia.scene = wlr_scene_create();
+    for (int i = 0; i < LAYER_COUNT; ++i)
+        livia.layers[i] = wlr_scene_tree_create(&livia.scene->tree);
+    livia.tags = 1;
     if (wlr_renderer_get_texture_formats(livia.renderer, WLR_BUFFER_CAP_DMABUF))
         wlr_scene_set_linux_dmabuf_v1(livia.scene,
                                       wlr_linux_dmabuf_v1_create_with_renderer(livia.display, 5, livia.renderer));
@@ -270,6 +348,7 @@ int main(int argc, char **argv)
             wl_event_source_remove(signals[i]);
     config_finish();
     wl_display_destroy_clients(livia.display);
+    places_finish();
     wl_list_remove(&livia.new_toplevel.link);
     wl_list_remove(&livia.new_popup.link);
     wl_list_remove(&livia.new_output.link);

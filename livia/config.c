@@ -86,6 +86,80 @@ static bool parse_keys(struct parse *parse, const char *text, int line, uint32_t
     return ok;
 }
 
+static const struct {
+    const char *name;
+    enum action action;
+    enum { NONE, COMMAND, TAG, DIRECTION, PERCENT } argument;
+} actions[] = {
+    {"spawn", ACTION_SPAWN, COMMAND},       {"close", ACTION_CLOSE, NONE},
+    {"quit", ACTION_QUIT, NONE},            {"view", ACTION_VIEW, TAG},
+    {"tag", ACTION_TAG, TAG},               {"focus", ACTION_FOCUS, DIRECTION},
+    {"swap", ACTION_SWAP, DIRECTION},       {"fullscreen", ACTION_FULLSCREEN, NONE},
+    {"maximize", ACTION_MAXIMIZE, NONE},    {"always-on-top", ACTION_ON_TOP, NONE},
+    {"sticky", ACTION_STICKY, NONE},        {"brightness", ACTION_BRIGHTNESS, PERCENT},
+};
+
+/* "spawn deal", "view 2", "focus left", "brightness -5", "close". */
+static bool parse_action(struct parse *parse, const char *value, int line, struct binding *binding)
+{
+    size_t length = strcspn(value, " \t");
+    const char *argument = value + length;
+    argument += strspn(argument, " \t");
+    size_t i = 0;
+    while (i < sizeof actions / sizeof *actions &&
+           (strlen(actions[i].name) != length || strncmp(value, actions[i].name, length) != 0))
+        ++i;
+    if (i == sizeof actions / sizeof *actions) {
+        report(parse, line, "unknown action '%s'", value);
+        return false;
+    }
+    binding->action = actions[i].action;
+    char *end;
+    long number;
+    switch (actions[i].argument) {
+    case NONE:
+        if (*argument) {
+            report(parse, line, "'%s' takes nothing after it", actions[i].name);
+            return false;
+        }
+        return true;
+    case COMMAND:
+        if (!*argument) {
+            report(parse, line, "%s", "spawn needs a command");
+            return false;
+        }
+        return (binding->command = strdup(argument)) != NULL;
+    case TAG:
+        number = strtol(argument, &end, 10);
+        if (end == argument || *end || number < 1 || number > TAG_COUNT) {
+            report(parse, line, "'%s' needs a tag from 1 to 9", actions[i].name);
+            return false;
+        }
+        binding->argument = (int)number - 1;
+        return true;
+    case DIRECTION: {
+        static const char *const names[] = {"left", "right", "up", "down"};
+        for (int d = 0; d < 4; ++d) {
+            if (strcmp(argument, names[d]) == 0) {
+                binding->argument = d;
+                return true;
+            }
+        }
+        report(parse, line, "'%s' needs left, right, up or down", actions[i].name);
+        return false;
+    }
+    case PERCENT:
+        number = strtol(argument, &end, 10);
+        if (end == argument || *end || number == 0 || number < -100 || number > 100) {
+            report(parse, line, "%s", "brightness needs a step in percent, like +5 or -5");
+            return false;
+        }
+        binding->argument = (int)number;
+        return true;
+    }
+    return false;
+}
+
 static void parse_line(void *data, const char *section, const char *key, const char *value, int line)
 {
     struct parse *parse = data;
@@ -106,26 +180,9 @@ static void parse_line(void *data, const char *section, const char *key, const c
         return;
     }
     struct binding binding = {0};
-    if (!parse_keys(parse, key, line, &binding.mods, &binding.sym))
+    if (!parse_keys(parse, key, line, &binding.mods, &binding.sym) ||
+        !parse_action(parse, value, line, &binding))
         return;
-    if (strncmp(value, "spawn", 5) == 0 && (value[5] == ' ' || value[5] == '\t')) {
-        const char *command = value + 6;
-        command += strspn(command, " \t");
-        if (!*command) {
-            report(parse, line, "%s", "spawn needs a command");
-            return;
-        }
-        binding.action = ACTION_SPAWN;
-        if (!(binding.command = strdup(command)))
-            return;
-    } else if (strcmp(value, "close") == 0) {
-        binding.action = ACTION_CLOSE;
-    } else if (strcmp(value, "quit") == 0) {
-        binding.action = ACTION_QUIT;
-    } else {
-        report(parse, line, "unknown action '%s' (spawn COMMAND, close or quit)", value);
-        return;
-    }
     struct binding *grown = realloc(parse->config.bindings, (parse->config.count + 1) * sizeof *grown);
     if (!grown) {
         free(binding.command);
@@ -162,6 +219,7 @@ static void config_load(void)
         if (binding->mods & MOD_PLACEHOLDER)
             binding->mods = (binding->mods & ~MOD_PLACEHOLDER) | mod;
     }
+    parse.config.mod = mod;
     config_free(&livia.config);
     livia.config = parse.config;
 }

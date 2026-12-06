@@ -120,12 +120,24 @@ Automated (`make check`, headless, 2026-12-06): every one below except the neste
 - Remembered places: the last position and size per app ID, kept in `$XDG_STATE_HOME/livia/`, used when the app opens again.
 - The rest of the default shortcuts, including the brightness keys through logind.
 
+Code done 2026-12-06 (1,877 lines in all). Where it differs from the list above, or adds to it:
+
+- Tags are one view for the whole desktop, like Windows' virtual desktops, not one per output as in dwl (decided 2026-12-06, settling the open question below). A new window opens on the tag shown, a dialog on its parent's.
+- An app's own title bar (Helium's tab strip, GTK's header bars) moves and resizes its window through xdg-shell's requests, the same as mod + drag.
+- Dragging a maximized or fullscreen window puts it back in its box under the pointer, which keeps its place across the window. A maximized window can't be resized.
+- A dialog opens centred over its parent; only windows without a parent are remembered, in `$XDG_STATE_HOME/livia/places` (200 apps at most, the oldest dropped).
+- Directional focus picks the nearest window whose centre is that way; floating, a swap trades the two windows' places and sizes.
+- New actions: `view N`, `tag N`, `focus DIR`, `swap DIR`, `fullscreen`, `maximize`, `always-on-top` (mod + `t`), `sticky` (mod + `s`), `brightness STEP`.
+- Whether livia is nested now comes from the backend (no session, not headless) rather than from `WAYLAND_DISPLAY`.
+
 ### Checks
 
-- [ ] Moving and resizing with the mouse, a window resized past its minimum stops there
-- [ ] Maximize, then fullscreen, then out of both returns to the original box
-- [ ] An always-on-top window stays above one that's clicked; a sticky one follows tag changes
-- [ ] files opens where it was closed last time
+Automated (`make check`, headless, 2026-12-06): all four below, with the places checked on a probe window rather than files, plus the drag's clicks not reaching the window, resizing from the top-left keeping the opposite corner, an app's own title bar moving its window, tags (a window sent away, the tag shown, the other tag's windows unclickable), directional focus and swap. files, deal and Helium open in a headless livia on the GPU renderer and their places are written when they close.
+
+- [x] Moving and resizing with the mouse, a window resized past its minimum stops there
+- [x] Maximize, then fullscreen, then out of both returns to the original box
+- [x] An always-on-top window stays above one that's clicked; a sticky one follows tag changes
+- [ ] files opens where it was closed last time: by hand, nested (headless, a probe window does)
 
 ## 0.3: Snapping
 
@@ -314,7 +326,7 @@ Extensions and effects. None of these count toward the 5,000 lines; each goes in
 
 ## Open questions
 
-- **Tags in floating mode.** Kept but hidden, like Windows' virtual desktops, reachable with super + number (the lean: switching modes never loses which window was on which tag), or one desktop with every window in the taskbar.
+- **Tags in floating mode.** Settled 2026-12-06: kept but hidden, like Windows' virtual desktops, reachable with super + number, one view for the whole desktop rather than per output, so switching modes never loses which window was on which tag.
 - **Minimized windows in tiling mode.** callia's tiling-mode bar has no window list, so either minimizing is off in tiling mode, or switching to tiling restores every minimized window.
 - **Where to start.** tinywl (about 1,000 lines, already has floating moves and resizes) grown up, or dwl cut down. The lean is tinywl: it starts floating-first, and dwl's tiling assumptions don't have to be removed. `dwl.c` stays the reference for every protocol.
 - **Monitors.** What happens to windows when an external monitor is unplugged and plugged back in, and when the lid closes while docked. Not on the list yet.

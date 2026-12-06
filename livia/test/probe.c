@@ -1,8 +1,12 @@
 /* probe: livia's test client.
 
-   probe window NAME [W H]   a window of that size (app ID and title NAME),
+   probe window NAME [W H [MINW MINH]] [move]
+                             a window of that size (app ID and title NAME),
+                             at least MINW by MINH; with move, a left press
+                             asks livia to move it, as a title bar does,
                              printing what happens to it, one line each:
-                             output W H, configure W H activated|inactive,
+                             output W H, configure W H activated|inactive
+                             [maximized] [fullscreen],
                              focus, unfocus, key CODE pressed|released,
                              pointer X Y, button CODE pressed|released, close
    probe input               read commands from stdin and send them through
@@ -10,7 +14,8 @@
                              output's pixels (printed first, as output W H):
                              move X Y, press|release|click
                              left|right, key [MODS+]KEY (mods: super, alt,
-                             ctrl, shift), and wait MS. Prints "ok" after
+                             ctrl, shift), down KEY and up KEY (held), and
+                             wait MS. Prints "ok" after
                              each, once livia has had it. */
 #define _GNU_SOURCE
 #include <linux/input-event-codes.h>
@@ -118,7 +123,8 @@ static struct wl_surface *surface;
 static struct xdg_surface *xdg_surface;
 static struct xdg_toplevel *toplevel;
 static int width = 400, height = 300, pending_w, pending_h;
-static bool activated, pending_activated;
+static bool activated, pending_activated, maximized, fullscreen, pending_maximized, pending_fullscreen;
+static bool move_on_press; /* "move": a left press asks to be moved, like a title bar. */
 static uint32_t color = 0xff336699;
 
 static struct wl_buffer *buffer_make(int w, int h)
@@ -155,8 +161,9 @@ static void xdg_surface_configure(void *data, struct xdg_surface *s, uint32_t se
         width = pending_w;
     if (pending_h > 0)
         height = pending_h;
-    activated = pending_activated;
-    say("configure %d %d %s", width, height, activated ? "activated" : "inactive");
+    activated = pending_activated, maximized = pending_maximized, fullscreen = pending_fullscreen;
+    say("configure %d %d %s%s%s", width, height, activated ? "activated" : "inactive",
+        maximized ? " maximized" : "", fullscreen ? " fullscreen" : "");
     xdg_surface_ack_configure(s, serial);
     struct wl_buffer *buffer = buffer_make(width, height);
     if (!buffer)
@@ -172,11 +179,15 @@ static const struct xdg_surface_listener xdg_surface_listener = {.configure = xd
 static void toplevel_configure(void *data, struct xdg_toplevel *t, int32_t w, int32_t h, struct wl_array *states)
 {
     pending_w = w, pending_h = h;
-    pending_activated = false;
+    pending_activated = pending_maximized = pending_fullscreen = false;
     uint32_t *state;
     wl_array_for_each(state, states) {
         if (*state == XDG_TOPLEVEL_STATE_ACTIVATED)
             pending_activated = true;
+        else if (*state == XDG_TOPLEVEL_STATE_MAXIMIZED)
+            pending_maximized = true;
+        else if (*state == XDG_TOPLEVEL_STATE_FULLSCREEN)
+            pending_fullscreen = true;
     }
 }
 
@@ -242,6 +253,8 @@ static void pointer_button(void *data, struct wl_pointer *p, uint32_t serial, ui
                            uint32_t state)
 {
     say("button %u %s", button, state ? "pressed" : "released");
+    if (move_on_press && button == BTN_LEFT && state)
+        xdg_toplevel_move(toplevel, seat, serial);
 }
 
 static void pointer_axis(void *data, struct wl_pointer *p, uint32_t time, uint32_t axis, wl_fixed_t value)
@@ -278,8 +291,13 @@ static const struct wl_seat_listener seat_listener = {.capabilities = seat_capab
 
 static int window(int argc, char **argv, struct wl_display *display)
 {
+    int min_w = 0, min_h = 0;
     if (argc >= 5)
         width = atoi(argv[3]), height = atoi(argv[4]);
+    if (argc >= 7 && strcmp(argv[5], "move") != 0)
+        min_w = atoi(argv[5]), min_h = atoi(argv[6]);
+    for (int i = 3; i < argc; ++i)
+        move_on_press |= strcmp(argv[i], "move") == 0;
     if (output)
         wl_output_add_listener(output, &output_listener, NULL);
     wl_seat_add_listener(seat, &seat_listener, NULL);
@@ -290,6 +308,8 @@ static int window(int argc, char **argv, struct wl_display *display)
     xdg_toplevel_add_listener(toplevel, &toplevel_listener, NULL);
     xdg_toplevel_set_app_id(toplevel, name);
     xdg_toplevel_set_title(toplevel, name);
+    if (min_w || min_h)
+        xdg_toplevel_set_min_size(toplevel, min_w, min_h);
     wl_surface_commit(surface);
     while (running && wl_display_dispatch(display) != -1)
         ;
@@ -408,6 +428,17 @@ static int input(int argc, char **argv, struct wl_display *display)
                 zwp_virtual_keyboard_v1_key(keyboard, now_ms(), (uint32_t)codes[i], WL_KEYBOARD_KEY_STATE_RELEASED);
                 send_modifiers(keyboard, state, (uint32_t)codes[i], XKB_KEY_UP);
             }
+        } else if (strcmp(command, "down") == 0 || strcmp(command, "up") == 0) {
+            /* One key held (down) or let go (up), for mod+drag. */
+            int code = key_named(argument);
+            bool down = strcmp(command, "down") == 0;
+            if (code < 0) {
+                fprintf(stderr, "probe: no key '%s'\n", argument);
+                continue;
+            }
+            zwp_virtual_keyboard_v1_key(keyboard, now_ms(), (uint32_t)code,
+                                        down ? WL_KEYBOARD_KEY_STATE_PRESSED : WL_KEYBOARD_KEY_STATE_RELEASED);
+            send_modifiers(keyboard, state, (uint32_t)code, down ? XKB_KEY_DOWN : XKB_KEY_UP);
         } else if (strcmp(command, "wait") == 0) {
             usleep((useconds_t)atoi(argument) * 1000);
         } else {
@@ -430,7 +461,7 @@ int main(int argc, char **argv)
 {
     if (argc < 2 || (strcmp(argv[1], "window") != 0 && strcmp(argv[1], "input") != 0) ||
         (strcmp(argv[1], "window") == 0 && argc < 3)) {
-        fprintf(stderr, "Usage: probe window NAME [W H] | probe input\n");
+        fprintf(stderr, "Usage: probe window NAME [W H [MINW MINH]] [move] | probe input\n");
         return 2;
     }
     struct wl_display *display = wl_display_connect(NULL);
