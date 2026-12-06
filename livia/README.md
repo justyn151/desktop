@@ -5,7 +5,14 @@ on wlroots and its scene graph. callia is its shell; livia draws only what
 belongs to windows. The plan, 0.1 to 1.0, is in
 [docs/compositor-roadmap.md](../docs/compositor-roadmap.md).
 
-This is 0.7, tiling. mod + space switches the whole desktop between
+This is 0.9, the config: rules by app ID and title (floating, size,
+position, monitor, tag, always on top, sticky, no title bar), `[input]`
+for touchpads, mice and the keyboard's layout and repeat, `[monitor]` for
+each output's mode, scale, position, transform and whether it's on, and
+the title bars' height. All of it applies on save, and a line with a
+mistake keeps what it set before.
+
+0.7 brought tiling. mod + space switches the whole desktop between
 floating and tiling as Hyprland's dwindle: a new window splits the focused
 one's space in half along its longer side (mod + right drag moves a split,
 mod + o turns it), gaps between, focus following the pointer, borders in wall's
@@ -15,13 +22,12 @@ picker) float over the tiles; mod + middle click floats or tiles one.
 Switching back puts every window where it was. callia can follow and switch
 the mode through `livia-mode-v1` (`compositor.mode()`).
 
-0.8's compositor side is in: the window list through foreign toplevel
+0.8 brought the taskbar's compositor side: the window list through foreign toplevel
 management (focus, minimize, restore, maximize, fullscreen and close from a
 taskbar) and ext-foreign-toplevel-list; attention instead of stolen focus
 (xdg-activation without a token from the user's input, or X11 from the
 background, marks a window urgent, sent through `livia-mode-v1` version 2
 and the workspaces); and Super tapped alone opening callia's launcher.
-callia's side, the taskbar, is next.
 
 0.6 brought XWayland and games. X11 apps open as livia's windows,
 placed, focused, snapped and maximized like any other, with livia's title
@@ -131,7 +137,8 @@ livia [-c CONFIG] [-s COMMAND] [-d]
 
 `~/.config/livia/livia.conf` is written with the defaults
 ([livia.conf](livia.conf)) on first start. Saving it applies it; a line
-with a mistake is reported with its number and left out, the rest applies.
+with a mistake is reported with its number and keeps what it set before
+(a misspelt key name or action, the binding it had), the rest applies.
 
 ```ini
 [keys]
@@ -175,6 +182,22 @@ don't reach the window. Ctrl+Alt+F1 to F12 change VT on a real session.
 
 A `livia.conf` from before a version keeps its keys: a new default only
 reaches it by hand (or by deleting the file, which writes the new defaults).
+A section it doesn't have takes the defaults below.
+
+## Settings
+
+| Section | Settings |
+|---|---|
+| `[mode]` | `default`: `floating` or `tiling` to start in |
+| `[gaps]` | `inner`, `outer`: tiling's, in pixels |
+| `[appearance]` | `border_width` (tiling's borders), `title_bar_height` (16 to 96, default 32) |
+| `[input]` | Touchpads and mice through libinput: `tap_to_click`, `tap_and_drag`, `drag_lock` (true), `natural_scrolling` (false), `disable_while_typing` (true), `left_handed`, `middle_button_emulation` (false), `pointer_speed` (-1 to 1, 0), `accel` (`adaptive` or `flat`), `scroll_method` (`two_finger`, `edge`, `button`, `none`), `click_method` (`button_areas`, `clickfinger`, `none`). The keyboard: xkb's `layout`, `variant`, `options`, `model`, and `repeat_rate` (25 a second), `repeat_delay` (600 ms). dwl's `config.h` values are the defaults |
+| `[monitor]` | One per output: `name` (or `*` for every one not named), `mode` (`1920x1080` or `1920x1080@60`), `scale`, `position` (`0,0`), `transform` (`normal`, `90`, `180`, `270`, `flipped`, `flipped-90`...), `enabled`. Left out, an output has its preferred mode, scale 1, and goes after the others |
+| `[rule]` | One per rule: `app_id` and `title` match (an X11 window's class is its app ID), each a pattern with `*` and `?`; then `floating`, `size` (`800x600`, without the title bar), `position` (`100,50` from the usable area's corner, or `center`), `monitor`, `tag`, `always_on_top`, `sticky`, `title_bar = false`. A later rule's settings win over an earlier one's |
+
+A layout xkb doesn't know keeps the keyboard as it was. Saving
+`[monitor]` changes only what differs, so saving something else doesn't
+flicker the screen; it also puts back a scale or mode `wlr-randr` changed.
 
 ## Remembered places
 
@@ -240,7 +263,12 @@ maximize and snapping use and given back when they go, exclusive and
 on-demand keyboard focus; the workspaces seen through dwl's IPC as tags
 are shown, filled and emptied; and the lock, which holds the keys and the
 pointer, stays locked when its locker is killed, and is unlocked by
-another. Where a window is gets checked
+another. For 0.9: a rule by title giving size and position, one by app ID
+giving a tag, `title_bar = false` refusing a bar asked for, the title bar's
+height, `[input]`'s layout and repeat reaching the windows, open ones
+included, and `[monitor]`'s mode and scale; and mistakes: a bad value
+keeping the last good one rather than the default, a layout xkb doesn't
+know keeping the keymap, a misspelt key or action keeping its binding. Where a window is gets checked
 by moving the pointer off it and back: `probe` prints where it entered.
 
 On the GPU renderer, `LSAN_OPTIONS=suppressions=test/lsan.supp` hides
@@ -251,6 +279,16 @@ livia with no clients shows it on the GPU renderer and not on pixman.
 0.1, automated (2026-12-06): `make check` passes, 20 of 20. deal, files,
 view and Helium (`--ozone-platform=wayland`) open and map in a headless
 livia on the GPU renderer, with no sanitizer reports of livia's own.
+
+0.9, automated (2026-12-06): `make check` passes, 233 of 233, three times
+in a row.
+
+0.9, by hand, from a TTY:
+
+- [ ] Every setting takes effect on save, the touchpad's and the keyboard layout included
+- [ ] A rule added while the app is closed applies when it opens (Steam's Friends List: 360x720, on top)
+- [ ] A `[monitor]` scale on the laptop's screen, and an external one placed beside it
+- [ ] dwl's `config.h` settings carried over produce the same desktop
 
 0.7, automated (2026-12-06): `make check` passes, 191 of 191, four times
 in a row.

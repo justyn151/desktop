@@ -1,10 +1,14 @@
 /* Keyboards, pointers and the seat: bindings, focus on click, the cursor. */
 #include "livia.h"
 
+#include <libinput.h>
 #include <linux/input-event-codes.h>
+#include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <wayland-server-protocol.h>
 #include <wlr/backend.h>
+#include <wlr/backend/libinput.h>
 #include <wlr/backend/session.h>
 #include <wlr/types/wlr_cursor.h>
 #include <wlr/types/wlr_data_device.h>
@@ -565,6 +569,118 @@ static void seat_capabilities(void)
     wlr_seat_set_capabilities(livia.seat, caps);
 }
 
+/* A keyboard or pointer from the backend, kept for [input] on save. */
+struct device {
+    struct wl_list link; /* livia.devices */
+    struct wlr_input_device *device;
+    struct wl_listener destroy;
+};
+
+/* libinput's settings, from [input], on a pointer or touchpad. */
+static void pointer_configure(struct wlr_input_device *device)
+{
+    if (!wlr_input_device_is_libinput(device))
+        return;
+    struct libinput_device *li = wlr_libinput_get_device_handle(device);
+    const struct input_config *c = &livia.config.input;
+    if (libinput_device_config_tap_get_finger_count(li)) {
+        libinput_device_config_tap_set_enabled(li, c->tap_to_click ? LIBINPUT_CONFIG_TAP_ENABLED
+                                                                   : LIBINPUT_CONFIG_TAP_DISABLED);
+        libinput_device_config_tap_set_drag_enabled(li, c->tap_and_drag ? LIBINPUT_CONFIG_DRAG_ENABLED
+                                                                        : LIBINPUT_CONFIG_DRAG_DISABLED);
+        libinput_device_config_tap_set_drag_lock_enabled(li, c->drag_lock ? LIBINPUT_CONFIG_DRAG_LOCK_ENABLED
+                                                                          : LIBINPUT_CONFIG_DRAG_LOCK_DISABLED);
+        libinput_device_config_tap_set_button_map(li, LIBINPUT_CONFIG_TAP_MAP_LRM);
+    }
+    if (libinput_device_config_scroll_has_natural_scroll(li))
+        libinput_device_config_scroll_set_natural_scroll_enabled(li, c->natural_scrolling);
+    if (libinput_device_config_dwt_is_available(li))
+        libinput_device_config_dwt_set_enabled(li, c->disable_while_typing ? LIBINPUT_CONFIG_DWT_ENABLED
+                                                                           : LIBINPUT_CONFIG_DWT_DISABLED);
+    if (libinput_device_config_left_handed_is_available(li))
+        libinput_device_config_left_handed_set(li, c->left_handed);
+    if (libinput_device_config_middle_emulation_is_available(li))
+        libinput_device_config_middle_emulation_set_enabled(li, c->middle_emulation
+                                                                    ? LIBINPUT_CONFIG_MIDDLE_EMULATION_ENABLED
+                                                                    : LIBINPUT_CONFIG_MIDDLE_EMULATION_DISABLED);
+    if (libinput_device_config_scroll_get_methods(li) & (uint32_t)c->scroll_method || !c->scroll_method)
+        libinput_device_config_scroll_set_method(li, (enum libinput_config_scroll_method)c->scroll_method);
+    if (libinput_device_config_click_get_methods(li) & (uint32_t)c->click_method || !c->click_method)
+        libinput_device_config_click_set_method(li, (enum libinput_config_click_method)c->click_method);
+    if (libinput_device_config_accel_is_available(li)) {
+        libinput_device_config_accel_set_profile(li, (enum libinput_config_accel_profile)c->accel);
+        libinput_device_config_accel_set_speed(li, c->pointer_speed);
+    }
+}
+
+/* The keymap [input] asks for; NULL when xkb can't make it. */
+static struct xkb_keymap *keymap_from_config(void)
+{
+    const struct input_config *c = &livia.config.input;
+    struct xkb_rule_names names = {.layout = c->layout, .variant = c->variant, .options = c->options,
+                                   .model = c->model};
+    struct xkb_context *context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+    if (!context)
+        return NULL;
+    struct xkb_keymap *keymap = xkb_keymap_new_from_names(context, &names, XKB_KEYMAP_COMPILE_NO_FLAGS);
+    xkb_context_unref(context);
+    return keymap;
+}
+
+static bool same_string(const char *a, const char *b)
+{
+    return a == b || (a && b && strcmp(a, b) == 0);
+}
+
+/* [input] saved: every pointer configured again, the keymap made again
+   if the layout changed (a wrong one keeps the keymap there was). */
+void input_configure(const struct config *old)
+{
+    struct device *device;
+    wl_list_for_each(device, &livia.devices, link)
+        if (device->device->type == WLR_INPUT_DEVICE_POINTER)
+            pointer_configure(device->device);
+    const struct input_config *c = &livia.config.input, *was = &old->input;
+    const struct xkb_keymap *keymap_before = livia.keyboards->keyboard.keymap;
+    if (!same_string(c->layout, was->layout) || !same_string(c->variant, was->variant) ||
+        !same_string(c->options, was->options) || !same_string(c->model, was->model)) {
+        struct xkb_keymap *keymap = keymap_from_config();
+        if (keymap) {
+            /* A group's keyboards all have its keymap: out, changed, back in. */
+            wl_list_for_each(device, &livia.devices, link) {
+                if (device->device->type != WLR_INPUT_DEVICE_KEYBOARD)
+                    continue;
+                struct wlr_keyboard *keyboard = wlr_keyboard_from_input_device(device->device);
+                wlr_keyboard_group_remove_keyboard(livia.keyboards, keyboard);
+                wlr_keyboard_set_keymap(keyboard, keymap);
+            }
+            wlr_keyboard_set_keymap(&livia.keyboards->keyboard, keymap);
+            wl_list_for_each(device, &livia.devices, link)
+                if (device->device->type == WLR_INPUT_DEVICE_KEYBOARD)
+                    wlr_keyboard_group_add_keyboard(livia.keyboards, wlr_keyboard_from_input_device(device->device));
+            xkb_keymap_unref(keymap);
+        } else {
+            fprintf(stderr, "livia: xkb has no keymap for layout %s%s%s; the keyboard stays as it was\n",
+                    c->layout ? c->layout : "(default)", c->variant ? " variant " : "", c->variant ? c->variant : "");
+        }
+    }
+    bool repeat = c->repeat_rate != was->repeat_rate || c->repeat_delay != was->repeat_delay;
+    if (repeat)
+        wlr_keyboard_set_repeat_info(&livia.keyboards->keyboard, c->repeat_rate, c->repeat_delay);
+    /* The real keyboards' settings: the seat's keyboard again (a virtual
+       one typed last keeps its own), so the windows have them now. */
+    if (repeat || livia.keyboards->keyboard.keymap != keymap_before)
+        wlr_seat_set_keyboard(livia.seat, &livia.keyboards->keyboard);
+}
+
+static void device_destroy(struct wl_listener *listener, void *data)
+{
+    struct device *device = wl_container_of(listener, device, destroy);
+    wl_list_remove(&device->destroy.link);
+    wl_list_remove(&device->link);
+    free(device);
+}
+
 static void new_input(struct wl_listener *listener, void *data)
 {
     struct wlr_input_device *device = data;
@@ -575,8 +691,18 @@ static void new_input(struct wl_listener *listener, void *data)
         wlr_keyboard_group_add_keyboard(livia.keyboards, keyboard);
         break;
     }
-    case WLR_INPUT_DEVICE_POINTER: wlr_cursor_attach_input_device(livia.cursor, device); break;
-    default: break;
+    case WLR_INPUT_DEVICE_POINTER:
+        pointer_configure(device);
+        wlr_cursor_attach_input_device(livia.cursor, device);
+        break;
+    default: return;
+    }
+    struct device *kept = calloc(1, sizeof *kept);
+    if (kept) {
+        kept->device = device;
+        kept->destroy.notify = device_destroy;
+        wl_signal_add(&device->events.destroy, &kept->destroy);
+        wl_list_insert(&livia.devices, &kept->link);
     }
     seat_capabilities();
 }
@@ -606,12 +732,18 @@ void input_setup(void)
 
     /* Every keyboard in one group, so the seat has one keyboard with one keymap. */
     livia.keyboards = wlr_keyboard_group_create();
-    struct xkb_context *context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
-    struct xkb_keymap *keymap = xkb_keymap_new_from_names(context, NULL, XKB_KEYMAP_COMPILE_NO_FLAGS);
+    wl_list_init(&livia.devices);
+    struct xkb_keymap *keymap = keymap_from_config();
+    if (!keymap) {
+        fprintf(stderr, "livia: xkb has no keymap for the [input] layout; the default one instead\n");
+        struct xkb_context *context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+        keymap = xkb_keymap_new_from_names(context, NULL, XKB_KEYMAP_COMPILE_NO_FLAGS);
+        xkb_context_unref(context);
+    }
     wlr_keyboard_set_keymap(&livia.keyboards->keyboard, keymap);
     xkb_keymap_unref(keymap);
-    xkb_context_unref(context);
-    wlr_keyboard_set_repeat_info(&livia.keyboards->keyboard, 25, 600);
+    wlr_keyboard_set_repeat_info(&livia.keyboards->keyboard, livia.config.input.repeat_rate,
+                                 livia.config.input.repeat_delay);
     LISTEN(&livia.keyboards->keyboard.events.key, &livia.key, group_key);
     LISTEN(&livia.keyboards->keyboard.events.modifiers, &livia.modifiers, group_modifiers);
     wlr_seat_set_keyboard(livia.seat, &livia.keyboards->keyboard);
@@ -628,6 +760,12 @@ void input_setup(void)
 void input_finish(void)
 {
     wl_list_remove(&livia.new_input.link);
+    struct device *device, *next;
+    wl_list_for_each_safe(device, next, &livia.devices, link) {
+        wl_list_remove(&device->destroy.link);
+        wl_list_remove(&device->link);
+        free(device);
+    }
     wl_list_remove(&livia.new_virtual_keyboard.link);
     wl_list_remove(&livia.new_virtual_pointer.link);
     wl_list_remove(&livia.cursor_motion.link);

@@ -282,8 +282,9 @@ void decoration_configure(struct window *window)
 {
     if (!window->decoration || !window->toplevel || !window->toplevel->base->initialized)
         return;
+    /* A rule's title_bar = false: the app draws its own, or has none. */
     enum wlr_xdg_toplevel_decoration_v1_mode mode =
-        window->decoration->requested_mode == WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE
+        window->no_title_bar || window->decoration->requested_mode == WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE
             ? WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE
             : WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE;
     wlr_xdg_toplevel_decoration_v1_set_mode(window->decoration, mode);

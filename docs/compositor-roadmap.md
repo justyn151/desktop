@@ -368,6 +368,15 @@ title_bar_height = 24
 - Live palette from wall for borders and title bars, as dwl does, so they match callia, which reads the same palette.
 - The shell's own settings stay in callia (`callia.conf`, the components, Settings); `livia.conf` holds only the compositor's.
 
+Done in livia (2026-12-06):
+
+- `[rule]`s are told apart by their `[rule]` lines (desk's reader doesn't pass sections, so livia finds them itself), so a rule can match on `app_id`, `title` or both, each a pattern with `*` and `?` (`fnmatch`). They set floating, size (asked for in the first configure, so the window opens at it), position from the usable area's corner or `center`, monitor, tag, always on top, sticky, and `title_bar = false` (client-side decorations whatever the app asks). Later rules win field by field.
+- `[input]`: dwl's `config.h` touchpad and pointer settings, applied through libinput to each pointer when it appears and to all of them on save; xkb's layout, variant, options and model, and the repeat. A saved layout or repeat makes the real keyboards the seat's keyboard again, so open windows get it at once.
+- `[monitor]` by name or `*`: enabled, mode (a size, with or without its refresh; any size for nested and headless outputs), scale, position, transform, committed only where they differ.
+- `[appearance] title_bar_height`; a window's floating box keeps the window's own size when it changes.
+- Mistakes: a bad value keeps the last good one, not the default. A misspelt key name keeps the old binding for that action, unless the action is bound to other keys now; a misspelt action keeps the binding for those keys. A layout xkb doesn't know keeps the keymap.
+- Theme source, live palette: already there since 0.4 (wall's palette, reloaded on change), so nothing new.
+
 ### Checks
 
 - [ ] Every setting above takes effect on save, keys and input included

@@ -932,6 +932,19 @@ void window_set_fullscreen(struct window *window, bool fullscreen)
     window_layout_or(window);
 }
 
+/* [appearance] title_bar_height saved: each floating box keeps the
+   window's own size, its bar redrawn at the new height. */
+void window_title_height_changed(int old)
+{
+    struct window *window;
+    wl_list_for_each(window, &livia.windows, link) {
+        if (!window->decorated)
+            continue;
+        window->box.height += TITLE_HEIGHT - old;
+        window->drawn.stale = true;
+    }
+}
+
 void window_set_on_top(struct window *window, bool on_top)
 {
     window->on_top = on_top;
@@ -1090,15 +1103,37 @@ static void place_centred(struct window *window, struct wlr_output *output)
 
 /* Mapped, its size width by height (without the title bar): placed, shown
    and focused. A dialog goes over its parent. */
+static struct wlr_output *output_named(const char *name)
+{
+    struct output *output;
+    wl_list_for_each(output, &livia.outputs, link)
+        if (name && strcmp(output->wlr_output->name, name) == 0 && wlr_output_layout_get(livia.layout, output->wlr_output))
+            return output->wlr_output;
+    return NULL;
+}
+
 void window_show(struct window *window, struct window *parent, int width, int height, bool maximized,
                  bool fullscreen)
 {
     window->mapped = true;
-    window->tags = parent ? parent->tags : livia.tags;
+    struct rule_result rule;
+    config_rules(window_app_id(window), window_title(window), &rule);
+    window->tags = parent ? parent->tags : rule.tag != UNSET ? 1u << rule.tag : livia.tags;
     window->box.width = width, window->box.height = height + window_box_title(window);
-    split_attach(window, output_at(livia.cursor->x, livia.cursor->y));
-    /* In tiling mode a dialog, or a window of one size, floats. */
-    window->floating = window->floating || parent || config_floats(window_app_id(window));
+    if (rule.width && !parent)
+        window->box.width = rule.width, window->box.height = rule.height + window_box_title(window);
+    struct wlr_output *output = output_named(rule.monitor);
+    if (!output)
+        output = output_at(livia.cursor->x, livia.cursor->y);
+    /* In tiling mode a dialog, a window of one size, or one a rule says, floats. */
+    window->floating = window->floating || parent;
+    if (rule.floating != UNSET && !parent)
+        window->floating = rule.floating;
+    if (rule.on_top != UNSET)
+        window->on_top = rule.on_top;
+    if (rule.sticky != UNSET)
+        window->sticky = rule.sticky;
+    split_attach(window, output);
     double x, y;
     box_centre(&window->box, &x, &y);
     if (parent) {
@@ -1106,8 +1141,12 @@ void window_show(struct window *window, struct window *parent, int width, int he
         double px, py;
         box_centre(&parent->box, &px, &py);
         window->box.x = (int)(px - window->box.width / 2.0), window->box.y = (int)(py - window->box.height / 2.0);
-    } else if (!window->placed || !wlr_output_layout_contains_point(livia.layout, NULL, x, y)) {
-        place_centred(window, output_at(livia.cursor->x, livia.cursor->y));
+    } else if (rule.x != UNSET && output) {
+        struct wlr_box area = output_usable(output);
+        window->box.x = area.x + rule.x, window->box.y = area.y + rule.y;
+    } else if (rule.centred || rule.monitor || rule.width || !window->placed ||
+               !wlr_output_layout_contains_point(livia.layout, NULL, x, y)) {
+        place_centred(window, output);
     }
     window->maximized = maximized;
     window->fullscreen = fullscreen;
@@ -1194,11 +1233,17 @@ static void window_commit(struct wl_listener *listener, void *data)
         wlr_xdg_toplevel_set_wm_capabilities(toplevel, WLR_XDG_TOPLEVEL_WM_CAPABILITIES_MAXIMIZE |
                                                            WLR_XDG_TOPLEVEL_WM_CAPABILITIES_FULLSCREEN |
                                                            WLR_XDG_TOPLEVEL_WM_CAPABILITIES_MINIMIZE);
+        /* A rule's title bar and size, before its first configure. */
+        struct rule_result rule;
+        config_rules(toplevel->app_id, toplevel->title, &rule);
+        window->no_title_bar = rule.title_bar == false;
         decoration_configure(window);
         /* Its last size, when the app has a place; else 0 by 0, its own. */
         window->placed = toplevel->app_id && !toplevel->parent && places_find(toplevel->app_id, &window->box) &&
                          window->box.height > window_box_title(window);
-        if (window->placed)
+        if (rule.width && !toplevel->parent)
+            wlr_xdg_toplevel_set_size(toplevel, rule.width, rule.height);
+        else if (window->placed)
             wlr_xdg_toplevel_set_size(toplevel, window->box.width, window->box.height - window_box_title(window));
         else
             wlr_xdg_toplevel_set_size(toplevel, 0, 0);

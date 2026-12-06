@@ -44,11 +44,52 @@ struct binding {
     char *command; /* ACTION_SPAWN's, through sh -c. */
 };
 
-/* [rule]: windows matched by app ID (an X11 window's class) and what
-   they get. Only floating for now; 0.9 brings the rest. */
+/* A setting a rule or a [monitor] may leave alone: UNSET, or false, true. */
+enum { UNSET = -1 };
+
+/* [rule]: windows matched by app ID (an X11 window's class) and title,
+   either a glob with * and ?, and what they get. A later rule's settings
+   win over an earlier one's. */
 struct rule {
-    char *app_id;
-    bool floating;
+    char *app_id, *title; /* NULL matches any. */
+    int floating, on_top, sticky, title_bar; /* UNSET, or false, true. */
+    int width, height; /* The size; 0 when it doesn't set one. */
+    int x, y; /* From the output's usable area's top-left; UNSET when it doesn't. */
+    bool centred; /* position = center. */
+    int tag; /* 0 to 8; UNSET. */
+    char *monitor; /* An output's name; NULL. */
+};
+
+/* What every rule matching a window says, merged. */
+struct rule_result {
+    int floating, on_top, sticky, title_bar, tag, x, y;
+    int width, height;
+    bool centred;
+    const char *monitor;
+};
+
+/* [monitor]: an output by name ("*" for any not named), and what it gets. */
+struct monitor_rule {
+    char *name;
+    int enabled; /* UNSET, or false, true. */
+    float scale; /* 0: the output's own. */
+    int width, height; /* The mode; 0: its preferred one. */
+    int refresh; /* mHz; 0: the highest at that size. */
+    int x, y; /* In the layout; UNSET: placed automatically. */
+    int transform; /* WL_OUTPUT_TRANSFORM_*; UNSET. */
+};
+
+/* [input]: libinput's settings for pointers and touchpads, and the
+   keyboard's layout and repeat. */
+struct input_config {
+    bool tap_to_click, tap_and_drag, drag_lock, natural_scrolling, disable_while_typing, left_handed,
+        middle_emulation;
+    double pointer_speed; /* -1 to 1. */
+    int accel; /* enum libinput_config_accel_profile. */
+    int scroll_method; /* enum libinput_config_scroll_method. */
+    int click_method; /* enum libinput_config_click_method. */
+    char *layout, *variant, *options, *model; /* xkb's; NULL for its default. */
+    int repeat_rate, repeat_delay;
 };
 
 struct config {
@@ -57,8 +98,12 @@ struct config {
     uint32_t mod; /* What mod means; mod+drag moves and resizes. */
     bool tiling; /* [mode] default: what livia starts in. */
     int gap_inner, gap_outer, border_width; /* Tiling's, in logical pixels. */
+    int title_height; /* livia's title bars', in logical pixels. */
     struct rule *rules;
     size_t rule_count;
+    struct monitor_rule *monitors;
+    size_t monitor_count;
+    struct input_config input;
 };
 
 /* Stacking, bottom to top. */
@@ -70,8 +115,9 @@ enum layer {
     LAYER_LOCK, LAYER_COUNT
 };
 
-/* livia's title bars: their height, in logical pixels. */
-#define TITLE_HEIGHT 32
+/* livia's title bars: their height, in logical pixels ([appearance]
+   title_bar_height). */
+#define TITLE_HEIGHT (livia.config.title_height)
 
 /* What the pointer is over: a window's surface, or a part of its frame. */
 enum part { PART_NONE, PART_SURFACE, PART_TITLE, PART_MINIMIZE, PART_MAXIMIZE, PART_CLOSE, PART_EDGE };
@@ -94,6 +140,7 @@ struct window {
     uint32_t snap;
     uint32_t tags;
     bool placed; /* Its box came from the remembered places. */
+    bool no_title_bar; /* A rule's title_bar = false. */
     bool minimized;
     unsigned minimized_order; /* Higher for the more recently minimized. */
 
@@ -157,6 +204,7 @@ struct output {
     struct wlr_scene_output *scene_output;
     struct wl_list layers; /* Its layer surfaces, layer.c's. */
     struct wlr_box usable; /* What their exclusive zones leave for windows. */
+    bool positioned; /* At a [monitor] position, not placed automatically. */
     struct wl_listener frame, request_state, destroy;
 };
 
@@ -187,6 +235,7 @@ struct livia {
     struct wlr_xcursor_manager *cursor_manager;
     struct wlr_seat *seat;
     struct wlr_keyboard_group *keyboards;
+    struct wl_list devices; /* input.c's: the backend's keyboards and pointers, for [input]. */
     struct wl_list outputs, windows;
     bool nested; /* Inside another compositor: mod means alt. */
     uint32_t tags; /* The tag shown, on every output: one bit. */
@@ -312,6 +361,7 @@ void window_resist(const struct window *window, const struct wlr_box *from, int 
 void window_set_maximized(struct window *window, bool maximized);
 void window_set_fullscreen(struct window *window, bool fullscreen);
 void window_set_on_top(struct window *window, bool on_top);
+void window_title_height_changed(int old);
 void window_set_sticky(struct window *window, bool sticky);
 void window_view(int tag);
 void window_tag(struct window *window, int tag);
@@ -321,16 +371,22 @@ void window_swap_direction(enum direction direction);
 /* input.c */
 void input_setup(void);
 void input_finish(void);
+void input_configure(const struct config *old);
 void input_pointer_focus(uint32_t time);
 void input_grab(struct window *window, enum grab mode, uint32_t edges, bool swallow_release);
 void input_grab_end(void);
 void input_keyboard_enter(struct wlr_surface *surface);
 
+/* livia.c */
+void output_place(struct wlr_output *wlr_output, int x, int y, bool automatic);
+void outputs_configure(void);
+
 /* config.c */
 bool config_setup(const char *path);
 void config_finish(void);
 const struct binding *config_binding(uint32_t mods, xkb_keysym_t sym);
-bool config_floats(const char *app_id);
+void config_rules(const char *app_id, const char *title, struct rule_result *result);
+const struct monitor_rule *config_monitor(const char *name);
 
 /* protocols.c: the desktop's other protocols. */
 void protocols_setup(void);

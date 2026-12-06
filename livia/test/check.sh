@@ -869,6 +869,113 @@ if [ -e "$D/tapped" ]; then fail "super with a key or a click runs nothing"; els
 pkill -f "probe window U[123]" 2>/dev/null
 send "key super+1"
 
+# 0.9: the rest of livia.conf, on tag 7, floating: rules, [input],
+# [appearance], [monitor], and mistakes keeping what was there.
+echo "-- 0.9"
+send "key super+7"
+send "move 1 1"
+cp "$CONF" "$D/base.conf"
+# conf [SED]: the base config, edited by SED, with stdin after it.
+conf() {
+    { sed "${1:-}" "$D/base.conf"; cat; } > "$CONF.new"
+    mv "$CONF.new" "$CONF"
+}
+m=$(mark "$D/livia2.log")
+conf <<EOF
+
+[rule]
+title = Ruled*
+size = 300x200
+position = 100,50
+
+[rule]
+app_id = Tagged
+tag = 6
+
+[rule]
+app_id = Bare
+title_bar = false
+
+[appearance]
+title_bar_height = 40
+
+[input]
+repeat_rate = 30
+layout = de
+EOF
+sleep 0.5
+none_since "the new sections read without a complaint" "$D/livia2.log" "$m" "livia.conf:"
+"$PROBE" window Deco 300 200 deco > "$D/Deco.log" 2>&1 &
+pids="$pids $!"
+check "title_bar_height: a title bar 40 high" "$D/Deco.log" "Deco decoration server"
+wait_for "$D/Deco.log" "Deco focus" || fail "Deco opened"
+# Centred, 300 by 200 under a 40 bar: 490,240; its surface at 490,280.
+check_hit "and the window under it" "$D/Deco.log" Deco 500 290 10 10
+check "[input] layout: the keyboard's keymap" "$D/Deco.log" "Deco keymap German"
+check "[input] repeat_rate" "$D/Deco.log" "Deco repeat 30 600"
+"$PROBE" window Bare 300 200 deco > "$D/Bare.log" 2>&1 &
+pids="$pids $!"
+check "a rule's title_bar = false: no title bar, though asked for" "$D/Bare.log" "Bare decoration client"
+"$PROBE" window Tagged 300 200 > "$D/Tagged.log" 2>&1 &
+pids="$pids $!"
+wait_for "$D/Tagged.log" "Tagged configure" || fail "Tagged opened"
+none_since "a rule's tag: it opens on that tag, not this one" "$D/Tagged.log" 0 "Tagged focus"
+"$PROBE" window RuledA 600 500 > "$D/RA.log" 2>&1 &
+pids="$pids $!"
+check "a rule by title: its size from the first configure" "$D/RA.log" "RuledA configure 300 200"
+wait_for "$D/RA.log" "RuledA focus" || fail "RuledA opened"
+check_hit "and its position" "$D/RA.log" RuledA 110 60 10 10
+send "key super+6"
+check "on the tag the rule gave" "$D/Tagged.log" "Tagged focus"
+send "key super+7"
+wait_for "$D/RA.log" "RuledA focus" || fail "back on tag 7"
+
+# Mistakes: a key misspelt keeps its binding; a bad value keeps the last
+# good one, not the default; a layout xkb doesn't know keeps the keymap.
+m=$(mark "$D/livia2.log"); ma=$(mark "$D/RA.log")
+conf 's/^super+q = close$/super+qq = close/' <<EOF
+
+[input]
+repeat_rate = fast
+repeat_delay = 500
+layout = nosuchlayout
+EOF
+check_since "a bad value is reported with its line" "$D/livia2.log" "$m" "livia.conf:[0-9]*: 'fast' isn't a rate"
+check_since "and keeps the last good one, 30, not the default" "$D/RA.log" "$ma" "RuledA repeat 30 500"
+check_since "a layout xkb doesn't know is reported" "$D/livia2.log" "$m" "xkb has no keymap for layout nosuchlayout"
+check_since "and the keymap stays German" "$D/RA.log" "$ma" "RuledA keymap German"
+check_since "a misspelt key is reported" "$D/livia2.log" "$m" "no key is called 'qq'"
+check_since "and its binding kept" "$D/livia2.log" "$m" "kept what it was before"
+send "key super+q"
+check "the kept binding works" "$D/RA.log" "RuledA close"
+m=$(mark "$D/livia2.log"); mb=$(mark "$D/Bare.log")
+conf 's/^super+q = close$/super+q = clsoe/' <<EOF
+
+[input]
+layout = us
+EOF
+check_since "a misspelt action keeps the binding for those keys" "$D/livia2.log" "$m" "kept what it was before"
+check_since "a layout saved applies to the windows open" "$D/Bare.log" "$mb" "Bare keymap English (US)"
+wait_for "$D/Bare.log" "Bare focus" || fail "Bare focused"
+send "key super+q"
+check "and that binding works" "$D/Bare.log" "Bare close"
+
+# [monitor], last: the output's mode and scale, as a window sees them.
+m=$(mark "$D/Deco.log")
+conf <<EOF
+
+[monitor]
+name = HEADLESS-1
+mode = 1024x768
+scale = 2
+EOF
+check_since "[monitor] mode" "$D/Deco.log" "$m" "Deco output 1024 768"
+check_since "[monitor] scale" "$D/Deco.log" "$m" "Deco scale 2"
+m=$(mark "$D/Deco.log")
+conf < /dev/null
+check_since "the section gone, the scale goes back" "$D/Deco.log" "$m" "Deco scale 1"
+pkill -f "probe window (Deco|Bare|Tagged|RuledA)" 2>/dev/null
+
 send "key super+shift+q"
 n=0
 while kill -0 "$livia" 2>/dev/null && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done

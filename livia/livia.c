@@ -182,26 +182,110 @@ static void output_destroy(struct wl_listener *listener, void *data)
     free(output);
 }
 
+/* Into the layout at x, y, or after the others; the scene shows it there. */
+void output_place(struct wlr_output *wlr_output, int x, int y, bool automatic)
+{
+    struct output *output = wlr_output->data;
+    bool new = !wlr_output_layout_get(livia.layout, wlr_output);
+    struct wlr_output_layout_output *layout_output = automatic
+                                                         ? wlr_output_layout_add_auto(livia.layout, wlr_output)
+                                                         : wlr_output_layout_add(livia.layout, wlr_output, x, y);
+    if (new && layout_output && output && output->scene_output)
+        wlr_scene_output_layout_add_output(livia.scene_layout, layout_output, output->scene_output);
+}
+
+/* The mode [monitor] asks for: its size, at its refresh or the highest. */
+static struct wlr_output_mode *rule_mode(struct wlr_output *wlr_output, const struct monitor_rule *rule)
+{
+    struct wlr_output_mode *mode, *best = NULL;
+    wl_list_for_each(mode, &wlr_output->modes, link) {
+        if (mode->width != rule->width || mode->height != rule->height)
+            continue;
+        if (rule->refresh ? abs(mode->refresh - rule->refresh) < 500 : !best || mode->refresh > best->refresh)
+            best = mode;
+        if (rule->refresh && best)
+            break;
+    }
+    return best;
+}
+
+/* [monitor]: on or off, the mode, scale and transform, committed only
+   where they differ; then where it is in the layout. */
+static void output_configure(struct output *output, bool added)
+{
+    struct wlr_output *wlr_output = output->wlr_output;
+    const struct monitor_rule *rule = config_monitor(wlr_output->name);
+    bool enabled = !rule || rule->enabled != false;
+    struct wlr_output_state state;
+    wlr_output_state_init(&state);
+    if (added || enabled != wlr_output->enabled)
+        wlr_output_state_set_enabled(&state, enabled);
+    if (enabled) {
+        struct wlr_output_mode *mode = rule && rule->width ? rule_mode(wlr_output, rule) : NULL;
+        if (rule && rule->width && !mode && !wl_list_empty(&wlr_output->modes))
+            fprintf(stderr, "livia: %s has no mode %dx%d%s; its preferred one instead\n", wlr_output->name,
+                    rule->width, rule->height, rule->refresh ? " at that refresh" : "");
+        if (rule && rule->width && !mode && wl_list_empty(&wlr_output->modes)) {
+            /* Nested or headless: any size. */
+            if (wlr_output->width != rule->width || wlr_output->height != rule->height || added)
+                wlr_output_state_set_custom_mode(&state, rule->width, rule->height, rule->refresh);
+        } else {
+            if (!mode)
+                mode = wlr_output_preferred_mode(wlr_output);
+            if (mode && (mode != wlr_output->current_mode || added))
+                wlr_output_state_set_mode(&state, mode);
+        }
+        float scale = rule && rule->scale ? rule->scale : 1;
+        if (scale != wlr_output->scale)
+            wlr_output_state_set_scale(&state, scale);
+        enum wl_output_transform transform =
+            rule && rule->transform != UNSET ? (enum wl_output_transform)rule->transform : WL_OUTPUT_TRANSFORM_NORMAL;
+        if (transform != wlr_output->transform)
+            wlr_output_state_set_transform(&state, transform);
+    }
+    if (state.committed && !wlr_output_commit_state(wlr_output, &state))
+        fprintf(stderr, "livia: %s didn't take its [monitor] settings\n", wlr_output->name);
+    wlr_output_state_finish(&state);
+    if (!output->scene_output)
+        return; /* Placed once its scene output exists. */
+    if (!enabled) {
+        if (wlr_output_layout_get(livia.layout, wlr_output)) {
+            layers_close(output);
+            wlr_output_layout_remove(livia.layout, wlr_output);
+        }
+        return;
+    }
+    struct wlr_box box;
+    wlr_output_layout_get_box(livia.layout, wlr_output, &box);
+    if (rule && rule->x != UNSET) {
+        if (wlr_box_empty(&box) || box.x != rule->x || box.y != rule->y)
+            output_place(wlr_output, rule->x, rule->y, false);
+        output->positioned = true;
+    } else if (wlr_box_empty(&box) || output->positioned) {
+        output_place(wlr_output, 0, 0, true);
+        output->positioned = false;
+    }
+}
+
+/* livia.conf saved: every output as [monitor] says now. */
+void outputs_configure(void)
+{
+    struct output *output;
+    wl_list_for_each(output, &livia.outputs, link) output_configure(output, false);
+}
+
 static void new_output(struct wl_listener *listener, void *data)
 {
     struct wlr_output *wlr_output = data;
     if (!wlr_output_init_render(wlr_output, livia.allocator, livia.renderer))
         return;
-    struct wlr_output_state state;
-    wlr_output_state_init(&state);
-    wlr_output_state_set_enabled(&state, true);
-    struct wlr_output_mode *mode = wlr_output_preferred_mode(wlr_output);
-    if (mode)
-        wlr_output_state_set_mode(&state, mode);
-    wlr_output_commit_state(wlr_output, &state);
-    wlr_output_state_finish(&state);
-
     struct output *output = calloc(1, sizeof *output);
     if (!output)
         return;
     output->wlr_output = wlr_output;
     wlr_output->data = output;
     wl_list_init(&output->layers);
+    output_configure(output, true);
     output->frame.notify = output_frame;
     wl_signal_add(&wlr_output->events.frame, &output->frame);
     output->request_state.notify = output_request_state;
@@ -210,9 +294,8 @@ static void new_output(struct wl_listener *listener, void *data)
     wl_signal_add(&wlr_output->events.destroy, &output->destroy);
     wl_list_insert(livia.outputs.prev, &output->link);
 
-    struct wlr_output_layout_output *layout_output = wlr_output_layout_add_auto(livia.layout, wlr_output);
     output->scene_output = wlr_scene_output_create(livia.scene, wlr_output);
-    wlr_scene_output_layout_add_output(livia.scene_layout, layout_output, output->scene_output);
+    output_configure(output, false); /* Into the layout, now that the scene can show it. */
     workspaces_output_new(wlr_output);
 }
 

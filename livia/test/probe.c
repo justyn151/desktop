@@ -139,6 +139,7 @@ static void output_done(void *data, struct wl_output *o)
 
 static void output_scale(void *data, struct wl_output *o, int32_t factor)
 {
+    say("scale %d", factor);
 }
 
 static const struct wl_output_listener output_listener = {
@@ -159,7 +160,7 @@ static void registry_global(void *data, struct wl_registry *registry, uint32_t i
         wm_base = wl_registry_bind(registry, id, &xdg_wm_base_interface, 1);
         xdg_wm_base_add_listener(wm_base, &wm_base_listener, NULL);
     } else if (strcmp(interface, wl_seat_interface.name) == 0)
-        seat = wl_registry_bind(registry, id, &wl_seat_interface, 3); /* No frame or axis_* events. */
+        seat = wl_registry_bind(registry, id, &wl_seat_interface, 4); /* repeat_info; no frame or axis_* events. */
     else if (strcmp(interface, wl_output_interface.name) == 0 && !output)
         output = wl_registry_bind(registry, id, &wl_output_interface, 2);
     else if (strcmp(interface, zwp_virtual_keyboard_manager_v1_interface.name) == 0)
@@ -276,9 +277,26 @@ static void toplevel_close(void *data, struct xdg_toplevel *t)
 static const struct xdg_toplevel_listener toplevel_listener = {.configure = toplevel_configure,
                                                                .close = toplevel_close};
 
+/* "keymap NAME": the first layout's name, as xkb has it ("English (US)"). */
 static void keyboard_keymap(void *data, struct wl_keyboard *k, uint32_t format, int32_t fd, uint32_t size)
 {
+    char *text = size ? mmap(NULL, size, PROT_READ, MAP_PRIVATE, fd, 0) : MAP_FAILED;
     close(fd);
+    if (text == MAP_FAILED)
+        return;
+    struct xkb_context *context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+    struct xkb_keymap *map = context ? xkb_keymap_new_from_buffer(context, text, strnlen(text, size),
+                                                                   XKB_KEYMAP_FORMAT_TEXT_V1,
+                                                                   XKB_KEYMAP_COMPILE_NO_FLAGS)
+                                     : NULL;
+    munmap(text, size);
+    if (map) {
+        const char *name = xkb_keymap_layout_get_name(map, 0);
+        say("keymap %s", name ? name : "?");
+        xkb_keymap_unref(map);
+    }
+    if (context)
+        xkb_context_unref(context);
 }
 
 static void keyboard_enter(void *data, struct wl_keyboard *k, uint32_t serial, struct wl_surface *s,
@@ -311,6 +329,7 @@ static void keyboard_modifiers(void *data, struct wl_keyboard *k, uint32_t seria
 
 static void keyboard_repeat(void *data, struct wl_keyboard *k, int32_t rate, int32_t delay)
 {
+    say("repeat %d %d", rate, delay);
 }
 
 static const struct wl_keyboard_listener keyboard_listener = {

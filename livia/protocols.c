@@ -166,7 +166,7 @@ static void apply_or_test(struct wlr_output_configuration_v1 *config, bool test)
                         layers_close(output);
                     wlr_output_layout_remove(livia.layout, wlr_output);
                 } else if (wlr_box_empty(&box) || box.x != head->state.x || box.y != head->state.y) {
-                    wlr_output_layout_add(livia.layout, wlr_output, head->state.x, head->state.y);
+                    output_place(wlr_output, head->state.x, head->state.y, false);
                 }
             }
         }
