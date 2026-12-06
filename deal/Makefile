@@ -14,6 +14,8 @@ PRIMARY_HEADER := $(GENERATED)/primary-selection-unstable-v1-client-protocol.h
 PRIMARY_CODE := $(GENERATED)/primary-selection-unstable-v1-protocol.c
 ACTIVATION_HEADER := $(GENERATED)/xdg-activation-v1-client-protocol.h
 ACTIVATION_CODE := $(GENERATED)/xdg-activation-v1-protocol.c
+DECORATION_HEADER := $(GENERATED)/xdg-decoration-unstable-v1-client-protocol.h
+DECORATION_CODE := $(GENERATED)/xdg-decoration-unstable-v1-protocol.c
 
 # Clean and uninstall also work on systems without Wayland development files.
 ifneq ($(filter-out clean uninstall,$(or $(MAKECMDGOALS),all)),)
@@ -26,6 +28,8 @@ XDG_INPUT := $(wildcard $(XDG_SHELL_XML))
 PRIMARY_INPUT := $(wildcard $(PRIMARY_XML))
 ACTIVATION_XML ?= $(PROTOCOL_DIR)/staging/xdg-activation/xdg-activation-v1.xml
 ACTIVATION_INPUT := $(wildcard $(ACTIVATION_XML))
+DECORATION_XML ?= $(PROTOCOL_DIR)/unstable/xdg-decoration/xdg-decoration-unstable-v1.xml
+DECORATION_INPUT := $(wildcard $(DECORATION_XML))
 endif
 
 export DEAL_INSTALL_PREFIX := $(or $(value PREFIX),$(if $(value HOME),$(value HOME)/.local))
@@ -36,13 +40,13 @@ export DEAL_INSTALL_DESTDIR := $(value DESTDIR)
 all: deal
 
 deal: terminal.c terminal.h $(DESK)/desk.c $(DESK)/desk.h $(XDG_HEADER) $(XDG_CODE) $(PRIMARY_HEADER) $(PRIMARY_CODE) \
-      $(ACTIVATION_HEADER) $(ACTIVATION_CODE) Makefile | check-build
+      $(ACTIVATION_HEADER) $(ACTIVATION_CODE) $(DECORATION_HEADER) $(DECORATION_CODE) Makefile | check-build
 	set -eu
 	native_cflags=$$($(PKG_CONFIG) --cflags $(PACKAGES))
 	native_libs=$$($(PKG_CONFIG) --libs $(PACKAGES))
 	$(CC) $(CPPFLAGS) -std=c11 -Wall -Wextra -Wpedantic $(CFLAGS) \
 	    $$native_cflags -I"$(GENERATED)" -I"$(DESK)" $(LDFLAGS) -o $@ terminal.c "$(DESK)/desk.c" "$(XDG_CODE)" \
-	    "$(PRIMARY_CODE)" "$(ACTIVATION_CODE)" -lutil $$native_libs $(LDLIBS)
+	    "$(PRIMARY_CODE)" "$(ACTIVATION_CODE)" "$(DECORATION_CODE)" -lutil $$native_libs $(LDLIBS)
 
 check-build:
 	set -eu
@@ -68,6 +72,10 @@ check-build:
 	    printf 'deal: cannot read xdg-activation protocol XML at %s\n' "$(ACTIVATION_XML)" >&2
 	    exit 1
 	fi
+	if [ ! -r "$(DECORATION_XML)" ]; then
+	    printf 'deal: cannot read xdg-decoration protocol XML at %s\n' "$(DECORATION_XML)" >&2
+	    exit 1
+	fi
 
 $(GENERATED):
 	mkdir -p -- "$@"
@@ -90,9 +98,15 @@ $(ACTIVATION_HEADER): $(ACTIVATION_INPUT) | check-build $(GENERATED)
 $(ACTIVATION_CODE): $(ACTIVATION_INPUT) | check-build $(GENERATED)
 	$(WAYLAND_SCANNER) private-code "$(ACTIVATION_XML)" "$@"
 
+$(DECORATION_HEADER): $(DECORATION_INPUT) | check-build $(GENERATED)
+	$(WAYLAND_SCANNER) client-header "$(DECORATION_XML)" "$@"
+
+$(DECORATION_CODE): $(DECORATION_INPUT) | check-build $(GENERATED)
+	$(WAYLAND_SCANNER) private-code "$(DECORATION_XML)" "$@"
+
 clean:
 	rm -f -- deal "$(XDG_HEADER)" "$(XDG_CODE)" "$(PRIMARY_HEADER)" "$(PRIMARY_CODE)" \
-	    "$(ACTIVATION_HEADER)" "$(ACTIVATION_CODE)"
+	    "$(ACTIVATION_HEADER)" "$(ACTIVATION_CODE)" "$(DECORATION_HEADER)" "$(DECORATION_CODE)"
 	rmdir -- "$(GENERATED)" 2>/dev/null || true
 
 install: deal deal.conf

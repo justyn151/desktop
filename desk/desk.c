@@ -26,6 +26,7 @@
 #ifdef DESK_WINDOW
 #include "fractional-scale-v1-client-protocol.h"
 #include "viewporter-client-protocol.h"
+#include "xdg-decoration-unstable-v1-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
 #endif
 
@@ -1356,6 +1357,8 @@ bool desk_globals_bind(DeskGlobals *globals, struct wl_registry *registry, uint3
     } else if (strcmp(interface, wp_fractional_scale_manager_v1_interface.name) == 0 &&
                !globals->fractional_manager) {
         globals->fractional_manager = wl_registry_bind(registry, name, &wp_fractional_scale_manager_v1_interface, 1);
+    } else if (strcmp(interface, zxdg_decoration_manager_v1_interface.name) == 0 && !globals->decoration_manager) {
+        globals->decoration_manager = wl_registry_bind(registry, name, &zxdg_decoration_manager_v1_interface, 1);
     } else {
         return false;
     }
@@ -1372,6 +1375,8 @@ const char *desk_globals_missing(const DeskGlobals *globals)
 
 void desk_globals_finish(DeskGlobals *globals)
 {
+    if (globals->decoration_manager)
+        zxdg_decoration_manager_v1_destroy(globals->decoration_manager);
     if (globals->fractional_manager)
         wp_fractional_scale_manager_v1_destroy(globals->fractional_manager);
     if (globals->viewporter)
@@ -1690,6 +1695,12 @@ bool desk_window_open(DeskWindow *window, const DeskGlobals *globals, const char
     window->toplevel = xdg_surface_get_toplevel(window->xdg_surface);
     xdg_toplevel_add_listener(window->toplevel, &window_toplevel_listener, window);
     xdg_toplevel_set_app_id(window->toplevel, app_id);
+    /* No title bar of its own: the compositor's, where it draws them. */
+    if (globals->decoration_manager) {
+        window->decoration = zxdg_decoration_manager_v1_get_toplevel_decoration(globals->decoration_manager,
+                                                                              window->toplevel);
+        zxdg_toplevel_decoration_v1_set_mode(window->decoration, ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+    }
     wl_surface_commit(window->surface);
     return true;
 }
@@ -1778,6 +1789,8 @@ void desk_window_close(DeskWindow *window)
     if (window->frame_callback)
         wl_callback_destroy(window->frame_callback);
     desk_buffer_pool_finish(&window->buffers);
+    if (window->decoration)
+        zxdg_toplevel_decoration_v1_destroy(window->decoration);
     if (window->toplevel)
         xdg_toplevel_destroy(window->toplevel);
     if (window->popup)

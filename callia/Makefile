@@ -17,6 +17,7 @@ DESK = ../desk
 BUILD = .build
 P = $(WAYLAND_PROTOCOLS_DIR)
 XDG_SHELL_XML = $(P)/stable/xdg-shell/xdg-shell.xml
+XDG_DECORATION_XML = $(P)/unstable/xdg-decoration/xdg-decoration-unstable-v1.xml
 VIEWPORTER_XML = $(P)/stable/viewporter/viewporter.xml
 FRACTIONAL_XML = $(P)/staging/fractional-scale/fractional-scale-v1.xml
 LAYER_XML = $(WLR_PROTOCOLS_DIR)/unstable/wlr-layer-shell-unstable-v1.xml
@@ -25,7 +26,7 @@ TABLET_XML = $(P)/stable/tablet/tablet-v2.xml
 DWL_IPC_XML = protocols/dwl-ipc-unstable-v2.xml
 XDG_OUTPUT_XML = $(P)/unstable/xdg-output/xdg-output-unstable-v1.xml
 
-NAMES = xdg-shell viewporter fractional-scale-v1 wlr-layer-shell-unstable-v1 cursor-shape-v1 tablet-v2 \
+NAMES = xdg-shell xdg-decoration-unstable-v1 viewporter fractional-scale-v1 wlr-layer-shell-unstable-v1 cursor-shape-v1 tablet-v2 \
 	dwl-ipc-unstable-v2 xdg-output-unstable-v1
 HEADERS = $(NAMES:%=$(BUILD)/%-client-protocol.h)
 PROTOCOLS = $(NAMES:%=$(BUILD)/%-protocol.c)
@@ -79,6 +80,7 @@ $(BUILD)/default-shell.h: $(SHELL_FILES) | $(BUILD)
 	mv -f "$@.tmp" "$@"
 
 $(BUILD)/xdg-shell-client-protocol.h $(BUILD)/xdg-shell-protocol.c: $(XDG_SHELL_XML)
+$(BUILD)/xdg-decoration-unstable-v1-client-protocol.h $(BUILD)/xdg-decoration-unstable-v1-protocol.c: $(XDG_DECORATION_XML)
 $(BUILD)/viewporter-client-protocol.h $(BUILD)/viewporter-protocol.c: $(VIEWPORTER_XML)
 $(BUILD)/fractional-scale-v1-client-protocol.h $(BUILD)/fractional-scale-v1-protocol.c: $(FRACTIONAL_XML)
 $(BUILD)/wlr-layer-shell-unstable-v1-client-protocol.h $(BUILD)/wlr-layer-shell-unstable-v1-protocol.c: $(LAYER_XML)

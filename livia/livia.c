@@ -33,11 +33,12 @@
 #include <wlr/types/wlr_subcompositor.h>
 #include <wlr/types/wlr_xcursor_manager.h>
 #include <wlr/types/wlr_xdg_output_v1.h>
+#include <wlr/types/wlr_xdg_decoration_v1.h>
 #include <wlr/types/wlr_xdg_shell.h>
 #include <wlr/util/log.h>
 
 #ifndef VERSION
-#define VERSION "0.3.0"
+#define VERSION "0.4.0"
 #endif
 
 struct livia livia;
@@ -311,6 +312,12 @@ int main(int argc, char **argv)
     wl_signal_add(&livia.xdg_shell->events.new_toplevel, &livia.new_toplevel);
     livia.new_popup.notify = window_new_popup;
     wl_signal_add(&livia.xdg_shell->events.new_popup, &livia.new_popup);
+    livia.decoration_manager = wlr_xdg_decoration_manager_v1_create(livia.display);
+    if (!livia.decoration_manager)
+        return 1;
+    livia.new_decoration.notify = decoration_new;
+    wl_signal_add(&livia.decoration_manager->events.new_toplevel_decoration, &livia.new_decoration);
+    decoration_setup();
 
     input_setup();
 
@@ -349,6 +356,8 @@ int main(int argc, char **argv)
     config_finish();
     wl_display_destroy_clients(livia.display);
     places_finish();
+    decoration_finish();
+    wl_list_remove(&livia.new_decoration.link);
     wl_list_remove(&livia.new_toplevel.link);
     wl_list_remove(&livia.new_popup.link);
     wl_list_remove(&livia.new_output.link);

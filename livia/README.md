@@ -5,7 +5,15 @@ on wlroots and its scene graph. callia is its shell; livia draws only what
 belongs to windows. The plan, 0.1 to 1.0, is in
 [docs/compositor-roadmap.md](../docs/compositor-roadmap.md).
 
-This is 0.3, snapping. A window dragged to the left or right edge of the
+This is 0.4, title bars. An app that asks for one through xdg-decoration
+gets livia's: its title, then minimize, maximize and close, in wall's
+palette (read again when the wallpaper changes), the focused window's
+tinted with the accent. Drag it to move the window (and snap it), double
+click it to maximize; the edges around it resize. deal, files, view, page
+and vol ask for one; GTK apps, Helium and others that draw their own don't
+get a second.
+
+0.3 brought snapping. A window dragged to the left or right edge of the
 screen snaps to that half, to a corner a quarter, to the top edge it
 maximizes; the place is shaded while the button's held. Dragged off again it
 has its size back. mod + arrows do the same from the keyboard: left and
@@ -35,8 +43,9 @@ make
 make install PREFIX=~/.local
 ```
 
-Needs wlroots 0.20, wayland-server, xkbcommon and wayland-protocols, plus
-desk's Layer 0 (`../desk`, built in). `make check` also needs
+Needs wlroots 0.20, wayland-server, xkbcommon, libdrm, freetype2,
+fontconfig and wayland-protocols, plus desk's Layer 0 and fonts (`../desk`,
+built in). `make check` also needs
 wayland-client and wlr-protocols.
 
 ## Run
@@ -82,6 +91,7 @@ don't reach the window. Ctrl+Alt+F1 to F12 change VT on a real session.
 | `spawn COMMAND` | Runs COMMAND through `sh -c` |
 | `close`, `quit` | Closes the focused window; quits livia |
 | `view N`, `tag N` | Shows tag N (1 to 9); sends the focused window there |
+| `minimize`, `restore` | Hides the focused window; brings back the one minimized last |
 | `snap DIR` | `left` or `right`: that half of the screen; `up` maximizes, `down` puts it back |
 | `focus DIR`, `swap DIR` | The nearest window `left`, `right`, `up` or `down`: focus it, or trade places and sizes with it |
 | `fullscreen`, `maximize` | On or off for the focused window |
@@ -99,6 +109,7 @@ don't reach the window. Ctrl+Alt+F1 to F12 change VT on a real session.
 | mod + arrows | Snap left, right; maximize; put back |
 | mod + `f`, mod + Shift + `f` | Fullscreen; maximize |
 | mod + `t`, mod + `s` | Always on top; sticky |
+| mod + `m`, mod + Shift + `m` | Minimize; restore |
 | mod + 1 to 9, mod + Shift + 1 to 9 | Show a tag; send the window to it |
 | Volume and brightness keys | vol; the backlight |
 | mod + left drag, mod + right drag | Move (to an edge or corner to snap); resize from the nearest corner |
@@ -123,11 +134,13 @@ their parent.
 | `window.c` | xdg-shell windows and popups: placement, focus, stacking, maximize and fullscreen, snapping, edge resistance, tags, on top and sticky, directions |
 | `input.c` | Keyboards (a group, and virtual ones), pointers, the seat, bindings, moving and resizing |
 | `config.c` | `livia.conf`: the defaults, parsing, the reload |
+| `decoration.c` | Title bars: xdg-decoration, their buffers, the palette and its reload, clicks on them |
+| `title.c` | Drawing a title bar |
 | `places.c` | The remembered places |
 | `test/` | `probe`, a test client, and `check.sh` |
 
 `make lines` counts what the 5,000-line budget counts: 1,213 lines at 0.1,
-1,877 at 0.2, 2,155 at 0.3.
+1,877 at 0.2, 2,155 at 0.3, 2,895 at 0.4.
 
 ## Checks
 
@@ -148,7 +161,10 @@ always on top, directional focus and swap. For 0.3: snapping to the left
 half, a quarter and maximized by drag (only on release), dragging a snapped
 window off with its size back and the pointer as far across it, mod + arrows
 on a window never dragged, two halves filling the screen, and edge
-resistance. Where a window is gets checked
+resistance. For 0.4: title bars given and not, by what each app asks;
+the bar above the window, its clicks not the window's, dragging, double
+clicking, the three buttons, the edges resizing, snapping by the bar, and a
+palette rewritten mid-run. Where a window is gets checked
 by moving the pointer off it and back: `probe` prints where it entered.
 
 On the GPU renderer, `LSAN_OPTIONS=suppressions=test/lsan.supp` hides
@@ -159,6 +175,20 @@ livia with no clients shows it on the GPU renderer and not on pixman.
 0.1, automated (2026-12-06): `make check` passes, 20 of 20. deal, files,
 view and Helium (`--ozone-platform=wayland`) open and map in a headless
 livia on the GPU renderer, with no sanitizer reports of livia's own.
+
+0.4, automated (2026-12-06): `make check` passes, 90 of 90, three times
+in a row. deal, files and view open with a title bar in a headless livia on
+the GPU renderer, Helium without one.
+
+0.4, by hand, nested in dwl (deal, files and view rebuilt, and installed,
+so they ask for title bars):
+
+- [ ] deal, files and view have a title bar, Helium only its own
+- [ ] The bar looks right: the title, the buttons, the focused one tinted; hovering lights a button, close goes red
+- [ ] Dragging the bar moves and snaps; a double click maximizes; the buttons work; Alt + Shift + M brings back a minimized window
+- [ ] The edges around deal resize it
+- [ ] Changing the wallpaper with wall recolours the bars
+- [ ] cd in deal: the title follows
 
 0.3, automated (2026-12-06): `make check` passes, 70 of 70, three times
 in a row. files, deal and Helium still open in a headless livia on the GPU

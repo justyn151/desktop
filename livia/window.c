@@ -16,7 +16,7 @@ struct popup {
     struct wl_listener commit, destroy;
 };
 
-static struct window *window_from_toplevel(struct wlr_xdg_toplevel *toplevel)
+struct window *window_from_toplevel(struct wlr_xdg_toplevel *toplevel)
 {
     if (!toplevel || !toplevel->base->data)
         return NULL;
@@ -29,9 +29,15 @@ struct window *window_focused(void)
     return surface ? window_from_toplevel(wlr_xdg_toplevel_try_from_wlr_surface(surface)) : NULL;
 }
 
+/* The title bar's height: none without one, and none fullscreen. */
+int window_title_height(const struct window *window)
+{
+    return window->decorated && !window->fullscreen ? TITLE_HEIGHT : 0;
+}
+
 static bool window_visible(const struct window *window)
 {
-    return window->mapped && (window->sticky || (window->tags & livia.tags));
+    return window->mapped && !window->minimized && (window->sticky || (window->tags & livia.tags));
 }
 
 /* Raise it, activate it and give it the keyboard; NULL takes focus away. */
@@ -45,13 +51,16 @@ void window_focus(struct window *window)
     }
     if (previous == window)
         return;
-    if (previous && previous->mapped) /* One being unmapped gets no more configures. */
+    if (previous && previous->mapped) { /* One being unmapped gets no more configures. */
         wlr_xdg_toplevel_set_activated(previous->toplevel, false);
+        decoration_update(previous);
+    }
     if (!window) {
         wlr_seat_keyboard_notify_clear_focus(livia.seat);
         return;
     }
     wlr_xdg_toplevel_set_activated(window->toplevel, true);
+    decoration_update(window);
     struct wlr_keyboard *keyboard = wlr_seat_get_keyboard(livia.seat);
     if (keyboard)
         wlr_seat_keyboard_notify_enter(livia.seat, window->toplevel->base->surface, keyboard->keycodes,
@@ -75,21 +84,30 @@ static void focus_top(const struct window *except)
 
 /* The window and surface at a point in layout coordinates, with the point
    in the surface's own; NULL when it's the background. */
-struct window *window_at(double lx, double ly, struct wlr_surface **surface, double *sx, double *sy)
+/* The window at a point, and what of it: a surface or a part of its frame. */
+struct window *window_at(double lx, double ly, struct hit *hit)
 {
-    *surface = NULL;
-    struct wlr_scene_node *node = wlr_scene_node_at(&livia.scene->tree.node, lx, ly, sx, sy);
-    if (!node || node->type != WLR_SCENE_NODE_BUFFER)
+    *hit = (struct hit){0};
+    double sx, sy;
+    struct wlr_scene_node *node = wlr_scene_node_at(&livia.scene->tree.node, lx, ly, &sx, &sy);
+    if (!node)
         return NULL;
-    struct wlr_scene_surface *scene_surface = wlr_scene_surface_try_from_buffer(wlr_scene_buffer_from_node(node));
-    if (!scene_surface)
+    struct window *window = NULL;
+    for (struct wlr_scene_tree *tree = node->parent; tree && !window; tree = tree->node.parent)
+        window = tree->node.data;
+    if (!window)
         return NULL;
-    *surface = scene_surface->surface;
-    for (struct wlr_scene_tree *tree = node->parent; tree; tree = tree->node.parent) {
-        if (tree->node.data)
-            return tree->node.data;
+    struct wlr_scene_surface *scene_surface =
+        node->type == WLR_SCENE_NODE_BUFFER ? wlr_scene_surface_try_from_buffer(wlr_scene_buffer_from_node(node)) : NULL;
+    if (scene_surface) {
+        hit->part = PART_SURFACE;
+        hit->surface = scene_surface->surface;
+        hit->sx = sx, hit->sy = sy;
+    } else if (!(hit->part = decoration_hit(window, node, sx, sy, &hit->edges))) {
+        return NULL;
     }
-    return NULL;
+    hit->window = window;
+    return window;
 }
 
 /* Geometry */
@@ -154,7 +172,8 @@ struct wlr_box window_target(const struct window *window)
 void window_position(struct window *window)
 {
     struct wlr_box target = window_target(window), geometry = window->toplevel->base->geometry;
-    wlr_scene_node_set_position(&window->tree->node, target.x - geometry.x, target.y - geometry.y);
+    wlr_scene_node_set_position(&window->tree->node, target.x, target.y);
+    wlr_scene_node_set_position(&window->surface->node, -geometry.x, window_title_height(window) - geometry.y);
 }
 
 static void window_restack(struct window *window)
@@ -177,9 +196,10 @@ void window_arrange(struct window *window)
     /* Snapped, its edges meet others': square corners, no shadows. */
     wlr_xdg_toplevel_set_tiled(window->toplevel,
                                window->snap && !window->maximized && !window->fullscreen ? WLR_EDGE_TOP | WLR_EDGE_BOTTOM | WLR_EDGE_LEFT | WLR_EDGE_RIGHT : WLR_EDGE_NONE);
-    wlr_xdg_toplevel_set_size(window->toplevel, target.width, target.height);
+    wlr_xdg_toplevel_set_size(window->toplevel, target.width, target.height - window_title_height(window));
     window_restack(window);
     window_position(window);
+    decoration_update(window);
     wlr_scene_node_set_enabled(&window->tree->node, window_visible(window));
 }
 
@@ -384,6 +404,35 @@ void window_set_sticky(struct window *window, bool sticky)
         focus_top(window);
 }
 
+/* Minimizing: hidden until it's restored (by key until callia's taskbar). */
+void window_set_minimized(struct window *window, bool minimized)
+{
+    if (window->minimized == minimized)
+        return;
+    window->minimized = minimized;
+    if (minimized)
+        window->minimized_order = ++livia.minimized_count;
+    wlr_scene_node_set_enabled(&window->tree->node, window_visible(window));
+    if (minimized && window_focused() == window)
+        focus_top(window);
+    else if (!minimized && window_visible(window))
+        window_focus(window);
+    input_pointer_focus(0);
+}
+
+/* The one minimized last, of those on the tag shown. */
+void window_restore_minimized(void)
+{
+    struct window *window, *last = NULL;
+    wl_list_for_each(window, &livia.windows, link) {
+        if (window->mapped && window->minimized && (window->sticky || (window->tags & livia.tags)) &&
+            (!last || window->minimized_order > last->minimized_order))
+            last = window;
+    }
+    if (last)
+        window_set_minimized(last, false);
+}
+
 /* Tags */
 
 void window_view(int tag)
@@ -491,21 +540,22 @@ static void window_map(struct wl_listener *listener, void *data)
     struct window *parent = window_from_toplevel(toplevel->parent);
     window->mapped = true;
     window->tags = parent ? parent->tags : livia.tags;
-    window->box.width = geometry.width, window->box.height = geometry.height;
+    window->box.width = geometry.width, window->box.height = geometry.height + window_title_height(window);
     double x, y;
     box_centre(&window->box, &x, &y);
     if (parent) {
         /* A dialog: over its parent. */
         double px, py;
         box_centre(&parent->box, &px, &py);
-        window->box.x = (int)(px - geometry.width / 2.0), window->box.y = (int)(py - geometry.height / 2.0);
+        window->box.x = (int)(px - window->box.width / 2.0), window->box.y = (int)(py - window->box.height / 2.0);
     } else if (!window->placed || !wlr_output_layout_contains_point(livia.layout, NULL, x, y)) {
         place_centred(window, output_at(livia.cursor->x, livia.cursor->y));
     }
     window->maximized = toplevel->requested.maximized;
     window->fullscreen = toplevel->requested.fullscreen;
-    wlr_log(WLR_DEBUG, "livia: mapped %s (%s), %dx%d at %d,%d", toplevel->app_id ? toplevel->app_id : "?",
-            toplevel->title ? toplevel->title : "", geometry.width, geometry.height, window->box.x, window->box.y);
+    wlr_log(WLR_DEBUG, "livia: mapped %s (%s), %dx%d at %d,%d%s", toplevel->app_id ? toplevel->app_id : "?",
+            toplevel->title ? toplevel->title : "", geometry.width, geometry.height, window->box.x, window->box.y,
+            window->decorated ? ", with a title bar" : "");
     window_arrange(window);
     if (window_visible(window))
         window_focus(window);
@@ -519,6 +569,8 @@ static void window_unmap(struct wl_listener *listener, void *data)
     if (livia.grab.window == window)
         input_grab_end();
     window->mapped = false;
+    if (livia.hover == window)
+        livia.hover = NULL, window->hover = PART_NONE;
     if (window->toplevel->app_id && !window->toplevel->parent)
         places_remember(window->toplevel->app_id, &window->box);
     wlr_log(WLR_DEBUG, "livia: unmapped %s", window->toplevel->app_id ? window->toplevel->app_id : "?");
@@ -534,11 +586,14 @@ static void window_commit(struct wl_listener *listener, void *data)
     struct wlr_xdg_toplevel *toplevel = window->toplevel;
     if (toplevel->base->initial_commit) {
         wlr_xdg_toplevel_set_wm_capabilities(toplevel, WLR_XDG_TOPLEVEL_WM_CAPABILITIES_MAXIMIZE |
-                                                           WLR_XDG_TOPLEVEL_WM_CAPABILITIES_FULLSCREEN);
+                                                           WLR_XDG_TOPLEVEL_WM_CAPABILITIES_FULLSCREEN |
+                                                           WLR_XDG_TOPLEVEL_WM_CAPABILITIES_MINIMIZE);
+        decoration_configure(window);
         /* Its last size, when the app has a place; else 0 by 0, its own. */
-        window->placed = toplevel->app_id && !toplevel->parent && places_find(toplevel->app_id, &window->box);
+        window->placed = toplevel->app_id && !toplevel->parent && places_find(toplevel->app_id, &window->box) &&
+                         window->box.height > window_title_height(window);
         if (window->placed)
-            wlr_xdg_toplevel_set_size(toplevel, window->box.width, window->box.height);
+            wlr_xdg_toplevel_set_size(toplevel, window->box.width, window->box.height - window_title_height(window));
         else
             wlr_xdg_toplevel_set_size(toplevel, 0, 0);
         return;
@@ -550,15 +605,31 @@ static void window_commit(struct wl_listener *listener, void *data)
     if (!toplevel->current.maximized && !toplevel->current.fullscreen && !toplevel->current.tiled &&
         !window->maximized && !window->fullscreen && !window->snap) {
         struct wlr_box geometry = toplevel->base->geometry;
+        int height = geometry.height + window_title_height(window);
         if (livia.grab.mode == GRAB_RESIZE && livia.grab.window == window) {
             if (livia.grab.edges & WLR_EDGE_LEFT)
                 window->box.x = livia.grab.box.x + livia.grab.box.width - geometry.width;
             if (livia.grab.edges & WLR_EDGE_TOP)
-                window->box.y = livia.grab.box.y + livia.grab.box.height - geometry.height;
+                window->box.y = livia.grab.box.y + livia.grab.box.height - height;
         }
-        window->box.width = geometry.width, window->box.height = geometry.height;
+        window->box.width = geometry.width, window->box.height = height;
     }
     window_position(window);
+    decoration_update(window);
+}
+
+static void window_request_minimize(struct wl_listener *listener, void *data)
+{
+    struct window *window = wl_container_of(listener, window, request_minimize);
+    if (window->mapped)
+        window_set_minimized(window, true);
+}
+
+static void window_set_title(struct wl_listener *listener, void *data)
+{
+    struct window *window = wl_container_of(listener, window, set_title);
+    window->drawn.stale = true;
+    decoration_update(window);
 }
 
 static void window_request_maximize(struct wl_listener *listener, void *data)
@@ -607,6 +678,16 @@ static void window_destroy(struct wl_listener *listener, void *data)
     struct window *window = wl_container_of(listener, window, destroy);
     if (livia.grab.window == window)
         input_grab_end();
+    if (livia.hover == window)
+        livia.hover = NULL;
+    if (livia.press.window == window)
+        livia.press.window = NULL;
+    if (livia.title_click.window == window)
+        livia.title_click.window = NULL;
+    decoration_forget(window);
+    wl_list_remove(&window->request_minimize.link);
+    wl_list_remove(&window->set_title.link);
+    wlr_scene_node_destroy(&window->tree->node);
     wl_list_remove(&window->link);
     wl_list_remove(&window->map.link);
     wl_list_remove(&window->unmap.link);
@@ -634,10 +715,18 @@ void window_new_toplevel(struct wl_listener *listener, void *data)
         return;
     }
     window->toplevel = toplevel;
-    window->tree = wlr_scene_xdg_surface_create(livia.layers[LAYER_NORMAL], toplevel->base);
-    window->tree->node.data = window;
+    window->tree = wlr_scene_tree_create(livia.layers[LAYER_NORMAL]);
+    window->surface = window->tree ? wlr_scene_xdg_surface_create(window->tree, toplevel->base) : NULL;
+    if (!window->surface) {
+        if (window->tree)
+            wlr_scene_node_destroy(&window->tree->node);
+        free(window);
+        wl_resource_post_no_memory(toplevel->resource);
+        return;
+    }
+    window->tree->node.data = window->surface->node.data = window;
     wlr_scene_node_set_enabled(&window->tree->node, false);
-    toplevel->base->data = window->tree; /* Its popups' parent. */
+    toplevel->base->data = window->surface; /* Its popups' parent. */
     wl_list_insert(livia.windows.prev, &window->link);
     LISTEN(&toplevel->base->surface->events.map, &window->map, window_map);
     LISTEN(&toplevel->base->surface->events.unmap, &window->unmap, window_unmap);
@@ -647,6 +736,8 @@ void window_new_toplevel(struct wl_listener *listener, void *data)
     LISTEN(&toplevel->events.request_resize, &window->request_resize, window_request_resize);
     LISTEN(&toplevel->events.request_maximize, &window->request_maximize, window_request_maximize);
     LISTEN(&toplevel->events.request_fullscreen, &window->request_fullscreen, window_request_fullscreen);
+    LISTEN(&toplevel->events.request_minimize, &window->request_minimize, window_request_minimize);
+    LISTEN(&toplevel->events.set_title, &window->set_title, window_set_title);
 }
 
 /* Popups */
@@ -666,9 +757,11 @@ static void popup_unconstrain(struct wlr_xdg_popup *popup)
     if (!output)
         return;
     struct wlr_box box;
+    int x, y; /* The toplevel surface's origin. */
     wlr_output_layout_get_box(livia.layout, output, &box);
-    box.x -= window->tree->node.x;
-    box.y -= window->tree->node.y;
+    wlr_scene_node_coords(&window->surface->node, &x, &y);
+    box.x -= x;
+    box.y -= y;
     wlr_xdg_popup_unconstrain_from_box(popup, &box);
 }
 

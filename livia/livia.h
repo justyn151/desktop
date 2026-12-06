@@ -1,5 +1,5 @@
 /* livia: a floating-first Wayland compositor on wlroots and its scene graph.
-   docs/compositor-roadmap.md has the plan; this is 0.2, floating. */
+   docs/compositor-roadmap.md has the plan; this is 0.4, title bars. */
 #ifndef LIVIA_H
 #define LIVIA_H
 
@@ -10,14 +10,21 @@
 #include <wlr/util/box.h>
 #include <xkbcommon/xkbcommon.h>
 
+#include "desk.h"
+
 struct wlr_surface;
 struct wlr_output;
+struct wlr_scene_node;
+struct wlr_scene_buffer;
+struct wlr_scene_rect;
+struct wlr_xdg_toplevel_decoration_v1;
 
 #define TAG_COUNT 9
 
 enum action {
     ACTION_SPAWN, ACTION_CLOSE, ACTION_QUIT, ACTION_VIEW, ACTION_TAG, ACTION_FOCUS, ACTION_SWAP,
-    ACTION_FULLSCREEN, ACTION_MAXIMIZE, ACTION_ON_TOP, ACTION_STICKY, ACTION_BRIGHTNESS, ACTION_SNAP,
+    ACTION_FULLSCREEN, ACTION_MAXIMIZE, ACTION_ON_TOP, ACTION_STICKY, ACTION_BRIGHTNESS, ACTION_SNAP, ACTION_MINIMIZE,
+    ACTION_RESTORE,
 };
 
 enum direction { DIRECTION_LEFT, DIRECTION_RIGHT, DIRECTION_UP, DIRECTION_DOWN };
@@ -39,13 +46,21 @@ struct config {
 /* Stacking, bottom to top. */
 enum layer { LAYER_NORMAL, LAYER_ON_TOP, LAYER_FULLSCREEN, LAYER_COUNT };
 
+/* livia's title bars: their height, in logical pixels. */
+#define TITLE_HEIGHT 32
+
+/* What the pointer is over: a window's surface, or a part of its frame. */
+enum part { PART_NONE, PART_SURFACE, PART_TITLE, PART_MINIMIZE, PART_MAXIMIZE, PART_CLOSE, PART_EDGE };
+
 struct window {
     struct wl_list link; /* livia.windows, the most recently focused first. */
     struct wlr_xdg_toplevel *toplevel;
-    struct wlr_scene_tree *tree;
+    struct wlr_scene_tree *tree; /* At the frame's top-left: the title bar, then the surface. */
+    struct wlr_scene_tree *surface; /* The app's surfaces and popups. */
     bool mapped;
-    /* Where it floats: its geometry (without shadows) in layout coordinates.
-       Maximized and fullscreen are on top of it, so leaving them returns here. */
+    /* Where it floats: its frame (the title bar and the window's geometry,
+       without shadows) in layout coordinates. Maximized and fullscreen are
+       on top of it, so leaving them returns here. */
     struct wlr_box box;
     bool maximized, fullscreen, on_top, sticky;
     /* Snapped to a half or a quarter of its output: WLR_EDGE_LEFT or RIGHT,
@@ -54,8 +69,34 @@ struct window {
     uint32_t snap;
     uint32_t tags;
     bool placed; /* Its box came from the remembered places. */
+    bool minimized;
+    unsigned minimized_order; /* Higher for the more recently minimized. */
+
+    /* The title bar, when the app asked livia for one (xdg-decoration). */
+    struct wlr_xdg_toplevel_decoration_v1 *decoration;
+    bool decorated;
+    struct wlr_scene_buffer *title;
+    struct wlr_scene_rect *margin; /* Invisible, around the frame: resizing. */
+    enum part hover; /* The button under the pointer. */
+    struct { /* What the title bar was last drawn with. */
+        int width;
+        float scale;
+        bool focused, maximized, stale;
+        enum part hover;
+    } drawn;
+
     struct wl_listener map, unmap, commit, destroy;
-    struct wl_listener request_move, request_resize, request_maximize, request_fullscreen;
+    struct wl_listener request_move, request_resize, request_maximize, request_fullscreen, request_minimize;
+    struct wl_listener set_title, decoration_request_mode, decoration_destroy;
+};
+
+/* What's under a point. */
+struct hit {
+    struct window *window; /* NULL for nothing. */
+    enum part part;
+    struct wlr_surface *surface; /* PART_SURFACE: the surface, and the point on it. */
+    double sx, sy;
+    uint32_t edges; /* PART_EDGE: WLR_EDGE_*. */
 };
 
 struct output {
@@ -82,6 +123,7 @@ struct livia {
     struct wlr_scene_output_layout *scene_layout;
     struct wlr_output_layout *layout;
     struct wlr_xdg_shell *xdg_shell;
+    struct wlr_xdg_decoration_manager_v1 *decoration_manager;
     struct wlr_cursor *cursor;
     struct wlr_xcursor_manager *cursor_manager;
     struct wlr_seat *seat;
@@ -89,6 +131,16 @@ struct livia {
     struct wl_list outputs, windows;
     bool nested; /* Inside another compositor: mod means alt. */
     uint32_t tags; /* The tag shown, on every output: one bit. */
+    unsigned minimized_count;
+    struct window *hover; /* The window whose title bar button is under the pointer. */
+    struct { /* A title bar button pressed: it acts if released over itself. */
+        struct window *window;
+        enum part part;
+    } press;
+    struct { /* The last click on a title bar, for double clicks. */
+        struct window *window;
+        uint32_t time;
+    } title_click;
 
     /* A move or resize under way. */
     struct {
@@ -109,7 +161,7 @@ struct livia {
     struct wl_event_source *watch_source;
     pid_t startup; /* -s's command, ended with livia. */
 
-    struct wl_listener new_output, new_input, new_toplevel, new_popup;
+    struct wl_listener new_output, new_input, new_toplevel, new_popup, new_decoration;
     struct wl_listener cursor_motion, cursor_motion_absolute, cursor_button, cursor_axis, cursor_frame;
     struct wl_listener request_cursor, request_selection, request_primary_selection;
     struct wl_listener key, modifiers, new_virtual_keyboard, new_virtual_pointer;
@@ -120,7 +172,11 @@ extern struct livia livia;
 /* window.c */
 void window_new_toplevel(struct wl_listener *listener, void *data);
 void window_new_popup(struct wl_listener *listener, void *data);
-struct window *window_at(double lx, double ly, struct wlr_surface **surface, double *sx, double *sy);
+struct window *window_at(double lx, double ly, struct hit *hit);
+struct window *window_from_toplevel(struct wlr_xdg_toplevel *toplevel);
+int window_title_height(const struct window *window);
+void window_set_minimized(struct window *window, bool minimized);
+void window_restore_minimized(void);
 void window_focus(struct window *window);
 struct window *window_focused(void);
 void window_arrange(struct window *window);
@@ -152,6 +208,29 @@ void input_grab_end(void);
 bool config_setup(const char *path);
 void config_finish(void);
 const struct binding *config_binding(uint32_t mods, xkb_keysym_t sym);
+
+/* decoration.c: title bars, through xdg-decoration. */
+void decoration_setup(void);
+void decoration_finish(void);
+void decoration_new(struct wl_listener *listener, void *data);
+void decoration_configure(struct window *window);
+void decoration_update(struct window *window);
+void decoration_forget(struct window *window);
+enum part decoration_hit(struct window *window, struct wlr_scene_node *node, double sx, double sy, uint32_t *edges);
+void decoration_hover(struct window *window, enum part part);
+void decoration_press(const struct hit *hit, uint32_t time);
+bool decoration_release(const struct hit *hit);
+
+/* title.c: drawing a title bar. */
+struct title_look {
+    const char *text;
+    bool focused, maximized;
+    enum part hover;
+    const DeskPalette *palette;
+};
+void title_draw(uint32_t *pixels, int width, int height, float scale, const struct title_look *look);
+void title_finish(void);
+enum part title_part(int width, double x);
 
 /* places.c: where each app's window was last, by app ID. */
 void places_load(void);

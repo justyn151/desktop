@@ -13,6 +13,7 @@
 #include <xkbcommon/xkbcommon-keysyms.h>
 #include "primary-selection-unstable-v1-client-protocol.h"
 #include "xdg-activation-v1-client-protocol.h"
+#include "xdg-decoration-unstable-v1-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
 #include <fontconfig/fontconfig.h>
 #include <ft2build.h>
@@ -2256,6 +2257,8 @@ typedef struct {
     xkb_keysym_t composed_key;
     struct xdg_activation_v1 *activation;
     struct xdg_activation_token_v1 *activation_token;
+    struct zxdg_decoration_manager_v1 *decoration_manager;
+    struct zxdg_toplevel_decoration_v1 *decoration;
     uint32_t seat_name, clipboard_name, primary_name, activation_name;
     uint32_t input_serial; /* The latest serial from a key, button or keyboard focus event. */
     KeyRepeat repeat;
@@ -2747,6 +2750,9 @@ static void platform_global(void *data, struct wl_registry *registry, uint32_t n
     } else if (strcmp(interface, xdg_activation_v1_interface.name) == 0 && platform->activation == NULL) {
         platform->activation = wl_registry_bind(registry, name, &xdg_activation_v1_interface, 1);
         platform->activation_name = name;
+    } else if (strcmp(interface, zxdg_decoration_manager_v1_interface.name) == 0 &&
+               platform->decoration_manager == NULL) {
+        platform->decoration_manager = wl_registry_bind(registry, name, &zxdg_decoration_manager_v1_interface, 1);
     }
 }
 
@@ -2892,6 +2898,15 @@ static const char *platform_open(Platform *platform, const Config *config, const
     if (platform->toplevel == NULL ||
         xdg_toplevel_add_listener(platform->toplevel, &toplevel_listener, platform) < 0)
         return "could not create the xdg toplevel";
+    /* deal draws no title bar: with decorations on, the compositor's. */
+    if (platform->decoration_manager != NULL) {
+        platform->decoration =
+            zxdg_decoration_manager_v1_get_toplevel_decoration(platform->decoration_manager, platform->toplevel);
+        if (platform->decoration != NULL)
+            zxdg_toplevel_decoration_v1_set_mode(platform->decoration,
+                                                 config->decorations ? ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE
+                                                                     : ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE);
+    }
 
     platform->width = initial_extent(config->columns, metrics->width, config->padding.horizontal);
     platform->height = initial_extent(config->rows, metrics->height, config->padding.vertical);
@@ -2990,6 +3005,8 @@ static void platform_close(Platform *platform)
     xkb_compose_state_unref(platform->compose);
     xkb_compose_table_unref(platform->compose_table);
     xkb_context_unref(platform->xkb);
+    if (platform->decoration != NULL) zxdg_toplevel_decoration_v1_destroy(platform->decoration);
+    if (platform->decoration_manager != NULL) zxdg_decoration_manager_v1_destroy(platform->decoration_manager);
     if (platform->toplevel != NULL) xdg_toplevel_destroy(platform->toplevel);
     if (platform->xdg_surface != NULL) xdg_surface_destroy(platform->xdg_surface);
     if (platform->surface != NULL) wl_surface_destroy(platform->surface);

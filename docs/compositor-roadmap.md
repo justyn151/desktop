@@ -179,10 +179,24 @@ Plus mod + down putting a corner-snapped window back whole on screen, and edge r
 
 ### Checks
 
-- [ ] deal gets a title bar; Helium and files don't get a second one
-- [ ] Dragging the title bar moves the window and snaps like a super-drag
-- [ ] Changing the wallpaper recolors the title bars
-- [ ] The title updates as deal's tab title changes
+Code done 2026-12-06 (2,895 lines in all). Floating and title bars have taken about 1,700 lines against the 900 budgeted for them, so the budget table needs another look before 0.5. Where it differs from the list above, or adds to it:
+
+- Only apps that speak xdg-decoration and ask for server-side (or ask nothing) get a title bar. An app without the protocol is taken to draw its own: GTK doesn't speak it and draws its own, so "don't speak the protocol" can't mean a title bar. deal, files, view, page, vol and callia's settings window didn't speak it either; they do now and ask for livia's (desk's window layer for the five, deal's own code, where `decorations = false` in `deal.conf` asks for none). wall's `--browse` window doesn't yet.
+- The bar is 32 px: the title on the left in desk's font (`sans-serif:medium`, 14 px), cut with an ellipsis; minimize, maximize (restore when maximized) and close on the right, 46 px each, their icons drawn as anti-aliased lines. The focused bar is tinted 14% toward the accent, an unfocused one's title muted; a hovered button lit, close in the urgent colour. Drawn at the output's scale.
+- A 6 px invisible margin around a decorated window resizes it from the edges (20 px from a corner, both edges), with the cursor to match. Undecorated apps resize themselves.
+- The window's box is now its whole frame: the title bar and the window. Remembered places, snapping and maximize work on the frame; fullscreen has no bar.
+- A button acts when released over itself. A double click is two presses on the same bar within 400 ms.
+- Minimize hides the window. Until callia's taskbar (0.8) can bring it back, `restore` (mod + shift + m) brings back the one minimized last on the tag shown; `minimize` is mod + m. Apps' own minimize buttons (`request_minimize`) do the same.
+- Tiling hiding the bars comes with tiling (0.7), the per-app rule with the rules (0.9).
+
+### Checks
+
+Automated (`make check`, headless, 2026-12-06): what each side asks for (a server-side and a client-side probe), the bar above the window and its pointer and clicks not reaching it, dragging it, a double click maximizing and another restoring, maximize and restore, minimize (and a button let go of elsewhere doing nothing), restore by key, the right and bottom edges resizing, dragging the bar to the left edge snapping, close, and wall's palette rewritten while it runs. deal, files and view map with a title bar in a headless livia on the GPU renderer, Helium without.
+
+- [x] deal gets a title bar; Helium and files don't get a second one (files gets livia's, having none of its own)
+- [x] Dragging the title bar moves the window and snaps like a super-drag
+- [ ] Changing the wallpaper recolors the title bars: by hand (the reload is checked, the pixels aren't)
+- [ ] The title updates as deal's tab title changes: by hand
 
 ## 0.5: Desktop protocols
 

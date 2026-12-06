@@ -42,7 +42,7 @@ check_not() { # check_not NAME FILE PATTERN, after a moment
 }
 
 unset WAYLAND_DISPLAY DISPLAY WAYLAND_SOCKET
-export XDG_RUNTIME_DIR="$D/run" XDG_CONFIG_HOME="$D/config" XDG_STATE_HOME="$D/state"
+export XDG_RUNTIME_DIR="$D/run" XDG_CONFIG_HOME="$D/config" XDG_STATE_HOME="$D/state" XDG_CACHE_HOME="$D/cache"
 export WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_HEADLESS_OUTPUTS=1
 export ASAN_OPTIONS="${ASAN_OPTIONS:-detect_leaks=1:abort_on_error=0}"
 mkdir -m 700 "$D/run"
@@ -172,6 +172,8 @@ super+left = snap left
 super+right = snap right
 super+up = snap up
 super+down = snap down
+super+m = minimize
+super+shift+m = restore
 EOF
 "$LIVIA" > "$D/livia2.log" 2>&1 &
 livia=$!
@@ -388,6 +390,88 @@ drag left 184 300 384 300
 check_hit "leaves it freely" "$D/H.log" H 384 300 184 40
 drag left 384 300 154 300
 check_hit "and goes past once pushed further" "$D/H.log" H 50 300 80 40
+
+# 0.4: title bars. H and G away first.
+send "key super+q"
+wait_for "$D/H.log" "H gone" || fail "H closed"
+send "key super+q"
+wait_for "$D/G.log" "G gone" || fail "G closed"
+echo "-- 0.4"
+
+# U draws its own: no title bar, so its window starts where its frame does.
+"$PROBE" window U 200 100 csd > "$D/U.log" 2>&1 &
+pids="$pids $!"
+check "an app that draws its own decorations is told so" "$D/U.log" "U decoration client"
+OFF="1279 719"
+check_hit "and gets no title bar" "$D/U.log" U 550 320 10 10
+send "key super+q"
+wait_for "$D/U.log" "U gone" || fail "U closed"
+
+# T asks for one: its frame is 400x332, centred at 440,194; its window
+# starts 32 pixels down.
+"$PROBE" window T 400 300 deco > "$D/T.log" 2>&1 &
+pids="$pids $!"
+check "an app that asks for a title bar is told it has one" "$D/T.log" "T decoration server"
+check "and keeps its size" "$D/T.log" "T configure 400 300 activated"
+check_hit "the title bar is above the window" "$D/T.log" T 450 236 10 10
+m=$(mark "$D/T.log")
+send "move 1279 719"; send "move 600 200"; send "click left"
+none_since "the title bar's pointer and clicks aren't the window's" "$D/T.log" "$m" "T pointer\|T button"
+
+send "wait 450" # Or the next press is that click's double.
+m=$(mark "$D/T.log")
+send "move 600 200"; send "press left"; send "move 500 150"; send "release left"
+check_hit "dragging the title bar moves the window" "$D/T.log" T 350 186 10 10
+none_since "without a click reaching it" "$D/T.log" "$m" "T button"
+
+m=$(mark "$D/T.log")
+send "move 500 150"; send "click left"; send "click left"
+check_since "a double click on the title bar maximizes" "$D/T.log" "$m" "T configure 1280 688 activated maximized$"
+OFF="640 10"
+check_hit "the window below a title bar at the top" "$D/T.log" T 10 42 10 10
+OFF="1279 719"
+m=$(mark "$D/T.log")
+send "move 640 10"; send "click left"; send "click left"
+check_since "and another puts it back" "$D/T.log" "$m" "T configure 400 300 activated$"
+
+# The buttons, from the right, 46 wide: close, maximize, minimize. The
+# frame is at 340,144 again.
+m=$(mark "$D/T.log")
+send "move 670 160"; send "click left"
+check_since "the maximize button" "$D/T.log" "$m" "T configure 1280 688 activated maximized$"
+send "move 1210 16"; send "click left"
+check_since "and on a maximized window, restore" "$D/T.log" "$m" "T configure 400 300 activated$"
+m=$(mark "$D/T.log")
+send "move 625 160"; send "press left"; send "move 400 400"; send "release left"
+none_since "a button let go of elsewhere does nothing" "$D/T.log" "$m" "T unfocus"
+send "move 625 160"; send "click left"
+check_since "the minimize button hides it" "$D/T.log" "$m" "T unfocus"
+m=$(mark "$D/T.log")
+send "key super+shift+m"
+check_since "and restore brings it back" "$D/T.log" "$m" "T focus"
+
+# The edges around it resize: the right, then the bottom.
+m=$(mark "$D/T.log")
+drag_plain() { send "move $1 $2"; send "press left"; send "move $3 $4"; send "release left"; }
+drag_plain 742 300 792 300
+check_since "the edge beside a title bar resizes" "$D/T.log" "$m" "T configure 450 300 activated$"
+drag_plain 590 478 590 518
+check_since "and the one below" "$D/T.log" "$m" "T configure 450 340 activated$"
+
+# A palette written while it runs is read again.
+mkdir -p "$D/cache/wall"
+printf '[colors]\nbackground = #101418\nforeground = #e0e2e8\naccent = #a0cafd\nhighlight = #bbc7db\nmuted = #8d9199\nselection_background = #2f4865\nselection_foreground = #d1e4ff\nborder_active = #a0cafd\nborder_inactive = #43474e\nurgent = #ffb4ab\n' > "$D/cache/wall/colors.tmp"
+mv "$D/cache/wall/colors.tmp" "$D/cache/wall/colors.conf"
+send "wait 300"
+
+# Dragged by its title bar to the left edge, it snaps, its window below the bar.
+m=$(mark "$D/T.log")
+drag_plain 500 160 2 360
+check_since "the title bar snaps like mod + drag" "$D/T.log" "$m" "T configure 640 688 activated$"
+m=$(mark "$D/T.log")
+send "move 620 16"; send "click left"
+check_since "the close button" "$D/T.log" "$m" "T close"
+wait_for "$D/T.log" "T gone" || fail "T closed"
 
 send "key super+shift+q"
 n=0

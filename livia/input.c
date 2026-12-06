@@ -40,6 +40,7 @@ static bool run_binding(const struct binding *binding)
             window_snap_direction((enum direction)binding->argument);
         return true;
     case ACTION_BRIGHTNESS: brightness(binding->argument); return true;
+    case ACTION_RESTORE: window_restore_minimized(); return true;
     default: break;
     }
     if (!window || livia.grab.window == window)
@@ -51,6 +52,7 @@ static bool run_binding(const struct binding *binding)
     case ACTION_MAXIMIZE: window_set_maximized(window, !window->maximized); break;
     case ACTION_ON_TOP: window_set_on_top(window, !window->on_top); break;
     case ACTION_STICKY: window_set_sticky(window, !window->sticky); break;
+    case ACTION_MINIMIZE: window_set_minimized(window, true); break;
     default: break;
     }
     return true;
@@ -172,20 +174,24 @@ static void new_virtual_pointer(struct wl_listener *listener, void *data)
 /* Pointer */
 
 /* The surface under the pointer gets it; over the background, the default cursor. */
+static const char *resize_cursor(uint32_t edges);
+
 void input_pointer_focus(uint32_t time)
 {
     if (livia.grab.mode != GRAB_NONE)
         return; /* The window being dragged doesn't see the pointer. */
-    struct wlr_surface *surface;
-    double sx, sy;
-    window_at(livia.cursor->x, livia.cursor->y, &surface, &sx, &sy);
-    if (!surface) {
-        wlr_cursor_set_xcursor(livia.cursor, livia.cursor_manager, "default");
+    struct hit hit;
+    window_at(livia.cursor->x, livia.cursor->y, &hit);
+    decoration_hover(hit.window, hit.part);
+    if (!hit.surface) {
+        /* Nothing, or a title bar or the edge around one. */
+        wlr_cursor_set_xcursor(livia.cursor, livia.cursor_manager,
+                               hit.part == PART_EDGE ? resize_cursor(hit.edges) : "default");
         wlr_seat_pointer_clear_focus(livia.seat);
         return;
     }
-    wlr_seat_pointer_notify_enter(livia.seat, surface, sx, sy);
-    wlr_seat_pointer_notify_motion(livia.seat, time, sx, sy);
+    wlr_seat_pointer_notify_enter(livia.seat, hit.surface, hit.sx, hit.sy);
+    wlr_seat_pointer_notify_motion(livia.seat, time, hit.sx, hit.sy);
 }
 
 /* Moving and resizing */
@@ -302,7 +308,8 @@ static void grab_motion(void)
     int height = from.height + (edges & WLR_EDGE_BOTTOM ? dy : edges & WLR_EDGE_TOP ? -dy : 0);
     struct wlr_xdg_toplevel_state *state = &window->toplevel->current;
     width = clamp_size(width, state->min_width, state->max_width);
-    height = clamp_size(height, state->min_height, state->max_height);
+    /* The frame's height, less the title bar: the window's. */
+    height = clamp_size(height - window_title_height(window), state->min_height, state->max_height);
     wlr_xdg_toplevel_set_size(window->toplevel, width, height);
 }
 
@@ -366,15 +373,25 @@ static void cursor_button(struct wl_listener *listener, void *data)
         input_pointer_focus(event->time_msec);
         if (swallow)
             return;
+    } else if (event->state == WL_POINTER_BUTTON_STATE_RELEASED) {
+        struct hit hit;
+        window_at(livia.cursor->x, livia.cursor->y, &hit);
+        if (decoration_release(&hit))
+            return;
     } else if (event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
-        /* Click to focus and raise: the click goes to the window as well. */
-        struct wlr_surface *surface;
-        double sx, sy;
-        struct window *window = window_at(livia.cursor->x, livia.cursor->y, &surface, &sx, &sy);
+        /* Click to focus and raise: the click goes to the window as well,
+           unless it's on livia's title bar. */
+        struct hit hit;
+        struct window *window = window_at(livia.cursor->x, livia.cursor->y, &hit);
         if (mod_click(window, event->button))
             return;
         if (window)
             window_focus(window);
+        if (window && hit.part != PART_SURFACE) {
+            if (event->button == BTN_LEFT)
+                decoration_press(&hit, event->time_msec);
+            return;
+        }
     }
     wlr_seat_pointer_notify_button(livia.seat, event->time_msec, event->button, event->state);
 }

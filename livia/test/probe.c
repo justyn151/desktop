@@ -1,12 +1,15 @@
 /* probe: livia's test client.
 
-   probe window NAME [W H [MINW MINH]] [move]
+   probe window NAME [W H [MINW MINH]] [move] [deco|csd]
                              a window of that size (app ID and title NAME),
                              at least MINW by MINH; with move, a left press
-                             asks livia to move it, as a title bar does,
+                             asks livia to move it, as a title bar does;
+                             with deco it asks for livia's title bar, with
+                             csd for none (xdg-decoration),
                              printing what happens to it, one line each:
                              output W H, configure W H activated|inactive
-                             [maximized] [fullscreen],
+                             [maximized] [fullscreen], decoration
+                             server|client,
                              focus, unfocus, key CODE pressed|released,
                              pointer X Y, button CODE pressed|released, close
    probe input               read commands from stdin and send them through
@@ -33,6 +36,7 @@
 
 #include "virtual-keyboard-unstable-v1-client-protocol.h"
 #include "wlr-virtual-pointer-unstable-v1-client-protocol.h"
+#include "xdg-decoration-unstable-v1-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
 
 static struct wl_compositor *compositor;
@@ -42,6 +46,7 @@ static struct wl_seat *seat;
 static struct wl_output *output;
 static struct zwp_virtual_keyboard_manager_v1 *keyboard_manager;
 static struct zwlr_virtual_pointer_manager_v1 *pointer_manager;
+static struct zxdg_decoration_manager_v1 *decoration_manager;
 static const char *name = "probe";
 static bool running = true;
 
@@ -108,6 +113,8 @@ static void registry_global(void *data, struct wl_registry *registry, uint32_t i
         keyboard_manager = wl_registry_bind(registry, id, &zwp_virtual_keyboard_manager_v1_interface, 1);
     else if (strcmp(interface, zwlr_virtual_pointer_manager_v1_interface.name) == 0)
         pointer_manager = wl_registry_bind(registry, id, &zwlr_virtual_pointer_manager_v1_interface, 1);
+    else if (strcmp(interface, zxdg_decoration_manager_v1_interface.name) == 0)
+        decoration_manager = wl_registry_bind(registry, id, &zxdg_decoration_manager_v1_interface, 1);
 }
 
 static void registry_remove(void *data, struct wl_registry *registry, uint32_t id)
@@ -289,15 +296,32 @@ static void seat_name(void *data, struct wl_seat *s, const char *seat_name)
 
 static const struct wl_seat_listener seat_listener = {.capabilities = seat_capabilities, .name = seat_name};
 
+static void decoration_configure(void *data, struct zxdg_toplevel_decoration_v1 *decoration, uint32_t mode)
+{
+    say("decoration %s", mode == ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE ? "server" : "client");
+}
+
+static const struct zxdg_toplevel_decoration_v1_listener decoration_listener = {.configure = decoration_configure};
+
 static int window(int argc, char **argv, struct wl_display *display)
 {
-    int min_w = 0, min_h = 0;
-    if (argc >= 5)
-        width = atoi(argv[3]), height = atoi(argv[4]);
-    if (argc >= 7 && strcmp(argv[5], "move") != 0)
-        min_w = atoi(argv[5]), min_h = atoi(argv[6]);
-    for (int i = 3; i < argc; ++i)
-        move_on_press |= strcmp(argv[i], "move") == 0;
+    /* Numbers: the size, then the minimum; words: what it does. */
+    int numbers[4] = {0}, count = 0, min_w = 0, min_h = 0;
+    bool server_side = false, client_side = false;
+    for (int i = 3; i < argc; ++i) {
+        if (strcmp(argv[i], "move") == 0)
+            move_on_press = true;
+        else if (strcmp(argv[i], "deco") == 0)
+            server_side = true;
+        else if (strcmp(argv[i], "csd") == 0)
+            client_side = true;
+        else if (count < 4)
+            numbers[count++] = atoi(argv[i]);
+    }
+    if (count >= 2)
+        width = numbers[0], height = numbers[1];
+    if (count >= 4)
+        min_w = numbers[2], min_h = numbers[3];
     if (output)
         wl_output_add_listener(output, &output_listener, NULL);
     wl_seat_add_listener(seat, &seat_listener, NULL);
@@ -310,6 +334,13 @@ static int window(int argc, char **argv, struct wl_display *display)
     xdg_toplevel_set_title(toplevel, name);
     if (min_w || min_h)
         xdg_toplevel_set_min_size(toplevel, min_w, min_h);
+    if ((server_side || client_side) && decoration_manager) {
+        struct zxdg_toplevel_decoration_v1 *decoration =
+            zxdg_decoration_manager_v1_get_toplevel_decoration(decoration_manager, toplevel);
+        zxdg_toplevel_decoration_v1_add_listener(decoration, &decoration_listener, NULL);
+        zxdg_toplevel_decoration_v1_set_mode(decoration, server_side ? ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE
+                                                                     : ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE);
+    }
     wl_surface_commit(surface);
     while (running && wl_display_dispatch(display) != -1)
         ;
@@ -461,7 +492,7 @@ int main(int argc, char **argv)
 {
     if (argc < 2 || (strcmp(argv[1], "window") != 0 && strcmp(argv[1], "input") != 0) ||
         (strcmp(argv[1], "window") == 0 && argc < 3)) {
-        fprintf(stderr, "Usage: probe window NAME [W H [MINW MINH]] [move] | probe input\n");
+        fprintf(stderr, "Usage: probe window NAME [W H [MINW MINH]] [move] [deco|csd] | probe input\n");
         return 2;
     }
     struct wl_display *display = wl_display_connect(NULL);
