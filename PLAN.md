@@ -138,7 +138,7 @@ Goal: fix existing problems before refactoring, so the migration to desk starts 
 - [x] **dwl config mismatch:** `config.def.h` still uses `MODKEY = Alt` and `Alt+Shift+Enter` for the terminal. The README documents a Super-based layout (Super+Enter, Super+Q) that only exists in the gitignored `config.h`. Commit the real layout as `config.def.h`. `config.h` is tracked too, so the running layout is in git.
 - [ ] **Remaining foot references:** sweep the repo after Phase 1.4 (`grep -rn foot`)
 - [ ] **dwl TODO/FIXME:** review the 4 markers in `dwl.c`
-- [ ] **page breaks on every libmupdf upgrade:** MuPDF puts its full version in the library's name (`libmupdf.so.28.6`, then `.28.7`), so each pacman upgrade, even a patch release, leaves `page` failing to start until it's rebuilt (found 2026-11-30, 1.28.6 to 1.28.7). Fix by hand: `make -B && make PREFIX=$HOME/.local install` in `page/`. The plan is a pacman hook (`/etc/pacman.d/hooks/`, on `libmupdf` upgrades) that rebuilds and reinstalls page. Linking MuPDF statically was the alternative, rejected for the size and for missing MuPDF's security fixes. Only page links MuPDF today; anything else that does later goes in the same hook.
+- [ ] **page breaks on every libmupdf upgrade:** MuPDF puts its full version in the library's name (`libmupdf.so.28.6`, then `.28.7`), so each pacman upgrade, even a patch release, leaves `page` failing to start until it's rebuilt (found 2026-11-30, 1.28.6 to 1.28.7). Fix by hand: `make -B && make PREFIX=$HOME/.local install` in `page/`. The plan is a pacman hook (`/etc/pacman.d/hooks/`, on `libmupdf` upgrades) that rebuilds and reinstalls page. Linking MuPDF statically was the alternative, rejected for the size and for missing MuPDF's security fixes. Only page links MuPDF today; anything else that does later goes in the same hook. Since 2026-12-06 that hook is pkg 1.2's, for every project at once ([docs/pkg-roadmap.md](docs/pkg-roadmap.md)).
 
 ### My own list
 
@@ -475,7 +475,9 @@ Open questions: whether to start from dwl and cut it down or from tinywl and gro
 
 ---
 
-## Phase 8: Our own distro (after the compositor)
+## Phase 8: Our own distro (scrapped 2026-12-06)
+
+**Scrapped 2026-12-06**, with its LFS build (`lfsdev/`, moving to `legacy/`). The focus is `pkg` instead: on Arch it takes the dependencies from Arch's mirrors and builds only this repo's projects, with a pacman hook that rebuilds them when an upgrade changes a library they link and `pkg hold` for the few that matter; on other distros it builds everything from upstream source. New machines get Arch through the install script. See [docs/pkg-roadmap.md](docs/pkg-roadmap.md) (1.2), [docs/arch-install-roadmap.md](docs/arch-install-roadmap.md), and the top of [docs/distro-roadmap.md](docs/distro-roadmap.md). The section below is kept as the record.
 
 Noted 2026-11-30: an independent Linux distribution, not based on Arch or any other distro: our own toolchain, packages, package manager and repository, with this desktop on top. The reason is control over updates. Nothing changes unless the user decides it should: packages update when a newer feature is wanted or for a security fix, never because one package moved on its own. page breaking on a libmupdf patch release (Phase 2, known issues) is the kind of thing this is meant to end.
 
@@ -576,7 +578,7 @@ One script, run from the Arch ISO, that installs vanilla Arch with only what the
 | 21 | `page` | PDF and document reader on libmupdf (PDF, EPUB, DOCX, ODT, and markdown through mark); 0.6 done, 1.0 next; roadmap in `docs/page-roadmap.md` |
 | 22 | shell | Lightweight Fish-inspired command interpreter |
 | 23 | `login` | Login manager after SDDM: greetd for the logging in, themes as Lua folders drawn by callia in livia's greeter mode, styled through options or written whole, a test mode; roadmap in `docs/login-roadmap.md` |
-| 24 | `pkg` | Build and install tool for the desktop repo, later the distro's package manager (Phase 8); roadmap in `docs/pkg-roadmap.md` |
+| 24 | `pkg` | Build and install tool for the desktop repo: on Arch, dependencies from Arch's mirrors through pacman and the projects built from the repo; elsewhere, everything from upstream source (the distro it was for is scrapped); roadmap in `docs/pkg-roadmap.md` |
 | 25 | toolkit | Shared GUI widgets, extracted from `desk` once `files` shows what is really common |
 | 26 | `mark` | Markdown viewer for the terminal: renders headings, emphasis, lists, tables, code blocks and links with deal's text attributes, in a pager |
 | 27 | `note` (working name) | Note-taking app in the spirit of Obsidian and Excalidraw, on its own markup language; roadmap in `docs/note-roadmap.md` |

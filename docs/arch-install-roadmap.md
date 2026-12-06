@@ -2,14 +2,14 @@
 
 Plan for one script that turns an empty machine into this desktop: a vanilla Arch Linux install, with only what the desktop needs on top (NetworkManager, BlueZ, git, PipeWire, the fonts, the libraries the apps link), then everything in this repository built and installed, livia as the session and login as the way in. Written 2026-12-06.
 
-It's the way onto this desktop until the distro (Phase 8, [distro-roadmap.md](distro-roadmap.md)) can replace Arch. The distro is the long-term answer to "nothing updates unless I say so"; this is the near-term answer to "set up a machine from scratch in one go".
+It's the way onto this desktop for a new machine. The distro that was meant to replace Arch is scrapped (2026-12-06, [distro-roadmap.md](distro-roadmap.md)); Arch is the base from now on, and the desktop part of this script is `pkg` ([pkg-roadmap.md](pkg-roadmap.md), 1.2), which takes the dependencies from Arch's mirrors and builds this repo's projects.
 
 ## What it does
 
 ```text
 Boot the Arch ISO, connect to Wi-Fi (iwctl), then:
 
-  curl -LO https://raw.githubusercontent.com/…/desktop/main/distro/arch/install
+  curl -LO https://raw.githubusercontent.com/…/desktop/main/install/arch/install
   sh install
 ```
 
@@ -26,13 +26,13 @@ Two modes:
 - The desktop's dependencies are written in each program's README and Makefile, nowhere all together.
 - Each program builds with `make -C NAME`, installs with its own prefix; there's no root Makefile yet ([restructure-roadmap.md](restructure-roadmap.md), step 5).
 - The session starts by hand from a TTY; login is planned ([login-roadmap.md](login-roadmap.md)).
-- lfsdev has QEMU scripts (`lfsdev/vm`) with OVMF, used for the distro's tests.
+- lfsdev (scrapped with the distro, moving to `legacy/`) has QEMU scripts (`lfsdev/vm`) with OVMF; the install script's tests take what they need from them.
 
 ## Decisions
 
-- **A POSIX shell script**, `distro/arch/install` (in `install/` until the restructure moves things), run from the official Arch ISO. No archinstall: its Python config format and choices change between releases, and this script only needs the one way to install. Readable top to bottom like pkg's.
+- **A POSIX shell script**, `install/arch/install`, run from the official Arch ISO. No archinstall: its Python config format and choices change between releases, and this script only needs the one way to install. Readable top to bottom like pkg's.
 - **Vanilla Arch.** Only official repositories; no AUR helper and no AUR packages. Anything from the AUR (Helium, the browser) is a printed suggestion at the end, not part of the install.
-- **The package list is a file in the repo**, `distro/arch/packages`, one package per line with a comment saying who needs it, grouped: base, hardware, network, sound, the desktop's build dependencies, fonts, the portals, optional groups (NVIDIA, Steam). The script reads it; `make check-deps` checks every `pkg-config` name in every Makefile resolves to a package in the list, so a new library in an app can't be forgotten.
+- **The package list comes from the recipes.** The desktop's dependencies are what `pkg deps --arch all` prints from the recipes' `arch` files (pkg 1.2), so the list can't drift from what the projects build against. `install/arch/packages` holds only what no recipe names: the base, hardware, network, sound, fonts and the optional groups (NVIDIA, Steam), one per line with a comment saying who needs it. `pkg check-arch` checks both against the mirror.
 - **The defaults match the laptop:** UEFI only, GPT, a 1 GiB ESP at `/boot`, the rest ext4 for `/`, systemd-boot, zram for swap, no encryption. Choices asked up front: LUKS on the root (off by default), btrfs instead of ext4 (off), the NVIDIA driver (asked only when `lspci` shows an NVIDIA GPU).
 - **The repo is cloned for the user**, into `~/Projects/desktop`, owned by them, so the machine can change and rebuild its own desktop from the start, as this one does. It's built and installed as that user with the prefixes each program uses (`~/.local` or `/usr/local`); what has to be system-wide (the session file, login, greetd's config, portal config) goes to `/usr/local` or `/etc` with `sudo`.
 - **Nothing silent.** Every command the script runs is printed before it runs and logged to `/var/log/desktop-install.log` on the new system. A step that fails stops the script with what failed and how to carry on (`install --resume STEP`).
@@ -53,7 +53,7 @@ Two modes:
 | NVIDIA (if found) | `nvidia-open`, `nvidia-utils`, `nvidia-prime` | The discrete GPU, offloaded with `prime-run` |
 | Steam (asked) | `steam`, `steam-devices`, with `[multilib]` enabled | Games |
 
-The list is a starting point; `distro/arch/packages` is the truth, and `make check-deps` keeps it so.
+The list is a starting point; the recipes' `arch` files and `install/arch/packages` are the truth, and `pkg check-arch` keeps them so.
 
 ## 0.1: The base system
 
@@ -75,8 +75,8 @@ Done when an empty QEMU disk becomes a booting Arch with Wi-Fi tools and the use
 
 ## 0.3: The desktop
 
-- The rest of the package list.
-- As the user: clone the repo, run the root Makefile's `make` and `make install` (restructure step 5; until it exists, the script walks the programs in order: desk's checks, callia, livia, then every app).
+- The rest of `install/arch/packages`.
+- As the user: clone the repo, then `pkg install desktop`: pacman installs the recipes' Arch dependencies, pkg builds and installs every project and puts its pacman hook in place, so Arch's upgrades rebuild what they'd break.
 - `xdg-user-dirs-update`, `mimeapps.list` defaults (files for folders, view for images, page for PDFs and documents), the portal config livia uses (`livia-portals.conf`, installed by files).
 - `livia.desktop` into `/usr/share/wayland-sessions`.
 - `make check` run where there is one; a failure stops the install with the log.
@@ -99,17 +99,16 @@ Done when an empty QEMU disk becomes a booting Arch with Wi-Fi tools and the use
 - A fresh install on real hardware other than the laptop, start to desktop.
 - A reinstall of the laptop itself from its answers file, once its home is backed up, the whole way to the desktop with Wi-Fi, Bluetooth, sound, NVIDIA and Steam working.
 - `shellcheck` clean; every step's failure path checked in QEMU (no network halfway, a full disk, a wrong password typed twice).
-- README in `distro/arch/`, linked from the root README; tag `arch-install-1.0.0`.
+- README in `install/arch/`, linked from the root README; tag `arch-install-1.0.0`.
 
 ## Later, not scheduled
 
 - Restoring the user's own settings and dotfiles from a backup as part of the install.
 - A custom ISO with the script and the repo on it, for installing without network on the first boot.
 - Secure Boot (sbctl), if wanted.
-- When the distro reaches its installer (distro-roadmap's later versions), this script's questions and steps become its installer's, with pacstrap swapped for pkg.
 
 ## Open questions
 
 - Whether the repo should be cloned over HTTPS (works without keys) and switched to SSH later, or SSH from the start with a key made during the install.
 - Whether `base-devel` stays installed after the build, or only what the desktop needs at run time (it stays: the desktop rebuilds itself).
-- Whether to pin package versions (an Arch Linux Archive date) so an install is the same every time, the way the distro would.
+- Whether to pin package versions (an Arch Linux Archive date) so an install is the same every time, which is what the distro was for.

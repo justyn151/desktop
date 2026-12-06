@@ -40,11 +40,12 @@ livia/         the compositor
 desk/          the shared C library
 apps/          the C applications and tools
   deal/ lead/ files/ view/ page/ mark/ shot/ vol/ notify/ wall/
-distro/        the distribution
-  lfsdev/ recipes/ pkg/
+install/       how the desktop gets onto a system
+  pkg/ recipes/
   arch/        the Arch install script and its package list (arch-install-roadmap.md)
 legacy/        programs callia or livia replaced; kept to read, not built
   run/ bar/ net/ blue/        (and dwl/ after livia 1.0)
+  lfsdev/                     the scrapped distro's LFS build, with the base system's recipes
 docs/          roadmaps and notes
   legacy/      roadmaps of legacy programs, kept for their history
 Makefile       builds, checks and installs everything outside legacy/
@@ -55,12 +56,12 @@ PLAN.md
 - **Three at the top** (callia, livia, desk) because everything else is built on them and they're where most work happens.
 - **callia's apps stay in `callia/apps/`** as Lua; cal, todo and note go there too. Their C parts are callia services or desk modules, not folders of their own.
 - **`apps/` holds C programs only.** When callia 2.0 ports one (view, files, page, mark), its C UI goes and what's left (its decoder or renderer) becomes a callia module or a desk module; the folder is removed then, and its README's history moves to `docs/legacy/`.
-- **`distro/`** gathers what Phase 8 builds: the bootstrap, the recipes and the package manager.
+- **`install/`** gathers pkg, its recipes (the projects and the libraries they need; the base system's recipes leave with lfsdev) and the Arch install script. The distro is scrapped (2026-12-06), so there's no `distro/`.
 
 ## Rules for `legacy/`
 
 - Moved with `git mv`, so `git log --follow` still finds each file's history.
-- Not built by the root Makefile, not installed, no recipes in `distro/recipes/`, not fixed. A program in legacy that's needed again moves back out, with a note in PLAN saying why.
+- Not built by the root Makefile, not installed, no recipes in `install/recipes/`, not fixed. A program in legacy that's needed again moves back out, with a note in PLAN saying why.
 - `legacy/README.md` lists each program: what it was, what replaced it, the date it moved, and the last commit or tag where it was built and used.
 - Their binaries, desktop entries and D-Bus files are uninstalled from the machine when they move, so nothing runs a stale copy.
 
@@ -81,6 +82,7 @@ Done when the session runs a day with none of them on `PATH`.
 - Remove `recipes/run`, `recipes/bar`, `recipes/net`, `recipes/blue`; check `pkg` builds the rest.
 - Uninstall the binaries and `blue.desktop` from `~/.local` and `/usr/local`.
 - PLAN's project table: their status becomes "Legacy (replaced by callia's …)"; Phase 3's migration table (desk) drops them, since they'll never move onto desk.
+- The scrapped distro (2026-12-06): `git mv lfsdev legacy/`, and the base system's recipes with it into `legacy/lfsdev/recipes/` (the toolchain, glibc, linux, linux-firmware, runit, limine, base-files and every other recipe no project or its dependencies need). What stays in `recipes/` is what `pkg deps` reaches from the projects. Tag `distro-last` first.
 - One commit per program, so any can be undone alone.
 
 ## Step 3: Trim vol and wall
@@ -91,7 +93,7 @@ Done when the session runs a day with none of them on `PATH`.
 
 ## Step 4: Group the rest
 
-- `git mv` deal, lead, files, view, page, mark, shot, vol, notify, wall into `apps/`; lfsdev, recipes and pkg into `distro/`.
+- `git mv` deal, lead, files, view, page, mark, shot, vol, notify, wall into `apps/`; recipes and pkg into `install/`.
 - Fix every path that assumed the old depth: desk's `-I../desk` and object paths in each Makefile, protocol XML paths, recipe `source` paths, `pkg`'s idea of where the repo's programs are, the portal and session files `files` installs, scripts in `lfsdev/`.
 - Fix every link in PLAN, README, the READMEs and `docs/` (a script lists Markdown links that no longer resolve; it runs again in step 6).
 - Installed paths don't change: binaries still go to `~/.local/bin` or `/usr/local/bin`, configs stay where they are.

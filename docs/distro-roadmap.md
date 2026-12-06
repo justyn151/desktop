@@ -1,5 +1,11 @@
 # Distro roadmap
 
+> **Scrapped (2026-12-06).** The distro, and the LFS build behind it (`lfsdev/`), are dropped. The focus moves to `pkg` as the way to install this desktop on a system that already exists: on Arch it takes the dependencies from Arch's mirrors and builds only this repo's projects; on any other distro it builds everything from upstream source, as pkg 1.1 already does. See [pkg-roadmap.md](pkg-roadmap.md) and, for a new machine, [arch-install-roadmap.md](arch-install-roadmap.md).
+>
+> What this costs: the control the distro was for (nothing updates unless the user says so) is now only as good as Arch allows. pkg narrows the gap where it matters most: it rebuilds this repo's programs when an Arch upgrade changes a library they link (the page and libmupdf break that started the distro idea), and can hold the packages they depend on.
+>
+> What happens to the pieces: `lfsdev/` moves to `legacy/` ([restructure-roadmap.md](restructure-roadmap.md)); the base system's recipes (the toolchain, glibc, the kernel, runit, elogind and the rest only a distro needs) go with it; the recipes for the desktop's own projects and the libraries they need stay, for pkg. runit, the 32-bit work, the ISO and the installer are not continued. The rest of this document is kept as it was, as the record of what was built (0.1 to 0.4, half of 0.5) and how.
+
 Implementation plan for our own Linux distribution ([PLAN.md](../PLAN.md#phase-8-our-own-distro-after-the-compositor), Phase 8), from 0.1 to 1.0. Noted 2026-11-30. In PLAN.md it comes after the compositor; the early versions here (a toolchain, a system that boots in a VM, the package manager) are experiments that can start now, beside the rest, because they touch nothing on the running system.
 
 It has no name yet. `distro` is the working name below.

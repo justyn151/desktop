@@ -1,5 +1,7 @@
 # pkg roadmap
 
+> **Refocused (2026-12-06).** The distro and its LFS build are scrapped ([distro-roadmap.md](distro-roadmap.md), top). pkg is no longer a distro's package manager: it's how this desktop gets onto a system that already exists. On Arch it prefers Arch's mirrors, taking every dependency as an Arch package through pacman and building only this repo's own projects (1.2, below). On any other distro it digs everything up from upstream source into `/opt/desktop`, as 1.1 already does. Its `native` mode (pkg as the whole system's package manager, `--root`, the base system's recipes) goes with the distro. What's below up to 1.1 is kept as the record of how pkg got here; 1.0's open items are redefined in 1.2.
+
 Implementation plan for `pkg`, the distro's package manager (project 24 in [PLAN.md](../PLAN.md#the-32-projects), and versions 0.3 and 0.4 of [docs/distro-roadmap.md](distro-roadmap.md)), from 0.1 to 1.0. Noted 2026-12-01, after distro 0.2. Reworked the same day: source-based, with the recipes in this repo.
 
 `pkg` builds packages from source on the machine they're installed on, installs and removes them, keeps track of every file, and upgrades only when told to. That last part is the reason the distro exists: nothing changes on the system unless the user decides it should, and when a library changes, everything that links to it is rebuilt in the same upgrade, so nothing is left asking for a library that's gone (as page did when libmupdf moved from 28.6 to 28.7 on Arch).
@@ -228,7 +230,7 @@ Built 2026-12-02, apart from the week of use and the tag:
   - All 85 real packages from the 0.4 run pass the checks.
 - [x] **Recipes are checked.** These were refused: an empty version, a URL with no file name, `..` or absolute paths in a destination or a `repo` directory, a missing or escaping dependency, a cycle, a non-executable `build`, a wrong checksum.
 - [x] **README and `pkg.8`.**
-- [ ] **A week of using it on the distro in QEMU:** installing, removing, upgrading (`pkg upgrade` picks up the 0.4 rebuilds: sqlite, python, linux, pkgconf, kmod, jinja2), rolling back. Git is on the system since distro 0.5 (2026-12-03), so `pkg sync` works there too and the week can start.
+- [ ] ~~**A week of using it on the distro in QEMU:**~~ Replaced (2026-12-06, the distro scrapped) by a week on Arch, in 1.2. Was: installing, removing, upgrading (`pkg upgrade` picks up the 0.4 rebuilds: sqlite, python, linux, pkgconf, kmod, jinja2), rolling back. Git is on the system since distro 0.5 (2026-12-03), so `pkg sync` works there too and the week can start.
 - [ ] Tag `pkg-1.0.0` after that week.
 
 ## 1.1: On other distros
@@ -246,6 +248,41 @@ The first try took the projects' dependencies from each distro's packages, throu
 - [x] **Run with sudo:** git reads the user's clone (`safe.directory`), `sync` pulls as the clone's owner, and without root a change stops with "takes root".
 - [ ] The other apps: recipes for libpng, libjpeg-turbo, libwebp, mesa, libsystemd, libpulse, libinput and wlroots.
 - [ ] On Fedora itself.
+
+## 1.2: On Arch, from Arch's mirrors (decided 2026-12-06)
+
+The main way pkg runs from now on. On Arch the dependencies are already packaged, tested and kept up to date by Arch; building wayland, mesa or mupdf from source there only duplicates them and fights the system's own copies. So on Arch pkg takes them from Arch's mirrors, and builds from source only what Arch can't give: this repo's projects.
+
+**How it decides.** pkg knows it's on Arch from `/etc/os-release` (`ID=arch`, or `ID_LIKE` containing `arch`, for EndeavourOS and the like) and from `pacman` on the `PATH`. `PKG_HOST=arch` or `other` overrides it. Everything else is `other`: 1.1's route, unchanged.
+
+**Decisions:**
+
+- **One map, for one distro.** Each recipe that Arch also packages gets an `arch` file naming the Arch package or packages that provide it (`recipes/wayland/arch`: `wayland`; `recipes/mupdf/arch`: `libmupdf`; `recipes/wlroots/arch`: `wlroots0.20`). 1.1 dropped per-distro maps because keeping one for every distro right would never end; one map for the distro pkg mostly runs on is small (a line per dependency) and checked automatically (below).
+- **pacman installs them, pkg doesn't.** `pkg install page` on Arch resolves page's dependencies; those with an `arch` file are installed with `pacman -S --needed --asdeps` (through sudo, listed first, asked once), so pacman owns them, upgrades them and removes them as it does any package. pkg never writes into `/usr` on Arch.
+- **The projects build against the system.** On Arch the projects install into `/usr/local` (system-wide programs: livia, the session files, login) or `~/.local` (the rest, as now), linking the system's libraries; no rpath, no `/opt/desktop`. pkg still builds them through their recipes, packs them, keeps a manifest, and removes and rolls them back as before.
+- **When Arch's doesn't fit, build it.** A recipe can say its Arch package is too old or too new for the projects (`arch` with a version range: `wlroots0.20 >=0.20 <0.21`). If the mirror's version is outside the range, or the recipe has no `arch` file and Arch has no package for it, pkg builds it from source into `/usr/local` like a project. Rare by design, and said loudly when it happens.
+- **Arch's upgrades don't break the projects.** This is the problem that started the distro idea (page failing to start every time `libmupdf`'s version changed). pkg installs a pacman hook (`/etc/pacman.d/hooks/pkg.hook`, on any upgrade of a package one of its projects' manifests needs a library from): after the upgrade it rebuilds the projects whose `NEEDED` libraries changed `SONAME` or vanished, and reports. The PLAN's known issue for page is closed by this, for every project at once.
+- **Holding, when wanted.** `pkg hold NAME` adds a dependency's Arch package to pacman's `IgnorePkg`, so a `pacman -Syu` skips it until `pkg unhold`. It's the distro's "nothing changes unless I say so" in its smallest useful form: for the few libraries that matter, not the whole system. Partial upgrades are Arch's known risk, so `pkg hold` says so and lists what links the held package.
+- **The arch-install script uses pkg.** Its package list ([arch-install-roadmap.md](arch-install-roadmap.md)) is no longer a file of its own for the desktop's part: it's what `pkg deps --arch all` prints from the recipes' `arch` files, plus the base system's own few (networkmanager, bluez, git, the firmware). Then `pkg install desktop` (a group recipe naming every project) builds and installs the desktop.
+
+```text
+pkg deps --arch NAME|all    print the Arch packages NAME needs (for the install script and checks)
+pkg install NAME...         on Arch: pacman for the dependencies, then build and install NAME
+pkg hold|unhold PACKAGE     keep an Arch package at its version
+pkg check-arch              every recipe's arch file names a package the mirrors have, in range
+```
+
+**Checks:**
+
+- [ ] On the laptop, `pkg install desktop` installs nothing through pacman that isn't already there, and builds every project, matching today's hand-built installs file for file.
+- [ ] On a fresh Arch in QEMU (from the install script), `pkg install desktop` alone brings up livia, callia and the apps.
+- [ ] `pkg check-arch` against the mirror's current database finds every mapped package; a missing one or one out of range fails it. Run before each push that touches `recipes/`.
+- [ ] The libmupdf case: page built, then `libmupdf` upgraded to a new `SONAME` (a local test package), and the pacman hook rebuilds page in the same transaction's aftermath; page starts.
+- [ ] A recipe with no Arch package (made up for the test) is built from source into `/usr/local` and removed cleanly.
+- [ ] `pkg hold libmupdf` keeps it through `pacman -Syu`; `pkg unhold` lets it go.
+- [ ] `pkg remove page` on Arch removes page's files and leaves the pacman-owned dependencies, which `pacman -Qdtq` then lists as orphans.
+
+**What goes, with the distro:** `PKG_HOST=native`, `--root`, the base system's recipes (moved to `legacy/` with lfsdev), clean-root builds against pkg's own base (on Arch, builds run as the user against the system; on other distros, as in 1.1), and `pkg` as a recipe of itself. **1.0 is redefined:** its week of use is on Arch, not the distro in QEMU; then the tag.
 
 ## Later, not scheduled
 

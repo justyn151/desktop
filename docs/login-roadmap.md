@@ -20,7 +20,7 @@ It is not the authentication. greetd does that, through PAM, as root; login asks
 
 ## Decisions
 
-- **greetd, not our own daemon.** SDDM is its own daemon and does PAM and sessions itself; login doesn't. Authenticating, opening the logind or elogind session, dropping privileges and starting the session is the part that must be right, and greetd already does it on systemd (Arch) and runit with elogind (the distro, Phase 8). login is the greeter and its themes; together with greetd it does what SDDM does.
+- **greetd, not our own daemon.** SDDM is its own daemon and does PAM and sessions itself; login doesn't. Authenticating, opening the logind or elogind session, dropping privileges and starting the session is the part that must be right, and greetd already does it on Arch with systemd. login is the greeter and its themes; together with greetd it does what SDDM does.
 - **livia runs the greeter, in a greeter mode.** `livia --greeter CMD`: one program filling every output, no `livia.conf` keys (only the VT switch and power keys built in), no XWayland, no title bars; it exits when CMD exits. No second compositor (cage, or SDDM's Weston/X) to install, and the greeter is drawn by the same compositor as the desktop, so the handoff looks the same.
 - **callia draws it**, as `callia greeter`: a mode with no notification server, no wallpaper writing to wall, no `callia msg`, no apps. The greetd client is C in callia (`greetd.c`, loaded only in greeter mode).
 - **A theme is a folder.** `/usr/share/login/themes/NAME/` for installed ones, with:
@@ -104,7 +104,7 @@ It is not the authentication. greetd does that, through PAM, as root; login asks
 
 ## 1.0
 
-- Weeks as the only way in, on Arch with systemd and in the distro's QEMU image with runit and elogind.
+- Weeks as the only way in, on the laptop and on a fresh Arch from the install script.
 - Failure checks: a theme that throws, loops, or builds a huge tree (callia's instruction limit stops it, the fallback takes over); callia crashing (fallback after three); livia crashing (greetd restarts it); a session that exits at once (back to the greeter with a message); a full disk; a removed user; no sessions installed.
 - Fuzzing the greetd IPC decoding, `metadata.conf` and `theme.conf` under ASan and UBSan; a theme written to try every way out of its sandbox (`os`, `io`, `load` with bytecode, `debug`, `require "../"`) and finding none.
 - README, `docs/login-themes.md` complete, tag `login-1.0.0`.
@@ -121,4 +121,3 @@ It is not the authentication. greetd does that, through PAM, as root; login asks
 - Whether livia's greeter mode should also be what lock uses, so one theme draws both.
 - Whether to share the user's wallpaper by copying (now) or by a bind mount the session sets up, for large videos.
 - Whether X11 sessions should be offered at all (they need an X server started by greetd's session wrapper), or Wayland only.
-- How the distro (runit) starts greetd: its own `sv` service, as Void does.
