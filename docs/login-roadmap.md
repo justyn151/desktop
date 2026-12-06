@@ -81,7 +81,7 @@ Built 2026-12-06. The layouts are livia's to set: livia-mode-v1 version 4 has `s
 
 ## 0.3: Styling
 
-Built 2026-12-07; the `greeter` table is api 2. Left for later: a video background (it needs callia 1.1's `Video`), options per output, and fonts per element beyond the clock's.
+Built 2026-12-07, and in use on the laptop through greetd the same day; the `greeter` table is api 2. Left for later: a video background (it needs callia 1.1's `Video`), options per output, and fonts per element beyond the clock's.
 
 - Done: `theme.conf` options read by the theme, with overrides from `theme.conf.user` and `/etc/login.conf.d/`, reloaded when they change, as callia reloads components.
 - Done: the `callia` theme made extensively configurable through options alone, so most people never write Lua:
