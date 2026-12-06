@@ -2696,10 +2696,14 @@ static void component_surfaces_update(struct component *component)
             surface_destroy(popup);
         } else if (popup) {
             if (popup->rows_wanted) {
+                /* Built into the popup: drawn there, or the rows a fling
+                   ends on wait for the next thing that redraws it. */
                 popup->rows_wanted = false;
-                surface_build(surface);
+                if (surface_build(surface) && surface->popup)
+                    desk_window_redraw(&surface->popup->window);
             }
-            desk_window_update(&popup->window);
+            if (surface->popup)
+                desk_window_update(&surface->popup->window);
         }
         if (surface->rows_wanted && !surface->closed && !surface->closing) {
             surface->rows_wanted = false;
