@@ -5,7 +5,10 @@ after SDDM, so the whole screen is a theme. A theme is a folder of Lua,
 written the way callia's components are. The plan, 0.1 to 1.0, is in
 [docs/login-roadmap.md](../docs/login-roadmap.md).
 
-This is 0.1, logging in. login doesn't authenticate anyone itself:
+This is 0.2: the users with their pictures, sessions, keyboard layouts,
+power, Caps Lock and Num Lock, `/etc/login.conf`'s options, and the last
+user and each user's session remembered. 0.1 was logging in. login doesn't
+authenticate anyone itself:
 [greetd](https://sr.ht/~kennylevinsen/greetd/) does that, as root,
 through PAM. login is the screen that asks for what greetd asks for.
 Three parts make it up:
@@ -38,6 +41,8 @@ systemctl enable greetd   # after trying it: see below
 - `/usr/bin/login-greeter`
 - the themes in `/usr/share/login/themes/`
 - `/etc/login.conf`, only when there isn't one already
+- `/var/lib/login/greeter/`, owned by `greeter`, where the login screen
+  remembers the last user and each user's session
 - `/etc/greetd/config.toml`, which runs `login-greeter` as `greeter` on
   tty1. greetd's own config is kept as `config.toml.orig`, and
   `make uninstall` puts it back.
@@ -58,11 +63,39 @@ anything the session needs on `PATH` has to be set there.
 # The theme: a folder in /usr/share/login/themes.
 theme = callia
 # The session: a file's name in wayland-sessions without .desktop.
-# Unset means livia if it's installed, else the first one.
+# Unset means livia if it's installed, else the first one. A user's last
+# session comes first.
 session = livia
-# The user name filled in, so only the password is asked.
+# The user chosen at first. Unset means whoever logged in last.
 user = alice
+
+# The users listed: from min_uid to max_uid, with a shell one can log in
+# with (not nologin or false), and not in hide_users. With
+# list_users = false the theme asks for a name instead.
+list_users = true
+min_uid = 1000
+max_uid = 60000
+hide_users = guest, test
+
+# The keyboard, as xkb has it. Several layouts can be switched between
+# on the login screen.
+layout = us,de
+variant =
+options =
+# Num Lock at start: true or false. Unset leaves it as it is.
+numlock = true
 ```
+
+An installed `login.conf` is never replaced, so a new option you don't
+add keeps its default.
+
+Autologin isn't here yet. It's greetd's `initial_session`, in greetd's
+own config, and comes with the Settings page in 0.5.
+
+**Avatars** come from `/var/lib/AccountsService/icons/USER` (where SDDM
+and GNOME keep them), else `/var/lib/login/USER/avatar.png`. A user with
+neither gets their initials. The greeter user has to be able to read the
+file.
 
 ## Themes
 
@@ -89,8 +122,14 @@ the `greeter` table:
 | `prompt` | A question past the password, `{ text, kind }` with `kind` `"secret"` or `"visible"` (a code, a new password), or nil |
 | `answer(text)` | Answers `prompt` |
 | `cancel()` | Gives up the login under way |
-| `user` | login.conf's `user`, or nil |
-| `session`, `sessions` | The default session's id, and every session as `{ id, name }` |
+| `user` | login.conf's `user`, else whoever logged in last, or nil |
+| `users` | The users to list, in uid order, each `{ name, real_name, avatar, session, logged_in }`: `avatar` is a picture's path or nil, `session` the id of the one they last started, `logged_in` whether they have a session open |
+| `list_users` | Whether login.conf wants the users listed, or a name asked for |
+| `session`, `sessions` | The default session's id, and every session as `{ id, name }`. `login` without a session starts the user's last one, else this |
+| `layouts`, `layout` | The keymap's layouts by name (`English (US)`), and the number of the one in use, from 1 |
+| `set_layout(i)` | Switches to layout `i` |
+| `capslock`, `numlock` | Whether each is on |
+| `power` | `{ can_suspend, can_hibernate, can_reboot, can_poweroff }` as logind allows the greeter, and `suspend()`, `hibernate()`, `reboot()`, `poweroff()`. A refusal goes to `error` |
 | `hostname` | The machine's name |
 | `config` | `theme.conf`'s options: `true`, `false` and numbers as themselves, the rest as strings |
 | `theme_error` | For the fallback theme: why the theme failed |
@@ -115,9 +154,21 @@ along the bottom. If the fallback fails as well, callia exits, and after
 three failures the wrapper runs agreety.
 
 The shipped theme, [themes/callia](themes/callia), has the desktop's look
-(the same `style` as the shell): a clock, the date, the user and password
-fields, and an error that shakes the fields. Escape backs out of a question
-past the password. Its options are `clock_format` and `date_format`.
+(the same `style` as the shell), laid out as SDDM's usual screen:
+
+- **Middle:** a clock and the date, then the users as a row of avatars
+  with the last one to log in chosen. Click one, or use Up and Down, to
+  choose another. Below them are the chosen user's password, a Caps Lock
+  warning, and an error that shakes the fields.
+- **Top:** the machine's name, the battery, a menu of keyboard layouts
+  (when there's more than one) and a menu of sessions (when there's more
+  than one). The session menu starts at the user's last.
+- **Bottom right:** suspend, restart and shut down, whichever logind
+  allows.
+
+With `list_users = false` it asks for a name instead. Escape backs out of
+a question past the password. Its options are `clock_format` and
+`date_format`.
 
 ## Checks
 
@@ -142,7 +193,15 @@ screenshots:
   `load`, `string.dump`, `require` of `../`, of an absolute path and of
   `io`, plus `exec`, `files` and the rest. Every one was refused.
 - The wrapper falling back to agreety after three failures.
+- 0.2: the users from passwd with uid limits and `hide_users`. Choosing a
+  user by click and by Up and Down. The session menu, with the choice sent
+  to greetd. login.conf's `layout = us,de` and `numlock` reaching callia
+  through livia. The Caps Lock warning. The last user and their session
+  written to the state file and chosen again at the next start. Power
+  buttons shown from logind's answers (not pressed). All of it under ASan
+  and UBSan.
 
-Still to check on real hardware (0.1's last step): greetd itself, in QEMU
-first, with a second user, wrong passwords, a theme with a syntax error,
-and greetd restarted under it.
+Logging in through greetd itself works on the laptop. Still to check on
+hardware: the layout menu with a real keyboard (headless, probe's virtual
+keyboard brings its own keymap), the power buttons, avatars, and a second
+user.

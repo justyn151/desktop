@@ -7,7 +7,11 @@ PREFIX ?= /usr
 BINDIR ?= $(PREFIX)/bin
 DATADIR ?= $(PREFIX)/share
 SYSCONFDIR ?= /etc
+LOCALSTATEDIR ?= /var
 THEMES = $(DATADIR)/login/themes
+# What the login screen remembers (the last user, each one's session):
+# the greeter user's to write.
+STATE = $(LOCALSTATEDIR)/lib/login/greeter
 
 THEME_FILES = $(wildcard themes/*/*.conf themes/*/*.lua themes/*/*.png themes/*/lib/*.lua themes/*/assets/*)
 
@@ -17,6 +21,8 @@ all:
 install:
 	install -Dm755 login-greeter "$(DESTDIR)$(BINDIR)/login-greeter"
 	for f in $(THEME_FILES); do install -Dm644 "$$f" "$(DESTDIR)$(THEMES)/$${f#themes/}"; done
+	install -d -m 755 "$(DESTDIR)$(STATE)"
+	if [ -z "$(DESTDIR)" ] && id greeter > /dev/null 2>&1; then chown greeter:greeter "$(STATE)"; fi
 	# login.conf is yours once installed: never replaced.
 	[ -e "$(DESTDIR)$(SYSCONFDIR)/login.conf" ] || install -Dm644 login.conf "$(DESTDIR)$(SYSCONFDIR)/login.conf"
 	# greetd's own config is kept as config.toml.orig the first time.

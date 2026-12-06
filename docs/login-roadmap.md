@@ -68,13 +68,16 @@ Built 2026-12-06; checked against a stand-in for greetd, not yet against greetd 
 - Done: the fallback theme, and the wrapper with `agreety` after three failures.
 - Done: one theme, `callia`, as simple as it can be: background, clock, user field, password field, an error with a shake.
 - Done: greetd's `config.toml` and the wrapper installed by `make install` with `PREFIX=/usr`.
-- Left: checked in QEMU first: a second user, wrong passwords, a theme with a syntax error, greetd restarted under it.
+- Done: logging in through greetd on the laptop (2026-12-06), which found greetd joining the session's command with spaces: callia sends Exec's words since. Left from the plan: a second user, and greetd restarted under it.
 
 ## 0.2: Users, sessions and the rest of the API
 
-- `greeter.users` with avatars, `greeter.sessions`, `greeter.layouts`, `greeter.power`, `greeter.capslock`, `greeter.prompt` for conversations beyond one password.
-- The `callia` theme grows SDDM's usual screen: users as a row of avatars (the last one chosen), a session menu, a layout menu, Caps Lock warning, suspend, reboot and power off, the hostname, the battery.
-- `/etc/login.conf` with its options above, last user and session remembered.
+Built 2026-12-06. The layouts are livia's to set: livia-mode-v1 version 4 has `set_keyboard`, `set_layout` and `set_numlock`, honoured only by `livia --greeter`. Autologin moved to 0.5: it's greetd's `initial_session`, in greetd's config, which Settings will write.
+
+- Done: `greeter.users` with avatars, `greeter.sessions`, `greeter.layouts`, `greeter.power`, `greeter.capslock`, `greeter.prompt` for conversations beyond one password.
+- Done: the `callia` theme grows SDDM's usual screen: users as a row of avatars (the last one chosen), a session menu, a layout menu, Caps Lock warning, suspend, reboot and power off, the hostname, the battery.
+- Done: `/etc/login.conf` with its options above (but autologin), last user and session remembered.
+- Left: on the laptop, the layout menu with a real keyboard, the power buttons, avatars, a second user.
 
 ## 0.3: Styling
 
@@ -99,7 +102,7 @@ Built 2026-12-06; checked against a stand-in for greetd, not yet against greetd 
 
 - A Login page in Settings: the installed themes as a grid of their previews, a live preview of the selected one (test mode inside the page), its options as fields (colours with the palette picker, fonts with the font picker, the background with files' picker), Apply.
 - The system-wide part (`/etc/login.conf`, the theme's overrides) written through `pkexec`; the per-user part (sharing your wallpaper and colours, your avatar) is your own folder and needs no password.
-- Hiding users, the default session, autologin, numlock.
+- Hiding users, the default session, autologin (greetd's `initial_session`, in `/etc/greetd/config.toml`), numlock.
 
 ## 0.6: Into the session
 
