@@ -322,6 +322,14 @@ static void arrange(Node *node, float x, float y, float w, float h)
     }
     used += node->gap * (float)(shown > 0 ? shown - 1 : 0);
     float free_space = main_size - used;
+    /* Too much for a column: its Scrolls without a height of their own give
+       up room, each by its share, and scroll what no longer fits. */
+    float shrinkable = 0;
+    for (int i = 0; !row && free_space < 0 && i < node->child_count; ++i) {
+        Node *child = node->children[i];
+        if (!child->ghost && child->kind == NODE_SCROLL && child->height < 0)
+            shrinkable += child->measured_h;
+    }
     float position = row ? left : top, spacing = node->gap;
     if (free_space > 0 && total_grow <= 0) {
         if (node->justify == ALIGN_CENTER)
@@ -338,6 +346,8 @@ static void arrange(Node *node, float x, float y, float w, float h)
         float main = row ? child->measured_w : child->measured_h;
         if (free_space > 0 && total_grow > 0)
             main += free_space * child->grow / total_grow;
+        else if (shrinkable > 0 && child->kind == NODE_SCROLL && child->height < 0)
+            main = fmaxf(0, main + free_space * child->measured_h / shrinkable);
         main = row ? clampf(main, child->min_width, child->max_width)
                    : clampf(main, child->min_height, child->max_height);
         enum align align = child->self >= 0 ? (enum align)child->self : node->align;

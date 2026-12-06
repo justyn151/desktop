@@ -613,6 +613,53 @@ uint64_t widgets_focus_move(Widgets *widgets, Tree *tree, int by)
     return widgets->focus;
 }
 
+/* The Scrolls around key's widget, outermost first, and the widget. */
+static Node *scrolls_to(Node *node, uint64_t key, Node **scrolls, int *count, int most)
+{
+    if (node->key == key)
+        return node;
+    bool scrolling = node->kind == NODE_SCROLL && *count < most;
+    if (scrolling)
+        scrolls[(*count)++] = node;
+    for (int i = 0; i < node->child_count; ++i) {
+        Node *found = scrolls_to(node->children[i], key, scrolls, count, most);
+        if (found)
+            return found;
+    }
+    if (scrolling)
+        --*count;
+    return NULL;
+}
+
+bool widgets_show(Widgets *widgets, Tree *tree, uint64_t key)
+{
+    enum { MOST = 16 };
+    Node *scrolls[MOST];
+    int count = 0;
+    Node *item = tree->root ? scrolls_to(tree->root, key, scrolls, &count, MOST) : NULL;
+    bool moved = false;
+    for (int i = count - 1; item && i >= 0; --i) { /* The innermost first. */
+        Node *node = scrolls[i];
+        struct scroll *scroll = scroll_find(widgets, node->key);
+        if (!scroll || scroll->view <= 0)
+            continue;
+        const float margin = 8; /* Room for Tab's ring, and a little more. */
+        float top = item->y - (node->y + node->padding[0]) + node->scroll_y - margin;
+        float bottom = top + item->h + 2 * margin;
+        float target = scroll->target;
+        if (top < target)
+            target = top;
+        else if (bottom > target + scroll->view)
+            target = bottom - scroll->view;
+        target = fminf(fmaxf(target, 0), fmaxf(0, node->content_h - node->h));
+        if (target != scroll->target) {
+            scroll->target = target;
+            moved = true;
+        }
+    }
+    return moved;
+}
+
 void widgets_focus_clear(Widgets *widgets, Tree *tree)
 {
     widgets->focus = 0;

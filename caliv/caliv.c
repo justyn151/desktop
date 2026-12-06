@@ -2097,9 +2097,12 @@ static void keyboard_default(struct surface *surface, const char *name, unsigned
     else if (popup && strcmp(name, "Up") == 0)
         by = -1;
     if (by) {
-        if (widgets_focus_move(surface->widgets, &surface->tree, by)) {
+        uint64_t focus = widgets_focus_move(surface->widgets, &surface->tree, by);
+        if (focus) {
             surface->focus_shown = true;
             surface_pointer_look(surface, true);
+            if (surface->widgets && widgets_show(surface->widgets, &surface->tree, focus))
+                desk_window_redraw(&surface->window);
         }
         return;
     }

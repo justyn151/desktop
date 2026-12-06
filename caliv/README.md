@@ -245,7 +245,7 @@ return Layer {
 | `Image { "~/path.png" }` | A PNG, JPEG, GIF (first frame) or SVG |
 | `Arc { from = 0, to = 0.7 }` | A ring's stretch, as a gauge: turns from the top, clockwise, with round ends |
 | `Input { value = ..., on_change = ... }` | A one-line text field |
-| `Scroll { ... }` | A column taller than the room it has, scrolled by the wheel or touchpad; clips its children |
+| `Scroll { ... }` | A column taller than the room it has, scrolled by the wheel or touchpad; clips its children. In a column with too much in it, a Scroll without a `height` gives up room and scrolls the rest |
 | `List { ... }` | A column whose children come in, go out and move to new places animated (give each an `id`) |
 | `Popup { ... }` | A column in a popup of its own, next to the widget it's in: a menu |
 
@@ -427,7 +427,7 @@ their own (a backdrop that closes a panel when clicked holds the panel's
 buttons, so Tab skips it). Return or Space then clicks the one it's on
 (`on_click("left")`). The widget it's on has a ring around it in the
 accent, following its corners, until the pointer moves onto another
-widget. In a `Popup`, Down and Up move it too and the item it's on looks
+widget, and the Scrolls around it scroll to show it. In a `Popup`, Down and Up move it too and the item it's on looks
 hovered instead (its `hovered = { ... }` applied), as a menu's does;
 Escape closes the popup. A handler that takes
 Tab, as the launcher's does, keeps it.

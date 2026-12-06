@@ -372,6 +372,8 @@ uint64_t widgets_focus(const Widgets *widgets);
    before (-1), round from the end; its key, or 0 for none. */
 uint64_t widgets_focus_move(Widgets *widgets, Tree *tree, int by);
 void widgets_focus_clear(Widgets *widgets, Tree *tree);
+/* The Scrolls around key's widget scroll to show it; whether one moved. */
+bool widgets_show(Widgets *widgets, Tree *tree, uint64_t key);
 /* A key for the focused Input: DESK_TEXT_*, and its text after. */
 int widgets_key(Widgets *widgets, Tree *tree, uint32_t sym, unsigned mods, const char *utf8, const char **text);
 /* A click on an Input at x: it takes the keyboard, the cursor goes there. */
