@@ -217,7 +217,7 @@ callia ships one app so far, **Settings** (`callia app settings`, or
 - **Login screen:** the installed themes with their previews, the chosen
   one's options as fields (read from the comments in its `theme.conf`),
   who's listed, the session, autologin and Num Lock. These are changed in
-  copies, and the preview is drawn from them. Apply puts them in `/etc`
+  copies, and the preview is drawn from them. Apply, beside "Try it" under the preview, puts them in `/etc`
   through `login-theme apply` and asks for the password once. Sharing your
   wallpaper and colours, and your picture, need no password: they're
   `callia.conf` and your folder in `/var/lib/login`.

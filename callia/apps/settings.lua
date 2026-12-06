@@ -1080,21 +1080,17 @@ end
 
 local function login_page()
   return {
-    -- What isn't applied yet, and Apply.
+    -- Applying, or why it didn't (Apply is under the preview).
     function()
       local busy = applying.value == "busy"
       local problem = not busy and applying.value
-      if not changed() and not problem then return Box { height = 0 } end
+      if not busy and not problem then return Box { height = 0 } end
       return Row {
         id = "apply", gap = 12, padding = { 12, 16 }, radius = style.round(20),
         background = problem and callia.alpha(style.danger, 0.16) or callia.alpha(style.primary, 0.14),
         enter = { opacity = 0, translate_y = -6 }, animate = { opacity = style.soft, translate_y = style.quick },
         Icon { problem and icons.warning or icons.login, size = 20, color = problem and style.danger or style.primary },
-        ui.text(busy and "Applying…" or problem or "Not applied yet: Apply asks for your password",
-                { size = 13, grow = 1, wrap = true, max_width = 360 }),
-        changed() and ui.button { "Revert", kind = "text", on_click = revert } or nil,
-        changed() and ui.button { "Apply", kind = "filled", icon = icons.check,
-                                  on_click = function() if not busy then apply() end end } or nil,
+        ui.text(busy and "Applying…" or problem, { size = 13, grow = 1, wrap = true, max_width = 480 }),
       }
     end,
     ui.section { "Theme",
@@ -1112,9 +1108,18 @@ local function login_page()
           -- What --check found wrong with it, only when it found something.
           said and ui.text(said[1], { size = 12, wrap = true, max_width = 480, color = style.danger, self = "center" })
             or Box { height = 0 },
-          ui.button { "Try it", icon = icons.play, self = "center", on_click = function()
-            exec.run("LOGIN_CONF=" .. quote(stage_conf) .. " login-theme test " .. quote(name))
-          end },
+          -- Apply is filled while there's something to apply; it asks for the password.
+          Row {
+            gap = 8, self = "center",
+            ui.button { "Try it", icon = icons.play, on_click = function()
+              exec.run("LOGIN_CONF=" .. quote(stage_conf) .. " login-theme test " .. quote(name))
+            end },
+            ui.button { "Apply", icon = icons.check, kind = changed() and "filled" or "tonal",
+                        on_click = function()
+                          if changed() and applying.value ~= "busy" then apply() end
+                        end },
+            changed() and ui.button { "Revert", kind = "text", on_click = revert } or nil, -- Last: nil ends the list.
+          },
         }
       end,
       function()
