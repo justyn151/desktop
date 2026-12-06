@@ -39,7 +39,7 @@
 #include <wlr/util/log.h>
 
 #ifndef VERSION
-#define VERSION "0.5.0"
+#define VERSION "0.6.0"
 #endif
 
 struct livia livia;
@@ -140,7 +140,21 @@ struct wlr_output *output_at(double lx, double ly)
 static void output_frame(struct wl_listener *listener, void *data)
 {
     struct output *output = wl_container_of(listener, output, frame);
-    wlr_scene_output_commit(output->scene_output, NULL);
+    if (!games_tearing(output->wlr_output)) {
+        wlr_scene_output_commit(output->scene_output, NULL);
+    } else if (wlr_scene_output_needs_frame(output->scene_output)) {
+        /* A game asking to tear: shown as soon as it's drawn, when the
+           output can. */
+        struct wlr_output_state state;
+        wlr_output_state_init(&state);
+        if (wlr_scene_output_build_state(output->scene_output, &state, NULL)) {
+            state.tearing_page_flip = true;
+            if (!wlr_output_test_state(output->wlr_output, &state))
+                state.tearing_page_flip = false;
+            wlr_output_commit_state(output->wlr_output, &state);
+        }
+        wlr_output_state_finish(&state);
+    }
     struct timespec now;
     clock_gettime(CLOCK_MONOTONIC, &now);
     wlr_scene_output_send_frame_done(output->scene_output, &now);
@@ -318,7 +332,7 @@ int main(int argc, char **argv)
         wlr_scene_set_linux_dmabuf_v1(livia.scene,
                                       wlr_linux_dmabuf_v1_create_with_renderer(livia.display, 5, livia.renderer));
 
-    wlr_compositor_create(livia.display, 6, livia.renderer);
+    livia.compositor = wlr_compositor_create(livia.display, 6, livia.renderer);
     wlr_subcompositor_create(livia.display);
     wlr_data_device_manager_create(livia.display);
     wlr_primary_selection_v1_device_manager_create(livia.display);
@@ -352,6 +366,8 @@ int main(int argc, char **argv)
     decoration_setup();
 
     input_setup();
+    if (!games_setup() || !xwayland_setup())
+        return 1;
 
     struct wl_event_source *signals[] = {
         wl_event_loop_add_signal(livia.loop, SIGINT, handle_signal, NULL),
@@ -385,6 +401,8 @@ int main(int argc, char **argv)
     for (size_t i = 0; i < sizeof signals / sizeof *signals; ++i)
         if (signals[i])
             wl_event_source_remove(signals[i]);
+    xwayland_finish();
+    games_finish();
     config_finish();
     wl_display_destroy_clients(livia.display);
     places_finish();

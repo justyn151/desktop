@@ -5,7 +5,7 @@ DATADIR ?= $(PREFIX)/share
 PKG_CONFIG ?= pkg-config
 
 CFLAGS ?= -O2 -g
-PKGS = wlroots-0.20 wayland-server xkbcommon libdrm freetype2 fontconfig
+PKGS = wlroots-0.20 wayland-server xkbcommon libdrm freetype2 fontconfig xcb xcb-icccm
 LIVIA_CFLAGS = -std=c11 -Wall -Wextra -Wpedantic -Wno-unused-parameter -Wshadow \
 	-DWLR_USE_UNSTABLE -D_POSIX_C_SOURCE=200809L -DDESK_FONT -I$(BUILD) -I$(DESK) \
 	`$(PKG_CONFIG) --cflags $(PKGS)`
@@ -15,7 +15,7 @@ LDLIBS = `$(PKG_CONFIG) --libs $(PKGS)`
 # canvas) and its fonts, for the title bars.
 DESK = ../desk
 BUILD = .build
-SOURCES = livia.c window.c input.c config.c places.c decoration.c title.c layer.c protocols.c lock.c workspaces.c
+SOURCES = livia.c window.c input.c config.c places.c decoration.c title.c layer.c protocols.c lock.c workspaces.c xwayland.c games.c
 OBJECTS = $(SOURCES:%.c=$(BUILD)/%.o) $(BUILD)/desk.o $(BUILD)/dwl-ipc-unstable-v2-protocol.o
 
 WAYLAND_SCANNER = `$(PKG_CONFIG) --variable=wayland_scanner wayland-scanner`
@@ -73,10 +73,15 @@ PROBE_PROTOCOLS = $(BUILD)/xdg-shell-client-protocol.h $(BUILD)/xdg-shell-protoc
 	$(BUILD)/xdg-decoration-unstable-v1-client-protocol.h $(BUILD)/xdg-decoration-unstable-v1-protocol.c \
 	$(BUILD)/wlr-layer-shell-unstable-v1-client-protocol.h $(BUILD)/wlr-layer-shell-unstable-v1-protocol.c \
 	$(BUILD)/ext-session-lock-v1-client-protocol.h $(BUILD)/ext-session-lock-v1-protocol.c \
-	$(BUILD)/dwl-ipc-unstable-v2-client-protocol.h $(BUILD)/dwl-ipc-unstable-v2-protocol.c
+	$(BUILD)/dwl-ipc-unstable-v2-client-protocol.h $(BUILD)/dwl-ipc-unstable-v2-protocol.c \
+	$(BUILD)/pointer-constraints-unstable-v1-client-protocol.h $(BUILD)/pointer-constraints-unstable-v1-protocol.c \
+	$(BUILD)/relative-pointer-unstable-v1-client-protocol.h $(BUILD)/relative-pointer-unstable-v1-protocol.c
 
-check: $(BUILD)/livia-asan $(BUILD)/probe
-	sh test/check.sh $(BUILD)/livia-asan $(BUILD)/probe
+check: $(BUILD)/livia-asan $(BUILD)/probe $(BUILD)/xprobe
+	sh test/check.sh $(BUILD)/livia-asan $(BUILD)/probe $(BUILD)/xprobe
+
+$(BUILD)/xprobe: test/xprobe.c | $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -std=c11 -Wall -Wextra -o $@ test/xprobe.c `$(PKG_CONFIG) --cflags --libs xcb`
 
 $(BUILD)/livia-asan: $(SOURCES) $(DESK)/desk.c $(HEADERS) $(BUILD)/default-config.h $(BUILD)/dwl-ipc-unstable-v2-protocol.c
 	$(CC) $(CPPFLAGS) $(ASAN) $(LIVIA_CFLAGS) -o $@ $(SOURCES) $(DESK)/desk.c $(BUILD)/dwl-ipc-unstable-v2-protocol.c \
@@ -87,11 +92,16 @@ $(BUILD)/probe: test/probe.c $(PROBE_PROTOCOLS)
 		$(BUILD)/xdg-shell-protocol.c $(BUILD)/virtual-keyboard-unstable-v1-protocol.c \
 		$(BUILD)/wlr-virtual-pointer-unstable-v1-protocol.c $(BUILD)/xdg-decoration-unstable-v1-protocol.c \
 		$(BUILD)/wlr-layer-shell-unstable-v1-protocol.c $(BUILD)/ext-session-lock-v1-protocol.c \
-		$(BUILD)/dwl-ipc-unstable-v2-protocol.c \
+		$(BUILD)/dwl-ipc-unstable-v2-protocol.c $(BUILD)/pointer-constraints-unstable-v1-protocol.c \
+		$(BUILD)/relative-pointer-unstable-v1-protocol.c \
 		`$(PKG_CONFIG) --libs wayland-client xkbcommon`
 
 $(BUILD)/dwl-ipc-unstable-v2-client-protocol.h: protocols/dwl-ipc-unstable-v2.xml | $(BUILD)
 	$(WAYLAND_SCANNER) client-header protocols/dwl-ipc-unstable-v2.xml $@
+$(BUILD)/%-unstable-v1-client-protocol.h: | $(BUILD)
+	$(WAYLAND_SCANNER) client-header $(WAYLAND_PROTOCOLS)/unstable/$(subst -unstable-v1,,$*)/$*-unstable-v1.xml $@
+$(BUILD)/%-unstable-v1-protocol.c: | $(BUILD)
+	$(WAYLAND_SCANNER) private-code $(WAYLAND_PROTOCOLS)/unstable/$(subst -unstable-v1,,$*)/$*-unstable-v1.xml $@
 $(BUILD)/ext-session-lock-v1-client-protocol.h: | $(BUILD)
 	$(WAYLAND_SCANNER) client-header $(WAYLAND_PROTOCOLS)/staging/ext-session-lock/ext-session-lock-v1.xml $@
 $(BUILD)/ext-session-lock-v1-protocol.c: | $(BUILD)

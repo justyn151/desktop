@@ -6,6 +6,7 @@
 set -u
 LIVIA=$(realpath "$1")
 PROBE=$(realpath "$2")
+XPROBE=${3:+$(realpath "$3")}
 D=$(mktemp -d "${TMPDIR:-/tmp}/livia-check.XXXXXX")
 failures=0
 pids=
@@ -595,6 +596,99 @@ check "and unlocks" "$D/lock2.log" "lock unlocked"
 check_since "the window has the keyboard back" "$D/X.log" "$m" "X focus"
 send "key super+q"
 wait_for "$D/X.log" "X gone" || fail "X closed"
+
+# 0.6: X11 apps, through XWayland started on the first one.
+echo "-- 0.6"
+if ! command -v Xwayland > /dev/null || [ -z "$XPROBE" ]; then
+    echo "skip X11: no Xwayland or xprobe"
+else
+export DISPLAY=$(sed -n 's/.*X11 apps on //p' "$D/livia2.log")
+xwayland() { pgrep -f "^Xwayland $DISPLAY " > /dev/null; }
+xwayland && fail "no XWayland before an X11 app" || pass "no XWayland before an X11 app"
+send "move 1000 600"
+"$XPROBE" XA 400 300 menu > "$D/XA.log" 2>&1 &
+pids="$pids $!"
+check "an X11 window opens and is focused" "$D/XA.log" "XA focus"
+xwayland && pass "XWayland started for it" || fail "XWayland started for it"
+# Centred, under a 32 px title bar: the frame 440,194 to 840,526.
+check "centred, under a title bar" "$D/XA.log" "XA configure 440 226 400 300"
+m=$(mark "$D/XA.log")
+send "key a"
+check_since "it has the keyboard" "$D/XA.log" "$m" "XA key 38"
+
+"$XPROBE" XB 400 300 nodeco > "$D/XB.log" 2>&1 &
+pids="$pids $!"
+check "one asking for no decorations gets no title bar" "$D/XB.log" "XB configure 440 210 400 300"
+check "and the focus" "$D/XB.log" "XB focus"
+check "the other loses it" "$D/XA.log" "XA unfocus"
+# XA's title bar shows above XB: a click there focuses it.
+m=$(mark "$D/XA.log")
+send "move 500 200"; send "click left"
+check_since "clicking an X11 window's title bar focuses it" "$D/XA.log" "$m" "XA focus"
+none_since "the title bar's click isn't the window's" "$D/XA.log" "$m" "XA button"
+# Dragged by its bar 100 right and 100 down, X hears where it went. (After
+# a pause: two presses quickly are a double click, which maximizes.)
+send "wait 450"
+m=$(mark "$D/XA.log")
+send "move 500 200"; send "press left"; send "move 550 250"; send "move 600 300"; send "release left"
+check_since "dragging the bar moves it, and X is told" "$D/XA.log" "$m" "XA configure 540 326 400 300"
+# A click inside opens its menu (override redirect) at the pointer.
+m=$(mark "$D/XA.log")
+send "move 600 400"; send "click left"
+check_since "a click inside is the window's, in its own coordinates" "$D/XA.log" "$m" "XA button 1 60 74"
+check_since "its menu opens" "$D/XA.log" "$m" "XA-menu mapped"
+check_since "where X put it" "$D/XA.log" "$m" "XA-menu configure 600 400 120 80"
+send "move 650 450"
+check_since "the menu, over the window, gets the pointer" "$D/XA.log" "$m" "XA-menu pointer"
+send "click left"
+check_since "and its click" "$D/XA.log" "$m" "XA-menu button 1"
+m=$(mark "$D/XA.log")
+send "key super+shift+f"
+check_since "maximized: all of the output under the bar" "$D/XA.log" "$m" "XA configure 0 32 $W $((H - 32))"
+send "key super+f"
+check_since "fullscreen: all of it, no bar" "$D/XA.log" "$m" "XA configure 0 0 $W $H"
+send "key super+f"
+send "key super+shift+f"
+check_since "and back" "$D/XA.log" "$m" "XA configure 540 326 400 300"
+send "move 1000 100"
+send "key super+left"
+check_since "snapped to the left half" "$D/XA.log" "$m" "XA configure 0 32 $((W / 2)) $((H - 32))"
+send "key super+down"
+send "key super+q"
+check "super+q asks it to close" "$D/XA.log" "XA close"
+check "XB has the focus back" "$D/XB.log" "XB focus"
+send "move 640 360"; send "click right"
+send "key super+q"
+check "XB closes too" "$D/XB.log" "XB close"
+fi
+
+# Games: the pointer locked, its motion as it is.
+"$PROBE" globals > "$D/globals6.log" 2>&1
+missing=
+for global in zwp_relative_pointer_manager_v1 zwp_pointer_constraints_v1 wp_tearing_control_manager_v1; do
+    grep -q "^global $global " "$D/globals6.log" || missing="$missing $global"
+done
+[ -z "$missing" ] && pass "pointer constraints, relative pointer and tearing control offered" ||
+    fail "protocols missing:$missing"
+send "move 10 10"
+"$PROBE" window L 300 200 lock > "$D/L.log" 2>&1 &
+pids="$pids $!"
+check "a game's window opens" "$D/L.log" "L focus"
+send "move 640 360"
+check "its pointer lock takes hold with the pointer over it" "$D/L.log" "L locked"
+m=$(mark "$D/L.log")
+send "rel 15 -7"
+check_since "the mouse's motion comes as it is" "$D/L.log" "$m" "L relative 15 -7"
+send "rel 2000 0"
+send "rel 0 2000"
+none_since "locked, the pointer stays" "$D/L.log" "$m" "L leave"
+send "move 10 10"
+check_since "taken away (an absolute move), it's let go" "$D/L.log" "$m" "L unlocked"
+m=$(mark "$D/L.log")
+send "move 640 360"
+check_since "and back, it takes hold again" "$D/L.log" "$m" "L locked"
+send "key super+q"
+wait_for "$D/L.log" "L gone" || fail "L closed"
 
 send "key super+shift+q"
 n=0

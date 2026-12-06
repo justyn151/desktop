@@ -104,9 +104,9 @@ static void redraw(struct window *window, int width, float scale)
         wlr_scene_buffer_set_buffer(window->title, NULL);
         return;
     }
-    const struct wlr_xdg_toplevel *toplevel = window->toplevel;
+    const char *title = window_title(window);
     struct title_look look = {
-        .text = toplevel->title && *toplevel->title ? toplevel->title : toplevel->app_id,
+        .text = title && *title ? title : window_app_id(window),
         .focused = window_focused() == window,
         .maximized = window->maximized,
         .hover = window->hover,
@@ -236,7 +236,7 @@ bool decoration_release(const struct hit *hit)
     switch (part) {
     case PART_MINIMIZE: window_set_minimized(window, true); break;
     case PART_MAXIMIZE: window_set_maximized(window, !window->maximized); break;
-    case PART_CLOSE: wlr_xdg_toplevel_send_close(window->toplevel); break;
+    case PART_CLOSE: window_close(window); break;
     default: break;
     }
     return true;
@@ -248,7 +248,7 @@ bool decoration_release(const struct hit *hit)
    title bar when it asked for nothing. */
 void decoration_configure(struct window *window)
 {
-    if (!window->decoration || !window->toplevel->base->initialized)
+    if (!window->decoration || !window->toplevel || !window->toplevel->base->initialized)
         return;
     enum wlr_xdg_toplevel_decoration_v1_mode mode =
         window->decoration->requested_mode == WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE

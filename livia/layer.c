@@ -98,7 +98,7 @@ void layer_refocus(void)
         return;
     livia.layer_focus = NULL;
     struct window *window = window_focused();
-    input_keyboard_enter(window && window->mapped && !window->minimized ? window->toplevel->base->surface : NULL);
+    input_keyboard_enter(window && window->mapped && !window->minimized ? window_wlr_surface(window) : NULL);
 }
 
 /* A click on a layer surface that takes the keyboard gives it to it. */

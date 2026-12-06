@@ -46,7 +46,7 @@ static bool run_binding(const struct binding *binding)
     if (!window || livia.grab.window == window)
         return true; /* The rest act on the focused window, and not mid-drag. */
     switch (binding->action) {
-    case ACTION_CLOSE: wlr_xdg_toplevel_send_close(window->toplevel); break;
+    case ACTION_CLOSE: window_close(window); break;
     case ACTION_TAG: window_tag(window, binding->argument); break;
     case ACTION_FULLSCREEN: window_set_fullscreen(window, !window->fullscreen); break;
     case ACTION_MAXIMIZE: window_set_maximized(window, !window->maximized); break;
@@ -213,10 +213,12 @@ void input_pointer_focus(uint32_t time)
         wlr_cursor_set_xcursor(livia.cursor, livia.cursor_manager,
                                hit.part == PART_EDGE ? resize_cursor(hit.edges) : "default");
         wlr_seat_pointer_clear_focus(livia.seat);
+        games_pointer_focus(NULL);
         return;
     }
     wlr_seat_pointer_notify_enter(livia.seat, hit.surface, hit.sx, hit.sy);
     wlr_seat_pointer_notify_motion(livia.seat, time, hit.sx, hit.sy);
+    games_pointer_focus(hit.surface);
 }
 
 /* Moving and resizing */
@@ -296,15 +298,6 @@ static void show_zone(struct window *window)
     wlr_scene_node_set_enabled(node, true);
 }
 
-static int clamp_size(int size, int minimum, int maximum)
-{
-    if (maximum > 0 && size > maximum)
-        size = maximum;
-    if (size < (minimum > 1 ? minimum : 1))
-        size = minimum > 1 ? minimum : 1;
-    return size;
-}
-
 static void grab_motion(void)
 {
     struct window *window = livia.grab.window;
@@ -331,11 +324,8 @@ static void grab_motion(void)
     uint32_t edges = livia.grab.edges;
     int width = from.width + (edges & WLR_EDGE_RIGHT ? dx : edges & WLR_EDGE_LEFT ? -dx : 0);
     int height = from.height + (edges & WLR_EDGE_BOTTOM ? dy : edges & WLR_EDGE_TOP ? -dy : 0);
-    struct wlr_xdg_toplevel_state *state = &window->toplevel->current;
-    width = clamp_size(width, state->min_width, state->max_width);
     /* The frame's height, less the title bar: the window's. */
-    height = clamp_size(height - window_title_height(window), state->min_height, state->max_height);
-    wlr_xdg_toplevel_set_size(window->toplevel, width, height);
+    window_resize(window, width, height - window_title_height(window));
 }
 
 static void cursor_moved(uint32_t time)
@@ -351,7 +341,9 @@ static void cursor_moved(uint32_t time)
 static void cursor_motion(struct wl_listener *listener, void *data)
 {
     struct wlr_pointer_motion_event *event = data;
-    wlr_cursor_move(livia.cursor, &event->pointer->base, event->delta_x, event->delta_y);
+    double dx = event->delta_x, dy = event->delta_y;
+    if (games_motion(event, &dx, &dy)) /* Not while a game has the pointer locked. */
+        wlr_cursor_move(livia.cursor, &event->pointer->base, dx, dy);
     cursor_moved(event->time_msec);
 }
 

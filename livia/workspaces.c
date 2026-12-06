@@ -84,8 +84,8 @@ static void ipc_send(struct ipc_output *ipc, struct wlr_output *active)
                                     focused && (focused->tags & bit));
     }
     char title[4000], app_id[256];
-    ipc_text(title, sizeof title, focused ? focused->toplevel->title : NULL);
-    ipc_text(app_id, sizeof app_id, focused ? focused->toplevel->app_id : NULL);
+    ipc_text(title, sizeof title, focused ? window_title(focused) : NULL);
+    ipc_text(app_id, sizeof app_id, focused ? window_app_id(focused) : NULL);
     zdwl_ipc_output_v2_send_layout(ipc->resource, 0);
     zdwl_ipc_output_v2_send_title(ipc->resource, title);
     zdwl_ipc_output_v2_send_appid(ipc->resource, app_id);
@@ -270,7 +270,7 @@ bool workspaces_setup(void)
         !(w.group = wlr_ext_workspace_group_handle_v1_create(w.manager, 0)))
         return false;
     for (int i = 0; i < TAG_COUNT; ++i) {
-        char name[4];
+        char name[12];
         snprintf(name, sizeof name, "%d", i + 1);
         uint32_t coordinate = (uint32_t)i;
         if (!(w.workspaces[i] = wlr_ext_workspace_handle_v1_create(w.manager, name,

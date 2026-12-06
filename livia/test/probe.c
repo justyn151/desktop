@@ -50,6 +50,8 @@
 #include "virtual-keyboard-unstable-v1-client-protocol.h"
 #include "wlr-virtual-pointer-unstable-v1-client-protocol.h"
 #include "dwl-ipc-unstable-v2-client-protocol.h"
+#include "pointer-constraints-unstable-v1-client-protocol.h"
+#include "relative-pointer-unstable-v1-client-protocol.h"
 #include "ext-session-lock-v1-client-protocol.h"
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
 #include "xdg-decoration-unstable-v1-client-protocol.h"
@@ -66,6 +68,9 @@ static struct zxdg_decoration_manager_v1 *decoration_manager;
 static struct zwlr_layer_shell_v1 *layer_shell;
 static struct ext_session_lock_manager_v1 *lock_manager;
 static struct zdwl_ipc_manager_v2 *ipc_manager;
+static struct zwp_pointer_constraints_v1 *constraints;
+static struct zwp_relative_pointer_manager_v1 *relative_manager;
+static bool lock_pointer; /* "lock": the pointer locked to the window, relative motion printed. */
 static struct ext_session_lock_v1 *session_lock; /* probe lock: Escape unlocks. */
 static const char *name = "probe";
 static bool running = true;
@@ -139,6 +144,10 @@ static void registry_global(void *data, struct wl_registry *registry, uint32_t i
         pointer_manager = wl_registry_bind(registry, id, &zwlr_virtual_pointer_manager_v1_interface, 1);
     else if (strcmp(interface, zxdg_decoration_manager_v1_interface.name) == 0)
         decoration_manager = wl_registry_bind(registry, id, &zxdg_decoration_manager_v1_interface, 1);
+    else if (strcmp(interface, zwp_pointer_constraints_v1_interface.name) == 0)
+        constraints = wl_registry_bind(registry, id, &zwp_pointer_constraints_v1_interface, 1);
+    else if (strcmp(interface, zwp_relative_pointer_manager_v1_interface.name) == 0)
+        relative_manager = wl_registry_bind(registry, id, &zwp_relative_pointer_manager_v1_interface, 1);
     else if (strcmp(interface, zdwl_ipc_manager_v2_interface.name) == 0)
         ipc_manager = wl_registry_bind(registry, id, &zdwl_ipc_manager_v2_interface, 2);
     else if (strcmp(interface, ext_session_lock_manager_v1_interface.name) == 0)
@@ -286,6 +295,8 @@ static void pointer_enter(void *data, struct wl_pointer *p, uint32_t serial, str
 
 static void pointer_leave(void *data, struct wl_pointer *p, uint32_t serial, struct wl_surface *s)
 {
+    if (lock_pointer)
+        say("leave");
 }
 
 static void pointer_motion(void *data, struct wl_pointer *p, uint32_t time, wl_fixed_t x, wl_fixed_t y)
@@ -310,6 +321,42 @@ static const struct wl_pointer_listener pointer_listener = {.enter = pointer_ent
                                                             .button = pointer_button,
                                                             .axis = pointer_axis};
 
+/* probe window ... lock */
+
+static void locked_locked(void *data, struct zwp_locked_pointer_v1 *l)
+{
+    say("locked");
+}
+
+static void locked_unlocked(void *data, struct zwp_locked_pointer_v1 *l)
+{
+    say("unlocked");
+}
+
+static const struct zwp_locked_pointer_v1_listener locked_listener = {.locked = locked_locked,
+                                                                      .unlocked = locked_unlocked};
+
+static void relative_motion(void *data, struct zwp_relative_pointer_v1 *r, uint32_t hi, uint32_t lo, wl_fixed_t dx,
+                            wl_fixed_t dy, wl_fixed_t udx, wl_fixed_t udy)
+{
+    say("relative %d %d", wl_fixed_to_int(dx), wl_fixed_to_int(dy));
+}
+
+static const struct zwp_relative_pointer_v1_listener relative_listener = {.relative_motion = relative_motion};
+
+static void lock_to(struct wl_pointer *pointer)
+{
+    if (!constraints || !relative_manager) {
+        fprintf(stderr, "probe: no pointer constraints or relative pointer\n");
+        return;
+    }
+    struct zwp_locked_pointer_v1 *locked = zwp_pointer_constraints_v1_lock_pointer(
+        constraints, surface, pointer, NULL, ZWP_POINTER_CONSTRAINTS_V1_LIFETIME_PERSISTENT);
+    zwp_locked_pointer_v1_add_listener(locked, &locked_listener, NULL);
+    struct zwp_relative_pointer_v1 *relative = zwp_relative_pointer_manager_v1_get_relative_pointer(relative_manager, pointer);
+    zwp_relative_pointer_v1_add_listener(relative, &relative_listener, NULL);
+}
+
 /* A keyboard and a pointer once the seat has them (headless starts with
    neither, until a virtual one comes). */
 static void seat_capabilities(void *data, struct wl_seat *s, uint32_t caps)
@@ -323,6 +370,8 @@ static void seat_capabilities(void *data, struct wl_seat *s, uint32_t caps)
     if ((caps & WL_SEAT_CAPABILITY_POINTER) && !pointer) {
         pointer = wl_seat_get_pointer(s);
         wl_pointer_add_listener(pointer, &pointer_listener, NULL);
+        if (lock_pointer && surface)
+            lock_to(pointer);
     }
 }
 
@@ -351,6 +400,8 @@ static int window(int argc, char **argv, struct wl_display *display)
             server_side = true;
         else if (strcmp(argv[i], "csd") == 0)
             client_side = true;
+        else if (strcmp(argv[i], "lock") == 0)
+            lock_pointer = true;
         else if (count < 4)
             numbers[count++] = atoi(argv[i]);
     }
@@ -360,8 +411,8 @@ static int window(int argc, char **argv, struct wl_display *display)
         min_w = numbers[2], min_h = numbers[3];
     if (output)
         wl_output_add_listener(output, &output_listener, NULL);
-    wl_seat_add_listener(seat, &seat_listener, NULL);
     surface = wl_compositor_create_surface(compositor);
+    wl_seat_add_listener(seat, &seat_listener, NULL);
     xdg_surface = xdg_wm_base_get_xdg_surface(wm_base, surface);
     xdg_surface_add_listener(xdg_surface, &xdg_surface_listener, NULL);
     toplevel = xdg_surface_get_toplevel(xdg_surface);
@@ -634,7 +685,10 @@ static int input(int argc, char **argv, struct wl_display *display)
         int x, y;
         if (sscanf(line, "%31s %199s", command, argument) < 1)
             continue;
-        if (strcmp(command, "move") == 0 && sscanf(line, "move %d %d", &x, &y) == 2) {
+        if (strcmp(command, "rel") == 0 && sscanf(line, "rel %d %d", &x, &y) == 2) {
+            zwlr_virtual_pointer_v1_motion(pointer, now_ms(), wl_fixed_from_int(x), wl_fixed_from_int(y));
+            zwlr_virtual_pointer_v1_frame(pointer);
+        } else if (strcmp(command, "move") == 0 && sscanf(line, "move %d %d", &x, &y) == 2) {
             zwlr_virtual_pointer_v1_motion_absolute(pointer, now_ms(), (uint32_t)x, (uint32_t)y, extent_w, extent_h);
             zwlr_virtual_pointer_v1_frame(pointer);
         } else if (strcmp(command, "press") == 0 || strcmp(command, "release") == 0 ||

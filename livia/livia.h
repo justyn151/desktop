@@ -1,5 +1,5 @@
 /* livia: a floating-first Wayland compositor on wlroots and its scene graph.
-   docs/compositor-roadmap.md has the plan; this is 0.4, title bars. */
+   docs/compositor-roadmap.md has the plan; this is 0.6, XWayland and games. */
 #ifndef LIVIA_H
 #define LIVIA_H
 
@@ -20,6 +20,8 @@ struct wlr_scene_rect;
 struct wlr_xdg_toplevel_decoration_v1;
 struct wlr_layer_surface_v1;
 struct wlr_scene_tree;
+struct wlr_xwayland_surface;
+struct wlr_compositor;
 
 #define TAG_COUNT 9
 
@@ -62,7 +64,8 @@ enum part { PART_NONE, PART_SURFACE, PART_TITLE, PART_MINIMIZE, PART_MAXIMIZE, P
 
 struct window {
     struct wl_list link; /* livia.windows, the most recently focused first. */
-    struct wlr_xdg_toplevel *toplevel;
+    struct wlr_xdg_toplevel *toplevel; /* One of the two: xdg-shell's, */
+    struct wlr_xwayland_surface *xsurface; /* or X11's. */
     struct wlr_scene_tree *tree; /* At the frame's top-left: the title bar, then the surface. */
     struct wlr_scene_tree *surface; /* The app's surfaces and popups. */
     bool mapped;
@@ -96,6 +99,8 @@ struct window {
     struct wl_listener map, unmap, commit, destroy;
     struct wl_listener request_move, request_resize, request_maximize, request_fullscreen, request_minimize;
     struct wl_listener set_title, decoration_request_mode, decoration_destroy;
+    /* X11's (xwayland.c): the wl_surface comes and goes with associate. */
+    struct wl_listener associate, dissociate, request_configure, request_activate, set_decorations;
 };
 
 /* What's under a point. */
@@ -133,6 +138,7 @@ struct livia {
     struct wlr_scene_output_layout *scene_layout;
     struct wlr_output_layout *layout;
     struct wlr_xdg_shell *xdg_shell;
+    struct wlr_compositor *compositor;
     struct wlr_xdg_decoration_manager_v1 *decoration_manager;
     struct wlr_layer_shell_v1 *layer_shell;
     struct wlr_layer_surface_v1 *layer_focus; /* A layer surface with the keyboard. */
@@ -188,6 +194,30 @@ void window_new_toplevel(struct wl_listener *listener, void *data);
 void window_new_popup(struct wl_listener *listener, void *data);
 struct window *window_at(double lx, double ly, struct hit *hit);
 struct window *window_from_toplevel(struct wlr_xdg_toplevel *toplevel);
+struct window *window_from_surface(struct wlr_surface *surface);
+struct wlr_surface *window_wlr_surface(const struct window *window);
+const char *window_title(const struct window *window);
+const char *window_app_id(const struct window *window);
+void window_close(struct window *window);
+void window_resize(struct window *window, int width, int height);
+void window_show(struct window *window, struct window *parent, int width, int height, bool maximized,
+                 bool fullscreen);
+void window_hide(struct window *window, bool remember);
+void window_committed(struct window *window, int width, int height);
+void window_title_changed(struct window *window);
+void window_free(struct window *window);
+
+/* games.c: pointer constraints, relative pointer, tearing. */
+struct wlr_pointer_motion_event;
+bool games_setup(void);
+void games_finish(void);
+void games_pointer_focus(struct wlr_surface *surface);
+bool games_motion(struct wlr_pointer_motion_event *event, double *dx, double *dy);
+bool games_tearing(struct wlr_output *output);
+
+/* xwayland.c: X11 windows, XWayland started when the first X11 app connects. */
+bool xwayland_setup(void);
+void xwayland_finish(void);
 void window_arrange_all(void);
 bool window_surface_visible(struct wlr_surface *surface);
 void window_activate(struct window *window);

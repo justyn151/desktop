@@ -222,8 +222,7 @@ static void set_shape(struct wl_listener *listener, void *data)
 static void activate(struct wl_listener *listener, void *data)
 {
     struct wlr_xdg_activation_v1_request_activate_event *event = data;
-    struct wlr_xdg_toplevel *toplevel = wlr_xdg_toplevel_try_from_wlr_surface(event->surface);
-    struct window *window = toplevel ? window_from_toplevel(toplevel) : NULL;
+    struct window *window = window_from_surface(event->surface);
     if (window && window->mapped && !livia.locked)
         window_activate(window);
 }

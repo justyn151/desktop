@@ -5,7 +5,15 @@ on wlroots and its scene graph. callia is its shell; livia draws only what
 belongs to windows. The plan, 0.1 to 1.0, is in
 [docs/compositor-roadmap.md](../docs/compositor-roadmap.md).
 
-This is 0.5, the desktop's protocols: livia runs as the session from a
+This is 0.6, XWayland and games. X11 apps open as livia's windows,
+placed, focused, snapped and maximized like any other, with livia's title
+bar when they leave it to the window manager; their menus and tooltips go
+where X puts them. XWayland starts only when the first X11 app connects.
+Games get the pointer locked or confined, the mouse's motion as it is, and
+tearing when fullscreen and asking for it; a fullscreen window nothing
+covers goes straight to the screen.
+
+0.5 brought the desktop's protocols: livia runs as the session from a
 TTY, with callia as its shell. callia's bar, wallpaper, launcher, cards and
 panels go in the layer shell's four layers, the bar's room kept clear of
 maximized and snapped windows, and the panels that want the keyboard get it.
@@ -54,9 +62,10 @@ make install PREFIX=~/.local
 ```
 
 Needs wlroots 0.20, wayland-server, xkbcommon, libdrm, freetype2,
-fontconfig and wayland-protocols, plus desk's Layer 0 and fonts (`../desk`,
+fontconfig, xcb, xcb-icccm and wayland-protocols, plus desk's Layer 0 and fonts (`../desk`,
 built in). `make check` also needs
-wayland-client and wlr-protocols.
+wayland-client, wlr-protocols and xcb; its X11 checks need Xwayland, and
+are skipped without it.
 
 ## Run
 
@@ -185,7 +194,13 @@ on a window never dragged, two halves filling the screen, and edge
 resistance. For 0.4: title bars given and not, by what each app asks;
 the bar above the window, its clicks not the window's, dragging, double
 clicking, the three buttons, the edges resizing, snapping by the bar, and a
-palette rewritten mid-run. For 0.5: every protocol the desktop uses
+palette rewritten mid-run. For 0.6, with `xprobe`, an X11 client on
+xcb: XWayland started only for the first X11 app; X11 windows placed under
+a title bar or without one, as they ask, focused by a click on the bar,
+dragged with X told where they went, clicked inside, maximized, fullscreen,
+snapped and closed; an override-redirect menu where X put it, over the
+window, with the pointer and the click. And a Wayland window's pointer lock,
+holding against the mouse with the motion sent as it is. For 0.5: every protocol the desktop uses
 offered; layer surfaces in each layer, exclusive zones shrinking what
 maximize and snapping use and given back when they go, exclusive and
 on-demand keyboard focus; the workspaces seen through dwl's IPC as tags
@@ -202,6 +217,15 @@ livia with no clients shows it on the GPU renderer and not on pixman.
 0.1, automated (2026-12-06): `make check` passes, 20 of 20. deal, files,
 view and Helium (`--ozone-platform=wayland`) open and map in a headless
 livia on the GPU renderer, with no sanitizer reports of livia's own.
+
+0.6, automated (2026-12-06): `make check` passes, 151 of 151, three times
+in a row. An X11 window maps in a headless livia on the GPU renderer too.
+
+0.6, by hand, from a TTY:
+
+- [ ] Steam opens; its menus and popups appear where they should; its window moves and snaps
+- [ ] A native or Proton game and an older X11 game, fullscreen and windowed: the mouse locked and captured
+- [ ] Leaving a fullscreen game (Super + another tag) and back
 
 0.5, automated (2026-12-06): `make check` passes, 121 of 121, three times
 in a row. callia (bar, wallpaper and workspace pill), files and deal in a

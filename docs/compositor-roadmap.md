@@ -222,12 +222,25 @@ Automated (`make check`, headless, 2026-12-06, 121 of 121, three times in a row)
 - X11 windows: placement, focus, title bars, popups and menus in the right place, override-redirect windows above the rest.
 - Pointer constraints and relative pointer for games, tearing control for fullscreen games, direct scanout for fullscreen windows (the scene graph does it when nothing covers them).
 
+Code done 2026-12-06 (4,773 lines; the binary 630 KB, 129 KB stripped). Where it differs from the list above, or adds to it:
+
+- An X11 window is a livia window like an xdg one, with `xsurface` set in place of `toplevel`: placing, focus, tags, snapping, maximize, fullscreen, minimize and remembered places (by its class) are shared. What differs is behind a few calls in `window.c` (its surface, title, app ID, closing, resizing within its size hints); the X11 side is `xwayland.c`.
+- An X11 window gets livia's title bar when its Motif hints leave decorations to the window manager, and not when it's a splash screen. Steam and most games ask for none.
+- X11 apps move and size themselves while floating (`request_configure`); maximized, fullscreen or snapped they're told where they are again. Moving a window tells X where it went, so its menus open in the right place.
+- Override-redirect windows (menus, tooltips, drop-downs) go where X puts them, over every window, fullscreen ones too, and under the overlay layer. One that asks for the keyboard gets it, and gives it back to the window when it closes.
+- `DISPLAY` is set from the start and printed (`livia: X11 apps on :1`); XWayland itself starts with the first X11 client.
+- The pointer lock holds against the mouse; an absolute move (a tablet, a virtual pointer) still takes the pointer away and lets it go. A lock let go puts the pointer where the game last said it was.
+- Tearing is for the focused fullscreen window, when it asks (`wp_tearing_control_v1`) and the output can.
+- There's no Alt + Tab yet (callia's switcher, "After 1.0"), so leaving a fullscreen game and coming back is by tag keys or minimize.
+
+Automated (`make check`, headless, 2026-12-06, 151 of 151, three times in a row), with `test/xprobe`, an X11 client on xcb: no XWayland before the first X11 app, and one started for it; an X11 window centred under a title bar, focused, with the keyboard; one asking for no decorations without; a click on a title bar focusing it, and dragging it, X told where it went; a click inside at the right place; its menu where X put it, over the window, with the pointer and the click; maximize, fullscreen, back, snapping, closing, focus back. A Wayland window's pointer lock: taking hold under the pointer, the mouse's motion arriving as it is, the pointer staying put, let go and taking hold again. On the GPU renderer, an X11 window maps with glamor and no leaks of livia's.
+
 ### Checks
 
 - [ ] Steam opens, its menus and popups appear where they should, and its window moves and snaps
 - [ ] Two games, one native Proton and one older X11 game, in fullscreen and windowed: the mouse is locked and captured
-- [ ] Alt-tabbing out of a fullscreen game and back
-- [ ] No XWayland process when no X11 app has run
+- [ ] Leaving a fullscreen game (Super + another tag) and back
+- [x] No XWayland process when no X11 app has run: automated
 
 ## 0.7: Tiling
 
