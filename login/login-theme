@@ -12,6 +12,11 @@ set -eu
 
 themes=${LOGIN_THEMES:-/usr/share/login/themes}
 
+# The callia installed beside this script, so an older one earlier on PATH
+# (~/.local/bin) isn't what runs the theme; else PATH's.
+callia=$(dirname -- "$0")/callia
+[ -x "$callia" ] || callia=callia
+
 usage() {
 	sed -n '4,7s/^#   //p' "$0" | sed '1s/^/usage: /;2,$s/^/       /' >&2
 	exit 2
@@ -26,15 +31,15 @@ shift
 case $command in
 test)
 	[ $# -le 1 ] || usage
-	if [ $# -eq 1 ]; then exec callia greeter --test -t "$1"; fi
-	exec callia greeter --test
+	if [ $# -eq 1 ]; then exec "$callia" greeter --test -t "$1"; fi
+	exec "$callia" greeter --test
 	;;
 
 check)
 	[ $# -ge 1 ] || usage
 	theme=$1
 	shift
-	exec callia greeter --check -t "$theme" "$@"
+	exec "$callia" greeter --check -t "$theme" "$@"
 	;;
 
 list)
@@ -100,7 +105,7 @@ install)
 		exit 1
 	fi
 	# Checked before it goes anywhere: a theme that fails isn't installed.
-	if ! callia greeter --check -t "$source"; then
+	if ! "$callia" greeter --check -t "$source"; then
 		say "$name has problems (above): not installed"
 		exit 1
 	fi
