@@ -1,8 +1,8 @@
-# Compositor roadmap
+# Compositor roadmap (livia)
 
-Implementation plan for our own Wayland compositor, the one that replaces dwl ([PLAN.md](../PLAN.md#phase-7-our-own-compositor-very-last), Phase 7), from 0.1 to 1.0. Noted 2026-11-30. It's the very last piece of the desktop: it starts after everything else is done, and dwl stays the daily driver until this can take over without losing anything.
+Implementation plan for our own Wayland compositor, the one that replaces dwl ([PLAN.md](../PLAN.md#phase-7-our-own-compositor-livia-very-last), Phase 7), from 0.1 to 1.0. Noted 2026-11-30. It's planned as the very last piece of the desktop, after everything else, but can be moved forward if needed (2026-12-06); dwl stays the daily driver until this can take over without losing anything.
 
-It has no name yet. `wm` is the working name below, for the binary, the config directory and the IPC.
+It's called livia (named 2026-12-06): the binary `livia`, the directory `livia/`, the config `livia.conf`.
 
 ## What it is
 
@@ -44,7 +44,7 @@ What stays outside caliv and talks to the compositor itself: lock, shot, clip's 
 - **The mode is global, not per tag.** Floating or tiling applies to the whole desktop, so caliv's bar doesn't jump between the bottom and the top when changing tags. Windows that float in dwl today (dialogs, page, blue, rule-floated apps) still float over the tiles in tiling mode.
 - **Floating behaves like a regular desktop.** Click to focus and raise. New windows open centered on the monitor under the mouse, or where that app was last. Title bars for apps that don't draw their own. Tiling keeps dwl's focus-follows-mouse and borders only.
 - **Everything is in the config, and it applies on save.** Keys, window rules, monitors, the touchpad and the keyboard included. No recompiling. `config.h` only holds the built-in defaults written out on first start. The config reader is desk's INI parser, with `DeskWatch` for the reload.
-- **caliv is the shell; the compositor draws no shell of its own.** No bar, launcher, menu, OSD or notification code in `wm/`. What the compositor draws is only what belongs to windows: title bars, borders and the snap outline. Shell keys run `caliv msg` (the launcher, the wallpaper picker), as dwl's do now. The session starts caliv the way it starts it under dwl.
+- **caliv is the shell; the compositor draws no shell of its own.** No bar, launcher, menu, OSD or notification code in `livia/`. What the compositor draws is only what belongs to windows: title bars, borders and the snap outline. Shell keys run `caliv msg` (the launcher, the wallpaper picker), as dwl's do now. The session starts caliv the way it starts it under dwl.
 - **Standard protocols for the shell, not dwl's IPC.** caliv's `compositor` service gets a second backend, for this compositor, in caliv's `compositor.c`: `ext-workspace-v1` for workspaces and `wlr-foreign-toplevel-management-unstable-v1` for the window list with focus, minimize and close, plus a small protocol of the compositor's own for the floating/tiling mode, which no standard covers (0.7). caliv picks the backend by the globals advertised, so no component changes. `dwl-ipc-unstable-v2` is spoken too while switching over, so caliv's dwl backend keeps working, and dropped after 1.0 with caliv's dwl backend (decided 2026-12-03).
 - **Attention doesn't steal focus.** An `xdg-activation-v1` request from a window that isn't focused marks it urgent instead of raising it. A token from a key press or a click that the user just made still focuses it, so launching from caliv's launcher or taskbar or a link from deal works as expected. For that caliv has to start apps with an xdg-activation token, which it doesn't do yet (needed by 0.8).
 - **No dwl fallback session after 1.0.** dwl is removed at the switch-over. The cost is that a crash takes every open window with it, so 1.0 requires headless tests and weeks of daily use first.
@@ -91,9 +91,9 @@ A short list, nothing complicated. Super is the modifier.
 
 ## 0.1: Skeleton
 
-- A new `wm/` directory. Outputs, the scene graph, xdg-shell windows, keyboard and pointer, the seat, focus on click.
+- A new `livia/` directory. Outputs, the scene graph, xdg-shell windows, keyboard and pointer, the seat, focus on click.
 - Everything floats. New windows open centered on the output under the pointer.
-- Keys come from `wm.conf` from day one, with the defaults written out on first start. Spawning, closing and quitting work.
+- Keys come from `livia.conf` from day one, with the defaults written out on first start. Spawning, closing and quitting work.
 - Runs nested inside dwl (the wlroots Wayland backend) for all testing until 0.5. caliv keeps running on dwl outside it; nothing of the shell runs inside the nested one until 0.5 adds layer shell.
 
 ### Checks
@@ -101,7 +101,7 @@ A short list, nothing complicated. Super is the modifier.
 - [ ] Starts nested in dwl and opens deal, files and Helium (`--ozone-platform=wayland`)
 - [ ] Clicking a window focuses and raises it; typing goes to it
 - [ ] Super + `q` closes the focused window, quitting exits cleanly with no leaks under ASan
-- [ ] Changing a key in `wm.conf` and saving takes effect without a restart
+- [ ] Changing a key in `livia.conf` and saving takes effect without a restart
 
 ## 0.2: Floating
 
@@ -109,7 +109,7 @@ A short list, nothing complicated. Super is the modifier.
 - Maximize, fullscreen and restore, each remembering the window's previous box.
 - Tags: super + number and super + shift + number, nine of them, as in dwl.
 - Always on top and sticky (shown on every tag), each a flag set from a key or a rule.
-- Remembered places: the last position and size per app ID, kept in `$XDG_STATE_HOME/wm/`, used when the app opens again.
+- Remembered places: the last position and size per app ID, kept in `$XDG_STATE_HOME/livia/`, used when the app opens again.
 - The rest of the default shortcuts, including the brightness keys through logind.
 
 ### Checks
@@ -221,7 +221,7 @@ A short list, nothing complicated. Super is the modifier.
 
 ## 0.9: Config
 
-`$XDG_CONFIG_HOME/wm/wm.conf`, written with the defaults on first start, reloaded on save. A bad value or unknown key is reported with its line and the last good value kept.
+`$XDG_CONFIG_HOME/livia/livia.conf`, written with the defaults on first start, reloaded on save. A bad value or unknown key is reported with its line and the last good value kept.
 
 ```ini
 [mode]
@@ -277,7 +277,7 @@ title_bar_height = 24
 - Rules match on app ID, title, or both, and can set floating, size, position, tag, monitor, always on top, sticky and no title bar.
 - Everything in dwl's `dwl.conf` and `config.h` has a place here: theme source, gaps, appearance, monitors, input, rules, keys.
 - Live palette from wall for borders and title bars, as dwl does, so they match caliv, which reads the same palette.
-- The shell's own settings stay in caliv (`caliv.conf`, the components, Settings); `wm.conf` holds only the compositor's.
+- The shell's own settings stay in caliv (`caliv.conf`, the components, Settings); `livia.conf` holds only the compositor's.
 
 ### Checks
 
@@ -289,10 +289,10 @@ title_bar_height = 24
 ## 1.0: Switch over
 
 - **Headless tests.** wlroots' headless backend runs the compositor without a screen. A script opens windows, switches modes, snaps, minimizes, adds and removes a fake output, reloads the config, and checks nothing crashes, under ASan and UBSan. caliv runs in the same session, so its backend sees every change, and restarting caliv mid-test changes nothing for the windows.
-- **Fuzzing** what comes from elsewhere: `wm.conf`, the remembered-places file.
+- **Fuzzing** what comes from elsewhere: `livia.conf`, the remembered-places file.
 - **Line count** checked against the budget, without generated headers.
 - **Weeks as the daily driver**, started from a TTY beside dwl, with Steam and games in use.
-- **The switch:** the session and `login` start `wm`, dwl's directory is removed, PLAN.md's project list updated. Then `dwl-ipc-unstable-v2` comes out of `wm/` and caliv's dwl backend out of caliv. READMEs: wm's (keys, config, rules, the checks) and caliv's (the backend, the mode, the taskbar layout). Tag `wm-1.0.0`.
+- **The switch:** the session and `login` start `livia`, dwl's directory is removed, PLAN.md's project list updated. Then `dwl-ipc-unstable-v2` comes out of `livia/` and caliv's dwl backend out of caliv. READMEs: livia's (keys, config, rules, the checks) and caliv's (the backend, the mode, the taskbar layout). Tag `livia-1.0.0`.
 
 ## Later, not scheduled
 
@@ -306,7 +306,6 @@ Extensions and effects. None of these count toward the 5,000 lines; each goes in
 
 ## Open questions
 
-- **The name.**
 - **Tags in floating mode.** Kept but hidden, like Windows' virtual desktops, reachable with super + number (the lean: switching modes never loses which window was on which tag), or one desktop with every window in the taskbar.
 - **Minimized windows in tiling mode.** caliv's tiling-mode bar has no window list, so either minimizing is off in tiling mode, or switching to tiling restores every minimized window.
 - **Where to start.** tinywl (about 1,000 lines, already has floating moves and resizes) grown up, or dwl cut down. The lean is tinywl: it starts floating-first, and dwl's tiling assumptions don't have to be removed. `dwl.c` stays the reference for every protocol.

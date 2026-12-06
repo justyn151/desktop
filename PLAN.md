@@ -424,9 +424,9 @@ These are the pieces a laptop daily driver needs that aren't one of the 31 proje
 
 ---
 
-## Phase 7: Our own compositor (very last)
+## Phase 7: Our own compositor, livia (very last)
 
-Noted 2026-11-30: replace dwl with a compositor of our own, after everything else is done. dwl stays the daily driver until the new one can take over without losing anything.
+Noted 2026-11-30: replace dwl with a compositor of our own, after everything else is done. It's called livia (named 2026-12-06), and may be moved forward if needed. dwl stays the daily driver until the new one can take over without losing anything.
 
 The versions, from 0.1 to 1.0, are in [docs/compositor-roadmap.md](docs/compositor-roadmap.md).
 
@@ -465,7 +465,7 @@ What it has to be:
 - **Super + Tab:** an overview of all workspaces and their windows, zoomed out, to pick one or drag windows between workspaces, in both modes, drawn by the compositor zooming out the live windows as niri does. It replaces dwl's super + Tab (back to the previous tag).
 - **Tiling mode takes after niri** for both: niri's recent-windows switcher and its zoomed-out overview are the models for how they look and move. Floating mode can use the same two views, closer to Windows' Alt + Tab and Task View.
 
-Open questions: the name; what tags become in floating mode (hidden and kept, like virtual desktops in Windows, or one desktop with every window); whether to start from dwl and cut it down or from tinywl and grow it (tinywl is about 1,000 lines and already has floating moves and resizes); and how far under 5,000 lines the protocols in step 4 allow. A rough budget (2026-11-30) is in the roadmap: about 4,200 lines.
+Open questions: what tags become in floating mode (hidden and kept, like virtual desktops in Windows, or one desktop with every window); whether to start from dwl and cut it down or from tinywl and grow it (tinywl is about 1,000 lines and already has floating moves and resizes); and how far under 5,000 lines the protocols in step 4 allow. A rough budget (2026-11-30) is in the roadmap: about 4,200 lines.
 
 **On idle RAM (1.3 to 1.5 GiB):** a new compositor alone won't change much. Measured 2026-11-30, dwl's own private memory is about 30 MB; most of its resident size, and deal's and Xwayland's, is the shared GPU driver libraries (Mesa) every GPU program maps, which `free` partly counts once per page. Xwayland is about 55 MB private and only needs to run while an X11 app is open (wlroots can start it lazily). Finding the rest is a measuring job of its own: `smem` or `/proc/*/smaps_rollup` per process at an idle boot, plus `Shmem` in `/proc/meminfo` (GPU buffers and tmpfs, 0.8 GiB with Steam running).
 
