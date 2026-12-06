@@ -190,7 +190,7 @@ The config file, its parser and the `~/Pictures/Screenshots` default landed earl
 
 - `make install` installs `shot` and a sample `shot.conf`, following bar's `PREFIX`/`BINDIR`/`DESTDIR` conventions. Add `!/shot/shot.conf` and `/shot/shot` to `.gitignore`.
 
-- Done early: a notification for every capture (`[save] notify`, on by default), with the image when it's saved; its buttons open it in view, show it in files or delete it. caliv shows screenshots with a large preview.
+- Done early: a notification for every capture (`[save] notify`, on by default), with the image when it's saved; its buttons open it in view, show it in files or delete it. callia shows screenshots with a large preview.
 
 Manual checks: each binding saves into `~/Pictures/Screenshots` with the configured name; a config typo reports the line number and falls back to defaults; `compression = 0` produces a visibly larger file.
 

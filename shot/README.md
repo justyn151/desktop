@@ -54,7 +54,7 @@ A clipboard needs a process to hand the data to whoever pastes, so shot forks a 
 
 ## Notification
 
-Every capture is announced through the notification server ([caliv](../caliv/README.md), or any other), unless `[save] notify = false`. A saved one shows "Screenshot saved" with the path and the image; a click on it opens it in [view](../view/README.md), and its buttons open it, show it in [files](../files/README.md), or delete the file and close the notification. A capture that was only copied shows "Screenshot copied" for a moment. Captures written to stdout aren't announced.
+Every capture is announced through the notification server ([callia](../callia/README.md), or any other), unless `[save] notify = false`. A saved one shows "Screenshot saved" with the path and the image; a click on it opens it in [view](../view/README.md), and its buttons open it, show it in [files](../files/README.md), or delete the file and close the notification. A capture that was only copied shows "Screenshot copied" for a moment. Captures written to stdout aren't announced.
 
 The buttons need a process that listens for them, so shot forks one more small background process, detached like the clipboard's. It exits when the notification closes, or after an hour. Without a notification server the call fails in that process and shot doesn't notice.
 

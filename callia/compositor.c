@@ -1,0 +1,412 @@
+#define _GNU_SOURCE
+#include "callia.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+#include <lauxlib.h>
+#include <lua.h>
+#include <wayland-client.h>
+
+#include "dwl-ipc-unstable-v2-client-protocol.h"
+
+/* The compositor service: workspaces, the focused window and the layout,
+   per output. Components see only the `compositor` table; behind it is
+   one backend per compositor. This is dwl's, over dwl-ipc-unstable-v2; the
+   new compositor's (ext-workspace-v1 and foreign toplevels) comes with it. */
+
+#define MAX_TAGS 32
+
+struct tag {
+    bool active, urgent, focused;
+    uint32_t clients;
+};
+
+struct monitor {
+    struct wl_list link;
+    struct wl_output *wl_output;
+    struct zdwl_ipc_output_v2 *ipc;
+    bool active; /* Focused. */
+    struct tag tags[MAX_TAGS];
+    char *title, *app_id, *layout;
+    bool fullscreen, floating;
+    /* What arrives before frame, applied then. */
+    struct monitor_state {
+        bool active;
+        struct tag tags[MAX_TAGS];
+        char *title, *app_id, *layout;
+        bool fullscreen, floating;
+    } pending;
+};
+
+static struct {
+    struct zdwl_ipc_manager_v2 *manager;
+    uint32_t tag_count;
+    struct wl_list monitors;
+    bool ready;
+} dwl = {.monitors = {&dwl.monitors, &dwl.monitors}};
+
+static void replace(char **slot, const char *text)
+{
+    free(*slot);
+    *slot = text ? strdup(text) : NULL;
+}
+
+static void ipc_toggle_visibility(void *data, struct zdwl_ipc_output_v2 *ipc)
+{
+    (void)data, (void)ipc;
+}
+
+static void ipc_active(void *data, struct zdwl_ipc_output_v2 *ipc, uint32_t active)
+{
+    (void)ipc;
+    struct monitor *monitor = data;
+    monitor->pending.active = active != 0;
+}
+
+static void ipc_tag(void *data, struct zdwl_ipc_output_v2 *ipc, uint32_t index, uint32_t state, uint32_t clients,
+                    uint32_t focused)
+{
+    (void)ipc;
+    struct monitor *monitor = data;
+    if (index >= MAX_TAGS)
+        return;
+    monitor->pending.tags[index] = (struct tag){
+        .active = state & ZDWL_IPC_OUTPUT_V2_TAG_STATE_ACTIVE,
+        .urgent = state & ZDWL_IPC_OUTPUT_V2_TAG_STATE_URGENT,
+        .focused = focused != 0,
+        .clients = clients,
+    };
+}
+
+static void ipc_layout(void *data, struct zdwl_ipc_output_v2 *ipc, uint32_t layout)
+{
+    (void)data, (void)ipc, (void)layout;
+}
+
+static void ipc_title(void *data, struct zdwl_ipc_output_v2 *ipc, const char *title)
+{
+    (void)ipc;
+    struct monitor *monitor = data;
+    replace(&monitor->pending.title, title);
+}
+
+static void ipc_appid(void *data, struct zdwl_ipc_output_v2 *ipc, const char *app_id)
+{
+    (void)ipc;
+    struct monitor *monitor = data;
+    replace(&monitor->pending.app_id, app_id);
+}
+
+static void ipc_layout_symbol(void *data, struct zdwl_ipc_output_v2 *ipc, const char *layout)
+{
+    (void)ipc;
+    struct monitor *monitor = data;
+    replace(&monitor->pending.layout, layout);
+}
+
+static void ipc_fullscreen(void *data, struct zdwl_ipc_output_v2 *ipc, uint32_t fullscreen)
+{
+    (void)ipc;
+    struct monitor *monitor = data;
+    monitor->pending.fullscreen = fullscreen != 0;
+}
+
+static void ipc_floating(void *data, struct zdwl_ipc_output_v2 *ipc, uint32_t floating)
+{
+    (void)ipc;
+    struct monitor *monitor = data;
+    monitor->pending.floating = floating != 0;
+}
+
+static void ipc_focused_geometry(void *data, struct zdwl_ipc_output_v2 *ipc, int32_t x, int32_t y, int32_t width,
+                                 int32_t height)
+{
+    (void)data, (void)ipc, (void)x, (void)y, (void)width, (void)height;
+}
+
+static bool same_text(const char *a, const char *b)
+{
+    return strcmp(a ? a : "", b ? b : "") == 0;
+}
+
+/* Everything for this output has arrived: show it, if anything changed. */
+static void ipc_frame(void *data, struct zdwl_ipc_output_v2 *ipc)
+{
+    (void)ipc;
+    struct monitor *monitor = data;
+    struct monitor_state *p = &monitor->pending;
+    bool changed = !dwl.ready || p->active != monitor->active || p->fullscreen != monitor->fullscreen ||
+                   p->floating != monitor->floating || memcmp(p->tags, monitor->tags, sizeof p->tags) != 0 ||
+                   !same_text(p->title, monitor->title) || !same_text(p->app_id, monitor->app_id) ||
+                   !same_text(p->layout, monitor->layout);
+    monitor->active = p->active;
+    monitor->fullscreen = p->fullscreen;
+    monitor->floating = p->floating;
+    memcpy(monitor->tags, p->tags, sizeof p->tags);
+    replace(&monitor->title, p->title);
+    replace(&monitor->app_id, p->app_id);
+    replace(&monitor->layout, p->layout);
+    dwl.ready = true;
+    if (changed)
+        services_changed(WATCH_COMPOSITOR);
+}
+
+static const struct zdwl_ipc_output_v2_listener ipc_listener = {
+    .toggle_visibility = ipc_toggle_visibility,
+    .active = ipc_active,
+    .tag = ipc_tag,
+    .layout = ipc_layout,
+    .title = ipc_title,
+    .appid = ipc_appid,
+    .layout_symbol = ipc_layout_symbol,
+    .frame = ipc_frame,
+    .fullscreen = ipc_fullscreen,
+    .floating = ipc_floating,
+    .focused_geometry = ipc_focused_geometry,
+};
+
+static void manager_tags(void *data, struct zdwl_ipc_manager_v2 *manager, uint32_t amount)
+{
+    (void)data, (void)manager;
+    dwl.tag_count = amount < MAX_TAGS ? amount : MAX_TAGS;
+}
+
+static void manager_layout(void *data, struct zdwl_ipc_manager_v2 *manager, const char *name)
+{
+    (void)data, (void)manager, (void)name;
+}
+
+static const struct zdwl_ipc_manager_v2_listener manager_listener = {.tags = manager_tags, .layout = manager_layout};
+
+static void monitor_watch(struct monitor *monitor)
+{
+    if (!dwl.manager || monitor->ipc)
+        return;
+    monitor->ipc = zdwl_ipc_manager_v2_get_output(dwl.manager, monitor->wl_output);
+    zdwl_ipc_output_v2_add_listener(monitor->ipc, &ipc_listener, monitor);
+}
+
+bool compositor_bind(struct wl_registry *registry, uint32_t name, const char *interface, uint32_t version)
+{
+    if (strcmp(interface, zdwl_ipc_manager_v2_interface.name) != 0 || dwl.manager)
+        return false;
+    dwl.manager = wl_registry_bind(registry, name, &zdwl_ipc_manager_v2_interface, version < 2 ? version : 2);
+    zdwl_ipc_manager_v2_add_listener(dwl.manager, &manager_listener, NULL);
+    struct monitor *monitor;
+    wl_list_for_each(monitor, &dwl.monitors, link) monitor_watch(monitor);
+    return true;
+}
+
+void compositor_output_add(struct wl_output *wl_output)
+{
+    struct monitor *monitor = calloc(1, sizeof *monitor);
+    if (!monitor)
+        return;
+    monitor->wl_output = wl_output;
+    wl_list_insert(dwl.monitors.prev, &monitor->link);
+    monitor_watch(monitor);
+}
+
+static void monitor_free(struct monitor *monitor)
+{
+    if (monitor->ipc)
+        zdwl_ipc_output_v2_release(monitor->ipc);
+    free(monitor->title);
+    free(monitor->app_id);
+    free(monitor->layout);
+    free(monitor->pending.title);
+    free(monitor->pending.app_id);
+    free(monitor->pending.layout);
+    wl_list_remove(&monitor->link);
+    free(monitor);
+}
+
+void compositor_output_remove(struct wl_output *wl_output)
+{
+    struct monitor *monitor;
+    wl_list_for_each(monitor, &dwl.monitors, link) {
+        if (monitor->wl_output == wl_output) {
+            monitor_free(monitor);
+            services_changed(WATCH_COMPOSITOR);
+            return;
+        }
+    }
+}
+
+void compositor_finish(void)
+{
+    struct monitor *monitor, *next;
+    wl_list_for_each_safe(monitor, next, &dwl.monitors, link) monitor_free(monitor);
+    if (dwl.manager)
+        zdwl_ipc_manager_v2_release(dwl.manager);
+    dwl.manager = NULL;
+}
+
+/* Lua */
+
+/* The monitor a call means: the build's screen, else the focused one. */
+static struct monitor *monitor_for(lua_State *L)
+{
+    const char *screen = script_screen(L);
+    struct monitor *monitor, *focused = NULL;
+    wl_list_for_each(monitor, &dwl.monitors, link) {
+        const char *name = output_name(monitor->wl_output);
+        if (screen && name && strcmp(screen, name) == 0)
+            return monitor;
+        if (monitor->active && !focused)
+            focused = monitor;
+    }
+    if (!focused && !wl_list_empty(&dwl.monitors))
+        focused = wl_container_of(dwl.monitors.next, focused, link);
+    return focused;
+}
+
+static void set_bool(lua_State *L, const char *key, bool value)
+{
+    lua_pushboolean(L, value);
+    lua_setfield(L, -2, key);
+}
+
+/* compositor.workspaces(): { index, active, occupied, urgent, focused,
+   windows } for each, in order. */
+static int compositor_workspaces(lua_State *L)
+{
+    script_reads(L, WATCH_COMPOSITOR);
+    struct monitor *monitor = monitor_for(L);
+    lua_createtable(L, (int)dwl.tag_count, 0);
+    for (uint32_t i = 0; monitor && dwl.ready && i < dwl.tag_count; ++i) {
+        const struct tag *tag = &monitor->tags[i];
+        lua_createtable(L, 0, 6);
+        lua_pushinteger(L, i + 1);
+        lua_setfield(L, -2, "index");
+        set_bool(L, "active", tag->active);
+        set_bool(L, "occupied", tag->clients > 0);
+        set_bool(L, "urgent", tag->urgent);
+        set_bool(L, "focused", tag->focused);
+        lua_pushinteger(L, tag->clients);
+        lua_setfield(L, -2, "windows");
+        lua_rawseti(L, -2, (lua_Integer)i + 1);
+    }
+    return 1;
+}
+
+/* compositor.window(): the focused window on the screen, { title, app_id,
+   fullscreen, floating }, or nil. */
+static int compositor_window(lua_State *L)
+{
+    script_reads(L, WATCH_COMPOSITOR);
+    struct monitor *monitor = monitor_for(L);
+    if (!monitor || ((!monitor->title || !*monitor->title) && (!monitor->app_id || !*monitor->app_id))) {
+        lua_pushnil(L);
+        return 1;
+    }
+    lua_createtable(L, 0, 4);
+    lua_pushstring(L, monitor->title ? monitor->title : "");
+    lua_setfield(L, -2, "title");
+    lua_pushstring(L, monitor->app_id ? monitor->app_id : "");
+    lua_setfield(L, -2, "app_id");
+    set_bool(L, "fullscreen", monitor->fullscreen);
+    set_bool(L, "floating", monitor->floating);
+    return 1;
+}
+
+static int compositor_layout(lua_State *L)
+{
+    script_reads(L, WATCH_COMPOSITOR);
+    struct monitor *monitor = monitor_for(L);
+    lua_pushstring(L, monitor && monitor->layout ? monitor->layout : "");
+    return 1;
+}
+
+/* compositor.focused(): whether the screen is the focused output. */
+static int compositor_focused(lua_State *L)
+{
+    script_reads(L, WATCH_COMPOSITOR);
+    struct monitor *monitor = monitor_for(L);
+    lua_pushboolean(L, monitor && monitor->active);
+    return 1;
+}
+
+static int compositor_available(lua_State *L)
+{
+    script_reads(L, WATCH_COMPOSITOR);
+    lua_pushboolean(L, dwl.manager != NULL && dwl.ready);
+    return 1;
+}
+
+static uint32_t workspace_bit(lua_State *L, int index)
+{
+    lua_Integer i = luaL_checkinteger(L, index);
+    if (i < 1 || (dwl.tag_count && i > (lua_Integer)dwl.tag_count) || i > MAX_TAGS)
+        luaL_argerror(L, index, "no such workspace");
+    return 1u << (i - 1);
+}
+
+static struct monitor *acting_monitor(lua_State *L, const char *what)
+{
+    script_no_binding(L, what);
+    struct monitor *monitor = monitor_for(L);
+    return monitor && monitor->ipc ? monitor : NULL;
+}
+
+/* compositor.view(i): show workspace i alone. */
+static int compositor_view(lua_State *L)
+{
+    struct monitor *monitor = acting_monitor(L, "compositor.view()");
+    uint32_t bit = workspace_bit(L, 1);
+    if (monitor)
+        zdwl_ipc_output_v2_set_tags(monitor->ipc, bit, 0);
+    return 0;
+}
+
+/* compositor.toggle_view(i): add workspace i to the view, or take it away,
+   leaving at least one. */
+static int compositor_toggle_view(lua_State *L)
+{
+    struct monitor *monitor = acting_monitor(L, "compositor.toggle_view()");
+    uint32_t bit = workspace_bit(L, 1);
+    if (!monitor)
+        return 0;
+    uint32_t mask = 0;
+    for (uint32_t i = 0; i < dwl.tag_count; ++i)
+        mask |= monitor->tags[i].active ? 1u << i : 0;
+    if (mask ^ bit)
+        zdwl_ipc_output_v2_set_tags(monitor->ipc, mask ^ bit, 0);
+    return 0;
+}
+
+/* compositor.move_window(i): the focused window to workspace i. */
+static int compositor_move_window(lua_State *L)
+{
+    struct monitor *monitor = acting_monitor(L, "compositor.move_window()");
+    uint32_t bit = workspace_bit(L, 1);
+    if (monitor)
+        zdwl_ipc_output_v2_set_client_tags(monitor->ipc, 0, bit);
+    return 0;
+}
+
+/* compositor.set_layout(i): dwl's layout by its index from 1. */
+static int compositor_set_layout(lua_State *L)
+{
+    struct monitor *monitor = acting_monitor(L, "compositor.set_layout()");
+    lua_Integer i = luaL_checkinteger(L, 1);
+    if (i < 1 || i > 64)
+        return luaL_argerror(L, 1, "no such layout");
+    if (monitor)
+        zdwl_ipc_output_v2_set_layout(monitor->ipc, (uint32_t)(i - 1));
+    return 0;
+}
+
+void compositor_lua(lua_State *L)
+{
+    static const luaL_Reg functions[] = {
+        {"workspaces", compositor_workspaces}, {"window", compositor_window},
+        {"layout", compositor_layout},         {"focused", compositor_focused},
+        {"available", compositor_available},   {"view", compositor_view},
+        {"toggle_view", compositor_toggle_view}, {"move_window", compositor_move_window},
+        {"set_layout", compositor_set_layout}, {NULL, NULL},
+    };
+    luaL_newlib(L, functions);
+    lua_setglobal(L, "compositor");
+}

@@ -112,8 +112,8 @@ dwl -s 'exec bar'
 ```
 
 The default key table binds **Super+D** to `run` on the session's `PATH`
-and **Super+W** to caliv's wallpaper picker (`caliv msg wallpapers toggle`),
-or wall's browser when caliv isn't running. The browser opens centered and
+and **Super+W** to callia's wallpaper picker (`callia msg wallpapers toggle`),
+or wall's browser when callia isn't running. The browser opens centered and
 floating on the current monitor, like the Wi-Fi selector, and can be resized.
 `blue`, the Bluetooth manager (app ID `blue`), opens the same way. So does
 `page`, the document viewer (app ID `page`), over whatever has focus; opened

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Settings
+Comment=The desktop's look and motion
+Exec=callia app settings
+Icon=preferences-system
+Categories=Settings;DesktopSettings;
+Keywords=look;glass;corners;animation;theme;callia;

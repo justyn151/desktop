@@ -1,0 +1,1553 @@
+#define _GNU_SOURCE
+#include "callia.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <time.h>
+
+#include <EGL/egl.h>
+#include <EGL/eglext.h>
+#include <GLES2/gl2.h>
+#include <wayland-client.h>
+#include <wayland-egl.h>
+
+#include <cairo.h>
+#include <librsvg/rsvg.h>
+
+#include "desk.h"
+
+#ifndef EGL_PLATFORM_SURFACELESS_MESA
+#define EGL_PLATFORM_SURFACELESS_MESA 0x31DD
+#endif
+
+/* Textures not drawn for this long are dropped by render_trim. */
+#define TEXT_SECONDS 30
+#define IMAGE_SECONDS 120
+#define IMAGE_BYTES (128u << 20)
+
+struct RenderTarget {
+    struct wl_egl_window *window;
+    EGLSurface surface;
+    int width, height;
+    bool interval_set;
+};
+
+struct font_entry {
+    char *pattern;
+    double pixel_size;
+    DeskFont *font; /* NULL when it wouldn't open; not retried. */
+};
+
+struct text_entry {
+    char *font;
+    double pixel_size;
+    char *text;
+    GLuint texture;
+    int width, height; /* Texture pixels, with pad on every side. */
+    int pad;
+    int line_height;
+    double used;
+};
+
+struct image_entry {
+    char *path;
+    bool failed;
+    int width, height;
+    unsigned char *pixels; /* Until uploaded. */
+    GLuint texture;
+    double used;
+};
+
+static struct {
+    EGLDisplay display;
+    EGLConfig config;
+    EGLContext context;
+    bool surfaceless, es3;
+    bool ready; /* Shaders built. */
+    GLuint program, quad;
+    GLint a_corner;
+    GLint u_box, u_view, u_uv, u_rect, u_radius, u_fill, u_fill2, u_dir, u_gradient, u_border, u_border_color,
+        u_mode, u_texture, u_opacity, u_mx, u_my, u_mw, u_clips, u_view_f, u_old, u_map, u_new_uv, u_old_uv,
+        u_progress;
+    GLint u_clip_inv[2], u_clip_rect[2], u_clip_radius[2], u_clip_circle[2];
+    int view_width, view_height;
+
+    struct font_entry *fonts;
+    size_t font_count;
+    struct text_entry *texts;
+    size_t text_count, text_capacity;
+    struct image_entry *images;
+    size_t image_count, image_capacity;
+} gl;
+
+/* EGL */
+
+static bool egl_fail(char *error, size_t size, const char *what)
+{
+    snprintf(error, size, "%s (EGL error 0x%04x)", what, (unsigned)eglGetError());
+    return false;
+}
+
+bool render_init(struct wl_display *display, char *error, size_t error_size)
+{
+    gl.surfaceless = display == NULL;
+    gl.display = display ? eglGetPlatformDisplay(EGL_PLATFORM_WAYLAND_KHR, display, NULL)
+                         : eglGetPlatformDisplay(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY, NULL);
+    if (gl.display == EGL_NO_DISPLAY || !eglInitialize(gl.display, NULL, NULL))
+        return egl_fail(error, error_size, "can't start EGL");
+    if (!eglBindAPI(EGL_OPENGL_ES_API))
+        return egl_fail(error, error_size, "EGL has no OpenGL ES");
+    const EGLint attributes[] = {
+        EGL_SURFACE_TYPE, gl.surfaceless ? EGL_PBUFFER_BIT : EGL_WINDOW_BIT,
+        EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT,
+        EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8,
+        EGL_NONE,
+    };
+    EGLint count = 0;
+    if (!eglChooseConfig(gl.display, attributes, &gl.config, 1, &count) || count == 0)
+        return egl_fail(error, error_size, "no EGL configuration with 8-bit RGBA and OpenGL ES 2");
+    /* ES 3 when there is one: mipmaps for images of any size. */
+    const EGLint es3[] = {EGL_CONTEXT_MAJOR_VERSION, 3, EGL_NONE};
+    const EGLint es2[] = {EGL_CONTEXT_MAJOR_VERSION, 2, EGL_NONE};
+    gl.context = eglCreateContext(gl.display, gl.config, EGL_NO_CONTEXT, es3);
+    gl.es3 = gl.context != EGL_NO_CONTEXT;
+    if (!gl.es3)
+        gl.context = eglCreateContext(gl.display, gl.config, EGL_NO_CONTEXT, es2);
+    if (gl.context == EGL_NO_CONTEXT)
+        return egl_fail(error, error_size, "can't create an OpenGL ES context");
+    return true;
+}
+
+static void texts_clear(void);
+static void images_clear(void);
+
+void render_finish(void)
+{
+    if (gl.display == EGL_NO_DISPLAY || !gl.display)
+        return;
+    eglMakeCurrent(gl.display, EGL_NO_SURFACE, EGL_NO_SURFACE, gl.context);
+    texts_clear();
+    images_clear();
+    rich_clear();
+    for (size_t i = 0; i < gl.font_count; ++i) {
+        desk_font_close(gl.fonts[i].font);
+        free(gl.fonts[i].pattern);
+    }
+    free(gl.fonts);
+    if (gl.ready) {
+        glDeleteProgram(gl.program);
+        glDeleteBuffers(1, &gl.quad);
+    }
+    eglMakeCurrent(gl.display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+    eglDestroyContext(gl.display, gl.context);
+    eglTerminate(gl.display);
+    memset(&gl, 0, sizeof gl);
+}
+
+RenderTarget *render_target_open(struct wl_surface *surface, int width, int height, char *error, size_t error_size)
+{
+    RenderTarget *target = calloc(1, sizeof *target);
+    if (!target) {
+        snprintf(error, error_size, "out of memory");
+        return NULL;
+    }
+    target->window = wl_egl_window_create(surface, width, height);
+    if (!target->window) {
+        snprintf(error, error_size, "can't create the EGL window");
+        free(target);
+        return NULL;
+    }
+    target->surface = eglCreatePlatformWindowSurface(gl.display, gl.config, target->window, NULL);
+    if (target->surface == EGL_NO_SURFACE) {
+        egl_fail(error, error_size, "can't create the EGL surface");
+        wl_egl_window_destroy(target->window);
+        free(target);
+        return NULL;
+    }
+    target->width = width;
+    target->height = height;
+    return target;
+}
+
+void render_target_close(RenderTarget *target)
+{
+    if (!target)
+        return;
+    eglMakeCurrent(gl.display, EGL_NO_SURFACE, EGL_NO_SURFACE, gl.context);
+    eglDestroySurface(gl.display, target->surface);
+    wl_egl_window_destroy(target->window);
+    free(target);
+}
+
+/* Shaders */
+
+static const char vertex_source[] =
+    "attribute vec2 a_corner;\n"
+    "uniform vec4 u_box;\n"  /* The quad: x, y, width, height in buffer pixels. */
+    "uniform vec2 u_view;\n"
+    "uniform vec4 u_uv;\n"   /* Texture coordinates at the quad's corners. */
+    "uniform vec3 u_mx;\n"   /* The transform's rows: screen = (mx·p, my·p) / (mw·p). */
+    "uniform vec3 u_my;\n"
+    "uniform vec3 u_mw;\n"
+    "varying vec2 v_pos;\n"
+    "varying vec2 v_uv;\n"
+    "void main() {\n"
+    "    vec2 p = u_box.xy + a_corner * u_box.zw;\n"
+    "    v_pos = p;\n"
+    "    v_uv = mix(u_uv.xy, u_uv.zw, a_corner);\n"
+    "    vec3 p1 = vec3(p, 1.0);\n"
+    "    float w = dot(u_mw, p1);\n"
+    "    vec2 ndc = vec2(dot(u_mx, p1), dot(u_my, p1)) / u_view * 2.0 - w;\n"
+    "    gl_Position = vec4(ndc.x, -ndc.y, 0.0, w);\n"
+    "}\n";
+
+/* One shader for every shape: a rounded rectangle as a signed distance, with
+   a border, a gradient, and a texture for text (coverage tinted by u_fill)
+   or images (premultiplied RGBA, cut to the rounded shape). */
+static const char fragment_source[] =
+    "#ifdef GL_FRAGMENT_PRECISION_HIGH\n"
+    "precision highp float;\n"
+    "#else\n"
+    "precision mediump float;\n"
+    "#endif\n"
+    "varying vec2 v_pos;\n"
+    "varying vec2 v_uv;\n"
+    "uniform vec4 u_rect;\n"         /* The shape: x, y, width, height. */
+    "uniform vec4 u_radius;\n"       /* Top-left, top-right, bottom-right, bottom-left. */
+    "uniform vec4 u_fill;\n"         /* Premultiplied. */
+    "uniform vec4 u_fill2;\n"
+    "uniform vec2 u_dir;\n"
+    "uniform float u_gradient;\n"
+    "uniform float u_border;\n"
+    "uniform vec4 u_border_color;\n"
+    "uniform float u_mode;\n"        /* 0 shape, 1 text, 2 image, 3 shadow (u_border is its sigma), 4 arc. */
+    /* Up to two shaped clips, each in its own widget's frame: a rounded
+       rectangle (its radius) and a circle (center, radius; < 0 none). */
+    "uniform float u_clips;\n"
+    "uniform mat3 u_clip_inv[2];\n"
+    "uniform vec4 u_clip_rect[2];\n"
+    "uniform vec4 u_clip_radius[2];\n"
+    "uniform vec3 u_clip_circle[2];\n"
+    "uniform vec2 u_view_f;\n"
+    "uniform sampler2D u_texture;\n"
+    "uniform float u_opacity;\n"
+    /* Mode 5, an image's transition: the old image, the map (r: edges,
+       g: when each pixel is revealed, b: the subject), where each image's
+       texture coordinates span, and the progress. */
+    "uniform sampler2D u_old;\n"
+    "uniform sampler2D u_map;\n"
+    "uniform vec4 u_new_uv;\n"
+    "uniform vec4 u_old_uv;\n"
+    "uniform float u_progress;\n"
+    "float rounded(vec2 at, vec4 rect, vec4 radius) {\n"
+    "    vec2 hs = rect.zw * 0.5;\n"
+    "    vec2 p = at - (rect.xy + hs);\n"
+    "    vec2 rr = p.x > 0.0 ? radius.yz : radius.xw;\n"
+    "    float r = min(p.y > 0.0 ? rr.y : rr.x, min(hs.x, hs.y));\n"
+    "    vec2 q = abs(p) - hs + r;\n"
+    "    return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;\n"
+    "}\n"
+    "float clip_cover(int i, vec2 screen) {\n"
+    "    vec3 local = u_clip_inv[i] * vec3(screen, 1.0);\n"
+    "    if (local.z <= 0.0) return 0.0;\n"
+    "    vec2 at = local.xy / local.z;\n"
+    "    float cover = 1.0;\n"
+    "    if (u_clip_rect[i].z > 0.0)\n"
+    "        cover = clamp(0.5 - rounded(at, u_clip_rect[i], u_clip_radius[i]), 0.0, 1.0);\n"
+    "    if (u_clip_circle[i].z >= 0.0)\n"
+    "        cover *= clamp(0.5 - (length(at - u_clip_circle[i].xy) - u_clip_circle[i].z), 0.0, 1.0);\n"
+    "    return cover;\n"
+    "}\n";
+
+/* The rest, apart for C's string length limit. */
+static const char fragment_main[] =
+    "void main() {\n"
+    "    vec2 hs = u_rect.zw * 0.5;\n"
+    "    vec2 p = v_pos - (u_rect.xy + hs);\n"
+    "    vec2 rr = p.x > 0.0 ? u_radius.yz : u_radius.xw;\n"
+    "    float r = min(p.y > 0.0 ? rr.y : rr.x, min(hs.x, hs.y));\n"
+    "    vec2 q = abs(p) - hs + r;\n"
+    "    float d = min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;\n"
+    "    float cover = clamp(0.5 - d, 0.0, 1.0);\n"
+    "    vec4 color;\n"
+    "    if (u_mode < 0.5) {\n"
+    "        vec4 fill = u_fill;\n"
+    "        if (u_gradient > 0.5) {\n"
+    "            float extent = abs(u_rect.z * u_dir.x) + abs(u_rect.w * u_dir.y);\n"
+    "            float t = clamp(dot(p, u_dir) / max(extent, 1.0) + 0.5, 0.0, 1.0);\n"
+    "            fill = mix(u_fill, u_fill2, t);\n"
+    "        }\n"
+    "        float inner = u_border > 0.0 ? clamp(0.5 - (d + u_border), 0.0, 1.0) : cover;\n"
+    "        color = fill * inner + u_border_color * (cover - inner);\n"
+    "    } else if (u_mode < 1.5) {\n"
+    "        color = u_fill * texture2D(u_texture, v_uv).a;\n"
+    "    } else if (u_mode < 2.5) {\n"
+    "        color = texture2D(u_texture, v_uv) * cover;\n"
+    "    } else if (u_mode > 4.5) {\n"
+    /* Three phases over one progress: the new image's lines sketched over
+       the old one, staggered by their reveal time; then the new image
+       spreads in by reveal time, the subject first, with a dark inked rim
+       along the moving edge. */
+    "        vec2 f = (v_uv - u_new_uv.xy) / max(u_new_uv.zw - u_new_uv.xy, vec2(1e-6));\n"
+    "        vec4 nw = texture2D(u_texture, v_uv);\n"
+    "        vec4 od = texture2D(u_old, mix(u_old_uv.xy, u_old_uv.zw, f));\n"
+    "        vec4 m = texture2D(u_map, v_uv);\n"
+    "        float P = u_progress, t = m.g;\n"
+    "        float sketch = smoothstep(0.0, 0.22, P - t * 0.3);\n"
+    "        float r = (P - 0.28) / 0.72;\n"
+    "        float w = 0.012;\n"
+    "        float reveal = smoothstep(t - w, t + w, r);\n"
+    "        float rim = exp(-pow((r - t) / (w * 1.6), 2.0)) * (1.0 - smoothstep(0.9, 1.0, P)) * step(0.0, r);\n"
+    "        float dim = 0.3 * smoothstep(0.0, 0.3, P);\n"
+    "        vec4 base = mix(od * (1.0 - dim), nw, reveal);\n"
+    "        float line = m.r * sketch * (1.0 - reveal);\n"
+    "        base.rgb = mix(base.rgb, mix(nw.rgb, vec3(base.a), 0.5), line * 0.9);\n"
+    "        base.rgb *= 1.0 - rim * 0.7;\n"
+    "        color = base * cover;\n"
+    "    } else if (u_mode > 3.5) {\n"
+    /* An arc: u_radius is from and to (turns from the top, clockwise) and
+       the thickness; round caps. */
+    "        float t = u_radius.z;\n"
+    "        float ring = min(hs.x, hs.y) - t * 0.5;\n"
+    "        float span = u_radius.y - u_radius.x;\n"
+    "        float ad;\n"
+    "        if (span >= 0.9999) {\n"
+    "            ad = abs(length(p) - ring) - t * 0.5;\n"
+    "        } else {\n"
+    "            float a = atan(p.x, -p.y) / 6.2831853;\n"
+    "            float rel = fract(a - u_radius.x);\n"
+    "            if (rel <= span) {\n"
+    "                ad = abs(length(p) - ring) - t * 0.5;\n"
+    "            } else {\n"
+    "                float a0 = u_radius.x * 6.2831853, a1 = u_radius.y * 6.2831853;\n"
+    "                vec2 c0 = ring * vec2(sin(a0), -cos(a0)), c1 = ring * vec2(sin(a1), -cos(a1));\n"
+    "                ad = min(length(p - c0), length(p - c1)) - t * 0.5;\n"
+    "            }\n"
+    "        }\n"
+    "        color = u_fill * (span > 0.0 ? clamp(0.5 - ad, 0.0, 1.0) : 0.0);\n"
+    "    } else {\n"
+    /* A Gaussian blur of the shape, from the distance: 1 - Φ(d / σ). */
+    "        float x = d / (max(u_border, 0.5) * 1.41421356);\n"
+    "        float t = 1.0 / (1.0 + 0.3275911 * abs(x));\n"
+    "        float e = 1.0 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t\n"
+    "                  + 0.254829592) * t * exp(-x * x);\n"
+    "        color = u_fill * (0.5 - 0.5 * sign(x) * e);\n"
+    "    }\n"
+    "    vec2 screen = vec2(gl_FragCoord.x, u_view_f.y - gl_FragCoord.y);\n"
+    "    if (u_clips > 0.5) color *= clip_cover(0, screen);\n"
+    "    if (u_clips > 1.5) color *= clip_cover(1, screen);\n"
+    "    gl_FragColor = color * u_opacity;\n"
+    "}\n";
+
+static GLuint shader(GLenum type, const char *source, const char *more)
+{
+    GLuint id = glCreateShader(type);
+    const char *sources[2] = {source, more};
+    glShaderSource(id, more ? 2 : 1, sources, NULL);
+    glCompileShader(id);
+    GLint ok = 0;
+    glGetShaderiv(id, GL_COMPILE_STATUS, &ok);
+    if (!ok) {
+        char log[1024] = "";
+        glGetShaderInfoLog(id, sizeof log, NULL, log);
+        fprintf(stderr, "callia: shader: %s\n", log);
+        glDeleteShader(id);
+        return 0;
+    }
+    return id;
+}
+
+static bool gl_ready(void)
+{
+    if (gl.ready)
+        return true;
+    GLuint vertex = shader(GL_VERTEX_SHADER, vertex_source, NULL);
+    GLuint fragment = shader(GL_FRAGMENT_SHADER, fragment_source, fragment_main);
+    if (!vertex || !fragment)
+        return false;
+    gl.program = glCreateProgram();
+    glAttachShader(gl.program, vertex);
+    glAttachShader(gl.program, fragment);
+    glLinkProgram(gl.program);
+    glDeleteShader(vertex);
+    glDeleteShader(fragment);
+    GLint ok = 0;
+    glGetProgramiv(gl.program, GL_LINK_STATUS, &ok);
+    if (!ok) {
+        fprintf(stderr, "callia: the shader program won't link\n");
+        return false;
+    }
+    gl.a_corner = glGetAttribLocation(gl.program, "a_corner");
+#define UNIFORM(name) gl.name = glGetUniformLocation(gl.program, #name)
+    UNIFORM(u_box);
+    UNIFORM(u_view);
+    UNIFORM(u_uv);
+    UNIFORM(u_rect);
+    UNIFORM(u_radius);
+    UNIFORM(u_fill);
+    UNIFORM(u_fill2);
+    UNIFORM(u_dir);
+    UNIFORM(u_gradient);
+    UNIFORM(u_border);
+    UNIFORM(u_border_color);
+    UNIFORM(u_mode);
+    UNIFORM(u_texture);
+    UNIFORM(u_old);
+    UNIFORM(u_map);
+    UNIFORM(u_new_uv);
+    UNIFORM(u_old_uv);
+    UNIFORM(u_progress);
+    UNIFORM(u_opacity);
+    UNIFORM(u_mx);
+    UNIFORM(u_my);
+    UNIFORM(u_mw);
+    UNIFORM(u_clips);
+    UNIFORM(u_view_f);
+#undef UNIFORM
+#define UNIFORM(name)                                                                                                  \
+    gl.name[0] = glGetUniformLocation(gl.program, #name "[0]");                                                         \
+    gl.name[1] = glGetUniformLocation(gl.program, #name "[1]")
+    UNIFORM(u_clip_inv);
+    UNIFORM(u_clip_rect);
+    UNIFORM(u_clip_radius);
+    UNIFORM(u_clip_circle);
+#undef UNIFORM
+    static const GLfloat corners[] = {0, 0, 1, 0, 0, 1, 1, 1};
+    glGenBuffers(1, &gl.quad);
+    glBindBuffer(GL_ARRAY_BUFFER, gl.quad);
+    glBufferData(GL_ARRAY_BUFFER, sizeof corners, corners, GL_STATIC_DRAW);
+    gl.ready = true;
+    return true;
+}
+
+/* Fonts and text */
+
+static DeskFont *font_get(const char *pattern, double pixel_size)
+{
+    pixel_size = round(pixel_size * 64) / 64;
+    for (size_t i = 0; i < gl.font_count; ++i) {
+        if (gl.fonts[i].pixel_size == pixel_size && strcmp(gl.fonts[i].pattern, pattern) == 0)
+            return gl.fonts[i].font;
+    }
+    struct font_entry *grown = realloc(gl.fonts, (gl.font_count + 1) * sizeof *gl.fonts);
+    if (!grown)
+        return NULL;
+    gl.fonts = grown;
+    char error[256];
+    DeskFont *font = desk_font_open(pattern, pixel_size, error, sizeof error);
+    if (!font)
+        fprintf(stderr, "callia: %s\n", error);
+    gl.fonts[gl.font_count++] = (struct font_entry){strdup(pattern), pixel_size, font};
+    return font;
+}
+
+struct DeskFont *render_font(const char *pattern, double pixel_size)
+{
+    return font_get(pattern, pixel_size);
+}
+
+void render_text_size(const char *font_pattern, float size, double scale, const char *text, float *width,
+                      float *height)
+{
+    DeskFont *font = font_get(font_pattern, size * scale);
+    if (!font) {
+        *width = *height = 0;
+        return;
+    }
+    *width = (float)(desk_text_width(font, text, strlen(text)) / scale);
+    *height = (float)(desk_font_metrics(font).height / scale);
+}
+
+float render_text_width(const char *font_pattern, float size, double scale, const char *text, size_t length)
+{
+    DeskFont *font = font_get(font_pattern, size * scale);
+    return font ? (float)(desk_text_width(font, text, length) / scale) : 0;
+}
+
+size_t render_text_offset(const char *font_pattern, float size, double scale, const char *text, float x)
+{
+    DeskFont *font = font_get(font_pattern, size * scale);
+    size_t length = strlen(text);
+    if (!font || x <= 0)
+        return 0;
+    /* The character boundary nearest x. */
+    size_t fit = desk_text_fit(font, text, length, (int)(x * scale));
+    if (fit >= length)
+        return length;
+    const char *next = text + fit;
+    desk_utf8_next(&next, text + length);
+    size_t after = (size_t)(next - text);
+    double left = desk_text_width(font, text, fit) / scale, right = desk_text_width(font, text, after) / scale;
+    return x - left < right - x ? fit : after;
+}
+
+static void text_entry_free(struct text_entry *entry)
+{
+    if (entry->texture)
+        glDeleteTextures(1, &entry->texture);
+    free(entry->font);
+    free(entry->text);
+}
+
+static void texts_clear(void)
+{
+    for (size_t i = 0; i < gl.text_count; ++i)
+        text_entry_free(&gl.texts[i]);
+    free(gl.texts);
+    gl.texts = NULL;
+    gl.text_count = gl.text_capacity = 0;
+}
+
+/* The text rendered white into an alpha texture, at the size it's drawn. */
+static struct text_entry *text_get(const char *font_pattern, double pixel_size, const char *text)
+{
+    for (size_t i = 0; i < gl.text_count; ++i) {
+        struct text_entry *entry = &gl.texts[i];
+        if (entry->pixel_size == pixel_size && strcmp(entry->text, text) == 0 && strcmp(entry->font, font_pattern) == 0) {
+            entry->used = now_seconds();
+            return entry;
+        }
+    }
+    DeskFont *font = font_get(font_pattern, pixel_size);
+    if (!font)
+        return NULL;
+    DeskFontMetrics metrics = desk_font_metrics(font);
+    size_t length = strlen(text);
+    int pad = (int)ceil(pixel_size / 4) + 1;
+    int text_width = desk_text_width(font, text, length);
+    int width = text_width + 2 * pad, height = metrics.height + 2 * pad;
+    if (text_width <= 0 || width > 16384 || height > 16384)
+        return NULL;
+    uint32_t *pixels = calloc((size_t)width * (size_t)height, sizeof *pixels);
+    unsigned char *alpha = malloc((size_t)width * (size_t)height);
+    if (!pixels || !alpha) {
+        free(pixels);
+        free(alpha);
+        return NULL;
+    }
+    DeskCanvas canvas = desk_canvas(pixels, width, height);
+    desk_text_draw(font, &canvas, pad, pad + metrics.ascent, text, length, 0xffffffff);
+    for (size_t i = 0; i < (size_t)width * (size_t)height; ++i)
+        alpha[i] = (unsigned char)(pixels[i] >> 24);
+    free(pixels);
+
+    if (gl.text_count == gl.text_capacity) {
+        size_t capacity = gl.text_capacity ? gl.text_capacity * 2 : 64;
+        struct text_entry *grown = realloc(gl.texts, capacity * sizeof *grown);
+        if (!grown) {
+            free(alpha);
+            return NULL;
+        }
+        gl.texts = grown;
+        gl.text_capacity = capacity;
+    }
+    struct text_entry *entry = &gl.texts[gl.text_count];
+    *entry = (struct text_entry){strdup(font_pattern), pixel_size, strdup(text), 0, width, height, pad,
+                                 metrics.height, now_seconds()};
+    if (!entry->font || !entry->text) {
+        text_entry_free(entry);
+        free(alpha);
+        return NULL;
+    }
+    glGenTextures(1, &entry->texture);
+    glBindTexture(GL_TEXTURE_2D, entry->texture);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_ALPHA, width, height, 0, GL_ALPHA, GL_UNSIGNED_BYTE, alpha);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    free(alpha);
+    gl.text_count++;
+    return entry;
+}
+
+/* Images */
+
+static void images_clear(void)
+{
+    for (size_t i = 0; i < gl.image_count; ++i) {
+        if (gl.images[i].texture)
+            glDeleteTextures(1, &gl.images[i].texture);
+        free(gl.images[i].pixels);
+        free(gl.images[i].path);
+    }
+    free(gl.images);
+    gl.images = NULL;
+    gl.image_count = gl.image_capacity = 0;
+}
+
+/* An SVG drawn at SVG_SIZE pixels on its longer side (icons, mostly),
+   into premultiplied RGBA as desk_image_load gives. */
+#define SVG_SIZE 256
+
+static bool is_svg(const char *path)
+{
+    size_t n = strlen(path);
+    return n > 4 && strcasecmp(path + n - 4, ".svg") == 0;
+}
+
+static bool svg_load(const char *path, DeskImage *image, char *error, size_t error_size)
+{
+    GError *problem = NULL;
+    RsvgHandle *handle = rsvg_handle_new_from_file(path, &problem);
+    if (!handle) {
+        snprintf(error, error_size, "SVG: %s", problem ? problem->message : "can't read it");
+        if (problem)
+            g_error_free(problem);
+        return false;
+    }
+    double w = 0, h = 0;
+    if (!rsvg_handle_get_intrinsic_size_in_pixels(handle, &w, &h) || w <= 0 || h <= 0)
+        w = h = SVG_SIZE;
+    double fit = SVG_SIZE / fmax(w, h);
+    int width = (int)fmax(1, round(w * fit)), height = (int)fmax(1, round(h * fit));
+    cairo_surface_t *surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width, height);
+    cairo_t *cairo = cairo_create(surface);
+    RsvgRectangle viewport = {0, 0, width, height};
+    bool drawn = rsvg_handle_render_document(handle, cairo, &viewport, &problem);
+    cairo_destroy(cairo);
+    g_object_unref(handle);
+    if (!drawn || cairo_surface_status(surface) != CAIRO_STATUS_SUCCESS) {
+        snprintf(error, error_size, "SVG: %s", problem ? problem->message : "can't draw it");
+        if (problem)
+            g_error_free(problem);
+        cairo_surface_destroy(surface);
+        return false;
+    }
+    cairo_surface_flush(surface);
+    unsigned char *pixels = malloc((size_t)width * (size_t)height * 4);
+    if (!pixels) {
+        snprintf(error, error_size, "out of memory");
+        cairo_surface_destroy(surface);
+        return false;
+    }
+    /* Cairo's ARGB32 is premultiplied, a native-endian 32-bit word per pixel. */
+    const unsigned char *data = cairo_image_surface_get_data(surface);
+    int stride = cairo_image_surface_get_stride(surface);
+    for (int y = 0; y < height; ++y) {
+        const uint32_t *row = (const uint32_t *)(data + (size_t)y * (size_t)stride);
+        for (int x = 0; x < width; ++x) {
+            uint32_t p = row[x];
+            unsigned char *out = pixels + ((size_t)y * (size_t)width + (size_t)x) * 4;
+            out[0] = (unsigned char)(p >> 16), out[1] = (unsigned char)(p >> 8), out[2] = (unsigned char)p;
+            out[3] = (unsigned char)(p >> 24);
+        }
+    }
+    cairo_surface_destroy(surface);
+    *image = (DeskImage){.width = (uint32_t)width, .height = (uint32_t)height, .pixels = pixels, .orientation = 1};
+    return true;
+}
+
+/* Any image callia draws: SVG through librsvg, the rest through desk. */
+/* Images given as pixels rather than files, under memory: names. */
+struct memory_image {
+    char *name;
+    unsigned char *pixels; /* Premultiplied RGBA. */
+    int width, height;
+};
+
+static struct memory_image *memory_images;
+static size_t memory_count;
+
+static struct memory_image *memory_find(const char *name)
+{
+    for (size_t i = 0; i < memory_count; ++i) {
+        if (strcmp(memory_images[i].name, name) == 0)
+            return &memory_images[i];
+    }
+    return NULL;
+}
+
+/* Forget a drawn copy, so the next draw takes the new pixels. */
+static void image_forget(const char *path)
+{
+    for (size_t i = 0; i < gl.image_count; ++i) {
+        if (strcmp(gl.images[i].path, path) != 0)
+            continue;
+        if (gl.images[i].texture)
+            glDeleteTextures(1, &gl.images[i].texture);
+        free(gl.images[i].pixels);
+        free(gl.images[i].path);
+        gl.images[i] = gl.images[--gl.image_count];
+        return;
+    }
+}
+
+bool render_image_put(const char *name, const unsigned char *pixels, int width, int height)
+{
+    if (strncmp(name, "memory:", 7) != 0 || width <= 0 || height <= 0)
+        return false;
+    size_t bytes = (size_t)width * (size_t)height * 4;
+    unsigned char *copy = malloc(bytes);
+    if (!copy)
+        return false;
+    memcpy(copy, pixels, bytes);
+    struct memory_image *image = memory_find(name);
+    if (!image) {
+        struct memory_image *grown = realloc(memory_images, (memory_count + 1) * sizeof *grown);
+        char *owned = strdup(name);
+        if (!grown || !owned) {
+            if (grown)
+                memory_images = grown;
+            free(owned);
+            free(copy);
+            return false;
+        }
+        memory_images = grown;
+        image = &memory_images[memory_count++];
+        *image = (struct memory_image){.name = owned};
+    }
+    free(image->pixels);
+    image->pixels = copy;
+    image->width = width;
+    image->height = height;
+    image_forget(name);
+    return true;
+}
+
+bool render_image_known(const char *name)
+{
+    return memory_find(name) != NULL;
+}
+
+void render_image_drop(const char *name)
+{
+    struct memory_image *image = memory_find(name);
+    if (!image)
+        return;
+    free(image->name);
+    free(image->pixels);
+    *image = memory_images[--memory_count];
+    image_forget(name);
+}
+
+static bool image_decode(const char *path, DeskImage *image, char *error, size_t error_size)
+{
+    if (strncmp(path, "memory:", 7) == 0) {
+        const struct memory_image *m = memory_find(path);
+        size_t bytes = m ? (size_t)m->width * (size_t)m->height * 4 : 0;
+        if (!m || !(image->pixels = malloc(bytes))) {
+            snprintf(error, error_size, "no such image");
+            return false;
+        }
+        memcpy(image->pixels, m->pixels, bytes);
+        image->width = (unsigned)m->width;
+        image->height = (unsigned)m->height;
+        image->orientation = 1;
+        return true;
+    }
+    if (is_svg(path))
+        return svg_load(path, image, error, error_size);
+    FILE *file = fopen(path, "rb");
+    if (!file) {
+        snprintf(error, error_size, "can't open it");
+        return false;
+    }
+    bool ok = desk_image_load(file, image, IMAGE_BYTES, DESK_IMAGE_SHRINK, error, error_size);
+    fclose(file);
+    return ok;
+}
+
+/* The image's entry, decoded on first use. Failures are remembered so a
+   missing file isn't read on every layout. */
+static struct image_entry *image_get(const char *path)
+{
+    for (size_t i = 0; i < gl.image_count; ++i) {
+        if (strcmp(gl.images[i].path, path) == 0)
+            return &gl.images[i];
+    }
+    if (gl.image_count == gl.image_capacity) {
+        size_t capacity = gl.image_capacity ? gl.image_capacity * 2 : 16;
+        struct image_entry *grown = realloc(gl.images, capacity * sizeof *grown);
+        if (!grown)
+            return NULL;
+        gl.images = grown;
+        gl.image_capacity = capacity;
+    }
+    struct image_entry *entry = &gl.images[gl.image_count];
+    *entry = (struct image_entry){.path = strdup(path), .failed = true, .used = now_seconds()};
+    if (!entry->path)
+        return NULL;
+    gl.image_count++;
+    DeskImage image;
+    char error[256];
+    if (image_decode(path, &image, error, sizeof error)) {
+        entry->failed = false;
+        entry->width = (int)image.width;
+        entry->height = (int)image.height;
+        entry->pixels = image.pixels;
+    } else {
+        fprintf(stderr, "callia: %s: %s\n", path, error);
+    }
+    return entry;
+}
+
+bool render_image_size(const char *path, int *width, int *height)
+{
+    struct image_entry *entry = image_get(path);
+    if (!entry || entry->failed)
+        return false;
+    *width = entry->width;
+    *height = entry->height;
+    return true;
+}
+
+static GLuint image_texture(struct image_entry *entry)
+{
+    entry->used = now_seconds();
+    if (entry->texture || entry->failed)
+        return entry->texture;
+    if (!entry->pixels) {
+        /* Trimmed: decode again. */
+        DeskImage image;
+        char error[256];
+        if (!image_decode(entry->path, &image, error, sizeof error)) {
+            entry->failed = true;
+            return 0;
+        }
+        entry->pixels = image.pixels;
+        entry->width = (int)image.width;
+        entry->height = (int)image.height;
+    }
+    glGenTextures(1, &entry->texture);
+    glBindTexture(GL_TEXTURE_2D, entry->texture);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, entry->width, entry->height, 0, GL_RGBA, GL_UNSIGNED_BYTE,
+                 entry->pixels);
+    if (gl.es3) {
+        glGenerateMipmap(GL_TEXTURE_2D);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+    } else {
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    }
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    free(entry->pixels);
+    entry->pixels = NULL;
+    return entry->texture;
+}
+
+void render_trim(void)
+{
+    double now = now_seconds();
+    size_t kept = 0;
+    for (size_t i = 0; i < gl.text_count; ++i) {
+        if (now - gl.texts[i].used > TEXT_SECONDS)
+            text_entry_free(&gl.texts[i]);
+        else
+            gl.texts[kept++] = gl.texts[i];
+    }
+    gl.text_count = kept;
+    rich_trim(now);
+    for (size_t i = 0; i < gl.image_count; ++i) {
+        struct image_entry *entry = &gl.images[i];
+        if (now - entry->used > IMAGE_SECONDS && entry->texture) {
+            glDeleteTextures(1, &entry->texture);
+            entry->texture = 0;
+        }
+    }
+}
+
+/* Drawing */
+
+/* A projective transform by rows: x' = (m0 x + m1 y + m2) / w, y' = (m3 x +
+   m4 y + m5) / w, w = m6 x + m7 y + m8. */
+typedef struct {
+    float m[9];
+} Matrix;
+
+static const Matrix identity = {{1, 0, 0, 0, 1, 0, 0, 0, 1}};
+
+static Matrix multiply(Matrix a, Matrix b)
+{
+    Matrix out;
+    for (int r = 0; r < 3; ++r) {
+        for (int c = 0; c < 3; ++c)
+            out.m[3 * r + c] = a.m[3 * r] * b.m[c] + a.m[3 * r + 1] * b.m[3 + c] + a.m[3 * r + 2] * b.m[6 + c];
+    }
+    return out;
+}
+
+static Matrix inverse(Matrix a)
+{
+    const float *m = a.m;
+    Matrix i = {{
+        m[4] * m[8] - m[5] * m[7], m[2] * m[7] - m[1] * m[8], m[1] * m[5] - m[2] * m[4],
+        m[5] * m[6] - m[3] * m[8], m[0] * m[8] - m[2] * m[6], m[2] * m[3] - m[0] * m[5],
+        m[3] * m[7] - m[4] * m[6], m[1] * m[6] - m[0] * m[7], m[0] * m[4] - m[1] * m[3],
+    }};
+    float det = m[0] * i.m[0] + m[1] * i.m[3] + m[2] * i.m[6];
+    if (fabsf(det) < 1e-12f)
+        return identity;
+    for (int k = 0; k < 9; ++k)
+        i.m[k] /= det;
+    return i;
+}
+
+static void set_matrix(const Matrix *matrix)
+{
+    glUniform3f(gl.u_mx, matrix->m[0], matrix->m[1], matrix->m[2]);
+    glUniform3f(gl.u_my, matrix->m[3], matrix->m[4], matrix->m[5]);
+    glUniform3f(gl.u_mw, matrix->m[6], matrix->m[7], matrix->m[8]);
+}
+
+/* A shaped clip: what the fragment shader cuts to, in a widget's frame. */
+struct shaped_clip {
+    Matrix inverse;        /* Screen to the widget's frame. */
+    float rect[4];         /* Rounded rectangle; width 0: none. */
+    float radius[4];
+    float circle[3];       /* Center and radius; radius < 0: none. */
+};
+
+#define MAX_SHAPED_CLIPS 2
+
+struct draw {
+    double scale;
+    /* The scissor in buffer pixels, top-left origin; right and bottom exclusive. */
+    int clip[4];
+    Matrix matrix;
+    bool transformed; /* matrix isn't the identity. */
+    /* The innermost shaped clips, outermost first; older ones fall back
+       to the scissor alone. */
+    struct shaped_clip shaped[MAX_SHAPED_CLIPS];
+    int shaped_count;
+};
+
+static void set_clips(const struct draw *draw)
+{
+    glUniform1f(gl.u_clips, (float)draw->shaped_count);
+    for (int i = 0; i < draw->shaped_count; ++i) {
+        const struct shaped_clip *c = &draw->shaped[i];
+        /* GLSL's mat3 is by columns. */
+        const float *m = c->inverse.m;
+        float columns[9] = {m[0], m[3], m[6], m[1], m[4], m[7], m[2], m[5], m[8]};
+        glUniformMatrix3fv(gl.u_clip_inv[i], 1, GL_FALSE, columns);
+        glUniform4fv(gl.u_clip_rect[i], 1, c->rect);
+        glUniform4fv(gl.u_clip_radius[i], 1, c->radius);
+        glUniform3fv(gl.u_clip_circle[i], 1, c->circle);
+    }
+}
+
+typedef struct {
+    float x, y, w, h;
+} Rect;
+
+static void premultiplied(GLint location, Color color, float opacity)
+{
+    float a = color.a * opacity;
+    glUniform4f(location, color.r * a, color.g * a, color.b * a, a);
+}
+
+static void set_scissor(const int clip[4])
+{
+    int width = clip[2] - clip[0], height = clip[3] - clip[1];
+    glScissor(clip[0], gl.view_height - clip[3], width > 0 ? width : 0, height > 0 ? height : 0);
+}
+
+/* A node's box in buffer pixels, snapped so edges land on pixels. */
+static Rect snapped(const Node *node, double scale)
+{
+    float x0 = (float)round(node->x * scale), y0 = (float)round(node->y * scale);
+    float x1 = (float)round((node->x + node->w) * scale), y1 = (float)round((node->y + node->h) * scale);
+    return (Rect){x0, y0, x1 - x0, y1 - y0};
+}
+
+static void quad(Rect box, Rect shape, const float uv[4])
+{
+    glUniform4f(gl.u_box, box.x, box.y, box.w, box.h);
+    glUniform4f(gl.u_rect, shape.x, shape.y, shape.w, shape.h);
+    glUniform4f(gl.u_uv, uv[0], uv[1], uv[2], uv[3]);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+}
+
+static const float no_uv[4] = {0, 0, 1, 1};
+
+static void draw_shape(const Node *node, Rect r, double scale, float opacity)
+{
+    bool fill = node->background.a > 0 || (node->has_gradient && node->gradient.a > 0);
+    bool border = node->border > 0 && node->border_color.a > 0;
+    if (!fill && !border)
+        return;
+    glUniform1f(gl.u_mode, 0);
+    glUniform4f(gl.u_radius, (float)(node->radius[0] * scale), (float)(node->radius[1] * scale),
+                (float)(node->radius[2] * scale), (float)(node->radius[3] * scale));
+    premultiplied(gl.u_fill, node->background, opacity);
+    if (node->has_gradient) {
+        premultiplied(gl.u_fill2, node->gradient, opacity);
+        double angle = node->gradient_angle * M_PI / 180;
+        glUniform2f(gl.u_dir, (float)cos(angle), (float)sin(angle));
+    }
+    glUniform1f(gl.u_gradient, node->has_gradient ? 1 : 0);
+    glUniform1f(gl.u_border, border ? (float)(node->border * scale) : 0);
+    premultiplied(gl.u_border_color, border ? node->border_color : (Color){0, 0, 0, 0}, opacity);
+    glUniform1f(gl.u_opacity, 1);
+    Rect box = {r.x - 1, r.y - 1, r.w + 2, r.h + 2}; /* Room for the antialiased edge. */
+    quad(box, r, no_uv);
+}
+
+static void draw_shadow(const Node *node, Rect r, double scale, float opacity)
+{
+    const Shadow *shadow = &node->shadow;
+    if (shadow->color.a <= 0)
+        return;
+    float sigma = (float)(shadow->blur * scale / 2), spread = (float)(shadow->spread * scale);
+    Rect shape = {r.x + (float)(shadow->x * scale) - spread, r.y + (float)(shadow->y * scale) - spread,
+                  r.w + 2 * spread, r.h + 2 * spread};
+    if (shape.w <= 0 || shape.h <= 0)
+        return;
+    float reach = 3 * sigma + 1;
+    Rect box = {shape.x - reach, shape.y - reach, shape.w + 2 * reach, shape.h + 2 * reach};
+    glUniform1f(gl.u_mode, 3);
+    float radius[4];
+    for (int i = 0; i < 4; ++i)
+        radius[i] = fmaxf(0, (float)(node->radius[i] * scale) + spread);
+    glUniform4f(gl.u_radius, radius[0], radius[1], radius[2], radius[3]);
+    premultiplied(gl.u_fill, shadow->color, opacity);
+    glUniform1f(gl.u_border, sigma);
+    glUniform1f(gl.u_opacity, 1);
+    quad(box, shape, no_uv);
+}
+
+static void fill_rect(Rect r, Color color, float radius, double scale, float opacity);
+
+/* Lines of runs from the top left, each run its own texture; underlines
+   and links' color from the runs. */
+static void draw_rich(const Node *node, const RichLayout *rich, Rect r, double scale, float opacity)
+{
+    double pixel = round(node->size * scale * 64) / 64;
+    float left = r.x + (float)(node->padding[3] * scale), top = r.y + (float)(node->padding[0] * scale);
+    float line_height = (float)(rich->line_height * scale);
+    for (int l = 0; l < rich->line_count; ++l) {
+        const RichLine *line = &rich->lines[l];
+        float y = (float)round(top + l * line_height);
+        for (int i = 0; i < line->run_count; ++i) {
+            const RichRun *run = &line->runs[i];
+            Color color = run->link >= 0 ? node->link_color : node->color;
+            if (color.a <= 0)
+                continue;
+            float x = (float)round(left + run->x * scale);
+            if (run->underline || run->link >= 0) {
+                float thickness = (float)fmax(1, round(scale));
+                Rect under = {x, (float)round(y + rich->ascent * scale + 2 * scale), (float)(run->width * scale),
+                              thickness};
+                fill_rect(under, color, 0, scale, opacity);
+            }
+            struct text_entry *entry = text_get(run->font, pixel, run->text);
+            if (!entry)
+                continue;
+            glBindTexture(GL_TEXTURE_2D, entry->texture);
+            glUniform1f(gl.u_mode, 1);
+            premultiplied(gl.u_fill, color, opacity);
+            glUniform1f(gl.u_opacity, 1);
+            Rect box = {x - (float)entry->pad, y - (float)entry->pad, (float)entry->width, (float)entry->height};
+            quad(box, box, no_uv);
+        }
+    }
+}
+
+static void draw_text(const Node *node, Rect r, double scale, float opacity)
+{
+    const RichLayout *rich = node_rich(node, scale);
+    if (rich) {
+        draw_rich(node, rich, r, scale, opacity);
+        return;
+    }
+    if (!node->text[0] || node->color.a <= 0)
+        return;
+    struct text_entry *entry = text_get(node->font, round(node->size * scale * 64) / 64, node->text);
+    if (!entry)
+        return;
+    glBindTexture(GL_TEXTURE_2D, entry->texture);
+    glUniform1f(gl.u_mode, 1);
+    premultiplied(gl.u_fill, node->color, opacity);
+    glUniform1f(gl.u_opacity, 1);
+    float x = r.x - (float)entry->pad;
+    float y = (float)round(r.y + (r.h - (float)entry->line_height) / 2) - (float)entry->pad;
+    Rect box = {x, y, (float)entry->width, (float)entry->height};
+    quad(box, box, no_uv);
+}
+
+/* A plain rectangle in buffer pixels, through the shape shader. */
+static void fill_rect(Rect r, Color color, float radius, double scale, float opacity)
+{
+    Node box = {.kind = NODE_BOX, .background = color, .opacity = 1, .scale = 1,
+                .radius = {radius, radius, radius, radius}};
+    draw_shape(&box, r, scale, opacity);
+}
+
+/* An Input: the selection, the text (or its placeholder) moved left by
+   scroll_x, and the cursor while focused, cut to its box. */
+#define DOT "\u2022"
+#define DOT_BYTES (sizeof DOT - 1)
+
+char *render_mask(const char *text)
+{
+    size_t count = 0;
+    for (const char *at = text; *at; ++at)
+        count += ((unsigned char)*at & 0xc0) != 0x80;
+    char *masked = malloc(count * DOT_BYTES + 1);
+    if (!masked)
+        return NULL;
+    for (size_t i = 0; i < count; ++i)
+        memcpy(masked + i * DOT_BYTES, DOT, DOT_BYTES);
+    masked[count * DOT_BYTES] = '\0';
+    return masked;
+}
+
+size_t render_mask_offset(const char *text, size_t offset)
+{
+    size_t count = 0;
+    for (size_t i = 0; i < offset && text[i]; ++i)
+        count += ((unsigned char)text[i] & 0xc0) != 0x80;
+    return count * DOT_BYTES;
+}
+
+size_t render_unmask_offset(const char *text, size_t masked)
+{
+    size_t want = masked / DOT_BYTES, count = 0, i = 0;
+    for (; text[i]; ++i) {
+        if (((unsigned char)text[i] & 0xc0) != 0x80) {
+            if (count == want)
+                return i;
+            ++count;
+        }
+    }
+    return i;
+}
+
+static void draw_input(const Node *node, Rect r, double scale, float opacity)
+{
+    const char *real = node->text ? node->text : "";
+    char *masked = node->secret ? render_mask(real) : NULL;
+    const char *text = masked ? masked : real;
+    size_t text_cursor = masked ? render_mask_offset(real, node->text_cursor) : node->text_cursor;
+    size_t text_anchor = masked ? render_mask_offset(real, node->text_anchor) : node->text_anchor;
+    float shift = (float)(node->scroll_x * scale);
+    float line = (float)(node->size * scale * 1.25);
+    float top = (float)round(r.y + (r.h - line) / 2);
+    size_t start = text_cursor < text_anchor ? text_cursor : text_anchor;
+    size_t end = text_cursor < text_anchor ? text_anchor : text_cursor;
+    if (node->focused && end > start && end <= strlen(text)) {
+        float x0 = (float)(render_text_width(node->font, node->size, scale, text, start) * scale);
+        float x1 = (float)(render_text_width(node->font, node->size, scale, text, end) * scale);
+        fill_rect((Rect){r.x - shift + x0, top, x1 - x0, line}, node->selection_color, 0, scale, opacity);
+    }
+    Node shown = *node;
+    shown.kind = NODE_TEXT;
+    shown.text = text;
+    if (!text[0]) {
+        shown.text = node->placeholder ? node->placeholder : "";
+        shown.color = node->placeholder_color;
+    }
+    Rect at = r;
+    at.x -= shown.text == text ? shift : 0;
+    draw_text(&shown, at, scale, opacity);
+    if (node->focused) {
+        size_t cursor = text_cursor <= strlen(text) ? text_cursor : strlen(text);
+        float x = (float)(render_text_width(node->font, node->size, scale, text, cursor) * scale);
+        float width = (float)fmax(1, round(2 * scale));
+        fill_rect((Rect){(float)round(r.x - shift + x - width / 2), top, width, line}, node->cursor_color,
+                  (float)(1 / scale), scale, opacity);
+    }
+    free(masked);
+}
+
+/* A Scroll's thumb, while its content is taller than it. */
+static void draw_scrollbar(const Node *node, Rect r, double scale, float opacity)
+{
+    float content = node->content_h, h = node->h;
+    if (node->scrollbar.a <= 0 || content <= h + 0.5f || h <= 0)
+        return;
+    float thumb = fmaxf(24, h * h / content), travel = h - thumb;
+    float at = travel * node->scroll_y / (content - h);
+    float width = (float)(4 * scale), inset = (float)(3 * scale);
+    Rect bar = {r.x + r.w - width - inset, r.y + (float)((at + 3) * scale), width,
+                (float)((thumb - 6) * scale)};
+    fill_rect(bar, node->scrollbar, 2, scale, opacity);
+}
+
+/* Where an image's texture is sampled to fit r, as fit says; and the box
+   it's drawn in. */
+static struct {
+    double x, y, width, height;
+} screen;
+
+void render_set_screen(double x, double y, double width, double height)
+{
+    screen.x = x, screen.y = y, screen.width = width, screen.height = height;
+}
+
+static void fit_uv(enum fit fit, float iw, float ih, Rect r, double scale, Rect *box, float uv[4])
+{
+    *box = r;
+    uv[0] = uv[1] = 0, uv[2] = uv[3] = 1;
+    if (fit == FIT_SCREEN && screen.width > 0 && screen.height > 0) {
+        /* The image covers the output; r shows what's behind it. */
+        double s = fmax(screen.width / iw, screen.height / ih);
+        double dw = iw * s, dh = ih * s;
+        double ox = (screen.width - dw) / 2, oy = (screen.height - dh) / 2;
+        double lx = screen.x + r.x / scale, ly = screen.y + r.y / scale;
+        uv[0] = (float)((lx - ox) / dw), uv[1] = (float)((ly - oy) / dh);
+        uv[2] = (float)((lx + r.w / scale - ox) / dw), uv[3] = (float)((ly + r.h / scale - oy) / dh);
+        return;
+    }
+    if (fit == FIT_SCREEN)
+        fit = FIT_COVER;
+    if (fit == FIT_CONTAIN) {
+        float s = fminf(r.w / iw, r.h / ih);
+        box->w = (float)round(iw * s), box->h = (float)round(ih * s);
+        box->x = (float)round(r.x + (r.w - box->w) / 2), box->y = (float)round(r.y + (r.h - box->h) / 2);
+    } else if (fit == FIT_COVER) {
+        float s = fmaxf(r.w / iw, r.h / ih);
+        float cut_x = (1 - r.w / (iw * s)) / 2, cut_y = (1 - r.h / (ih * s)) / 2;
+        uv[0] = cut_x, uv[1] = cut_y, uv[2] = 1 - cut_x, uv[3] = 1 - cut_y;
+    } else if (fit == FIT_CENTER) {
+        box->w = iw, box->h = ih;
+        box->x = (float)round(r.x + (r.w - iw) / 2), box->y = (float)round(r.y + (r.h - ih) / 2);
+    }
+}
+
+/* The transition, for images that fill r (cover or fill). False when it
+   can't be drawn: the plain image is drawn instead. */
+static bool draw_transition(const Node *node, struct image_entry *entry, GLuint texture, Rect r, double scale,
+                            float opacity)
+{
+    if (!node->previous || !node->map || node->progress >= 1 ||
+        (node->fit != FIT_COVER && node->fit != FIT_FILL && node->fit != FIT_SCREEN))
+        return false;
+    struct image_entry *old = image_get(node->previous), *map = image_get(node->map);
+    if (!old || old->failed || !map || map->failed)
+        return false;
+    GLuint old_texture = image_texture(old), map_texture = image_texture(map);
+    if (!old_texture || !map_texture)
+        return false;
+    Rect box;
+    float uv[4], old_uv[4];
+    fit_uv(node->fit, (float)entry->width, (float)entry->height, r, scale, &box, uv);
+    fit_uv(node->fit, (float)old->width, (float)old->height, r, scale, &box, old_uv);
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, old_texture);
+    glActiveTexture(GL_TEXTURE2);
+    glBindTexture(GL_TEXTURE_2D, map_texture);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, texture);
+    glUniform1f(gl.u_mode, 5);
+    glUniform4f(gl.u_new_uv, uv[0], uv[1], uv[2], uv[3]);
+    glUniform4f(gl.u_old_uv, old_uv[0], old_uv[1], old_uv[2], old_uv[3]);
+    glUniform1f(gl.u_progress, node->progress);
+    glUniform4f(gl.u_radius, (float)(node->radius[0] * scale), (float)(node->radius[1] * scale),
+                (float)(node->radius[2] * scale), (float)(node->radius[3] * scale));
+    glUniform1f(gl.u_opacity, opacity);
+    quad(r, r, uv);
+    return true;
+}
+
+static void draw_image(const Node *node, Rect r, double scale, float opacity)
+{
+    struct image_entry *entry = image_get(node->image);
+    if (!entry || entry->failed || r.w <= 0 || r.h <= 0)
+        return;
+    GLuint texture = image_texture(entry);
+    if (!texture)
+        return;
+    if (draw_transition(node, entry, texture, r, scale, opacity))
+        return;
+    Rect box;
+    float uv[4];
+    fit_uv(node->fit, (float)entry->width, (float)entry->height, r, scale, &box, uv);
+    glBindTexture(GL_TEXTURE_2D, texture);
+    glUniform1f(gl.u_mode, 2);
+    glUniform4f(gl.u_radius, (float)(node->radius[0] * scale), (float)(node->radius[1] * scale),
+                (float)(node->radius[2] * scale), (float)(node->radius[3] * scale));
+    glUniform1f(gl.u_opacity, opacity);
+    quad(box, box, uv);
+}
+
+/* The box around r once transformed, in buffer pixels. */
+static void transformed_bounds(const Matrix *matrix, Rect r, float out[4])
+{
+    float xs[4] = {r.x, r.x + r.w, r.x, r.x + r.w}, ys[4] = {r.y, r.y, r.y + r.h, r.y + r.h};
+    out[0] = out[1] = INFINITY, out[2] = out[3] = -INFINITY;
+    for (int i = 0; i < 4; ++i) {
+        float w = matrix->m[6] * xs[i] + matrix->m[7] * ys[i] + matrix->m[8];
+        if (w <= 1e-4f) { /* Behind the eye: no useful box. */
+            out[0] = out[1] = -INFINITY, out[2] = out[3] = INFINITY;
+            return;
+        }
+        float x = (matrix->m[0] * xs[i] + matrix->m[1] * ys[i] + matrix->m[2]) / w;
+        float y = (matrix->m[3] * xs[i] + matrix->m[4] * ys[i] + matrix->m[5]) / w;
+        out[0] = fminf(out[0], x), out[1] = fminf(out[1], y);
+        out[2] = fmaxf(out[2], x), out[3] = fmaxf(out[3], y);
+    }
+}
+
+static void push_shaped(struct draw *draw, struct shaped_clip clip)
+{
+    if (draw->shaped_count == MAX_SHAPED_CLIPS) {
+        /* The outermost falls back to the scissor alone. */
+        memmove(draw->shaped, draw->shaped + 1, (MAX_SHAPED_CLIPS - 1) * sizeof *draw->shaped);
+        --draw->shaped_count;
+    }
+    draw->shaped[draw->shaped_count++] = clip;
+    set_clips(draw);
+}
+
+/* An Arc: its track, the whole ring, then the part from..to. */
+static void draw_arc(const Node *node, Rect r, double scale, float opacity)
+{
+    float thickness = (float)(node->thickness * scale);
+    if (thickness <= 0)
+        return;
+    glUniform1f(gl.u_mode, 4);
+    glUniform1f(gl.u_opacity, 1);
+    if (node->track.a > 0) {
+        glUniform4f(gl.u_radius, 0, 1, thickness, 0);
+        premultiplied(gl.u_fill, node->track, opacity);
+        quad(r, r, no_uv);
+    }
+    float from = node->arc_from, to = node->arc_to;
+    if (to < from) {
+        float t = from;
+        from = to, to = t;
+    }
+    if (to - from <= 0 || node->color.a <= 0)
+        return;
+    glUniform4f(gl.u_radius, from, to, thickness, 0);
+    premultiplied(gl.u_fill, node->color, opacity);
+    quad(r, r, no_uv);
+}
+
+static Color ring_color = {0.5f, 0.6f, 1, 1};
+
+void render_ring_color(Color color)
+{
+    ring_color = color;
+}
+
+/* Tab's focus: a ring 3 pixels outside the widget, following its corners. */
+static void draw_ring(const Node *node, Rect r, double scale, float opacity)
+{
+    float gap = (float)(3 * scale);
+    Node ring = {.kind = NODE_BOX, .opacity = 1, .scale = 1, .border = 2, .border_color = ring_color};
+    for (int i = 0; i < 4; ++i)
+        ring.radius[i] = node->radius[i] > 0 ? node->radius[i] + 3 : 0;
+    draw_shape(&ring, (Rect){r.x - gap, r.y - gap, r.w + 2 * gap, r.h + 2 * gap}, scale, opacity);
+}
+
+static void draw_node(const Node *node, struct draw *draw, float opacity)
+{
+    opacity *= node->opacity;
+    if (node->ghost_done || opacity <= 0.001f || node->w <= 0 || node->h <= 0 || node->scale <= 0)
+        return;
+    Rect r = snapped(node, draw->scale);
+    Matrix parent = draw->matrix;
+    bool parent_transformed = draw->transformed;
+    Matrix local;
+    if (node_matrix(node, draw->scale, local.m)) {
+        draw->matrix = multiply(parent, local);
+        draw->transformed = true;
+        set_matrix(&draw->matrix);
+    }
+    /* Shaped clips this node adds, restored at the end. */
+    struct shaped_clip saved_shaped[MAX_SHAPED_CLIPS];
+    int saved_shaped_count = draw->shaped_count;
+    bool shaping = node->reveal < 1 || (node->clip && node->child_count > 0 &&
+                                        (draw->transformed || node->radius[0] > 0 || node->radius[1] > 0 ||
+                                         node->radius[2] > 0 || node->radius[3] > 0));
+    if (shaping)
+        memcpy(saved_shaped, draw->shaped, sizeof saved_shaped);
+    if (node->reveal < 1) {
+        /* The circle grows from its origin to the farthest corner. */
+        float ox = r.x + r.w * node->reveal_x, oy = r.y + r.h * node->reveal_y;
+        float far_x = fmaxf(ox - r.x, r.x + r.w - ox), far_y = fmaxf(oy - r.y, r.y + r.h - oy);
+        float reach = sqrtf(far_x * far_x + far_y * far_y);
+        if (node->reveal <= 0)
+            goto done;
+        push_shaped(draw, (struct shaped_clip){.inverse = inverse(draw->matrix),
+                                               .circle = {ox, oy, reach * node->reveal}});
+    }
+    float bounds[4] = {r.x, r.y, r.x + r.w, r.y + r.h};
+    if (draw->transformed)
+        transformed_bounds(&draw->matrix, r, bounds);
+    bool shadowed = node->shadow.color.a > 0;
+    if (!shadowed && node->child_count == 0 &&
+        (bounds[0] >= draw->clip[2] || bounds[1] >= draw->clip[3] || bounds[2] <= draw->clip[0] ||
+         bounds[3] <= draw->clip[1]))
+        goto done;
+    draw_shadow(node, r, draw->scale, opacity);
+    draw_shape(node, r, draw->scale, opacity);
+    if (node->kind == NODE_TEXT) {
+        draw_text(node, r, draw->scale, opacity);
+    } else if (node->kind == NODE_IMAGE) {
+        draw_image(node, r, draw->scale, opacity);
+    } else if (node->kind == NODE_ARC) {
+        draw_arc(node, r, draw->scale, opacity);
+    } else if (node->kind == NODE_INPUT) {
+        int saved[4];
+        memcpy(saved, draw->clip, sizeof saved);
+        int box[4] = {(int)floorf(bounds[0]), (int)floorf(bounds[1]), (int)ceilf(bounds[2]), (int)ceilf(bounds[3])};
+        for (int i = 0; i < 2; ++i)
+            draw->clip[i] = box[i] > draw->clip[i] ? box[i] : draw->clip[i];
+        for (int i = 2; i < 4; ++i)
+            draw->clip[i] = box[i] < draw->clip[i] ? box[i] : draw->clip[i];
+        set_scissor(draw->clip);
+        draw_input(node, r, draw->scale, opacity);
+        memcpy(draw->clip, saved, sizeof saved);
+        set_scissor(draw->clip);
+    }
+    if (node->child_count == 0)
+        goto done;
+    int saved[4];
+    memcpy(saved, draw->clip, sizeof saved);
+    if (node->clip) {
+        int box[4] = {(int)floorf(bounds[0]), (int)floorf(bounds[1]), (int)ceilf(bounds[2]), (int)ceilf(bounds[3])};
+        for (int i = 0; i < 2; ++i)
+            draw->clip[i] = box[i] > draw->clip[i] ? box[i] : draw->clip[i];
+        for (int i = 2; i < 4; ++i)
+            draw->clip[i] = box[i] < draw->clip[i] ? box[i] : draw->clip[i];
+        set_scissor(draw->clip);
+        if (shaping) {
+            /* Rounded corners, or a turned box the scissor can't follow. */
+            struct shaped_clip shape = {.inverse = inverse(draw->matrix), .rect = {r.x, r.y, r.w, r.h},
+                                        .circle = {0, 0, -1}};
+            for (int i = 0; i < 4; ++i)
+                shape.radius[i] = (float)(node->radius[i] * draw->scale);
+            push_shaped(draw, shape);
+        }
+    }
+    for (int i = 0; i < node->child_count; ++i)
+        draw_node(node->children[i], draw, opacity);
+    if (node->kind == NODE_SCROLL)
+        draw_scrollbar(node, r, draw->scale, opacity);
+    if (node->clip) {
+        memcpy(draw->clip, saved, sizeof saved);
+        set_scissor(draw->clip);
+    }
+done:
+    if (shaping && (draw->shaped_count != saved_shaped_count ||
+                    memcmp(draw->shaped, saved_shaped, sizeof saved_shaped) != 0)) {
+        memcpy(draw->shaped, saved_shaped, sizeof saved_shaped);
+        draw->shaped_count = saved_shaped_count;
+        set_clips(draw);
+    }
+    if (node->ring && node->reveal > 0)
+        draw_ring(node, r, draw->scale, opacity);
+    if (draw->transformed != parent_transformed || memcmp(&draw->matrix, &parent, sizeof parent) != 0) {
+        draw->matrix = parent;
+        draw->transformed = parent_transformed;
+        set_matrix(&parent);
+    }
+}
+
+static void draw_tree(int width, int height, double scale, const Node *root, bool outline, Color outline_color)
+{
+    gl.view_width = width, gl.view_height = height;
+    glViewport(0, 0, width, height);
+    glDisable(GL_SCISSOR_TEST);
+    glClearColor(0, 0, 0, 0);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    glEnable(GL_SCISSOR_TEST);
+    glUseProgram(gl.program);
+    glUniform2f(gl.u_view, (float)width, (float)height);
+    glUniform2f(gl.u_view_f, (float)width, (float)height);
+    glUniform1f(gl.u_clips, 0);
+    glUniform1i(gl.u_texture, 0);
+    glUniform1i(gl.u_old, 1);
+    glUniform1i(gl.u_map, 2);
+    glActiveTexture(GL_TEXTURE0);
+    glBindBuffer(GL_ARRAY_BUFFER, gl.quad);
+    glEnableVertexAttribArray((GLuint)gl.a_corner);
+    glVertexAttribPointer((GLuint)gl.a_corner, 2, GL_FLOAT, GL_FALSE, 0, NULL);
+    struct draw draw = {.scale = scale, .clip = {0, 0, width, height}, .matrix = identity};
+    set_matrix(&identity);
+    set_scissor(draw.clip);
+    if (root)
+        draw_node(root, &draw, 1);
+    if (outline) {
+        Node edge = {.kind = NODE_BOX, .x = 0, .y = 0, .w = (float)(width / scale), .h = (float)(height / scale),
+                     .border = 2, .border_color = outline_color, .opacity = 1, .scale = 1};
+        draw_shape(&edge, (Rect){0, 0, (float)width, (float)height}, scale, 1);
+    }
+}
+
+void render_draw(RenderTarget *target, int width, int height, double scale, const Node *root, bool outline,
+                 Color outline_color)
+{
+    if (width != target->width || height != target->height) {
+        wl_egl_window_resize(target->window, width, height, 0, 0);
+        target->width = width, target->height = height;
+    }
+    if (!eglMakeCurrent(gl.display, target->surface, target->surface, gl.context)) {
+        fprintf(stderr, "callia: can't draw (EGL error 0x%04x)\n", (unsigned)eglGetError());
+        return;
+    }
+    if (!target->interval_set) {
+        /* Frames are paced by the surface's frame callbacks, not by EGL. */
+        eglSwapInterval(gl.display, 0);
+        target->interval_set = true;
+    }
+    if (!gl_ready())
+        return;
+    draw_tree(width, height, scale, root, outline, outline_color);
+}
+
+bool render_swap(RenderTarget *target)
+{
+    return eglSwapBuffers(gl.display, target->surface);
+}
+
+unsigned char *render_offscreen(int width, int height, double scale, const Node *root)
+{
+    if (!eglMakeCurrent(gl.display, EGL_NO_SURFACE, EGL_NO_SURFACE, gl.context)) {
+        fprintf(stderr, "callia: can't draw offscreen (EGL error 0x%04x)\n", (unsigned)eglGetError());
+        return NULL;
+    }
+    if (!gl_ready())
+        return NULL;
+    GLuint texture, framebuffer;
+    glGenTextures(1, &texture);
+    glBindTexture(GL_TEXTURE_2D, texture);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+    glGenFramebuffers(1, &framebuffer);
+    glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
+    unsigned char *pixels = NULL;
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE) {
+        draw_tree(width, height, scale, root, false, (Color){0});
+        size_t stride = (size_t)width * 4;
+        unsigned char *raw = malloc(stride * (size_t)height);
+        pixels = malloc(stride * (size_t)height);
+        if (raw && pixels) {
+            glPixelStorei(GL_PACK_ALIGNMENT, 4);
+            glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, raw);
+            /* Bottom-up to top-down, and premultiplied to straight. */
+            for (int y = 0; y < height; ++y) {
+                const unsigned char *from = raw + (size_t)(height - 1 - y) * stride;
+                unsigned char *to = pixels + (size_t)y * stride;
+                for (int x = 0; x < width; ++x) {
+                    unsigned a = from[4 * x + 3];
+                    for (int c = 0; c < 3; ++c)
+                        to[4 * x + c] = a ? (unsigned char)((from[4 * x + c] * 255u + a / 2) / a) : 0;
+                    to[4 * x + 3] = (unsigned char)a;
+                }
+            }
+        } else {
+            free(pixels);
+            pixels = NULL;
+        }
+        free(raw);
+    } else {
+        fprintf(stderr, "callia: the offscreen framebuffer isn't complete\n");
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glDeleteFramebuffers(1, &framebuffer);
+    glDeleteTextures(1, &texture);
+    return pixels;
+}

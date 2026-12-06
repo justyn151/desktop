@@ -10,7 +10,7 @@
 #include <string.h>
 #include <systemd/sd-bus.h>
 
-/* notify: the command line for the desktop's notifications. caliv is the
+/* notify: the command line for the desktop's notifications. callia is the
    server (org.freedesktop.Notifications, and org.desk.Notify beside it);
    this sends to it, as any application would, and drives its do not
    disturb and history panel. */
@@ -209,7 +209,7 @@ static int run_osd(int argc, char **argv)
     return r < 0 ? EXIT_FAILED : EXIT_OK;
 }
 
-/* notify dnd, history and clear: org.desk.Notify's methods, which caliv
+/* notify dnd, history and clear: org.desk.Notify's methods, which callia
    serves beside the notifications. */
 static int run_desk(int argc, char **argv)
 {
@@ -262,7 +262,7 @@ static int run_desk(int argc, char **argv)
 int main(int argc, char **argv)
 {
     if (argc == 1) {
-        fputs("notify: the notification server is caliv now; this sends to it\n", stderr);
+        fputs("notify: the notification server is callia now; this sends to it\n", stderr);
         usage(stderr);
         return EXIT_USAGE;
     }

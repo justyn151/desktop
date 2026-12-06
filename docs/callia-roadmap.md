@@ -1,0 +1,383 @@
+# callia roadmap
+
+Implementation plan for callia, the desktop shell (project 31 in [PLAN.md](../PLAN.md#the-30-projects)), from 0.1 to 1.0. Decided on 2026-12-03, and first in the order: the existing system is rebuilt in callia before anything new starts, then clip, power, cal and todo are written as callia components. callia takes after [Quickshell](https://quickshell.org): one process in C draws every panel, popup and bar on the edge of the screen, and the panels themselves are Lua scripts that reload the moment they're saved, with animations as fluid as Quickshell's.
+
+It was called caliv until 2026-12-06 (the commits before then say caliv); the compositor it will run on is livia ([compositor-roadmap.md](compositor-roadmap.md)).
+
+## Why
+
+The desktop's surfaces (bar, run, notify's cards and OSD, vol's mixer, blue, net, wall's browser, and later clip's picker, power, cal and todo) are each a C program today: their own event loop, layer-shell setup, D-Bus code, config parser and drawing. Their config files reload, but anything past a setting (a new module in bar, a different layout for the OSD) means editing C, rebuilding, reinstalling and restarting. With 20 of them that is 20 builds to keep working and 20 places to change when desk changes.
+
+callia splits that in two:
+
+- **The host, in C on desk.** Wayland surfaces, a GPU renderer, input, animation, and the services that talk to the system (dwl, D-Bus, PipeWire, BlueZ, NetworkManager, files, processes). Written once, rebuilt rarely.
+- **Components, in Lua.** A bar, a popup, a panel is a file that declares its widgets and binds them to services. Saving it reloads that component only, in place, while the rest keep running.
+
+## Starting point (2026-12-03)
+
+- bar, run and wall's browser have their own fonts, shm buffers and layer-shell code; notify, files, view and page are on desk's (`-DDESK_FONT`, `-DDESK_WAYLAND`, `-DDESK_LAYER`, `-DDESK_WINDOW`). Everything draws on the CPU into shm buffers, except deal, which renders with OpenGL and a glyph atlas.
+- bar reads workspaces and the focused window over `dwl-ipc-unstable-v2` (`bar/dwl-ipc-protocol.c`), which only dwl speaks. dwl also has `ext-foreign-toplevel-list-v1` (a read-only window list) and none of `ext-workspace-v1` or `wlr-foreign-toplevel-management`.
+- notify (sd-bus), vol (libpulse), blue (BlueZ over sd-bus), net (NetworkManager over sd-bus) and files' portal hold the service code callia's services start from.
+- Lua 5.4 (`lua54`), Lua 5.5 (`lua`) and LuaJIT are installed. Mesa's EGL and GLES are there for deal.
+
+## Decisions
+
+- **One process, one `poll` loop.** Wayland, sd-bus, libpulse, timers, file watches and child processes on one loop; worker threads only for slow work in C (thumbnails, folder scans, image decoding), handing results back through an eventfd. One process instead of five or six also saves the memory of each one's fonts, buffers and libraries.
+- **Lua 5.4.** About 30,000 lines of C, built to be embedded, starts in a millisecond, one small dependency (it fits Phase 8's small base as a recipe). 5.4 over 5.5 for the tooling: lua-language-server and StyLua support it fully. Pinned like everything else. LuaJIT was considered and left out: it's stuck at 5.1's language, and speed isn't where the time goes (the renderer and layout are in C).
+- **Declarative trees with bindings, as in QML.** A component returns a tree of widgets as nested tables. Any property can be a function instead of a value; callia records which service values the function read and runs it again only when one of them changes. Scripts don't write update loops.
+
+  ```lua
+  return Bar {
+    anchor = "top", height = 28,
+    Row {
+      Workspaces { },
+      Spacer { },
+      Text { text = function() return clock.format("%H:%M") end },
+      Text {
+        text  = function() return ("Vol %d%%"):format(audio.sink.volume) end,
+        color = function() return audio.sink.muted and theme.muted or theme.fg end,
+        on_click  = function() callia.open("mixer") end,
+        on_scroll = function(d) audio.sink.volume = audio.sink.volume + d * 5 end,
+      },
+    },
+  }
+  ```
+
+- **Reload per component, never a blank screen.** Each component runs in its own Lua environment. Saving its file rebuilds its tree; state it marks as kept (`callia.keep`) survives the reload. An error, at load or later in a callback, leaves the last working tree on screen with the error drawn over it in the palette's urgent color, and the message in callia's log. A component stuck in a loop is stopped by an instruction-count hook after 50 ms.
+- **The GPU renders, not the CPU.** EGL and GLES 2 on `wl_egl_window`, as deal does. Animation at 60 Hz (more on faster outputs) over full-width panels, with rounded corners, soft shadows, gradients and fading, is too much to redraw on the CPU every frame. The renderer draws a retained scene: rectangles with per-corner radius, borders and gradients from one signed-distance shader, shadows from the same shader blurred analytically, text from a glyph atlas filled by desk's FreeType code, images as textures, clipping and opacity layers for fading whole groups. Only damaged regions are redrawn, and the damage is passed to the compositor.
+- **Animation is built in, not added by each component.** Driven by the output's frame callback, so frames come only while something moves and an idle shell costs nothing.
+  - Every numeric and color property can animate: position, size, opacity, scale, rotation, corner radius, colors, clip, scroll offset.
+  - `animate = { volume = spring() }` on a widget makes every change to that property animate (QML's `Behavior`). `spring { stiffness, damping }` and `ease { duration, curve }` are the two kinds; curves are the usual set (out-cubic, out-expo, in-out, a cubic-bezier of your own).
+  - Interruptible: a new target starts from the current value and, for springs, the current velocity, so reversing halfway through never jumps.
+  - Enter and exit: a component or widget can have `enter` and `exit` animations. On hide, its surface stays mapped until the exit animation has played, then unmaps.
+  - Lists animate: items added fade and grow in, removed ones fade and shrink out, and moved ones slide, keyed by an `id` (notifications, the clip history, the window list).
+  - `[animation] speed` scales every duration, and `enabled = false` makes everything instant, for checks and for slow days.
+- **Surfaces don't resize every frame.** Growing a popup on Wayland by resizing its layer surface means a configure round trip per frame, and that stutters. A surface is created at the largest size its component can take; the visible shape animates inside it, the input region follows the visible shape so clicks fall through elsewhere, and the exclusive zone is set on its own.
+- **Services, in C, for the scripts to bind to.** Each one is a table of values that changes and functions to call:
+
+  | Service | What it gives | From |
+  |---|---|---|
+  | `compositor` | Outputs, workspaces, windows (title, app ID, focus, urgent), the layout, the mode (floating or tiling), and focus, close, minimize, move to workspace | dwl's IPC now; standard protocols on the new compositor (see below) |
+  | `theme` | The palette, following the wallpaper live; fonts and opacity from `desktop.conf` | desk's palette and watch |
+  | `clock`, `timer` | Time with formatting, timers and intervals | timerfd |
+  | `exec` | Running commands, their output as lines or whole, detached launching | desk's spawn |
+  | `apps` | Desktop entries, `mimeapps.list`, icons as Nerd Font glyphs, fuzzy matching | desk (`-DDESK_APPS`), run's ranking |
+  | `audio` | Outputs, inputs, streams, volume, mute, peak levels, the default | vol's libpulse code |
+  | `bluetooth` | Adapter, devices, battery, connect, pair (as BlueZ's agent), search | blue |
+  | `network` | Wi-Fi state, networks, connect with a password field, wired | net |
+  | `notifications` | The `org.freedesktop.Notifications` server itself, the history, do not disturb | notify's server code |
+  | `clipboard` | clip's history and its `Copy` and `Delete` over `org.desk.Clip` | clip's daemon |
+  | `wallpaper` | The image list, thumbnails from a worker, setting the wallpaper through wall's socket | wall's browser |
+  | `battery`, `brightness` | `/sys/class/power_supply`, logind's `SetBrightness` | dwl's brightness key code |
+  | `files` | Reading, writing and watching files the component names | desk's atomic write and watch |
+  | `dbus` | Any other D-Bus call or property, for one-off widgets | sd-bus |
+
+- **The compositor service hides the compositor.** Components only ever see `compositor.workspaces`, `compositor.windows`, `compositor.mode` and its functions. Behind it is one backend per compositor:
+  - **dwl:** `dwl-ipc-unstable-v2`, as bar reads it today, with `ext-foreign-toplevel-list-v1` for the window list.
+  - **The new compositor (Phase 7):** only standard protocols, `ext-workspace-v1` for workspaces and `wlr-foreign-toplevel-management-unstable-v1` for the window list with focus, minimize and close, plus a small extension of its own for the floating/tiling mode, which no standard covers.
+
+  The backend is picked by which globals the compositor advertises, so the same scripts run on both, and moving to the new compositor changes no component.
+- **Only standard protocols outside that service.** Layer shell, xdg popups and positioners, fractional scale and viewporter, cursor shape, data control, xdg-activation (to start apps with a token, so they get focus), idle notify. Everything the new compositor has to support anyway.
+- **Keyboard focus only when asked.** Surfaces take no keyboard focus by default. A component sets `keyboard = "exclusive"` (run, the clip picker) or `"on_demand"` (a panel with a password field) while it needs it.
+- **What stays in C.** Until 2.0 (decided 2026-12-04, see below), real applications and anything that isn't a panel on the edge of the screen: dwl and the new compositor, deal, lead, files, page, view, mark, shot, lock (the session lock has to be as small and certain as possible), wall's renderer and palette generation, and clip's daemon. Daemons whose state must outlive a reload are services in callia's C side, not scripts.
+- **The source layout is an exception to one `.c` and one `.h`.** Like the compositor, callia is split by file: the host, the renderer, the Lua bindings, the animation, and one file per service. Components ship in `callia/shell/` and install to `~/.config/callia/`, where they're yours to change; `callia --defaults` shows what changed against the shipped ones.
+- **Started by dwl.** dwl's startup command starts callia in place of bar. A crash restarts it (dwl's `-s` child, as bar is now).
+
+## What moves into it
+
+Each one moves when callia has what it needs, runs beside the old program until it does everything the old one did, and then the old one is removed.
+
+| Today | In callia | Version |
+|---|---|---|
+| bar | `bar.lua`, and in Phase 7 its floating-mode taskbar layout | 0.3 |
+| notify's OSD (volume and brightness) | `osd.lua` | 0.4 |
+| run | `launcher.lua` | 0.4 |
+| vol's mixer window, blue, net | `mixer.lua`, `bluetooth.lua`, `wifi.lua` as panels from bar | 0.5 |
+| notify's cards, history panel and server | `notifications.lua`, the server in callia's C side | 0.6 |
+| wall's browser | `wallpapers.lua` on Super+W | 0.7 |
+
+New components, written in callia once 1.0 is done:
+
+| Project | In callia |
+|---|---|
+| clip's picker (clip 0.3), with clip's daemon | `clipboard.lua` on Super+V |
+| power (project 14) | `power.lua` |
+| cal and todo (projects 28, 29) | Widgets and panels, once their stores exist |
+
+vol and blue keep their command lines (`vol up`, `blue connect …`) for scripts and keys. net and blue's TUIs can stay for use over SSH.
+
+---
+
+## 0.1: The host
+
+Done 2026-12-03 (`callia/`, checks on the real session pending, listed in `callia/README.md`). Where it differs from the list below: text is a texture per string rather than a glyph atlas (an atlas pays off once text animates or changes every frame, 0.2); the whole surface is redrawn on a change, with damage left for 0.2; `clip` is rectangular and `opacity` per widget until offscreen layers come with animation. Added: `callia --snapshot`, which draws a component into a PNG through surfaceless EGL, for checks without a compositor. desk gained `desk_window_present`, the frame callback and scale for a buffer EGL commits.
+
+- `callia` starts, loads every component in `~/.config/callia/`, and draws them.
+- Layer surfaces per component and per output, scale and fractional scale, the palette.
+- The renderer: rectangles with radius, borders and gradients, text from the atlas with desk's fallback fonts, images, clipping, opacity, damage.
+- Widgets: `Box`, `Row`, `Column`, `Stack`, `Spacer`, `Text`, `Icon`, `Image`. Layout in C: sizes, padding, gaps, alignment, flex.
+- Reload on save, the error overlay, the instruction-count hook.
+- Check: a bar-shaped component with the clock, edited live without a restart.
+
+## 0.2: Bindings and animation
+
+Done 2026-12-03 (checks on the real session pending, listed in `callia/README.md`). Where it differs from the list below:
+- A component's whole tree is built again when anything a binding read changes. Bindings don't each rerun on their own; a bar's tree builds in well under a millisecond, and animation follows widgets across builds by key (their place, or `id`).
+- Timers are `callia.every` and `callia.after`; `timer` isn't a separate name.
+- Scale and rotation are about the widget's center; there's no origin property yet.
+- A surface takes its size from the build, not from where an animation is, so a surface sized by its content jumps to its new size while its content animates.
+- Still deferred: damage tracking, the glyph atlas, rounded `clip` and group `opacity`. Frames are drawn only while something moves.
+- Added: `exec.run`, `state()` cells beside `callia.keep`, `Layer.visible` with exit animations before the surface closes, and `callia.conf` beside the components.
+
+- Bindings that track what they read and rerun on change; `callia.keep`.
+- `clock`, `timer`, `exec`, `files`, `theme`.
+- Springs and eased tweens, `animate` per property, enter and exit, interruptible, `[animation] speed` and `enabled`.
+- Shadows, soft edges, scale and rotation about a point.
+- Check: no dropped frames at 60 Hz on the iGPU with a full-width panel sliding and fading; zero wakeups when idle (`powertop`).
+
+## 0.3: Input and the bar
+
+Done 2026-12-03 (checks on the real session pending, listed in `callia/README.md`). Where it differs from the list below:
+- A component on every output is built once per output: a `screen` names it, and the compositor service answers for it. This wasn't in the plan but workspaces need it.
+- Network, Bluetooth and notify's count come forward from 0.5 as read-only services, ported from bar's sd-bus code, so the new bar does everything bar did. Their actions still come in 0.5.
+- `hovered` and `pressed` looks and a `cursor` property beside the `on_*` handlers. The input region is the whole surface, or none with `input = false`; following the visible shape waits for surfaces that are larger than what they show (0.4's popups).
+- The bar is a new design (a floating island with workspace dots, a centred clock and status chips), not a copy of bar's layout.
+- dwl still starts bar until the checks on the real session pass.
+
+- Pointer: hover, press, click, scroll and touchpad scroll, the cursor shape, `on_*` handlers; the input region following the visible shape.
+- `compositor` with the dwl backend, `audio` (levels only), `battery`.
+- `bar.lua` with every module bar has today (workspaces, title, network, Bluetooth, volume, notify's unread count, clock), run beside bar until it matches, then bar is removed and dwl starts callia.
+- Check: bar's README checklist, passed by `bar.lua`.
+
+## 0.4: Popups, keyboard, the launcher and the OSD
+
+Done 2026-12-04 (checks on the real session pending, listed in `callia/README.md`). Where it differs from the list below:
+- Popups move to 0.5, where the panels dropping from bar first need them. The launcher and the OSD are full-screen and edge layer surfaces and don't.
+- The OSD doesn't take messages from vol or dwl's keys. It watches the `audio` and `brightness` services through a new `callia.on_change(source, callback)`, so every change shows, whatever made it. notify leaves its own popup out while `callia msg osd` answers. `brightness` came forward from 0.5, read on the backlight's uevent.
+- `callia msg NAME WORD...` reaches a component's `callia.on_message` through a socket per Wayland display, which also keeps a second callia from starting. dwl's Super+D runs `callia msg launcher toggle`, falling back to run.
+- `Scroll` is a widget of its own (a clipped column with a spring offset, a fling and `follow = "id"`), and `List` is a column whose children get `animate.position` (a slide to their new place), `enter` and `exit` by default. A widget with `exit` that a build leaves out plays it before it goes, in any parent.
+- Shipped components are written once each, tracked in the directory's `.shipped`, so a new callia adds `launcher.lua` and `osd.lua` to an existing setup.
+- `apps` finds icons in the GTK icon theme, then hicolor, Adwaita and breeze, and SVGs are drawn through librsvg.
+- Both components are new designs, not copies of run's or notify's.
+- Not yet: pasting into an `Input`, input methods, drag-selecting, a blinking cursor.
+
+- xdg popups from a component, keyboard focus modes, xkb with key repeat (desk's), the text field (desk's `DeskText`).
+- `List` with keyed items that animate in, out and between places; scrolling with momentum.
+- `apps` with run's matching and ranking; `launcher.lua` replaces run, Super+D unchanged.
+- `osd.lua`: the volume and brightness popup; vol and dwl's keys send to callia instead of `notify osd`.
+
+## 0.5: Services over D-Bus, and the panels
+
+- xdg popups from a component (moved from 0.4), with the input region following the visible shape.
+- Renderer shapes the panels and 0.7 need (decided 2026-12-04): `skew_x`/`skew_y` beside `scale` and `rotation`; a perspective tilt about the vertical axis (`tilt`, degrees), so a card can lean away like a page; arcs and rings as a widget (`Arc { from, to, width }`, for gauges such as the battery ring); `clip` to the rounded rectangle and to a circle (`clip = "circle"`, with an animatable radius, for panels that open as a growing circle).
+- `dbus`, then `audio` in full, `bluetooth` (with the pairing agent), `network`, `brightness`'s actions.
+- `mixer.lua`, `bluetooth.lua` and `wifi.lua` as panels dropping from bar, replacing the mixer window and the TUIs as the default; bar's clicks open them.
+- Check: vol's and blue's open checks in `docs/sound-roadmap.md`, passed in the panels.
+
+Progress and deviations (2026-12-04):
+
+- Done: the renderer shapes. `skew_x`/`skew_y`, `tilt` with `perspective`, and `Arc { from, to, thickness, color, track }` are in, all one projective transform per quad that hit testing inverts. `clip` cuts to the rounded shape through any transform; the circle came as `reveal` (0 to 1, from `reveal_x`/`reveal_y`), a circle clip that animates like any property, rather than `clip = "circle"`.
+- Done: `audio` in full (outputs, inputs, streams, cards and profiles, peak meters on demand, levels, mute, default, moving streams), `apps.icon`, `on_drag` for sliders, and `callia.send` for one component to message another. `mixer.lua` is the sound panel (Output, Input, Apps, Devices); the bar's right-click on the volume chip opens it.
+- Popups are deferred: the panels are `overlay` layers below the bar (exclusive zone 0) that close on a click outside, which needs no xdg popup. Popups come when a menu off the bar needs one. The bar stays clickable while one is open: a click on it closes the panels and does what it does, in one click.
+- Done: `bluetooth` in full, ported from blue (every device, power, search, connect, disconnect, pair, forget, and the pairing agent, whose questions the panel answers and which opens the panel when a device starts pairing), and `bluetooth.lua`, the panel; the bar's Bluetooth chip opens it. It lives in `status.c` beside the network rather than a separate `dbus` layer: sd-bus already is one. With callia as the default agent BlueZ keeps the adapter pairable while callia runs, as blue did while open.
+- Done: Wi-Fi in the `network` service, ported from net's core (the networks in range, read only while the panel reads them; on and off, scanning, joining saved, open and new WPA2/WPA3 networks with a password saved to the user, leaving, forgetting; a profile made with a wrong password is deleted and the password asked again), `Input { secret = true }` for the password, and `wifi.lua`, the panel; the bar's network chip opens it. Left to net: enterprise (802.1X) and hidden networks, IP details, autoconnect.
+- Done: `origin_x`/`origin_y` for scale and rotation, so the panels grow out of the bar's top-right corner and shrink back into it on closing, in place of the circle reveal; the launcher grows from its top edge. A row in the panels opens on a click into a card with its actions. The bar's workspaces can show their numbers (`workspace_numbers` in `bar.lua`).
+- Done: `brightness.set(p)` and `brightness.change(d)`, through logind's `SetBrightness` on the system bus callia already holds, stepping as dwl's keys do; a change shows at once and the kernel's uevent confirms it.
+- Done (2026-12-05): the 0.5 checks, automated and by hand with real devices (in callia's README), and the release, 0.5.0.
+
+## 0.6: Notifications
+
+- notify's server moves into callia's C side as `notifications`; the `notify` binary keeps its command mode (`notify send`) and the daemon is removed.
+- `notifications.lua`: cards, actions, markup, icons, urgency, do not disturb and the history panel, with cards sliding in and the stack moving up as one closes.
+- Check: notify's 1.0 checks against callia.
+
+Released 2026-12-05. Progress and deviations:
+
+- Done: `Text` over lines (`wrap`, `max_lines` with "…", `markup` with links and `on_link`), laid out in `rich.c` from notify's parser and kept between frames; images given as pixels (`render_image_put`, under `memory:` names) for `image-data`; Layer `input = "shape"`, the input region only where widgets have handlers.
+- Done: the server in `notifications.c` (Notify with every hint notify read, replacing in place and from history, CloseNotification, actions, persistence, do not disturb kept in `~/.local/state/callia/notifications`, a flood bounded, `org.desk.Notify` for the command line). It asks for the name in a queue, so with another server running callia takes over when it quits. Level popups (the `value` hint) are taken and left to the OSD.
+- Deviation: two components, not one: `notifications.lua` for the cards (a strip on the right with `input = "shape"`, so exit animations aren't cut by a surface shrinking) and `history.lua` for the panel, since a component has one Layer. The cards step aside while the history is open.
+- Done: notify is only its command line (0.5.0); its daemon, config and D-Bus service file are gone.
+- Done: shot announces every capture, and screenshots (the `category` hint) show their image at full card width.
+- The hand checks past the first (callia takes the name and shows cards) carry over to 1.0's week of use; the automated ones cover them headless.
+
+## 0.7: The wallpaper, its picker and its transitions
+
+Decided 2026-12-04, from two r/unixporn videos the user picked: callia draws the wallpaper itself, so changing it can animate and the bar can show it frosted. The picker follows one video, the transition the other.
+
+- `wallpaper` with thumbnails on a worker and the disk cache wall's browser has. wall's palette generation (`colors.conf`) stays wall's; its renderer and browser are retired.
+- `wallpaper.lua`: a `background` layer on every output drawing the current wallpaper (wall's `fill`, `fit`, `center` and the background color), so the image is callia's texture.
+- The picker, `wallpapers.lua` on Super+W, as an accordion of strips: every wallpaper a thin upright strip leaning away in perspective (0.5's `tilt`), the selected one opening into a full card at the centre while its neighbours stay compressed beside it, sliding with a spring as the selection moves. The screen behind dims and blurs. A row of colour dots above filters the wallpapers by hue (from each one's palette), and a search field by name. Keys, wheel and clicks move and pick.
+- The transition when it changes, drawn by a shader in three overlapping phases:
+  1. The new wallpaper's lines are drawn over the old one as thin strokes, as if sketched (its edges, found once by edge detection).
+  2. Its subject (a person, a figure, the main object) fills in first, cut out of the image.
+  3. The rest spreads outward from the subject in irregular, ink-blot shapes (a reveal mask shaped by noise and the distance from the subject) until it covers the screen.
+
+  What each image needs is computed once when it's added and cached beside its thumbnail: the edge map, and the subject's mask from a background-removal model run as an outside command (rembg or similar; optional: without it the reveal spreads from the centre). Duration and style in `callia.conf`; `[animation] enabled = false` cuts straight to the new one.
+- The bar's frosted glass: the island's background can be the wallpaper behind it, blurred and darkened (`background = "wallpaper"` with `blur` and a tint). Windows never go under the bar, so this is true glass without the compositor's help; it follows the transition as the wallpaper changes.
+- Check: every surface the desktop had on 2026-12-03 outside the real applications is now drawn by callia, and bar, run, notify's daemon and wall's renderer and browser are uninstalled.
+
+Progress and deviations (2026-12-05):
+
+- Done: the wallpaper itself. `wallpaper.c` keeps wall's state and serves wall's control socket (`WALL1` SET, GET, RELOAD, STOP) under wall's lock, so `wall --set`, `wall --get` and wall's browser work against callia; the selection is saved in wall's file and the palette written by `wall --generate-colors`. While wall's renderer holds the lock callia waits and takes over when it quits. `wallpaper.lua` draws it on every output in the background layer, with wall's modes (`Image` gained `fit = "center"`), the new one fading in over the old until the transition comes. dwl no longer starts wall's renderer.
+- Done: the picker, `wallpapers.lua` on Super+W (dwl falls back to wall's browser without callia): the accordion of leaning strips around a card, the selected wallpaper blurred as the backdrop (a tiny blurred thumbnail stretched), colour dots from each wallpaper's dominant hue, search by name. `gallery.c` scans wall.conf's `[browser]` directories and makes thumbnails and hues on a worker thread, cached in `~/.cache/callia/wallpapers`; the same worker decodes the wallpaper itself, so a change never holds the surfaces.
+- Deviation: the screen behind the picker isn't blurred (a layer surface can't read the windows under it); the selected wallpaper, blurred, stands in for it.
+- Done: the transition. The worker makes a map with each new wallpaper (Sobel edges, the subject from `rembg`'s cut-out when it's installed, and reveal times from the distance to the subject, or the middle, bent by three octaves of noise); a fifth shader mode draws the three phases from one `progress`, which `wallpaper.lua` animates over 2.6 s. Other modes, and changes before the map is ready, fade.
+- Deviation: rembg isn't installed, and runs as a background job the first time a wallpaper is set, so the subject counts from the second time. `[animation] enabled = false` cuts straight to the new one, as for every animation.
+- Done: the frosted bar. xdg-output gives each output's logical size, and each surface's place on it comes from its anchors and margins; `Image`'s `fit = "screen"` covers the output and shows the part behind the widget. The worker makes a small, very blurred copy of each wallpaper (`wallpaper.soft`), and the bar draws it under a translucent tint with the same transition as the wallpaper (`frost = true` at the top of bar.lua).
+- Done (2026-12-05): the hand checks on the real session (every mode and an external output left for 0.8), and the release, 0.7.0.
+
+## 0.8: Polish
+
+- Several outputs: components per output or on the focused one, outputs coming and going.
+- `callia --defaults`, a reference of every widget, property and service in `callia/README.md`, type annotations for lua-language-server.
+- Measuring: memory against the programs it replaced, startup time, frame times.
+- Done: the shared style (2026-12-05). `lib/style.lua`, embedded, runs before every component and makes `style` from the palette and `callia.conf`'s new `[style]` (glass, tint, opacity, roundness, danger): the colours, edges, shadows, motion, radii by roundness, button kinds and the bar's frost. Every shipped component reads it, so `glass = false` or `roundness = 0` changes them all. Glass stays on the bar only; glass over windows is still the open choice below.
+- One look for every component (asked 2026-12-05). Today each component picks its own colours, surface, radii and buttons, so the bar is frosted and the notifications, launcher, panels and OSD aren't. A shared style that every shipped component reads, and that a user's copy can read too: the surface (frosted or solid, the tint), tones, radii, fonts, and button kinds such as the red one for destructive actions. One setting changes them all.
+  - The catch: the bar's glass is the wallpaper drawn again, which is right only because no window goes under the bar. Cards and panels sit over windows, so glass there would show the wallpaper through them. Real glass over windows needs dwl to blur what's behind a layer surface, or callia to read the screen behind it. Deciding which of the two (or glass only where only the wallpaper is behind) comes first.
+
+## 0.9: The app toolkit, and the settings window (moved before 1.0 on 2026-12-05)
+
+Moved from 2.0 (asked 2026-12-05): the settings for 0.8's shared look want a real window, and cal wants the same toolkit, so callia learns to make app windows before 1.0. What 2.0 describes below as the runtime comes here; porting the existing C apps to it stays in 2.0.
+
+**Done 2026-12-06**, ahead of 0.8, and checked on the real session (the bar's menu, Tab and the ring, sliders and the speed choice by keys, scrolling to the focus, the font picker, Ctrl+Q, the mixer's sliders). Everything below is in: `Window` and `callia app`, partial rebuilds (scopes), the virtualised `Scroll`, `Popup`, the keyboard and shortcuts, the shared `ui` module, the desk bindings, and Settings. Left for later (under "Later, not scheduled"): submenus, a shadow outside a popup, and Tab past the built rows of a Scroll of items.
+
+- A `Window` root beside `Layer`: xdg_toplevel, title, `app_id`, resizing, dialogs; one process per app (`callia app NAME`), the same binary as the shell.
+- Partial rebuilds: sub-components with their own state rebuild only their subtree. Designed first; the biggest change to the runtime. The design is below, for review.
+
+### Partial rebuilds: the design (2026-12-05, for review)
+
+**How it works today.** Any state a binding read, or any service it watches (clock, audio, wallpaper, …), marks the whole component dirty. The next build runs every binding again into a fresh tree. Animations and widget state (fields, scroll) carry over by each widget's key, and handlers are kept per surface by key. Hover and press also rebuild the surface, because `hovered = { ... }` and `pressed = { ... }` are applied while building. Layout and drawing are always the whole surface.
+
+**What it costs (measured, headless, five runs of each).** One full build:
+
+| Component | Widgets | Build |
+|---|---|---|
+| Settings, on hover or each motion of a slider drag | 134 | 0.4 to 0.9 ms |
+| The bar | 44 | about 0.2 ms |
+| The launcher, first build | 147 | 2.7 to 5 ms |
+| Everything else | | under 0.4 ms |
+
+A frame at 60 Hz has 16 ms, so a full build is a few percent of one at today's sizes. That rules out the general version (every function tracked, every change spliced in): it is the most bookkeeping for the least gain. Full builds stop being cheap in three places:
+- **Hover and press:** most builds in practice, for what is only a style swap.
+- **Long lists:** the files app, view's thumbnails, the launcher, the history. A change anywhere builds every row.
+- **Per-motion changes:** a slider drag sets a state on every pointer motion and rebuilds everything each time.
+
+**The plan, in this order.**
+
+1. **Hover and press without Lua.** Done (2026-12-05): hovering the rows in Settings builds nothing now, where each one was a full build. `read_style` keeps both variants of each widget: its own values, and the `hovered` and `pressed` values when they're plain values, not functions. The pointer code switches between them in C, and the animation store eases to them as it does now. A style table with a function in it keeps today's path, so that surface rebuilds on hover. Moving the pointer over buttons, rows and chips then runs no Lua.
+2. **Scopes.** Done (2026-12-05), with one change from below: a scope that reads nothing new itself but has a scope inside it that does reads again what its function returned last time (kept by reference) without calling it, so only the inner scope runs. A slider drag in Settings builds in 0.14 ms, where a full build took 0.46. `CALLIA_CHECK=1` found nothing in Settings, the bar, the launcher, the mixer, Bluetooth, Wi-Fi, the history and the wallpaper picker. Each function child (`function() return ... end` among the children) becomes a scope. While it runs, it records:
+   - what it read: states, the services it watches, `theme`;
+   - the subtree it made.
+
+   A property binding (`width = function() ... end`) belongs to the scope around its widget, and anything outside every scope belongs to the root scope.
+
+   A change marks dirty only the scopes that read it. The next build walks the last tree:
+   - **A clean scope:** its subtree is copied (`tree_copy`, with keys unchanged so animations and widget state carry over), and its handlers are copied by key from the last handler table. No Lua runs.
+   - **A dirty scope:** it runs as now, and the scopes inside it are made new.
+   - **The root scope dirty:** this is today's full build. A new file, the theme or a failed build all go this way.
+
+   Each surface of an `output = "all"` component keeps its own scopes.
+3. **A virtualised `Scroll`.** Done (2026-12-05): a 5,000-row list builds about 150 rows, scrolls building the rows that come into view, and passes `CALLIA_CHECK`. Rows are reused when `row` and the item are the same Lua values (`rawequal`) and nothing they read changed. `List` is already taken (the animated column), and the part on screen is the `Scroll`'s to know, so these are options on it: `Scroll { items = ..., key = function(item) ... end, row = function(item, i) ... end, row_height = 40 }`.
+   - Only the rows in view, plus a screen's margin, are built.
+   - Each row is a scope keyed by its item's key. Scrolling builds only the rows that come into view, and a change to one item rebuilds only its row.
+   - A fixed `row_height` comes first, since the launcher, files and history all use one. Variable heights come later: measure the rows that have been built and estimate the rest.
+
+**The one behaviour change, and its check.** Today a callback can change a plain Lua variable along with an unrelated state, and the full rebuild picks the variable up as a side effect. With scopes, a scope that didn't read that state keeps its old subtree. The rule becomes: a binding is redone when a state or service it read changes. To catch places that relied on the old behaviour, `CALLIA_CHECK=1` builds both ways and names any scope whose tree differs. The shipped components and Settings must pass it before scopes become the default.
+
+**Done when:**
+- Hovering a row in Settings runs no Lua.
+- A 5,000-row virtualised `Scroll` scrolls at 60 Hz, with build and layout under 2 ms a frame.
+- Dragging a slider in Settings rebuilds only its row.
+- `CALLIA_CHECK=1` finds nothing in any shipped component or app.
+
+**Not part of this.** Drawing only what changed (damage tracking): every frame still draws the whole surface. That's a separate item, to start with measuring GPU time per frame on real hardware.
+- Popups and menus as xdg_popup on windows, shortcuts, and scrolling containers with virtualised lists.
+- Done (2026-12-05): `Popup { place, offset, on_close }`, a menu in an xdg_popup of its own (a layer surface's through `get_popup`), placed against the widget it's in or the pointer, built with its parent and sharing its handlers, with its own animations, scrolls and hover. It grabs, so a click on another client closes it (wlroots does the grab; dwl now places a popup again when it's repositioned, so a growing menu stays on screen); a press on callia outside it closes it and does nothing else. Its surface takes the keyboard while it's open, for Escape. The bar's first menu: right-click between the chips for the wallpaper, do not disturb and Settings. Arrow keys through its items came with the keyboard (below). Not yet: popups from popups (submenus), a shadow outside the popup's own size.
+- Done (2026-12-06): the keyboard and shortcuts. A key no handler took moves the focus with Tab and Shift+Tab, through Inputs and widgets with `on_click` that hold none of their own, and Return or Space clicks the one it's on, until the pointer moves. In a Popup, Down and Up move it too (the arrow keys through a menu's items). `ui.keys { ["ctrl+q"] = ... }` makes shortcuts into an `on_key`; `callia.quit()` ends an app, and Settings quits on Ctrl+Q and Ctrl+W. Since 2026-12-06 the widget it's on has a ring in the accent (a popup's item looks hovered instead, as a menu's does). Widgets with on_drag are stops too, and a slider (ui's and the mixer's) moves with Left and Right, Home and End. The Scrolls around the focus scroll to show it. Fixed on the way: a Scroll in a column with too much in it took its content's height and ran past the window (Settings' longer pages didn't scroll on a short screen); it now gives up room. Left and Right go through a segmented choice too, the focus with them (`callia.focus(id)`), and the font picker opens at the font in use (a Scroll of items' `start`). Not yet: Tab in a Scroll of items goes only through the rows built.
+- Shared widget modules (buttons, switches, sliders, lists, dialogs) that the shell's components and the apps both `require`, reading 0.8's style. This settles the `require` question below.
+- Done (2026-12-06): the desk bindings the settings window needs. `config` is the `conf` module (in Lua: callia.conf, dwl.conf and the rest read and written in place) and the palette is `theme`, both from earlier; the fonts are `fonts.families()` from fontconfig, all or the monospaced ones. Settings has a font picker by each font field: a Popup with a search and the families in a Scroll of items, each with a sample in its own font; choosing one puts it first and keeps the fallbacks after it.
+- Done (2026-12-05): `Window` and `callia app NAME`. An app is `apps/NAME.lua` returning a `Window { title, app_id, size, min_size }`, an xdg toplevel through desk, in its own process; closing it ends the app. It follows its own file and `callia.conf`, and leaves the notification server, the wallpaper, the pairing agent and `callia msg` to the shell. Shipped apps are embedded and written to `apps/` like the components.
+- Done (2026-12-05): shared modules. `require` finds `DIRECTORY/lib/NAME.lua`, then the modules callia ships (embedded from `callia/lib/`); a save in `lib/` runs everything again. The first is `ui`: text, buttons by kind, icon buttons, the switch, the slider, segmented choices, list rows and sections, all from `style`. Moving the panels onto it is left for when they're next reworked.
+- Done (2026-12-05): Settings, the first app (`apps/settings.lua`, `callia app settings`, a launcher entry): glass, tint, panel opacity, corners, animations and speed, and the wallpaper picker. It edits `callia.conf` in place (comments and other sections kept, written whole and renamed), sliders after a quarter second still; the shell and the app restyle from the file.
+- Done (2026-12-05): Settings grows to a sidebar of pages: Appearance (adds the fonts), Bar (workspace numbers, height, the clock's hours and seconds), Notifications (do not disturb, card time, cards at once, history size), Wallpaper (fit, background, the picker's folders), Windows (dwl.conf's gaps, smart gaps, border width and colours, which dwl reads again on save), Screenshots (shot.conf), Devices (the sound, Bluetooth and Wi-Fi panels). callia.conf's sections other than callia's own belong to components, read with the new `conf` module; a change in them runs the components again. `ui.field` and `ui.nav` join `ui`. Later, each needing more: keyboard and touchpad (dwl reads them from config.h today), displays (output management), night light, idle and lock times, default apps, a list of shortcuts.
+- **The settings window** (PLAN's `ctl`), the first app: the shared look (surfaces and glass, tint, tones, radii, fonts, the accent), the bar's options, notification timeout and do not disturb, wallpaper modes. It writes the same files a hand edit would, and the shell redraws as you change them.
+- Done (2026-12-06): the costs from 2.0, measured on the settings window (`CALLIA_TIMING=1`, the real session on an RTX 3050 Ti, four runs): the first frame 57 ms after start, under the 100 ms asked; memory 88 MB proportional, 26 MB of it the app's own, of which Lua is 0.3 MB (the rest is the GL driver, fontconfig and the fonts). Headless under Mesa's software renderer: 67 ms and 37 MB of its own.
+- Done (2026-12-05): the frosted glass works again (an Image with `fit = "screen"` has no size of its own now, so it stretches; since the shared style it had been drawn at 0 by 0) and its blur is `[style] blur`, a slider in Settings, redone live from the backdrop kept unblurred. The bar is an island or three capsules (`[bar] layout`), chosen in Settings.
+- Measured first (2026-12-05, headless dwl, Mesa in software, five runs): Settings' first frame 67 to 73 ms after launch, at full size by 73 to 79 ms; 111 MB PSS, 44 MB of it anonymous. Superseded by the real-session figures above; memory is still the one to watch as apps multiply.
+
+## 1.0
+
+- A week as the only shell.
+- Fuzzing what comes from elsewhere: D-Bus input to the notification server, markup, the thumbnail decoder, IPC messages, under ASan and UBSan.
+- A component written to fail in every way (errors, loops, huge trees) never takes down the others or the host.
+- README, tag `callia-1.0.0`.
+
+## After 1.0: new components
+
+- clip (its own roadmap): the daemon in C, then `clipboard` and `clipboard.lua` on Super+V as its 0.3.
+- `power.lua`: lock, logout, suspend, reboot, shut down.
+- A window switcher on Alt+Tab in the picker's accordion style: each window a strip with its preview (from screencopy) or icon, the selected one open. Needs foreign toplevels (the new compositor, or dwl with that protocol).
+- cal, the calendar, as a callia app on 0.9's toolkit (month, week and day views), and its widget in the bar's clock; todo after it.
+
+## 2.0 (decided 2026-12-04, after 1.0): callia as the toolkit for the apps
+
+Decided 2026-12-04; scheduled after 1.0, details to settle then. Since 2026-12-05 the runtime itself (the `Window` root, partial rebuilds, menus, virtualised lists, shared widgets) comes in 0.9 with the settings window; 2.0 is porting the existing C apps onto it. desk is the shared library for functions; callia would become the shared program for UI. Every app's windows, buttons, lists and dialogs would be written in Lua, the same way the bar is, and the C that's left would do only the work Lua shouldn't: decoding, rendering documents, file operations and protocols. This replaces the decision above that real applications stay in C: from 2.0 on, only deal, lead, lock, wall's renderer, shot's capture, clip's daemon and the compositor do. It's possible because the hard parts already exist for the shell: the GPU renderer, layout, text, animation, pointer input, reloading on save and errors that keep the last good version. QML apps and web apps work the same way, with a declarative UI in a script language over a native engine.
+
+**Shape:**
+
+```text
+desk      C functions: files, config, palette, spawn, clipboard, images, text editing
+callia     the runtime: renderer, layout, input, animation, Lua, and desk exposed to Lua
+apps      Lua: files.lua, view.lua, page.lua, ... (+ their own C, if any, as modules)
+```
+
+- **One process per app** (`callia app files`, or a `files` launcher that runs it), separate from the shell. A crash or a hang in an app doesn't take the bar down, each app is its own client with its own `app_id` to the compositor, and its memory goes when it closes. It's the same binary and runtime as the shell.
+- **Apps are plain xdg-shell clients:** they work on dwl, on our compositor and anywhere else.
+- **Heavy work stays in C, behind Lua modules,** and runs on worker threads that hand results back to Lua through callbacks, so a UI never blocks. Examples are page's MuPDF rendering, view's image decoding, files' copying with progress and thumbnails, and directory scans. A `Canvas` or `Texture` widget shows what C drew, such as a rendered PDF page or a zoomed image.
+- **Saving an app's Lua reloads the running window,** as it does for components now.
+
+**What callia needs beyond the shell** (most of this is new work; some of it 0.4 and 0.8 start):
+
+- A `Window` root beside `Layer`: xdg_toplevel, title, `app_id`, resizing, several windows per app, and dialogs.
+- Popups and menus (xdg_popup), keyboard focus, shortcuts, and text fields: one line first, then multi-line, with selection, the clipboard and input methods.
+- **Partial rebuilds.** Today a change rebuilds the component's whole tree, which is fine for a bar but not for a file manager. Sub-components with their own state would rebuild only their subtree. This is the biggest change to the runtime, and the one to design first.
+- Scrolling containers and virtualised lists, so only the visible rows of a 10,000-file directory are built.
+- Damage tracking and a glyph atlas: optional in 0.8, required here.
+- Drag and drop, the file chooser portal (files serves it now), and opening with another app.
+- Lua bindings for desk: `fs` (list, stat, watch, trash, copy), MIME and open-with, `config`, `clipboard`, `image`, `spawn`.
+
+**Which apps, in order** (each one keeps its C version until the Lua one reaches parity, then the C UI is removed):
+
+1. **vol's mixer, blue and net as windows:** they're already panels in 0.5, so they only need the `Window` root.
+2. **view:** a small app that tests textures, async decoding and zoom gestures.
+3. **files:** the biggest win and the biggest test (11k lines of C, most of it UI), covering lists, text fields, drag and drop and the portal.
+4. **page and mark:** the Lua UI around their C renderers.
+
+**What stays C:** deal and lead (a terminal's grid renderer is the app; their config could move to Lua), lock (security), wall's renderer, shot's capture, clip's daemon and the compositor.
+
+**Costs to measure before committing:**
+
+- Time to the first window: target under 100 ms, including EGL and Lua start-up.
+- Memory per app: a Lua VM and a GL context for each.
+- Scrolling a large directory at the output's refresh rate.
+
+If these miss the target, the fallback is one process hosting several apps, which gives up the crash isolation.
+
+**Open questions:**
+
+- Where apps live (`~/.local/share/callia/apps/<name>/`?) and how their C modules are built and loaded.
+- Settled (2026-12-05): apps and the shell share Lua widget libraries through `require` and `lib/` (the `ui` module).
+- Accessibility (AT-SPI): there is none today, in callia or in the C apps.
+
+## Later, not scheduled
+
+- The floating-mode taskbar layout of `bar.lua`, with the new compositor (Phase 7).
+- Blur behind callia's surfaces, which comes from the compositor (dwl's effects plan, scenefx), not from callia.
+- A system tray (`StatusNotifierItem`), if an app that needs one shows up.
+- From 0.9 (left 2026-12-06): submenus (a Popup from a Popup), when a menu needs one; a shadow outside a popup's own size, which means growing its surface around the menu without moving it; Tab past the built rows of a Scroll of items (today it goes through the rows built and wraps).
+
+## Open questions
+
+- Settled (2026-12-05): components share code with `require`, from `lib/` and then the modules callia ships; saving a file in `lib/` runs everything again.
+- How much of bar.conf-style configuration survives, or whether editing the Lua is the configuration.
+- Whether lock's appearance should be a callia component after all, with the locking itself in a separate small C program.

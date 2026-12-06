@@ -1,7 +1,7 @@
 # notify
 
 The command line for the desktop's notifications. The server is
-[caliv](../caliv/README.md) since its 0.6: it owns
+[callia](../callia/README.md) since its 0.6: it owns
 `org.freedesktop.Notifications` and draws the cards and the history panel.
 notify sends to it as any application would, and drives its do not disturb
 and history through `org.desk.Notify`. The daemon notify used to be, with
@@ -37,16 +37,16 @@ notify clear                        empty the history
 notify -v                           print the version
 ```
 
-`-t` is milliseconds: -1 (the default) lets caliv choose, 0 never expires.
+`-t` is milliseconds: -1 (the default) lets callia choose, 0 never expires.
 `-r` replaces a notification in place. `ICON` is a file path, a `file://`
 URI or an icon name. Every command exits 1 when no server answers within
 3 seconds. `osd` doesn't wait for an answer, so it can run on every key
-repeat; caliv takes it and leaves it to its OSD, which shows volume and
+repeat; callia takes it and leaves it to its OSD, which shows volume and
 brightness changes from its own services.
 
 ## Checks
 
 - [x] `send`, `send -r`, `close`, `osd`, `dnd`, `dnd on`, `dnd toggle`,
-      `history` and `clear` against caliv on a private session bus
+      `history` and `clear` against callia on a private session bus
 - [x] With no bus: one line saying so and exit 1
-- [x] With no command: says caliv is the server, prints the usage, exit 2
+- [x] With no command: says callia is the server, prints the usage, exit 2

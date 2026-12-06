@@ -14,7 +14,7 @@ enum {
 #define NOTIFY_PATH "/org/freedesktop/Notifications"
 #define NOTIFY_INTERFACE "org.freedesktop.Notifications"
 
-/* caliv's own interface, on the same name. */
+/* callia's own interface, on the same name. */
 #define DESK_NOTIFY_PATH "/org/desk/Notify"
 #define DESK_NOTIFY_INTERFACE "org.desk.Notify"
 

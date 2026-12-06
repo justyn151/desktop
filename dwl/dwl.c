@@ -1661,7 +1661,7 @@ findwall(void)
 	return NULL;
 }
 
-/* caliv's picker when caliv runs, wall's browser otherwise. */
+/* callia's picker when callia runs, wall's browser otherwise. */
 void
 spawnwallbrowser(const Arg *arg)
 {
@@ -1669,7 +1669,7 @@ spawnwallbrowser(const Arg *arg)
 		dup2(STDERR_FILENO, STDOUT_FILENO);
 		setsid();
 		execl("/bin/sh", "sh", "-c",
-				"caliv msg wallpapers toggle 2>/dev/null || { [ -n \"$0\" ] && exec \"$0\" --browse; }",
+				"callia msg wallpapers toggle 2>/dev/null || { [ -n \"$0\" ] && exec \"$0\" --browse; }",
 				wall_path ? wall_path : "", (char *)NULL);
 		_exit(127);
 	}
@@ -3937,7 +3937,7 @@ run(char *startup_cmd)
 		close(piperw[0]);
 	}
 
-	/* caliv draws the wallpaper and serves wall's socket; wall is only
+	/* callia draws the wallpaper and serves wall's socket; wall is only
 	 * the browser (Super+W) now. */
 	wall_path = findwall();
 
