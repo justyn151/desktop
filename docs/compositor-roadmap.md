@@ -214,7 +214,7 @@ Automated (`make check`, headless, 2026-12-06, 121 of 121, three times in a row)
 - [ ] shot takes a region and a monitor; clip keeps the clipboard after its source quits
 - [ ] A video playing fullscreen in Helium keeps the screen from dimming
 - [ ] The display settings tool (Phase 6) or `wlr-randr` changes a mode and a scale
-- [ ] Screen sharing through `xdg-desktop-portal-wlr` in Helium
+- [x] Screen sharing through `xdg-desktop-portal-wlr`: in OBS, by hand, 2026-12-06 (with dwl not running, and `livia-portals.conf`)
 
 ## 0.6: XWayland and games
 
@@ -237,7 +237,7 @@ Automated (`make check`, headless, 2026-12-06, 151 of 151, three times in a row)
 
 ### Checks
 
-- [ ] Steam opens, its menus and popups appear where they should, and its window moves and snaps
+- [x] Steam opens, its menus and popups appear where they should, and its window moves and snaps: by hand, from a TTY, 2026-12-06
 - [ ] Two games, one native Proton and one older X11 game, in fullscreen and windowed: the mouse is locked and captured
 - [ ] Leaving a fullscreen game (Super + another tag) and back
 - [x] No XWayland process when no X11 app has run: automated

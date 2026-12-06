@@ -234,7 +234,7 @@ in a row. An X11 window maps in a headless livia on the GPU renderer too.
 
 0.6, by hand, from a TTY:
 
-- [ ] Steam opens; its menus and popups appear where they should; its window moves and snaps
+- [x] Steam opens; its menus and popups appear where they should; its window moves and snaps (2026-12-06)
 - [ ] A native or Proton game and an older X11 game, fullscreen and windowed: the mouse locked and captured
 - [ ] Leaving a fullscreen game (Super + another tag) and back
 
@@ -251,7 +251,7 @@ headless livia, captured by grim and shot.
 - [ ] shot takes a region and a monitor; clip keeps the clipboard after its source quits
 - [ ] A video playing fullscreen in Helium keeps the screen from dimming
 - [ ] `wlr-randr` changes a mode and a scale
-- [ ] Screen sharing through `xdg-desktop-portal-wlr` in Helium
+- [x] Screen sharing through `xdg-desktop-portal-wlr`, in OBS (2026-12-06)
 
 0.4, automated (2026-12-06): `make check` passes, 90 of 90, three times
 in a row. deal, files and view open with a title bar in a headless livia on
