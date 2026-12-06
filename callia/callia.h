@@ -547,6 +547,10 @@ bool greetd_theme(const char *directory, char *error, size_t error_size);
    login.conf.d that theme.conf doesn't have (printed, and counted); and
    the made-up state each build is checked in, 0 up, NULL past the last. */
 int greetd_theme_api(void);
+/* --check -o: decode the pictures a theme asks for, and whether some are
+   still decoding. */
+void greetd_check_pictures(void);
+bool greetd_images_pending(void);
 int greetd_check_options(void);
 const char *greetd_check_state(int n);
 /* The theme's options followed: three descriptors to poll, then whether

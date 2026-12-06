@@ -90,7 +90,7 @@ Built 2026-12-07, and in use on the laptop through greetd the same day; the `gre
   - **Look:** the palette (the desktop's, the user's, or fixed colours), fonts and sizes per element, the corners, the glass of the login box, the avatar's shape.
   - **Motion:** the entrance animation, the switch between users (a slide, a fade, the backgrounds crossfading), the error shake, the transition out into the session.
   - **Text:** the clock and date formats, the greeting (`Welcome back, %n`), the placeholders.
-- Themes can define their own options in `theme.conf`, which Settings shows as fields (0.5).
+- Done (0.5): themes can define their own options in `theme.conf`, which Settings shows as fields.
 - Done (`curtain`): a second shipped theme, different in layout, not only colour (a full-screen clock that slides up to reveal the field, as a phone's lock screen), to prove the API is enough.
 
 ## 0.4: Test mode and writing themes
@@ -103,6 +103,8 @@ Built 2026-12-07, and `login-theme test` tried on the laptop the same day. The c
 - Done (`login-theme install ARCHIVE [--replace]`, through `pkexec`): unpacks a theme into `/usr/share/login/themes/`, checking it first.
 
 ## 0.5: Settings
+
+Built 2026-12-07, to be tried on the laptop. The live preview is the theme drawn by `callia greeter --check -o` from copies of the files Apply would write, redrawn as an option changes; "Try it" opens it in test mode in a window with the same copies. A Wayland window can't sit inside a page, so test mode isn't embedded. Apply is `login-theme apply`, which asks for the password once through `pkexec`.
 
 - A Login page in Settings: the installed themes as a grid of their previews, a live preview of the selected one (test mode inside the page), its options as fields (colours with the palette picker, fonts with the font picker, the background with files' picker), Apply.
 - The system-wide part (`/etc/login.conf`, the theme's overrides) written through `pkexec`; the per-user part (sharing your wallpaper and colours, your avatar) is your own folder and needs no password.

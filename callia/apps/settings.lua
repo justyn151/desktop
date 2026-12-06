@@ -6,6 +6,8 @@
 --   Windows                          dwl.conf (dwl reads it again on save)
 --   Screenshots                      shot.conf
 --   Devices                          the panels for sound, Bluetooth and Wi-Fi
+--   Login screen                     /etc/login.conf and the theme's options,
+--                                    applied through pkexec; your look's sharing
 --
 -- Run it with `callia app settings`, or from the launcher. The files keep
 -- their comments and everything this window doesn't show.
@@ -59,6 +61,8 @@ local icons = {
   clipboard = "\u{f014c}", bell = "\u{f009e}", open = "\u{f02e9}", pointer = "\u{f01c0}",
   sound = "\u{f057e}", bluetooth = "\u{f00af}", wifi = "\u{f05a9}", chevron = "\u{f0142}",
   file = "\u{f107b}",
+  login = "\u{f0342}", users = "\u{f000e}", account = "\u{f0009}", session = "\u{f0379}",
+  keyboard = "\u{f030c}", play = "\u{f040a}", reset = "\u{f099b}", warning = "\u{f0026}", check = "\u{f012c}",
 }
 
 -- Writes from a slider wait until it's been still a moment.
@@ -159,19 +163,32 @@ end
 -- The font picker: a Popup by the font's field, the installed families in
 -- a Scroll of items, each name with a sample in its own font. Choosing one
 -- puts it first and keeps the fallbacks after it.
-local picking = state(nil) -- "sans" or "mono" while its picker is open.
+local picking = state(nil) -- The key of the font being picked, while its picker is open.
 local font_search = state("")
 
+-- What each picker picks: current() the font in use (fallbacks after a
+-- comma), choose(name), mono for monospace families only. Others than
+-- callia.conf's two are added by the pages that have them.
+local font_targets = {
+  sans = { current = function() return theme.sans end },
+  mono = { current = function() return theme.font end, mono = true },
+}
+for key, target in pairs(font_targets) do
+  target.choose = function(name)
+    local now = get("callia", "font", key, "")
+    local rest = now:match("^[^,]*,(.*)$")
+    set("callia", "font", key, rest and (name .. "," .. rest) or name)
+  end
+end
+
 local function choose_font(key, name)
-  local now = get("callia", "font", key, "")
-  local rest = now:match("^[^,]*,(.*)$")
-  set("callia", "font", key, rest and (name .. "," .. rest) or name)
+  font_targets[key].choose(name)
   picking.value = nil
 end
 
 local function font_choice(name)
   local key = picking.value
-  local using = key == "mono" and theme.font or theme.sans
+  local using = font_targets[key] and font_targets[key].current() or ""
   local first = (using:match("^%s*([^,:]*)") or ""):lower()
   local chosen = first == name:lower()
   return Row {
@@ -189,7 +206,7 @@ local function font_name(name) return name end
 
 local function font_matches(kind)
   local words = font_search.value:lower()
-  local list = fonts.families(kind == "mono" and "mono" or nil)
+  local list = fonts.families(font_targets[kind] and font_targets[kind].mono and "mono" or nil)
   if words == "" then return list end
   local found = {}
   for _, name in ipairs(list) do
@@ -229,7 +246,7 @@ local function font_picker(key)
           end
           -- A new search starts at the top: its own Scroll.
           -- It opens at the font in use.
-          local using = key == "mono" and theme.font or theme.sans -- With the default when unset.
+          local using = font_targets[key].current() or "" -- With the default when unset.
           local first = (using:match("^%s*([^,:]*)") or ""):lower()
           local at
           for i, name in ipairs(list) do if name:lower() == first then at = i break end end
@@ -556,6 +573,663 @@ local function devices()
   }
 end
 
+-- Login: the login screen. Its system part (/etc/login.conf, the theme's
+-- options in /etc/login.conf.d/THEME.conf, greetd's autologin) is changed
+-- in copies, previewed from them and put in place by Apply, which asks for
+-- the password (login-theme apply, through pkexec). Your part (sharing
+-- your look, your picture) is your folder in /var/lib/login: no password.
+
+local login = {
+  themes = os.getenv("LOGIN_THEMES") or "/usr/share/login/themes",
+  conf = os.getenv("LOGIN_CONF") or "/etc/login.conf",
+  greetd = os.getenv("LOGIN_GREETD_CONF") or "/etc/greetd/config.toml",
+  shared = os.getenv("LOGIN_SHARED") or "/var/lib/login",
+  sessions = os.getenv("LOGIN_SESSIONS") or "/usr/share/wayland-sessions",
+}
+local me = os.getenv("USER") or ""
+local mine = login.shared .. "/" .. me          -- Your folder, the login screen reads it.
+local login_cache = xdg("XDG_CACHE_HOME", ".cache") .. "/callia/login"
+local stage = login_cache .. "/stage"           -- What Apply puts in /etc.
+local stage_conf = stage .. "/login.conf"
+
+local function read_file(path)
+  local file = io.open(path, "r")
+  if not file then return nil end
+  local text = file:read("a")
+  file:close()
+  return text
+end
+-- text nil takes the file away.
+local function write_file(path, text)
+  if text == nil then os.remove(path) return end
+  os.execute("mkdir -p " .. quote(path:match("^(.*)/")))
+  local file = io.open(path .. ".new", "w")
+  if not file then return end
+  file:write(text)
+  file:close()
+  os.rename(path .. ".new", path)
+end
+-- A name that's safe in a path and a command.
+local function plain(name) return name and name:match("^[%w_][%w_.%-]*$") ~= nil end
+
+-- Fresh copies each time Settings starts: nothing is half-applied from before.
+os.execute("rm -rf " .. quote(stage) .. " " .. quote(login_cache) .. "/preview-* " .. quote(login_cache) .. "/avatar-*")
+write_file(stage_conf, read_file(login.conf))
+
+local etc_conf = files.read(login.conf)
+local staged_conf = files.read(stage_conf)
+local greetd_conf = files.read(login.greetd)
+local my_look = files.read(mine .. "/look.conf")
+
+local function login_value(key, default)
+  return conf.value(conf.parse(staged_conf.value), "login", key, default)
+end
+local function login_set(key, value) conf.set(stage_conf, "login", key, value) end
+
+-- What's installed: themes { name, title, about }, users { name, real },
+-- sessions { id, name }; each a state, filled when its command answers.
+local themes, users, sessions = state(nil), state({}), state({})
+-- Each theme's files: its defaults (theme.conf, then theme.conf.user) and
+-- the overrides, /etc's and the copy's.
+local theme_files = {}
+local previews = {}  -- A theme's preview: a state with the picture's path.
+local problems = {}  -- What --check said was wrong with it, a state.
+
+-- The previews, drawn one at a time by callia greeter --check from the
+-- copies: what Apply would give.
+local queue, drawing, drawn = {}, false, 0
+local function draw_next()
+  if drawing or #queue == 0 then return end
+  local name = table.remove(queue, 1)
+  drawing = true
+  drawn = drawn + 1
+  local out = login_cache .. "/preview-" .. name .. "-" .. drawn .. ".png"
+  exec.run("LOGIN_CONF=" .. quote(stage_conf) .. " callia greeter --check -t " .. quote(name) ..
+           " -o " .. quote(out) .. " -w 640 -H 400 2>&1", function(output, status)
+    drawing = false
+    local said = {}
+    for line in output:gmatch("[^\n]+") do
+      if line:match("^  ") and not line:match("^  api ") and not line:match("^  drew ")
+         and not line:match("^  no problems") then
+        said[#said + 1] = line:match("^%s*(.-)%s*$")
+      end
+    end
+    problems[name].value = status ~= 0 and #said > 0 and said or nil
+    if read_file(out) then
+      local before = previews[name].value
+      previews[name].value = out
+      if before then os.remove(before) end
+    end
+    draw_next()
+  end)
+end
+local function draw(name)
+  for _, waiting in ipairs(queue) do if waiting == name then return end end
+  queue[#queue + 1] = name
+  draw_next()
+end
+
+local function add_theme(name)
+  local etc = login.conf .. ".d/" .. name .. ".conf"
+  local copy = stage .. "/login.conf.d/" .. name .. ".conf"
+  write_file(copy, read_file(etc))
+  local folder = login.themes .. "/" .. name
+  theme_files[name] = {
+    copy = copy,
+    etc = files.read(etc),
+    staged = files.read(copy),
+    defaults = files.read(folder .. "/theme.conf"),
+    user = files.read(folder .. "/theme.conf.user"),
+  }
+  previews[name] = state(nil)
+  problems[name] = state(nil)
+  -- Drawn again once an option has rested.
+  callia.on_change(function() return theme_files[name].staged.value or "" end,
+                   function() later("preview:" .. name, function() draw(name) end) end)
+  draw(name)
+end
+
+exec.run("for d in " .. quote(login.themes) .. "/*/; do [ -f \"$d/metadata.conf\" ] && basename \"$d\"; done",
+  function(output)
+    local list = {}
+    for name in output:gmatch("[^\n]+") do
+      if plain(name) then
+        local meta = conf.parse(read_file(login.themes .. "/" .. name .. "/metadata.conf"))
+        local m = meta[""] or {}
+        list[#list + 1] = { name = name, title = m.name or name, about = m.description }
+        add_theme(name)
+      end
+    end
+    themes.value = list
+  end)
+
+exec.run("getent passwd", function(output)
+  local list = {}
+  local low, high = login_value("min_uid", 1000), login_value("max_uid", 60000)
+  for line in output:gmatch("[^\n]+") do
+    local name, uid, gecos, shell = line:match("^([^:]*):[^:]*:(%d+):%d*:([^:]*):[^:]*:([^:]*)$")
+    uid = tonumber(uid)
+    if uid and uid >= low and uid <= high and not shell:match("nologin$") and not shell:match("/false$") then
+      list[#list + 1] = { name = name, real = gecos:match("^([^,]*)") }
+    end
+  end
+  users.value = list
+end)
+
+exec.run("grep -H '^Name=' " .. quote(login.sessions) .. "/*.desktop", function(output)
+  local list = {}
+  for id, name in output:gmatch("([^/\n]+)%.desktop:Name=([^\n]*)") do
+    if plain(id) then list[#list + 1] = { id = id, name = name } end
+  end
+  sessions.value = list
+end)
+
+-- Autologin: greetd's [initial_session], once at boot. The copy is a
+-- state: nil while it's as greetd's config says.
+local autologin = state(nil)
+local function autologin_now()
+  local section = conf.parse(greetd_conf.value).initial_session
+  return section ~= nil and section.user == me
+end
+local function autologin_on()
+  if autologin.value ~= nil then return autologin.value end
+  return autologin_now()
+end
+local function session_default()
+  local chosen = login_value("session", "")
+  if chosen ~= "" then return chosen end
+  for _, s in ipairs(sessions.value) do if s.id == "livia" then return "livia" end end
+  return sessions.value[1] and sessions.value[1].id or "livia"
+end
+
+local function changed()
+  if not themes.value then return false end -- Read, so what reads this is built again with them.
+  if (staged_conf.value or "") ~= (etc_conf.value or "") then return true end
+  for _, f in pairs(theme_files) do
+    if (f.staged.value or "") ~= (f.etc.value or "") then return true end
+  end
+  return autologin.value ~= nil and autologin.value ~= autologin_now()
+end
+
+local applying = state(nil) -- "busy" while it runs, or what went wrong.
+
+local function revert()
+  write_file(stage_conf, read_file(login.conf))
+  for name, f in pairs(theme_files) do write_file(f.copy, read_file(login.conf .. ".d/" .. name .. ".conf")) end
+  autologin.value = nil
+  applying.value = nil
+end
+
+local function login_theme(arguments, done)
+  exec.run("login-theme " .. arguments .. " 2>&1", function(output, status)
+    if status == 0 then done(nil) return end
+    -- pkexec: 126 when the password dialog is dismissed, 127 when it isn't answered.
+    if (status == 126 or status == 127) and not output:match("login%-theme:") then
+      done("Not applied: the password wasn't given")
+    else
+      done(output:match("login%-theme: ([^\n]*)") or output:match("([^\n]+)") or ("It failed (" .. status .. ")"))
+    end
+  end)
+end
+
+local function apply()
+  local arguments = "apply " .. quote(stage)
+  if autologin.value ~= nil and autologin.value ~= autologin_now() then
+    arguments = arguments .. (autologin.value and " --autologin " .. quote(me) .. " " .. quote(session_default())
+                              or " --no-autologin")
+  end
+  applying.value = "busy"
+  login_theme(arguments, function(problem)
+    applying.value = problem
+    if not problem then autologin.value = nil end
+  end)
+end
+
+-- f() once your folder is there: made (with the password) if it isn't.
+local function with_folder(f)
+  exec.run("test -d " .. quote(mine) .. " -a -w " .. quote(mine), function(_, status)
+    if status == 0 then f() return end
+    os.execute("mkdir -p " .. quote(login_cache .. "/empty"))
+    login_theme("apply " .. quote(login_cache .. "/empty") .. " --user-folder " .. quote(me), function(problem)
+      if problem then applying.value = problem else f() end
+    end)
+  end)
+end
+
+-- A picture chosen with files' picker: done(path), not on cancel.
+local function pick_picture(title, done)
+  exec.run("files --pick --title " .. quote(title) ..
+           " --filter 'Pictures:image/png;image/jpeg;image/gif;*.svg'", function(output, status)
+    local path = output:match("^%s*(.-)%s*$")
+    if status == 0 and path ~= "" then done(path) end
+  end)
+end
+local function pick_folder(title, done)
+  exec.run("files --pick --directory --title " .. quote(title), function(output, status)
+    local path = output:match("^%s*(.-)%s*$")
+    if status == 0 and path ~= "" then done(path) end
+  end)
+end
+-- Into your folder, readable by the login screen (your home isn't).
+local function share_copy(source, target, done)
+  with_folder(function()
+    os.execute("mkdir -p " .. quote(target:match("^(.*)/")))
+    exec.run("cp -- " .. quote(source) .. " " .. quote(target .. ".new") .. " && chmod 644 " ..
+             quote(target .. ".new") .. " && mv -- " .. quote(target .. ".new") .. " " .. quote(target),
+             function(_, status) if status == 0 then done() end end)
+  end)
+end
+
+-- A theme's options, from the comments in its theme.conf: each section's
+-- keys with what's said above them, and a kind guessed from the key and
+-- its default.
+
+local function words_listed(about, value)
+  local text = about:gsub("%b()", "")
+  for list, last in text:gmatch("([%w_][%w_, ]*) or ([%w_]+)") do
+    local words, ok = {}, true
+    for piece in (list .. ","):gmatch("([^,]*),") do
+      local chunk = piece:match("^%s*(.-)%s*$")
+      if chunk:match("^[%w_]+$") then words[#words + 1] = chunk elseif chunk ~= "" then ok = false end
+    end
+    words[#words + 1] = last
+    if ok and #words >= 2 and #words <= 6 then
+      for _, word in ipairs(words) do if word == value then return words end end
+    end
+  end
+end
+
+local function kind_of(key, default, choices)
+  if default == "true" or default == "false" then return "switch" end
+  if tonumber(default) then return "number" end
+  if key:match("font$") then return "font" end
+  if default:match("^#%x%x%x%x%x%x$") or key:match("colou?r$") or key == "tint" or key:match("_from$")
+     or key:match("_to$") then
+    return "colour"
+  end
+  if key:match("image$") or key:match("picture$") then return "picture" end
+  if key:match("folder$") then return "folder" end
+  if choices then return "choice" end
+  return "text"
+end
+
+local function theme_options(text)
+  local sections, current, about, following, choices = {}, nil, {}, false, nil
+  for line in ((text or "") .. "\n"):gmatch("([^\n]*)\n") do
+    local name = line:match("^%s*%[(.-)%]%s*$")
+    if name then
+      current = { name = name, items = {} }
+      sections[#sections + 1] = current
+      about, following = {}, false
+    elseif line:match("^%s*[#;]") then
+      if following then about, following = {}, false end
+      about[#about + 1] = line:gsub("^%s*[#;]%s?", "")
+    elseif current then
+      local key, value = line:match("^%s*([%w_.%-]+)%s*=%s*(.-)%s*$")
+      if key then
+        local said = table.concat(about, " ")
+        -- Keys right under another share its comment: shown on the first.
+        if not following then choices = words_listed(said, value)
+        elseif choices then
+          local fits = false
+          for _, word in ipairs(choices) do fits = fits or word == value end
+          if not fits then choices = nil end
+        end
+        current.items[#current.items + 1] = {
+          key = key, default = value, about = not following and said ~= "" and said or nil,
+          kind = kind_of(key, value, choices), choices = choices,
+        }
+        following = true
+      elseif not line:match("%S") then
+        about, following = {}, false
+      end
+    end
+  end
+  return sections
+end
+
+local function label(key)
+  local text = key:gsub("_", " ")
+  return text:sub(1, 1):upper() .. text:sub(2)
+end
+
+-- The menu of a choice with many options, one open at a time.
+local menu = state(nil)
+local function menu_button(id, value, options, on_change)
+  return Box {
+    ui.button { value, icon = icons.pick, id = id .. ":button",
+                on_click = function() menu.value = menu.value ~= id and id or nil end },
+    function()
+      if menu.value ~= id then return nil end
+      local items = { place = "below", id = id .. ":menu", on_close = function() menu.value = nil end,
+                      width = 200, padding = 6, gap = 2, radius = style.round(16), align = "stretch",
+                      background = style.container_high, border = 1, border_color = style.outline,
+                      enter = { opacity = 0, translate_y = -4 }, animate = { opacity = style.quick, translate_y = style.quick } }
+      for _, option in ipairs(options) do
+        local chosen = option[1] == value
+        items[#items + 1] = Row {
+          id = id .. ":" .. option[1], height = 34, padding = { 0, 12 }, radius = style.round(10), cursor = "pointer",
+          background = chosen and callia.alpha(style.primary, 0.14) or style.clear,
+          hovered = { background = callia.alpha(style.on_surface, 0.08) },
+          on_click = function() menu.value = nil on_change(option[1]) end,
+          ui.text(option[2], { size = 13, weight = chosen and "semibold" or nil }),
+        }
+      end
+      return Popup(items)
+    end,
+  }
+end
+
+-- The colours one can pick: your palette as the login screen gets it,
+-- else the desktop's.
+local palette_names = { "background", "foreground", "accent", "highlight", "muted",
+                        "selection_background", "border_inactive", "urgent" }
+local function palette()
+  local colors = conf.parse(my_look.value).colors or {}
+  local list = {}
+  for _, name in ipairs(palette_names) do
+    local color = colors[name] or tostring(theme[name] or "")
+    if color:match("^#%x%x%x%x%x%x$") then list[#list + 1] = color end
+  end
+  return list
+end
+
+local function colour_control(id, value, set_value)
+  return Row {
+    gap = 8,
+    Box {
+      function()
+        local open = menu.value == id
+        return Box {
+          id = id .. ":swatch", width = 36, height = 36, radius = style.round(18), cursor = "pointer",
+          background = value ~= "" and value or style.container_high,
+          border = 2, border_color = open and style.primary or style.outline,
+          on_click = function() menu.value = not open and id or nil end,
+          value == "" and Icon { icons.palette, size = 16, color = style.on_variant } or nil,
+        }
+      end,
+      function()
+        if menu.value ~= id then return nil end
+        local swatches = { gap = 6 }
+        for i, color in ipairs(palette()) do
+          swatches[#swatches + 1] = Box {
+            id = id .. ":colour" .. i, width = 30, height = 30, radius = style.round(15), cursor = "pointer",
+            background = color, border = color == value and 3 or 1,
+            border_color = color == value and style.primary or style.outline,
+            hovered = { scale = 1.1 }, animate = { scale = style.quick },
+            on_click = function() menu.value = nil set_value(color) end,
+          }
+        end
+        return Popup {
+          place = "below", id = id .. ":palette", on_close = function() menu.value = nil end,
+          padding = 12, gap = 10, radius = style.round(18), align = "stretch",
+          background = style.container_high, border = 1, border_color = style.outline,
+          enter = { opacity = 0, translate_y = -4 }, animate = { opacity = style.quick, translate_y = style.quick },
+          ui.text("Your palette", { size = 12, weight = "semibold", color = style.on_variant }),
+          Row(swatches),
+          ui.button { "The theme's own", kind = "text", on_click = function() menu.value = nil set_value(nil) end },
+        }
+      end,
+    },
+    ui.field { id = id .. ":field", width = 100, value = value, placeholder = "Palette",
+               on_submit = function(text)
+                 text = text:match("^%s*(.-)%s*$")
+                 if text == "" then set_value(nil) elseif text:match("^#%x%x%x%x%x%x$") then set_value(text) end
+               end },
+  }
+end
+
+-- One option's row: its value is the copy's override, else the theme's.
+local function option_row(name, section, item)
+  local f = theme_files[name]
+  local id = "option:" .. name .. ":" .. section .. ":" .. item.key
+  local function override() return (conf.parse(f.staged.value)[section] or {})[item.key] end
+  local function value()
+    local v = override()
+    if v ~= nil then return v end
+    v = (conf.parse(f.user.value)[section] or {})[item.key]
+    if v ~= nil then return v end
+    return item.default
+  end
+  local function set_value(v) conf.set(f.copy, section, item.key, v) end
+  if item.kind == "font" then
+    font_targets[id] = { current = function() return value() end,
+                         choose = function(family) set_value(family) end }
+  end
+  return function()
+    local now = value()
+    local trailing
+    if item.kind == "switch" then
+      trailing = ui.switch { id = id .. ":switch", on = now == "true",
+                             on_change = function(on) set_value(tostring(on)) end }
+    elseif item.kind == "choice" and #item.choices <= 3 then
+      local options = {}
+      for _, word in ipairs(item.choices) do options[#options + 1] = { word, label(word) } end
+      trailing = ui.segmented { id = id .. ":choice", value = now, options = options, on_change = set_value }
+    elseif item.kind == "choice" then
+      local options = {}
+      for _, word in ipairs(item.choices) do options[#options + 1] = { word, label(word) } end
+      trailing = menu_button(id, label(now), options, set_value)
+    elseif item.kind == "colour" then
+      trailing = colour_control(id, now, set_value)
+    else
+      local width = item.kind == "number" and 80 or 170
+      local extra
+      if item.kind == "font" then
+        extra = font_picker(id)
+      elseif item.kind == "picture" or item.kind == "folder" then
+        extra = ui.icon_button { icons.folder, id = id .. ":pick", on_click = function()
+          local function chosen(path)
+            if item.kind == "folder" then set_value(path) return end
+            -- A copy in your folder: the login screen can't read your home.
+            local base = path:match("([^/]+)$"):gsub("[^%w_.%-]", "_")
+            local target = mine .. "/pictures/" .. base
+            share_copy(path, target, function() set_value(target) end)
+          end
+          if item.kind == "folder" then pick_folder("Choose a folder of pictures", chosen)
+          else pick_picture("Choose a picture", chosen) end
+        end }
+      end
+      trailing = Row {
+        gap = 6,
+        ui.field { id = id .. ":field", width = width, value = now, placeholder = "Unset",
+                   on_submit = function(text)
+                     text = text:match("^%s*(.-)%s*$")
+                     if item.kind == "number" and not tonumber(text) then return end
+                     set_value(text)
+                   end },
+        extra,
+      }
+    end
+    local reset = override() ~= nil and ui.icon_button {
+      icons.reset, id = id .. ":reset", size = 32, on_click = function() set_value(nil) end,
+    } or Box { width = 32 }
+    return ui.row {
+      id = id, title = label(item.key), subtitle = item.about, subtitle_width = 200,
+      trailing = Row { gap = 6, trailing, reset },
+    }
+  end
+end
+
+local function theme_tile(t)
+  return function()
+    local chosen = login_value("theme", "callia") == t.name
+    local preview = previews[t.name] and previews[t.name].value
+    return Column {
+      id = "theme:" .. t.name, gap = 8, padding = 6, radius = style.round(18), cursor = "pointer",
+      background = chosen and callia.alpha(style.primary, 0.16) or style.clear,
+      hovered = not chosen and { background = callia.alpha(style.on_surface, 0.06) } or nil,
+      animate = { background = style.soft },
+      on_click = function() login_set("theme", t.name) end,
+      Box {
+        width = 160, height = 100, radius = style.round(12), background = style.container_high,
+        preview and Image { preview, width = 160, height = 100, fit = "cover", radius = style.round(12) }
+          or ui.text("…", { color = style.on_variant }),
+      },
+      ui.text(t.title, { size = 13, weight = "semibold", color = chosen and style.primary or style.on_surface }),
+    }
+  end
+end
+
+local function login_page()
+  return {
+    -- What isn't applied yet, and Apply.
+    function()
+      local busy = applying.value == "busy"
+      local problem = not busy and applying.value
+      if not changed() and not problem then return Box { height = 0 } end
+      return Row {
+        id = "apply", gap = 12, padding = { 12, 16 }, radius = style.round(20),
+        background = problem and callia.alpha(style.danger, 0.16) or callia.alpha(style.primary, 0.14),
+        enter = { opacity = 0, translate_y = -6 }, animate = { opacity = style.soft, translate_y = style.quick },
+        Icon { problem and icons.warning or icons.login, size = 20, color = problem and style.danger or style.primary },
+        ui.text(busy and "Applying…" or problem or "Not applied yet: Apply asks for your password",
+                { size = 13, grow = 1, wrap = true, max_width = 360 }),
+        changed() and ui.button { "Revert", kind = "text", on_click = revert } or nil,
+        changed() and ui.button { "Apply", kind = "filled", icon = icons.check,
+                                  on_click = function() if not busy then apply() end end } or nil,
+      }
+    end,
+    ui.section { "Theme",
+      function()
+        local name = login_value("theme", "callia")
+        local preview = previews[name] and previews[name].value
+        local said = problems[name] and problems[name].value
+        return Column {
+          padding = 10, gap = 12, align = "stretch",
+          Box {
+            height = 300, radius = style.round(16), background = style.container_high,
+            preview and Image { preview, width = 480, height = 300, fit = "contain", radius = style.round(16) }
+              or ui.text(themes.value and "Drawing it…" or "Looking for themes…", { color = style.on_variant }),
+          },
+          Row {
+            gap = 10,
+            ui.text(said and said[1] or "The preview shows what Apply would give, with made-up users",
+                    { size = 12, grow = 1, wrap = true, max_width = 380, color = said and style.danger or style.on_variant }),
+            ui.button { "Try it", icon = icons.play, on_click = function()
+              exec.run("LOGIN_CONF=" .. quote(stage_conf) .. " login-theme test " .. quote(name))
+            end },
+          },
+        }
+      end,
+      function()
+        local list = themes.value or {}
+        local rows, row = { gap = 4, align = "start" }, nil
+        for i, t in ipairs(list) do
+          if (i - 1) % 3 == 0 then row = { gap = 4 } rows[#rows + 1] = row end
+          row[#row + 1] = theme_tile(t)
+        end
+        for i, r in ipairs(rows) do rows[i] = Row(r) end
+        return Column(rows)
+      end,
+    },
+    -- The chosen theme's options, a section for each of theme.conf's.
+    function()
+      local name = login_value("theme", "callia")
+      local f = themes.value and theme_files[name] -- themes: built again once they're found.
+      if not f then return Box { height = 0 } end
+      local column = { gap = 22, align = "stretch" }
+      for _, section in ipairs(theme_options(f.defaults.value)) do
+        local s = { label(section.name) }
+        for _, item in ipairs(section.items) do s[#s + 1] = option_row(name, section.name, item) end
+        column[#column + 1] = ui.section(s)
+      end
+      return Column(column)
+    end,
+    ui.section { "Who and how",
+      switch_row { id = "list-users", title = "Show the users", icon = icons.users,
+                   subtitle = function(on) return on and "To choose from" or "A name is typed in instead" end,
+                   on = function() return login_value("list_users", true) end,
+                   set = function(on) login_set("list_users", tostring(on)) end },
+      function()
+        local hidden = {}
+        for name in login_value("hide_users", ""):gmatch("[^,%s]+") do hidden[name] = true end
+        local list = { gap = 2, align = "stretch" }
+        for _, u in ipairs(users.value) do
+          list[#list + 1] = ui.row {
+            id = "user:" .. u.name, title = u.real ~= "" and u.real or u.name, leading = icons.account,
+            subtitle = hidden[u.name] and "Hidden" or (u.real ~= "" and u.name or "Shown"),
+            trailing = ui.switch { id = "user:" .. u.name .. ":switch", on = not hidden[u.name],
+              on_change = function(on)
+                hidden[u.name] = not on or nil
+                local names = {}
+                for _, other in ipairs(users.value) do
+                  if hidden[other.name] then names[#names + 1] = other.name end
+                end
+                login_set("hide_users", #names > 0 and table.concat(names, ",") or nil)
+              end },
+          }
+        end
+        return Column(list)
+      end,
+      function()
+        local options = { { "", "Last used" } }
+        for _, s in ipairs(sessions.value) do options[#options + 1] = { s.id, s.name } end
+        local now = login_value("session", "")
+        local shown = "Last used"
+        for _, o in ipairs(options) do if o[1] == now then shown = o[2] end end
+        return ui.row {
+          id = "session", title = "Session", leading = icons.session,
+          subtitle = "Started for someone without a last one",
+          trailing = menu_button("session", shown, options,
+                                 function(v) login_set("session", v ~= "" and v or nil) end),
+        }
+      end,
+      switch_row { id = "autologin", title = "Log in automatically", icon = icons.login,
+                   subtitle = function(on)
+                     return on and ("As " .. me .. " into " .. session_default() .. ", when the computer starts")
+                                or "When the computer starts, without the password"
+                   end,
+                   on = autologin_on,
+                   set = function(on) autologin.value = on end },
+      choice_row { id = "numlock", title = "Num Lock", icon = icons.keyboard,
+                   options = { { "true", "On" }, { "false", "Off" }, { "", "As it is" } },
+                   value = function() return login_value("numlock", "") end,
+                   set = function(v) login_set("numlock", v ~= "" and v or nil) end },
+    },
+    ui.section { "You",
+      switch_row { id = "share", title = "Your wallpaper and colours", icon = icons.wallpaper,
+                   subtitle = "On the login screen when you're chosen (no password needed)",
+                   on = function() return get("callia", "login", "share", true) end,
+                   set = function(on) set("callia", "login", "share", tostring(on)) end },
+      (function()
+        local shown, serial = state(nil), 0
+        -- A copy of the avatar to show: a picture's path is read once.
+        local function refresh()
+          if not read_file(mine .. "/avatar.png") then shown.value = nil return end
+          serial = serial + 1
+          local copy = login_cache .. "/avatar-" .. serial .. ".png"
+          os.execute("mkdir -p " .. quote(login_cache) .. " && cp -- " .. quote(mine .. "/avatar.png") .. " " .. quote(copy))
+          if shown.value then os.remove(shown.value) end
+          shown.value = copy
+        end
+        refresh()
+        return function()
+          local avatar = shown.value
+          return ui.row {
+            id = "avatar", title = "Your picture", subtitle = "Beside your name",
+            leading = avatar and Image { avatar, width = 36, height = 36, fit = "cover", radius = style.round(18) }
+                      or icons.account,
+            trailing = Row {
+              gap = 6,
+              ui.button { "Choose", icon = icons.image, on_click = function()
+                pick_picture("Choose your picture", function(path)
+                  share_copy(path, mine .. "/avatar.png", refresh)
+                end)
+              end },
+              -- Last: a nil child ends the list.
+              avatar and ui.button { "Remove", kind = "text", on_click = function()
+                os.remove(mine .. "/avatar.png")
+                refresh()
+              end } or nil,
+            },
+          }
+        end
+      end)(),
+    },
+  }
+end
+
 local function about()
   return {
     ui.section { "callia " .. callia.version,
@@ -583,6 +1257,7 @@ local pages = {
   { "windows", "Windows", icons.windows, windows },
   { "screenshots", "Screenshots", icons.screenshots, screenshots },
   { "devices", "Devices", icons.devices, devices },
+  { "login", "Login screen", icons.login, login_page },
   { "about", "About", icons.about, about },
 }
 

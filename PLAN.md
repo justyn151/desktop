@@ -577,7 +577,7 @@ One script, run from the Arch ISO, that installs vanilla Arch with only what the
 | 20 | `video` | Video frontend, with mpv as the playback backend |
 | 21 | `page` | PDF and document reader on libmupdf (PDF, EPUB, DOCX, ODT, and markdown through mark); 0.6 done, 1.0 next; roadmap in `docs/page-roadmap.md` |
 | 22 | shell | Lightweight Fish-inspired command interpreter |
-| 23 | `login` | Login manager after SDDM: greetd for the logging in, themes as Lua folders drawn by callia in livia's greeter mode, styled through options or written whole, a test mode; 0.1 to 0.4 in use on the laptop (2026-12-07); roadmap in `docs/login-roadmap.md` |
+| 23 | `login` | Login manager after SDDM: greetd for the logging in, themes as Lua folders drawn by callia in livia's greeter mode, styled through options or written whole, a test mode; 0.1 to 0.4 in use on the laptop (2026-12-07), 0.5 (Settings' Login screen page) built; roadmap in `docs/login-roadmap.md` |
 | 24 | `pkg` | Build and install tool for the desktop repo: on Arch, dependencies from Arch's mirrors through pacman and the projects built from the repo; elsewhere, everything from upstream source (the distro it was for is scrapped); roadmap in `docs/pkg-roadmap.md` |
 | 25 | toolkit | Shared GUI widgets, extracted from `desk` once `files` shows what is really common |
 | 26 | `mark` | Markdown viewer for the terminal: renders headings, emphasis, lists, tables, code blocks and links with deal's text attributes, in a pager |

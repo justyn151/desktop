@@ -5,9 +5,12 @@ after SDDM, so the whole screen is a theme. A theme is a folder of Lua,
 written the way callia's components are. The plan, 0.1 to 1.0, is in
 [docs/login-roadmap.md](../docs/login-roadmap.md).
 
-This is 0.4: `login-theme`, to try a theme in a window, check it, and
-install it, and [docs/login-themes.md](../docs/login-themes.md) on writing
-one. 0.3 was styling (the shipped theme's options, your look on the login
+This is 0.5: the Login screen page in callia's Settings, which chooses
+the theme, sets its options with a preview, and sets who's listed, the
+session, autologin and Num Lock. Apply asks for the password once. 0.4 was
+`login-theme`, to try a theme in a window, check it, and install it, and
+[docs/login-themes.md](../docs/login-themes.md) on writing one. 0.3 was
+styling (the shipped theme's options, your look on the login
 screen, `curtain`); 0.2 the users, sessions, layouts and power; 0.1
 logging in. login doesn't
 authenticate anyone itself:
@@ -238,6 +241,15 @@ screenshots:
   name clash, a link and a theme that fails its check. Under ASan and
   UBSan. curtain lifting on a
   key and a click, falling after `idle`, a wrong password, and a login.
+- 0.5: Settings' page in a headless session: both themes' previews, the
+  callia theme's options as fields down the page, a staged change drawn
+  into the preview and showing the Apply bar, and Apply writing
+  `login.conf`, the theme's options and greetd's `[initial_session]`
+  (against scratch copies of `/etc`). `login-theme apply` adding,
+  replacing and removing the autologin, and refusing root, an unknown
+  session, a file with a NUL byte and a link. `exec.run` with a callback
+  under ASan and UBSan. Not yet tried: the `pkexec` password dialog, and
+  greetd starting the autologin at boot.
   Under ASan and UBSan.
 
 On the laptop, through greetd itself: logging in, the layout menu with a

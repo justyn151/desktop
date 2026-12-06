@@ -121,6 +121,24 @@ asks for your password (through `pkexec`) to put the theme in
 | `lib/NAME.lua` | Its own modules, for `require("NAME")` |
 | `assets/` | Pictures and the like: `Image { greeter.directory .. "/assets/logo.png" }` |
 
+Settings' Login screen page makes a field of each option, from
+`theme.conf` alone:
+
+- The title is the key (`clock_size` is "Clock size"), and the comment
+  right above it is the explanation. Keys straight under another (no blank
+  line, no comment between) share that comment, which is shown once.
+- `true` or `false` gives a switch, and a number gives a number field.
+- A key ending in `font` gets the font picker. One ending in `color`, or
+  named `tint`, or ending in `_from` or `_to`, gets the palette's colours
+  and a hex field.
+- A key ending in `image` or `picture` gets files' picker. The picture is
+  copied into the user's folder in `/var/lib/login`, because the greeter
+  can't read anyone's home. A key ending in `folder` picks a folder.
+- When the comment lists words as `a, b or c` (anything in brackets is
+  skipped) and the default is one of them, the key is a choice: three or
+  fewer as buttons, more as a menu.
+- Anything else is a text field.
+
 Options can be set without touching the theme. `theme.conf.user` beside
 `theme.conf`, then `/etc/login.conf.d/NAME.conf`, each win over the one
 before. Saving any of them runs `main.lua` again with the new options,
@@ -251,6 +269,7 @@ laid out its own way. Its options are `clock_format`, `date_format`,
 | `login-theme check THEME [-o PNG]` | Runs it offscreen in each state and reports what's wrong, and the `api` it names. Exits 1 when there's a problem. `-o` draws the usual screen |
 | `login-theme install ARCHIVE [--replace]` | Unpacks a `.tar.*` (as you, never as root), refuses links, devices and a theme that fails `check`, then puts it in `/usr/share/login/themes/` in one move, through `pkexec`. The archive holds one folder with a `metadata.conf`, or the theme's files at its top (then named after the archive). An installed theme of the same name stays unless `--replace` |
 | `login-theme list` | The installed themes and their descriptions |
+| `login-theme apply DIR [--autologin USER SESSION \| --no-autologin] [--user-folder USER]` | What Settings' Apply runs. DIR's `login.conf` and `login.conf.d/*.conf` go to `/etc`, checked first (plain text, no links, a theme's name). The autologin is written into greetd's `[initial_session]`, and a user's folder in `/var/lib/login` is made. It asks for the password itself, through `pkexec`, when it can't write those |
 
 It's `login-theme` and not `login` because `/usr/bin/login` is
 util-linux's console login.

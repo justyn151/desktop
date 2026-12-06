@@ -113,7 +113,7 @@ struct timer_handle {
     unsigned generation;
 };
 
-enum command_kind { COMMAND_POLL, COMMAND_WATCH };
+enum command_kind { COMMAND_POLL, COMMAND_WATCH, COMMAND_ONCE };
 
 struct command {
     enum command_kind kind;
@@ -127,6 +127,8 @@ struct command {
     double next;    /* When to start it again. */
     double started;
     double backoff; /* Watch: seconds before restarting one that quit. */
+    int callback;   /* Once: the function its output goes to. */
+    bool done;      /* Once: finished, to be taken out before the next poll. */
 };
 
 struct watched_file {
@@ -1061,10 +1063,36 @@ static int exec_watch(lua_State *L)
     return exec_add(L, COMMAND_WATCH);
 }
 
+/* exec.run("cmd", function(output, status)): run it once, and hand what
+   it printed and how it ended (its exit status, 128 + a signal) to the
+   function. */
+static int exec_once(lua_State *L)
+{
+    Script *script = script_of(L);
+    const char *line = luaL_checkstring(L, 1);
+    luaL_checktype(L, 2, LUA_TFUNCTION);
+    if (script->command_count == MAX_COMMANDS)
+        return luaL_error(L, "more than %d commands", MAX_COMMANDS);
+    struct command *grown = realloc(script->commands, (script->command_count + 1) * sizeof *grown);
+    if (!grown)
+        return luaL_error(L, "out of memory");
+    script->commands = grown;
+    lua_pushvalue(L, 2);
+    int callback = luaL_ref(L, LUA_REGISTRYINDEX);
+    struct command *command = &grown[script->command_count++];
+    *command = (struct command){.kind = COMMAND_ONCE, .line = strdup(line), .cell = LUA_NOREF, .fd = -1,
+                                .callback = callback};
+    if (!command->line || !command_start(command, now_seconds()))
+        return luaL_error(L, "can't start a process: %s", strerror(errno));
+    return 0;
+}
+
 /* exec.run("cmd"): start it and forget it. */
 static int exec_run(lua_State *L)
 {
     not_in_binding(L, "exec.run()");
+    if (lua_gettop(L) >= 2 && !lua_isnil(L, 2))
+        return exec_once(L);
     const char *line = luaL_checkstring(L, 1);
     pid_t pid = fork();
     if (pid < 0)
@@ -1098,6 +1126,31 @@ static void command_read(Script *script, struct command *command, double now)
             return;
         if (got <= 0) {
             /* It finished, or quit. */
+            if (command->kind == COMMAND_ONCE) {
+                /* Its output closed: wait a moment for it to end, for its status. */
+                int status = 0, code = -1;
+                pid_t pid = command->pid;
+                for (int i = 0; i < 40 && code < 0; ++i) {
+                    if (waitpid(pid, &status, WNOHANG) == pid)
+                        code = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+                    else
+                        usleep(5000);
+                }
+                if (code >= 0)
+                    command->pid = 0; /* Reaped: nothing for command_stop to stop. */
+                command_stop(command);
+                command->done = true;
+                int callback = command->callback;
+                command->callback = LUA_NOREF;
+                lua_State *L = script->L;
+                lua_rawgeti(L, LUA_REGISTRYINDEX, callback);
+                luaL_unref(L, LUA_REGISTRYINDEX, callback);
+                push_output(L, command->output ? command->output : "", command->length);
+                lua_pushinteger(L, code);
+                /* It may run commands: this one's pointer may move, so it's not used again. */
+                call_callback(script, 2);
+                return;
+            }
             if (command->kind == COMMAND_POLL) {
                 push_output(script->L, command->output ? command->output : "", command->length);
                 cell_set(script, command->cell);
@@ -3489,7 +3542,8 @@ double script_deadline(const Script *script)
     }
     for (size_t i = 0; i < script->command_count; ++i) {
         const struct command *command = &script->commands[i];
-        if (command->pid == 0 && (deadline < 0 || command->next < deadline))
+        if (command->pid == 0 && !command->done && command->kind != COMMAND_ONCE &&
+            (deadline < 0 || command->next < deadline))
             deadline = command->next;
     }
     return deadline;
@@ -3497,6 +3551,19 @@ double script_deadline(const Script *script)
 
 size_t script_pollfds(Script *script, struct pollfd *fds, size_t max)
 {
+    /* exec.run's finished ones go first, so the descriptors line up with
+       the commands in script_events. */
+    size_t kept = 0;
+    for (size_t i = 0; i < script->command_count; ++i) {
+        struct command *command = &script->commands[i];
+        if (command->done) {
+            free(command->line);
+            free(command->output);
+        } else {
+            script->commands[kept++] = *command;
+        }
+    }
+    script->command_count = kept;
     size_t count = 0;
     for (size_t i = 0; i < script->command_count && count < max; ++i)
         fds[count++] = (struct pollfd){script->commands[i].fd, POLLIN, 0};
@@ -3513,7 +3580,8 @@ void script_events(Script *script, const struct pollfd *fds, size_t count, doubl
         struct command *command = &script->commands[i];
         if (at < count && command->fd >= 0 && fds[at].fd == command->fd && fds[at].revents)
             command_read(script, command, now);
-        else if (command->pid == 0 && now >= command->next && !command_start(command, now))
+        else if (command->kind != COMMAND_ONCE && command->pid == 0 && now >= command->next &&
+                 !command_start(command, now))
             command->next = now + 5;
     }
     for (size_t i = 0; i < script->file_count; ++i, ++at) {
@@ -3675,6 +3743,8 @@ void script_close(Script *script)
         return;
     for (size_t i = 0; i < script->command_count; ++i) {
         command_stop(&script->commands[i]);
+        if (script->commands[i].kind == COMMAND_ONCE && script->commands[i].callback != LUA_NOREF)
+            luaL_unref(script->L, LUA_REGISTRYINDEX, script->commands[i].callback);
         free(script->commands[i].line);
         free(script->commands[i].output);
     }

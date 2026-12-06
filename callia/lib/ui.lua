@@ -179,7 +179,9 @@ function ui.row(t)
     Column {
       grow = 1, gap = 2, align = "start",
       ui.text(t.title, { size = 14, weight = "semibold" }),
-      t.subtitle and ui.text(t.subtitle, { size = 12, color = style.on_variant }) or nil,
+      -- subtitle_width: a long subtitle wraps at that width.
+      t.subtitle and ui.text(t.subtitle, { size = 12, color = style.on_variant, wrap = t.subtitle_width and true or nil,
+                                           max_width = t.subtitle_width }) or nil,
     },
     t.trailing,
   }

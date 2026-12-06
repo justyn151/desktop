@@ -3431,6 +3431,8 @@ static int greeter_checkup(const char *directory, const char *png, int width, in
         battery_stop();
         return 1;
     }
+    if (png)
+        greetd_check_pictures();
     char path[4200], reason[1024], seen[32][512];
     int seen_count = 0;
     snprintf(path, sizeof path, "%s/main.lua", directory);
@@ -3451,7 +3453,29 @@ static int greeter_checkup(const char *directory, const char *png, int width, in
             ++problems;
         } else {
             problems += missing_pictures(tree.root, state, seen, &seen_count);
-            if (n == 0 && png) {
+            if (n == 0 && png && greetd_images_pending()) {
+                /* Its pictures, decoded on the gallery's worker, then the theme run
+                   afresh with them there from the start: built again in the same
+                   script, they'd be new, and caught at the start of their entrance. */
+                double until = now_seconds() + 5;
+                while (greetd_images_pending() && now_seconds() < until) {
+                    struct pollfd ready = {gallery_fd(), POLLIN, 0};
+                    if (poll(&ready, 1, 100) > 0)
+                        gallery_dispatch(true);
+                }
+                tree_free(&tree);
+                tree = (Tree){0};
+                script_close(script);
+                keep_free(keep);
+                keep = keep_new();
+                context = (BuildContext){.first = true};
+                script = script_open("main.lua", source, length, &callia.theme, keep, error, sizeof error);
+                if (!script || !script_build(script, &tree, &context, error, sizeof error)) {
+                    printf("  %s (%s, with its pictures)\n", error, state);
+                    ++problems;
+                }
+            }
+            if (n == 0 && png && tree.root) {
                 float w = width > 0 ? (float)width : 1280, h = height > 0 ? (float)height : 800;
                 tree_layout(tree.root, w, h, 1);
                 unsigned char *pixels = render_offscreen((int)w, (int)h, 1, tree.root);
@@ -3475,6 +3499,8 @@ static int greeter_checkup(const char *directory, const char *png, int width, in
         printf("  %d problem%s\n", problems, problems == 1 ? "" : "s");
     else
         printf("  no problems, in %d states\n", 7);
+    if (png)
+        gallery_stop();
     render_finish();
     greetd_finish();
     battery_stop();

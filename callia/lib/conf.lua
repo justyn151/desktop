@@ -68,13 +68,14 @@ end
 -- The key's line replaced, or the key added at the end of its section (the
 -- section made when missing). The file is written whole and renamed into
 -- place, so what watches it never reads half of it.
+-- value nil takes the key out.
 function conf.set(path, section, key, value)
   local lines = {}
   for line in ((read_text(path) or ""):gsub("\n$", "") .. "\n"):gmatch("([^\n]*)\n") do
     lines[#lines + 1] = line
   end
   if #lines == 1 and lines[1] == "" then lines = {} end
-  local entry = key .. " = " .. tostring(value)
+  local entry = value ~= nil and key .. " = " .. tostring(value) or nil
   local current, last, done = "", nil, false
   for i, line in ipairs(lines) do
     local name = line:match("^%s*%[(.*)%]%s*$")
@@ -83,14 +84,14 @@ function conf.set(path, section, key, value)
       if current == section then last = i end
     elseif current == section then
       if trim(line:match("^([^=]*)=") or "") == key and not line:match("^%s*[#;]") then
-        lines[i] = entry
+        if entry then lines[i] = entry else table.remove(lines, i) end
         done = true
         break
       end
       if line:match("%S") then last = i end
     end
   end
-  if not done then
+  if not done and entry then
     if last then
       table.insert(lines, last + 1, entry)
     else

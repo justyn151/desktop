@@ -130,6 +130,7 @@ static struct {
     double leave_after; /* Seconds the theme holds the session back for its exit animation. */
     double leave_at;    /* When callia goes, once the session's started; 0 before. */
     int api;            /* metadata.conf's. */
+    bool check_pictures; /* --check -o: pictures decoded, for the preview. */
     /* --test: the pretend login's next step, at test_at, and how it ends. */
     double test_at;
     enum { TEST_PASS, TEST_FAIL, TEST_ASK } test_result;
@@ -1305,6 +1306,20 @@ bool greetd_watch_dispatch(const struct pollfd *fds)
     return touched && g.theme_directory && options_changed();
 }
 
+void greetd_check_pictures(void)
+{
+    g.check_pictures = true;
+    gallery_start(image_decoded);
+}
+
+bool greetd_images_pending(void)
+{
+    for (int i = 0; i < IMAGES_MAX; ++i)
+        if (g.images[i].path && !g.images[i].image && !g.images[i].failed)
+            return true;
+    return false;
+}
+
 int greetd_theme_api(void)
 {
     return g.api;
@@ -1600,9 +1615,9 @@ static int greeter_image(lua_State *L)
 {
     const char *path = luaL_checkstring(L, 1);
     script_reads(L, WATCH_GREETER);
-    /* --check builds once: nothing waits for a picture to decode. */
+    /* --check waits for pictures only when it draws a preview. */
     const struct image *image =
-        path[0] == '/' && callia_greeter_mode != GREETER_CHECK ? image_get(path) : NULL;
+        path[0] == '/' && (callia_greeter_mode != GREETER_CHECK || g.check_pictures) ? image_get(path) : NULL;
     if (!image)
         return lua_pushnil(L), 1;
     lua_createtable(L, 0, 4);

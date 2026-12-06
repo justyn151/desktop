@@ -203,6 +203,13 @@ callia ships one app so far, **Settings** (`callia app settings`, or
   `wall.conf`).
 - **Windows:** gaps, smart gaps, border width and whether borders take the
   wallpaper's colours (`dwl.conf`, which dwl reads again on save).
+- **Login screen:** the installed themes with their previews, the chosen
+  one's options as fields (read from the comments in its `theme.conf`),
+  who's listed, the session, autologin and Num Lock. These are changed in
+  copies, and the preview is drawn from them. Apply puts them in `/etc`
+  through `login-theme apply` and asks for the password once. Sharing your
+  wallpaper and colours, and your picture, need no password: they're
+  `callia.conf` and your folder in `/var/lib/login`.
 - **Screenshots:** the folder, the clipboard, the notification, opening
   each one, the pointer (`shot.conf`).
 - **Devices:** the sound, Bluetooth and Wi-Fi panels.
@@ -603,6 +610,7 @@ return Layer {
 | `exec.poll("cmd", s)` | A state with the command's output (trailing newlines removed), run through `sh` every `s` seconds (default 5) |
 | `exec.watch("cmd")` | A state with the last line a long-running command printed, such as `vol --follow`; started again when it quits, waiting longer each time it quits quickly (up to 30 s) |
 | `exec.run("cmd")` | Start a command and forget it |
+| `exec.run("cmd", function(output, status) end)` | The same, with a call when it ends: everything it printed and its exit status (128 + the signal when one killed it). For a picker's answer or whether `pkexec` was given the password |
 | `files.read("~/path")` | A state with the file's text (up to 1 MiB), `nil` when it's missing; read again when it changes |
 
 Some changes are for doing something rather than showing it, as the OSD
