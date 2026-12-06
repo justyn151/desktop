@@ -452,6 +452,7 @@ Read in a binding, these build the component again when they change.
 | `compositor.window()` | The focused window on the screen, `{ title, app_id, fullscreen, floating }`, or `nil` |
 | `compositor.layout()`, `compositor.focused()` | The layout's symbol, such as `[]=`; whether the screen has focus |
 | `compositor.view(i)`, `toggle_view(i)`, `move_window(i)`, `set_layout(i)` | Show workspace `i` alone; add or take it from the view; move the focused window there; dwl's layout by number |
+| `compositor.mode()`, `compositor.set_mode(name)` | livia's mode, `"floating"` or `"tiling"` (`nil` under another compositor), and switching it, through `livia-mode-v1` |
 | `audio.output.volume`, `.muted`, `.name`, `.present` | The default output (1 is 100%); `audio.input` the same for the microphone |
 | `audio.set_volume(v)`, `change_volume(d)`, `set_muted(b)`, `toggle_muted()` | Change it; `change_volume` stops at 100%. `set_input_volume` and the rest for the microphone |
 | `battery.present`, `.percent`, `.status`, `.charging`, `.plugged`, `.seconds` | The batteries together; `seconds` until empty or full, when known |

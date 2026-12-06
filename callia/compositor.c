@@ -9,6 +9,7 @@
 #include <wayland-client.h>
 
 #include "dwl-ipc-unstable-v2-client-protocol.h"
+#include "livia-mode-v1-client-protocol.h"
 
 /* The compositor service: workspaces, the focused window and the layout,
    per output. Components see only the `compositor` table; behind it is
@@ -187,8 +188,28 @@ static void monitor_watch(struct monitor *monitor)
     zdwl_ipc_output_v2_add_listener(monitor->ipc, &ipc_listener, monitor);
 }
 
+/* livia's mode, floating or tiling (livia-mode-v1); -1 under another
+   compositor. */
+static struct livia_mode_manager_v1 *mode_manager;
+static int mode = -1;
+
+static void mode_event(void *data, struct livia_mode_manager_v1 *manager, uint32_t value)
+{
+    (void)data, (void)manager;
+    mode = (int)value;
+    services_changed(WATCH_COMPOSITOR);
+}
+
+static const struct livia_mode_manager_v1_listener mode_listener = {.mode = mode_event};
+
 bool compositor_bind(struct wl_registry *registry, uint32_t name, const char *interface, uint32_t version)
 {
+    if (strcmp(interface, livia_mode_manager_v1_interface.name) == 0 && !mode_manager) {
+        (void)version;
+        mode_manager = wl_registry_bind(registry, name, &livia_mode_manager_v1_interface, 1);
+        livia_mode_manager_v1_add_listener(mode_manager, &mode_listener, NULL);
+        return true;
+    }
     if (strcmp(interface, zdwl_ipc_manager_v2_interface.name) != 0 || dwl.manager)
         return false;
     dwl.manager = wl_registry_bind(registry, name, &zdwl_ipc_manager_v2_interface, version < 2 ? version : 2);
@@ -241,6 +262,10 @@ void compositor_finish(void)
     if (dwl.manager)
         zdwl_ipc_manager_v2_release(dwl.manager);
     dwl.manager = NULL;
+    if (mode_manager)
+        livia_mode_manager_v1_destroy(mode_manager);
+    mode_manager = NULL;
+    mode = -1;
 }
 
 /* Lua */
@@ -398,6 +423,30 @@ static int compositor_set_layout(lua_State *L)
     return 0;
 }
 
+/* compositor.mode(): livia's mode, "floating" or "tiling"; nil under
+   another compositor. */
+static int compositor_mode(lua_State *L)
+{
+    script_reads(L, WATCH_COMPOSITOR);
+    if (mode < 0)
+        lua_pushnil(L);
+    else
+        lua_pushstring(L, mode == LIVIA_MODE_MANAGER_V1_MODE_TILING ? "tiling" : "floating");
+    return 1;
+}
+
+/* compositor.set_mode(name): "floating" or "tiling", under livia. */
+static int compositor_set_mode(lua_State *L)
+{
+    script_no_binding(L, "compositor.set_mode()");
+    static const char *const names[] = {"floating", "tiling", NULL};
+    int choice = luaL_checkoption(L, 1, NULL, names);
+    if (mode_manager)
+        livia_mode_manager_v1_set_mode(mode_manager, choice == 1 ? LIVIA_MODE_MANAGER_V1_MODE_TILING
+                                                                 : LIVIA_MODE_MANAGER_V1_MODE_FLOATING);
+    return 0;
+}
+
 void compositor_lua(lua_State *L)
 {
     static const luaL_Reg functions[] = {
@@ -405,7 +454,8 @@ void compositor_lua(lua_State *L)
         {"layout", compositor_layout},         {"focused", compositor_focused},
         {"available", compositor_available},   {"view", compositor_view},
         {"toggle_view", compositor_toggle_view}, {"move_window", compositor_move_window},
-        {"set_layout", compositor_set_layout}, {NULL, NULL},
+        {"set_layout", compositor_set_layout}, {"mode", compositor_mode},
+        {"set_mode", compositor_set_mode},     {NULL, NULL},
     };
     luaL_newlib(L, functions);
     lua_setglobal(L, "compositor");
