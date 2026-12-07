@@ -17,7 +17,10 @@ wall's control socket, so `wall --set` changes it, and Super+W opens its
 picker ([shell/wallpapers.lua](shell/wallpapers.lua)). Super+V opens
 the clipboard's history ([shell/clipboard.lua](shell/clipboard.lua)),
 which clip keeps; the component keeps clip's daemon running
-(`clip follow`).
+(`clip follow`). The dashboard ([shell/dashboard.lua](shell/dashboard.lua))
+is the first stop from the bar's status: quick settings as tiles, volume and
+brightness, what's playing, and sheets for Wi-Fi, Bluetooth and sound that
+lead on to their full panels.
 
 ## Build and install
 
@@ -42,7 +45,7 @@ callia --defaults [COMPONENT [--print]] [-d DIRECTORY]
 
 `callia` loads every `*.lua` in `~/.config/callia/` (or `DIRECTORY`) in name
 order and draws each on its layer surfaces. The shipped components
-([shell/](shell/): `bar.lua`, `bluetooth.lua`, `clipboard.lua`, `history.lua`, `launcher.lua`,
+([shell/](shell/): `bar.lua`, `bluetooth.lua`, `clipboard.lua`, `dashboard.lua`, `history.lua`, `launcher.lua`,
 `mixer.lua`, `notifications.lua`, `osd.lua`, `polkit.lua`, `switcher.lua`, `wallpaper.lua`, `wallpapers.lua`, `wifi.lua`) are written there
 the first time a callia that has them starts. The directory's `.shipped`
 lists them with a hash of what was written: a new callia adds the components
@@ -456,7 +459,8 @@ draws every frame); its size is its `width` and `height`. `Wave`: a line
 across its box, wavy from the start to `progress` (0 to 1, animates), then
 after a gap a flat `track` (`theme.secondary_container`) to the end, with
 round ends: `thickness` (4), `color` (`theme.primary`), `amplitude` (3;
-animates), `wavelength` (32 pixels), `speed`. Give it the height its
+animates), `wavelength` (32 pixels), `speed` (waves a second it travels; under 1
+reads as calm). Give it the height its
 amplitude and thickness need.
 
 `Input`: `value` (what it holds: setting it, as a binding, replaces what's
@@ -577,7 +581,7 @@ Read in a binding, these build the component again when they change.
 | `compositor.capture(id)`, `release_captures()`, `can_capture()` | Ask for a new thumbnail of a window (it comes in `windows()`), stop every capture and drop the thumbnails, and whether the compositor can capture windows (livia 0.10: ext-image-copy-capture of a toplevel) |
 | `audio.output.volume`, `.muted`, `.name`, `.present` | The default output (1 is 100%); `audio.input` the same for the microphone |
 | `audio.set_volume(v)`, `change_volume(d)`, `set_muted(b)`, `toggle_muted()` | Change it; `change_volume` stops at 100%. `set_input_volume` and the rest for the microphone |
-| `media.present`, `.player`, `.status`, `.playing`, `.title`, `.artist`, `.album`, `.art`, `.art_url`, `.length`, `.position`, `.seed`, `.can_next`, `.can_previous`, `.can_seek` | The player shown (MPRIS on the session bus): the one playing, else the last to play. `status` is `"playing"`, `"paused"` or `"stopped"`; `length` and `position` in seconds (`position` moves while it plays: a binding reading it builds each second); `art` the cover's path when it's a local file, and `seed` its seed colour, for `callia.scheme` |
+| `media.present`, `.player`, `.status`, `.playing`, `.title`, `.artist`, `.album`, `.art`, `.art_url`, `.length`, `.position`, `.seed`, `.can_next`, `.can_previous`, `.can_seek` | The player shown (MPRIS on the session bus): the one playing, else the last to play. `status` is `"playing"`, `"paused"` or `"stopped"`; `length` and `position` in seconds (`position` moves while it plays: a binding reading it builds each second); `art` the cover's path when it's a local file, or one on the web once fetched (by curl, into `$XDG_CACHE_HOME/callia/covers`, the last 200 kept), and `seed` its seed colour, for `callia.scheme` |
 | `media.play_pause()`, `.next()`, `.previous()`, `.seek(seconds)` | Each returns `true`, or `false` and why |
 | `battery.present`, `.percent`, `.status`, `.charging`, `.plugged`, `.seconds` | The batteries together; `seconds` until empty or full, when known |
 | `network.present`, `.connected`, `.kind`, `.ssid`, `.strength` | NetworkManager's primary connection: `kind` is `wifi`, `ethernet`, `other` or `offline` |

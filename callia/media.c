@@ -7,6 +7,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 #include <lauxlib.h>
 #include <lua.h>
@@ -50,7 +56,14 @@ static struct {
     char art_path[1024];
     uint32_t seed;
     bool has_seed;
+    /* A cover on the web, fetched into the cache: the one asked for (not
+       asked again), where it goes, and until when to look for it. */
+    char fetching[1024], fetch_path[1024];
+    double fetch_until;
 } m;
+
+#define COVERS_KEPT 200
+#define FETCH_SECONDS 20.0
 
 /* Players */
 
@@ -93,7 +106,92 @@ static void copy_text(char *dest, size_t size, const char *text)
     snprintf(dest, size, "%s", text ? text : "");
 }
 
-/* The cover's seed colour, when the shown player's cover is a local file:
+/* Covers on the web are kept in $XDG_CACHE_HOME/callia/covers, by a hash
+   of their address; past COVERS_KEPT the oldest go. */
+static bool covers_dir(char *dir, size_t size)
+{
+    const char *cache = getenv("XDG_CACHE_HOME"), *home = getenv("HOME");
+    int n = cache && cache[0] == '/' ? snprintf(dir, size, "%s/callia", cache)
+            : home                   ? snprintf(dir, size, "%s/.cache/callia", home)
+                                     : -1;
+    if (n < 0 || (size_t)n >= size)
+        return false;
+    mkdir(dir, 0700);
+    size_t used = strlen(dir);
+    snprintf(dir + used, size - used, "/covers");
+    return mkdir(dir, 0700) == 0 || errno == EEXIST;
+}
+
+static void covers_trim(const char *dir)
+{
+    DIR *d = opendir(dir);
+    if (!d)
+        return;
+    int count = 0;
+    char oldest[300] = "";
+    time_t oldest_time = 0;
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        if (e->d_name[0] == '.')
+            continue;
+        struct stat st;
+        if (fstatat(dirfd(d), e->d_name, &st, 0) < 0)
+            continue;
+        ++count;
+        if (!oldest[0] || st.st_mtime < oldest_time) {
+            snprintf(oldest, sizeof oldest, "%s", e->d_name);
+            oldest_time = st.st_mtime;
+        }
+    }
+    if (count > COVERS_KEPT && oldest[0])
+        unlinkat(dirfd(d), oldest, 0);
+    closedir(d);
+}
+
+/* A web cover's place in the cache; fetched (by curl, in the background)
+   when it isn't there yet. False until it is. */
+static bool cover_cached(const char *url, char *path, size_t size)
+{
+    char dir[900];
+    if (!covers_dir(dir, sizeof dir))
+        return false;
+    uint64_t hash = 1469598103934665603ull;
+    for (const char *c = url; *c; ++c)
+        hash = (hash ^ (unsigned char)*c) * 1099511628211ull;
+    snprintf(path, size, "%s/%016llx", dir, (unsigned long long)hash);
+    if (access(path, R_OK) == 0)
+        return true;
+    if (strcmp(m.fetching, url) == 0)
+        return false; /* Asked already. */
+    copy_text(m.fetching, sizeof m.fetching, url);
+    copy_text(m.fetch_path, sizeof m.fetch_path, path);
+    m.fetch_until = now_seconds() + FETCH_SECONDS;
+    covers_trim(dir);
+    /* Twice forked, so nothing waits for it. */
+    pid_t pid = fork();
+    if (pid == 0) {
+        if (fork() != 0)
+            _exit(0);
+        int null = open("/dev/null", O_RDWR);
+        if (null >= 0) {
+            dup2(null, 0), dup2(null, 1), dup2(null, 2);
+        }
+        for (int fd = 3; fd < 1024; ++fd)
+            close(fd);
+        execlp("sh", "sh", "-c",
+               "curl -sfL --proto =http,https --max-time 15 --max-filesize 8388608 -o \"$1.part\" \"$2\" "
+               "&& mv -f \"$1.part\" \"$1\" || rm -f \"$1.part\"",
+               "sh", path, url, (char *)NULL);
+        _exit(127);
+    }
+    if (pid > 0)
+        while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) {
+        }
+    return false;
+}
+
+/* The cover's seed colour, when the shown player's cover is a local file
+   (or one on the web, once fetched):
    decoded small, its colours counted in 4-bit buckets, scored as Material
    scores a wallpaper's. */
 static void cover_update(void)
@@ -116,6 +214,9 @@ static void cover_update(void)
         path[n] = 0;
     } else if (url[0] == '/') {
         copy_text(path, sizeof path, url);
+    } else if (strncmp(url, "https://", 8) == 0 || strncmp(url, "http://", 7) == 0) {
+        if (!cover_cached(url, path, sizeof path))
+            path[0] = 0;
     }
     if (strcmp(path, m.art_path) == 0)
         return;
@@ -571,14 +672,25 @@ double media_deadline(void)
 {
     if (!m.bus)
         return m.retry;
+    double deadline = -1;
     uint64_t timeout;
     if (sd_bus_get_timeout(m.bus, &timeout) >= 0 && timeout != UINT64_MAX)
-        return (double)timeout / 1e6;
-    return -1;
+        deadline = (double)timeout / 1e6;
+    /* A cover being fetched: looked for 4 times a second. */
+    if (m.fetch_until > 0) {
+        double look = now_seconds() + 0.25;
+        if (deadline < 0 || look < deadline)
+            deadline = look;
+    }
+    return deadline;
 }
 
 void media_dispatch(double now)
 {
+    if (m.fetch_until > 0 && (access(m.fetch_path, R_OK) == 0 || now >= m.fetch_until)) {
+        m.fetch_until = 0;
+        media_changed();
+    }
     if (!m.bus && now >= m.retry && !bus_open()) {
         bus_close();
         m.retry = now + RETRY_SECONDS;

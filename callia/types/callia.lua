@@ -652,7 +652,7 @@ function audio.set_profile(card, name) end
 ---@field title? string
 ---@field artist? string
 ---@field album? string
----@field art? string The cover's path, when it's a local file
+---@field art? string The cover's path: a local file, or a web cover once fetched
 ---@field art_url? string
 ---@field length? number Seconds
 ---@field position? number Seconds; moves while it plays

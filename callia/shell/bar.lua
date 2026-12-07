@@ -9,17 +9,19 @@
 --           the windows and the workspaces)
 --   right   notifications, Bluetooth, network, volume, battery
 --
--- What's playing: its cover, title and where it is on a wavy line, in the
--- colours of its cover. Click to play or pause, right-click for the next
--- track, scroll for the next or previous one.
+-- What's playing: play or pause in a ring that fills as the track goes,
+-- wavy while it plays, in its cover's colour; the title and artist. Click
+-- the ring to play or pause, the rest for the dashboard; right-click for the
+-- next track, scroll for the next or previous one.
 --
 -- Taskbar: a window's button focuses it, or minimizes it when it's the
 -- focused one; middle-click closes it. One asking for attention pulses.
 --
 -- Workspaces: click to go, right-click to add or take one from the view,
 -- scroll to step through. The status icons all work alike: click for the
--- panel, right-click for the quick switch (do not disturb, Bluetooth, Wi-Fi,
--- mute); scroll the volume to change it. Hover them for more. Right-click
+-- dashboard (the bell for the notifications), right-click for the quick
+-- switch (do not disturb, Bluetooth, Wi-Fi, mute); scroll the volume to
+-- change it. Hover them for more. Right-click
 -- the bar itself for its menu: the wallpaper, do not disturb, Settings.
 
 -- callia.conf's [bar] (Settings sets them):
@@ -92,14 +94,14 @@ local function chip(t)
   t.hovered = t.hovered or { background = layer_hover }
   t.pressed = { scale = 0.94 }
   t.clip = true
-  t.animate = { width = quick, background = soft, scale = quick }
+  t.animate = t.animate or { width = quick, background = soft, scale = quick }
   return Row(t)
 end
 
 -- The panels that drop from the bar sit below it, so it stays clickable
 -- while one is open: a click anywhere on the bar closes them and still
 -- does what it does, leaving open only the panel it opens.
-local panels = { "mixer", "bluetooth", "wifi", "history" }
+local panels = { "dashboard", "mixer", "bluetooth", "wifi", "history" }
 local function hide_panels(keep)
   for _, name in ipairs(panels) do
     if name ~= keep then callia.send(name, "hide") end
@@ -108,6 +110,7 @@ end
 local function closing(f, keep)
   return function(...) hide_panels(keep) return f(...) end
 end
+local function dashboard() callia.send("dashboard", "toggle") end
 
 -- What the pointer is over, for chips that say more on hover.
 local hovering = {
@@ -243,8 +246,8 @@ local function bluetooth_chip()
     id = "bluetooth",
     on_hover = hover("bluetooth"),
     on_click = closing(function(button)
-      if button == "right" then bluetooth.set_powered(not bluetooth.powered) else callia.send("bluetooth", "toggle") end
-    end, "bluetooth"),
+      if button == "right" then bluetooth.set_powered(not bluetooth.powered) else dashboard() end
+    end, "dashboard"),
     Icon { icon, size = 16, fill = 1, color = bluetooth.powered and on_surface or on_variant },
     hovering.bluetooth.value and label(text, { enter = { opacity = 0 } }) or nil,
   }
@@ -266,8 +269,8 @@ local function network_chip()
     id = "network",
     on_hover = hover("network"),
     on_click = closing(function(button)
-      if button == "right" then network.set_wifi(not network.wifi.enabled) else callia.send("wifi", "toggle") end
-    end, "wifi"),
+      if button == "right" then network.set_wifi(not network.wifi.enabled) else dashboard() end
+    end, "dashboard"),
     Icon { icon, size = 16, fill = 1, color = network.connected and on_surface or on_variant },
     hovering.network.value and label(text, { enter = { opacity = 0 } }) or nil,
   }
@@ -280,20 +283,10 @@ local function volume_chip()
   local icon = out.muted and icons.volume_off or icons.volume[percent < 34 and 1 or percent < 67 and 2 or 3]
   return chip {
     id = "volume",
-    -- Muting with the mixer open leaves it open, to show it.
+    -- Muting with the dashboard open leaves it open, to show it.
     on_click = closing(function(button)
-      if button == "right" then audio.toggle_muted() return end
-      -- The mixer grows out of this chip: where it is, from the edges of
-      -- what the bars leave, where the mixer's surface is.
-      local at = callia.bounds("volume")
-      if at then
-        local area = at.area
-        callia.send("mixer", "toggle", "output", at.x - area.x, at.y - area.y, at.width, at.height,
-                    area.x + area.width - at.x - at.width, area.y + area.height - at.y - at.height)
-      else
-        callia.send("mixer", "toggle", "output")
-      end
-    end, "mixer"),
+      if button == "right" then audio.toggle_muted() else dashboard() end
+    end, "dashboard"),
     on_scroll = function(steps) audio.change_volume(-steps * 0.05) end,
     -- Muted: the crossed speaker, dimmed like the other off states.
     Icon { icon, size = 16, fill = 1, color = out.muted and on_variant or on_surface },
@@ -315,6 +308,7 @@ local function battery_chip()
   return chip {
     id = "battery",
     on_hover = hover("battery"),
+    on_click = closing(function(button) if button ~= "right" then dashboard() end end, "dashboard"),
     background = low and callia.alpha(danger, 0.2) or nil,
     -- The battery glyphs stand upright, 7 px wide in a 16 px square: boxed
     -- to their own width, so the chip isn't wider on both sides than the rest.
@@ -327,43 +321,37 @@ local function battery_chip()
   }
 end
 
--- What's playing, in its cover's colours: the cover, the title over where
--- it is on a wavy line (flat while paused), and play or pause.
+-- What's playing, flat in the bar like the chips beside it: play or pause
+-- in a ring that fills as the track goes (gently wavy while it plays), in
+-- its cover's colour, then the title and artist.
 local function media_pill()
   if not media.present or not media.title then return nil end
   local scheme = media.seed and callia.scheme(media.seed)
-  local background = scheme and scheme.primary_container or style.secondary_container
-  local ink = scheme and scheme.on_primary_container or style.on_secondary_container
   local accent = scheme and scheme.primary or primary
   local length = media.length
   local progress = (length and length > 0) and math.min(1, media.position / length) or 0
   local playing = media.playing
-  local h = taskbar_mode() and button_height or 28
-  local cover = h - 8
-  return Row {
-    id = "media", height = h, radius = style.round(h / 2), padding = { 0, 10, 0, 4 }, gap = 9, align = "center",
-    background = background, clip = true, cursor = "pointer",
-    hovered = { background = style.hover(background, ink) },
-    pressed = { scale = 0.97 },
-    enter = { opacity = 0, scale = 0.85 }, exit = { opacity = 0, scale = 0.85 },
-    animate = { background = soft, width = quick, scale = quick, opacity = soft },
+  local ring = 24
+  return chip {
+    id = "media", gap = 8, padding = { 0, 10, 0, 3 },
+    enter = { opacity = 0 }, exit = { opacity = 0 },
+    animate = { width = quick, background = soft, scale = quick, opacity = soft },
     on_click = closing(function(button)
-      if button == "right" then media.next() else media.play_pause() end
-    end),
+      if button == "right" then media.next() else dashboard() end
+    end, "dashboard"),
     on_scroll = function(steps) if steps > 0 then media.next() else media.previous() end end,
-    media.art and Image { media.art, width = cover, height = cover, radius = style.round(cover / 2), fit = "cover" }
-      or Box { width = cover, height = cover, radius = cover / 2, justify = "center", align = "center",
-               background = accent, Icon { "music_note", size = math.floor(cover * 0.55), fill = 1, color = background } },
-    Column {
-      gap = 1, justify = "center",
-      Text { media.title, font = font, weight = 600, size = 12, color = ink, max_width = 150, wrap = true, max_lines = 1 },
-      taskbar_mode() and Wave {
-        width = 150, height = 8, progress = progress, thickness = 2.5, amplitude = playing and 1.6 or 0,
-        wavelength = 14, speed = playing and 18 or 0, color = accent, track = callia.alpha(ink, 0.22),
-        animate = { progress = quick, amplitude = style.slide },
-      } or false,
+    Box {
+      id = "media-ring", width = ring, height = ring, justify = "center", align = "center", cursor = "pointer",
+      on_click = function(button) if button ~= "right" then media.play_pause() end end,
+      Arc { width = ring, height = ring, from = 0, to = math.max(0.02, progress), thickness = 2.5, color = accent,
+            track = callia.alpha(accent, 0.22), amplitude = playing and 0.9 or 0, waves = 7,
+            speed = playing and 0.25 or 0, animate = { to = quick, amplitude = style.slide } },
+      Icon { playing and "pause" or "play_arrow", size = 14, fill = 1, color = accent },
     },
-    Icon { playing and "pause" or "play_arrow", size = 18, fill = 1, color = ink },
+    Text { media.title, font = font, weight = 600, size = 13, color = on_surface, max_width = 200, wrap = true,
+           max_lines = 1 },
+    media.artist and Text { media.artist, font = font, size = 12, color = on_variant, max_width = 120, wrap = true,
+                            max_lines = 1 } or false,
   }
 end
 
