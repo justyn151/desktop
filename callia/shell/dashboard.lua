@@ -118,16 +118,20 @@ end
 
 -- A tile: the setting's icon, its name and state. Off, a pill on the
 -- container; on, filled with the primary colour, its corners tighter. With
--- open_page, an arrow at its end opens that sheet.
+-- open_page, an arrow at its end opens that sheet. Both lit across a
+-- diagonal: on, the primary leaning into the tertiary; off, the high
+-- container fading to the plain one.
 local function tile(t)
   local on = t.on
   local background = on and style.primary or style.container_high
+  local gradient = on and { style.primary, callia.mix(style.primary, style.tertiary, 0.4), angle = 135 }
+                       or { style.container_high, style.container, angle = 135 }
   local ink = on and style.on_primary or style.on_surface
   local sub = on and callia.alpha(style.on_primary, 0.8) or style.on_variant
   local h = 64
   return Row {
     id = "tile:" .. t.id, grow = 1, width = 0, height = h, gap = 0, align = "center", clip = true,
-    radius = style.round(on and 20 or h / 2), background = background, cursor = "pointer",
+    radius = style.round(on and 20 or h / 2), background = background, gradient = gradient, cursor = "pointer",
     pressed = { scale = 0.97, radius = style.round(14) },
     animate = { background = soft, radius = style.morph, scale = quick },
     Row {
@@ -450,7 +454,10 @@ return Layer {
     Column {
       id = "card",
       width = width, padding = pad, gap = 10, radius = style.round(32),
-      background = style.surface, border = 1, border_color = style.outline, shadow = style.shadow_high,
+      -- The surface, its top tinted with the primary, so the panel has light.
+      background = style.surface,
+      gradient = { callia.mix(style.surface, style.primary, 0.12), style.surface, angle = 90 },
+      border = 1, border_color = style.outline, shadow = style.shadow_high,
       clip = true,
       on_click = function() end,
       -- Grows out of the bar's corner, where the status is, and back into it.

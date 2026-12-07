@@ -166,11 +166,24 @@ function player.card(t)
   local c = player.colors()
   local cover = 76
   local text_w = inner - cover - 14
-  return Column {
-    id = t.id or "player", width = width, padding = pad, gap = 8, radius = style.round(t.radius or 24),
+  local radius = style.round(t.radius or 24)
+  -- Behind the content, the cover itself, blown up and faint under the
+  -- card's colour: the card carries the picture's grain and light.
+  local wash = media.art and Box {
+    self = "stretch", clip = true, radius = radius,
+    Image { media.art, id = "wash:" .. media.art, self = "stretch", fit = "cover", scale = 1.8, opacity = 0.35,
+            enter = { opacity = 0 }, exit = { opacity = 0 }, animate = { opacity = style.soft } },
+    Box { self = "stretch",
+          gradient = { callia.alpha(c.background, 0.55), callia.alpha(c.background, 0.95), angle = 90 } },
+  } or false
+  return Box {
+    id = t.id or "player", width = width, radius = radius, clip = true,
     background = c.background,
     enter = t.enter or { opacity = 0, scale = 0.96 }, exit = t.exit or { opacity = 0 },
     animate = { background = style.soft, opacity = style.soft, scale = style.quick },
+    wash,
+   Column {
+    width = width, padding = pad, gap = 8,
     Row {
       gap = 14, align = "center",
       media.art and Image { media.art, width = cover, height = cover, radius = style.round(18), fit = "cover" }
@@ -196,6 +209,7 @@ function player.card(t)
       Spacer {},
       ui.text(media.length and mmss(media.length) or "", { size = 11, color = c.muted }),
     },
+   },
   }
 end
 
