@@ -54,6 +54,10 @@ The data-control code moves into desk once clip needs the same source shot has. 
 
 ---
 
+## Progress
+
+- **2026-12-07: 0.1 to 0.3 done.** One `clip.c` (with `clip.h`): the daemon, the history and the commands, checked headless with `wl-copy` and `wl-paste` ([README](../apps/clip/README.md#checks); the real-app checks wait for use). Changed from the plan: livia, not dwl, so nothing in the compositor starts it. callia's `clipboard.lua` runs `clip follow`, which starts the daemon when none owns `org.desk.Clip` and prints `changed N` at every change, and `exec.watch` starts it again if it quits. No D-Bus `.service` file, as an activated daemon wouldn't have `WAYLAND_DISPLAY`. The password hint is acted on when it's offered at all (KeePassXC only offers it as `secret`). The picker is `clipboard.lua` (Super+V in livia.conf): search, Enter copies, Shift+Delete removes, Clear all. The data-control code stays in clip; desk gains it when shot moves over. Next: 0.4 (clip.conf, pause, the primary selection).
+
 ## 0.1: Keep the clipboard alive
 
 ### Command line

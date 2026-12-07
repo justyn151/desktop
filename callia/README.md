@@ -14,7 +14,10 @@ bell; notify keeps only its command line. The bar
 0.4, the sound, Bluetooth and Wi-Fi panels in 0.5. 0.7 is under way: callia
 draws the wallpaper ([shell/wallpaper.lua](shell/wallpaper.lua)) and serves
 wall's control socket, so `wall --set` changes it, and Super+W opens its
-picker ([shell/wallpapers.lua](shell/wallpapers.lua)).
+picker ([shell/wallpapers.lua](shell/wallpapers.lua)). Super+V opens
+the clipboard's history ([shell/clipboard.lua](shell/clipboard.lua)),
+which clip keeps; the component keeps clip's daemon running
+(`clip follow`).
 
 ## Build and install
 
@@ -39,7 +42,7 @@ callia --defaults [COMPONENT [--print]] [-d DIRECTORY]
 
 `callia` loads every `*.lua` in `~/.config/callia/` (or `DIRECTORY`) in name
 order and draws each on its layer surfaces. The shipped components
-([shell/](shell/): `bar.lua`, `bluetooth.lua`, `history.lua`, `launcher.lua`,
+([shell/](shell/): `bar.lua`, `bluetooth.lua`, `clipboard.lua`, `history.lua`, `launcher.lua`,
 `mixer.lua`, `notifications.lua`, `osd.lua`, `polkit.lua`, `switcher.lua`, `wallpaper.lua`, `wallpapers.lua`, `wifi.lua`) are written there
 the first time a callia that has them starts. The directory's `.shipped`
 lists them with a hash of what was written: a new callia adds the components

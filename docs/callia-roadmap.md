@@ -526,7 +526,7 @@ The shipped components rebuilt on 1.2 to 1.5. Each one announced before it's rew
 
 In this order, after 1.2 to 1.5 (decided 2026-12-07), each one built on 1.5's widget library.
 
-- clip (its own roadmap): the daemon in C, then `clipboard` and `clipboard.lua` on Super+V as its 0.3.
+- clip (its own roadmap): the daemon in C, then `clipboard` and `clipboard.lua` on Super+V as its 0.3. **Done 2026-12-07** (clip 0.1 to 0.3; 0.4's config and pause to come).
 - `power.lua`: lock, logout, suspend, reboot, shut down.
 - A window switcher on Alt+Tab in the picker's accordion style: each window a strip with its preview (from screencopy) or icon, the selected one open. Needs foreign toplevels (the new compositor, or dwl with that protocol).
 - cal, the calendar, as a callia app on 0.9's toolkit and 1.5's widgets (month, week and day views), and its widget in the bar's clock; todo after it. Both on one store of iCalendar files, a `calendar` service in callia, and 0.10's title bar; the plan is [todo-cal-roadmap.md](todo-cal-roadmap.md).

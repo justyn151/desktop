@@ -1,0 +1,236 @@
+-- The clipboard's history: Super+V (`callia msg clipboard toggle`) opens
+-- what clip kept, newest first. Type to filter, Enter puts the selected one
+-- back on the clipboard (Ctrl+V then pastes it), Shift+Delete removes it,
+-- Escape or a click outside closes.
+--
+--   Up, Down, Ctrl+P, Ctrl+N   move the selection
+--   Ctrl+U                     clear the search
+--
+-- clip is the daemon that keeps copies alive after their app quits and
+-- stores the history; this keeps it running (`clip follow` starts it when
+-- none runs) from the moment callia starts.
+
+local ui = require "ui"
+
+local rows = 7
+local row_height = 60
+
+local open = state(false)
+local query = state("")
+local selected = state(1)
+local entries = state({})       -- { id, age, kind, preview }
+local message = state(nil)      -- Why the last command failed.
+
+-- "changed N" at every change of the history, and once when it starts.
+local follow = exec.watch("clip follow")
+
+local function refresh()
+  exec.run("clip list", function(output, status)
+    if status ~= 0 then
+      entries.value = {}
+      message.value = output:match("clip: ([^\n]*)") or "clip isn't running"
+      return
+    end
+    local list = {}
+    for line in output:gmatch("[^\n]+") do
+      local id, age, kind, preview = line:match("^(%d+)\t([^\t]*)\t([^\t]*)\t(.*)$")
+      if id then list[#list + 1] = { id = tonumber(id), age = age, kind = kind, preview = preview } end
+    end
+    entries.value = list
+    message.value = nil
+  end)
+end
+callia.on_change(function() return follow.value end, refresh)
+
+-- What the search keeps: every word typed is in the preview, case aside.
+local function matches()
+  local words = {}
+  for word in query.value:lower():gmatch("%S+") do words[#words + 1] = word end
+  local list = {}
+  for _, entry in ipairs(entries.value) do
+    local text = entry.preview:lower()
+    local all = true
+    for _, word in ipairs(words) do
+      if not text:find(word, 1, true) then all = false break end
+    end
+    if all then list[#list + 1] = entry end
+  end
+  return list
+end
+
+local function close() open.value = false end
+
+local function show()
+  query.value, selected.value, message.value = "", 1, nil
+  refresh()
+  open.value = true
+end
+
+callia.on_message(function(what)
+  if what == "toggle" then
+    if open.value then close() else show() end
+  elseif what == "show" then show()
+  elseif what == "hide" then close()
+  end
+end)
+
+local function pick(entry)
+  if not entry then return end
+  exec.run("clip copy " .. entry.id, function(output, status)
+    if status == 0 then close() else message.value = output:match("clip: ([^\n]*)") or "couldn't copy it" end
+  end)
+end
+
+local function remove(entry)
+  if not entry then return end
+  -- clip says it changed, and the list is read again.
+  exec.run("clip delete " .. entry.id)
+end
+
+local function move(by)
+  local count = #matches()
+  if count == 0 then return end
+  selected.value = math.max(1, math.min(count, selected.value + by))
+end
+
+local function on_key(key, mods)
+  local ctrl = mods.ctrl
+  if key == "Escape" then close()
+  elseif key == "Return" then pick(matches()[selected.value])
+  elseif key == "Delete" and mods.shift then remove(matches()[selected.value])
+  elseif key == "Down" or (ctrl and (key == "n" or key == "j")) then move(1)
+  elseif key == "Up" or (ctrl and key == "p") then move(-1)
+  elseif key == "Page_Down" then move(rows)
+  elseif key == "Page_Up" then move(-rows)
+  elseif ctrl and key == "u" then query.value = ""
+  else return false
+  end
+  return true
+end
+
+local kind_icons = { text = "notes", image = "image", files = "folder", html = "code" }
+
+local function row(entry, index)
+  local chosen = index == selected.value
+  local multi = entry.preview:find(" \u{23ce} ", 1, true)
+  local title = multi and entry.preview:sub(1, multi - 1) or entry.preview
+  local lines = multi and entry.preview:sub(multi + #" \u{23ce} ")
+  return Row {
+    id = "e" .. entry.id, height = row_height, padding = { 0, 12, 0, 10 }, gap = 14, align = "center",
+    radius = style.round(18), cursor = "pointer",
+    background = chosen and style.secondary_container or style.clear,
+    hovered = not chosen and { background = style.hover(style.surface, style.on_surface) } or nil,
+    enter = style.stagger_from,
+    animate = style.stagger(index, { background = style.soft }),
+    on_click = function() pick(entry) end,
+    Box {
+      width = 40, height = 40, radius = 20, justify = "center", align = "center",
+      background = chosen and style.primary or style.container_high,
+      animate = { background = style.soft },
+      Icon { kind_icons[entry.kind] or "content_paste", size = 20, fill = chosen and 1 or 0,
+             color = chosen and style.on_primary or style.on_variant },
+    },
+    Column {
+      grow = 1, gap = 2,
+      ui.text(title ~= "" and title or "(blank)", { size = 14, weight = "medium", max_lines = 1, wrap = true,
+                                                    color = chosen and style.on_secondary_container or style.on_surface }),
+      ui.text((lines and (lines .. " · ") or "") .. entry.age .. " ago",
+              { size = 12, color = chosen and style.on_secondary_container or style.on_variant }),
+    },
+    chosen and ui.icon_button { "delete", size = 32, on_click = function() remove(entry) end } or false,
+  }
+end
+
+local function results()
+  local list = matches()
+  if #list == 0 then
+    return ui.empty {
+      id = "empty", icon = query.value == "" and "content_paste_off" or "search_off",
+      title = message.value or (query.value == "" and "Nothing copied yet" or "No matches"),
+      text = query.value == "" and not message.value and "What you copy shows up here, newest first" or nil,
+    }
+  end
+  if selected.value > #list then selected.value = #list end
+  local items = {}
+  for i, entry in ipairs(list) do items[i] = row(entry, i) end
+  local chosen = list[selected.value]
+  return Scroll {
+    id = "results",
+    max_height = rows * row_height + (rows - 1) * 2,
+    follow = chosen and ("e" .. chosen.id) or nil,
+    List { gap = 2, padding = #list > rows and { 0, 12, 0, 0 } or 0, items },
+  }
+end
+
+local function key_cap(label)
+  return Box {
+    height = 20, padding = { 0, 6 }, radius = style.round(6), background = style.container_high,
+    ui.text(label, { size = 11, weight = "semibold", color = style.on_variant }),
+  }
+end
+
+local function footer()
+  local count = #entries.value
+  return Row {
+    id = "footer", height = 28, padding = { 0, 8 }, gap = 6, align = "center",
+    message.value and ui.text(message.value, { size = 12, color = style.danger })
+      or ui.text(count == 1 and "1 copy" or (count .. " copies"), { size = 12, color = style.on_variant }),
+    Spacer {},
+    key_cap("\u{21b5}"), ui.text("copy", { size = 11, color = style.on_variant }),
+    Box { width = 6 },
+    key_cap("\u{21e7}del"), ui.text("remove", { size = 11, color = style.on_variant }),
+    Box { width = 6 },
+    key_cap("esc"), ui.text("close", { size = 11, color = style.on_variant }),
+  }
+end
+
+return Layer {
+  layer = "overlay",
+  anchor = "fill",
+  exclusive = -1,
+  output = "focused",
+  keyboard = "exclusive",
+  namespace = "callia-clipboard",
+  visible = function() return open.value end,
+  on_key = on_key,
+
+  ui.scrim(),
+
+  -- Over the scrim, so a click anywhere but the card closes.
+  Column {
+    self = "stretch", align = "center", padding = { 120, 0, 0, 0 },
+    on_click = close, cursor = "default",
+    Column {
+      id = "card",
+      on_click = function() end,
+      cursor = "default",
+      width = 600, padding = 12, gap = 8, radius = style.round(28),
+      background = style.surface, border = 1, border_color = style.outline, shadow = style.shadow_high,
+      clip = true, origin_y = 0,
+      enter = { opacity = 0, scale = 0.94, translate_y = -14 },
+      exit = { opacity = 0, scale = 0.95, translate_y = -10 },
+      animate = {
+        opacity = ease { duration = 0.2, curve = "out" },
+        scale = style.motion.fast_spatial, translate_y = style.motion.fast_spatial,
+        height = style.motion.default_spatial,
+      },
+      Row { gap = 10, padding = { 4, 6, 0, 6 }, align = "center",
+        Icon { "content_paste", size = 22, fill = 1, color = style.primary },
+        ui.text("Clipboard", { size = 18, weight = "semibold", grow = 1 }),
+        function()
+          if #entries.value == 0 then return nil end
+          return ui.button { "Clear all", kind = "text", icon = "delete_sweep",
+                             on_click = function() exec.run("clip clear") end }
+        end },
+      function()
+        return ui.search {
+          id = "query", grow = 1, focus = true, placeholder = "Search what was copied",
+          value = query.value,
+          on_change = function(text) query.value, selected.value = text, 1 end,
+        }
+      end,
+      results,
+      footer,
+    },
+  },
+}
