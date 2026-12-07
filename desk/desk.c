@@ -1382,6 +1382,7 @@ struct DeskFont {
     FcFontSet *set;          /* Faces in preference order. */
     FcCharSet **charsets;    /* Borrowed from set, NULL when absent. */
     FT_Face *faces;          /* Loaded on first use. */
+    struct font_file **files; /* Each face's file, mapped once for every font that uses it. */
     bool *failed;            /* Couldn't load, or not scalable: skip it. */
     int face_count;
     double size;
@@ -1437,6 +1438,64 @@ static void font_vary(FT_Library library, FT_Face face, const char *variations)
     FT_Done_MM_Var(library, axes);
 }
 
+/* Font files mapped once and shared: the variants of one variable font
+   (each weight is a DeskFont of its own) read the same pages. One FreeType
+   library serves every font, too. */
+struct font_file {
+    char *path;
+    void *data;
+    size_t size;
+    int users;
+    struct font_file *next;
+};
+static struct font_file *font_files;
+static FT_Library font_library;
+static int font_library_users;
+
+static struct font_file *font_file_get(const char *path)
+{
+    for (struct font_file *f = font_files; f; f = f->next) {
+        if (strcmp(f->path, path) == 0) {
+            f->users++;
+            return f;
+        }
+    }
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return NULL;
+    struct stat info;
+    void *data = MAP_FAILED;
+    if (fstat(fd, &info) == 0 && info.st_size > 0)
+        data = mmap(NULL, (size_t)info.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
+    close(fd);
+    if (data == MAP_FAILED)
+        return NULL;
+    struct font_file *f = calloc(1, sizeof *f);
+    if (!f || !(f->path = strdup(path))) {
+        free(f);
+        munmap(data, (size_t)info.st_size);
+        return NULL;
+    }
+    f->data = data, f->size = (size_t)info.st_size, f->users = 1;
+    f->next = font_files, font_files = f;
+    return f;
+}
+
+static void font_file_put(struct font_file *file)
+{
+    if (!file || --file->users > 0)
+        return;
+    for (struct font_file **at = &font_files; *at; at = &(*at)->next) {
+        if (*at == file) {
+            *at = file->next;
+            break;
+        }
+    }
+    munmap(file->data, file->size);
+    free(file->path);
+    free(file);
+}
+
 static FT_Face font_face(DeskFont *font, int index)
 {
     if (font->faces[index] || font->failed[index])
@@ -1448,14 +1507,18 @@ static FT_Face font_face(DeskFont *font, int index)
     FcPatternGetBool(pattern, FC_SCALABLE, 0, &scalable);
     FcPatternGetInteger(pattern, FC_INDEX, 0, &face_index);
     FT_Face face = NULL;
+    struct font_file *mapped = NULL;
     if (!scalable || FcPatternGetString(pattern, FC_FILE, 0, &file) != FcResultMatch ||
-        FT_New_Face(font->library, (const char *)file, face_index, &face) ||
+        !(mapped = font_file_get((const char *)file)) ||
+        FT_New_Memory_Face(font->library, mapped->data, (FT_Long)mapped->size, face_index, &face) ||
         FT_Set_Char_Size(face, 0, (FT_F26Dot6)lround(font->size * 64), 0, 0)) {
         if (face)
             FT_Done_Face(face);
+        font_file_put(mapped);
         font->failed[index] = true;
         return NULL;
     }
+    font->files[index] = mapped;
     font_vary(font->library, face, font->variations);
     font->faces[index] = face;
     return face;
@@ -1483,7 +1546,12 @@ DeskFont *desk_font_open(const char *pattern_text, double pixel_size, char *erro
         return NULL;
     }
     font->size = pixel_size;
-    if (FT_Init_FreeType(&font->library)) {
+    if (!font_library_users && FT_Init_FreeType(&font_library))
+        font_library = NULL;
+    if (font_library)
+        font_library_users++;
+    font->library = font_library;
+    if (!font->library) {
         font_error(error, error_size, "can't start FreeType for %s", pattern_text);
         free(font);
         return NULL;
@@ -1521,8 +1589,9 @@ DeskFont *desk_font_open(const char *pattern_text, double pixel_size, char *erro
     font->face_count = font->set->nfont;
     font->charsets = calloc((size_t)font->face_count, sizeof *font->charsets);
     font->faces = calloc((size_t)font->face_count, sizeof *font->faces);
+    font->files = calloc((size_t)font->face_count, sizeof *font->files);
     font->failed = calloc((size_t)font->face_count, sizeof *font->failed);
-    if (!font->charsets || !font->faces || !font->failed) {
+    if (!font->charsets || !font->faces || !font->files || !font->failed) {
         font_error(error, error_size, "out of memory loading %s", pattern_text);
         desk_font_close(font);
         return NULL;
@@ -1548,6 +1617,8 @@ DeskFont *desk_font_open(const char *pattern_text, double pixel_size, char *erro
         FcCharSet *charset = font->charsets[first];
         FcPattern *swap = font->set->fonts[first];
         font->faces[first] = font->faces[0], font->faces[0] = face;
+        struct font_file *file = font->files[first];
+        font->files[first] = font->files[0], font->files[0] = file;
         font->charsets[first] = font->charsets[0], font->charsets[0] = charset;
         font->set->fonts[first] = font->set->fonts[0], font->set->fonts[0] = swap;
         font->failed[first] = font->failed[0], font->failed[0] = false;
@@ -1758,15 +1829,20 @@ void desk_font_close(DeskFont *font)
     for (int i = 0; i < font->face_count; ++i) {
         if (font->faces && font->faces[i])
             FT_Done_Face(font->faces[i]);
+        if (font->files)
+            font_file_put(font->files[i]);
     }
     free(font->faces);
+    free(font->files);
     free(font->failed);
     free(font->charsets);
     free(font->variations);
     if (font->set)
         FcFontSetDestroy(font->set);
-    if (font->library)
-        FT_Done_FreeType(font->library);
+    if (font->library && --font_library_users == 0) {
+        FT_Done_FreeType(font_library);
+        font_library = NULL;
+    }
     free(font);
 }
 #endif
