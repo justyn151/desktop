@@ -194,10 +194,10 @@ function player.card(t)
                  background = c.track, Icon { "music_note", size = 34, fill = 1, color = c.accent } },
       Column {
         grow = 1, gap = 2,
-        ui.text(media.title, { size = 15, weight = "semibold", color = c.ink, max_width = text_w, wrap = true,
-                               max_lines = 1 }),
-        media.artist and ui.text(media.artist, { size = 13, color = c.muted, max_width = text_w, wrap = true,
-                                                 max_lines = 1 }) or false,
+        ui.fade_text(media.title, { id = "player:title", size = 15, weight = "semibold", color = c.ink,
+                                    max_width = text_w, wrap = true, max_lines = 1 }),
+        media.artist and ui.fade_text(media.artist, { id = "player:artist", size = 13, color = c.muted,
+                                                      max_width = text_w, wrap = true, max_lines = 1 }) or false,
         media.player and ui.text(media.player, { size = 11, color = c.accent, weight = "medium" }) or false,
       },
     },
@@ -245,8 +245,8 @@ function player.compact(t)
       or Box { width = h - 10, height = h - 10, radius = style.round((h - 10) / 2), justify = "center",
                align = "center", background = c.accent,
                Icon { "music_note", size = math.floor(h * 0.4), fill = 1, color = c.on_accent } },
-    ui.text(media.title, { size = 13, weight = "semibold", color = c.ink, max_width = t.width or 220, wrap = true,
-                           max_lines = 1 }),
+    ui.fade_text(media.title, { id = "compact:title", size = 13, weight = "semibold", color = c.ink,
+                                max_width = t.width or 220, wrap = true, max_lines = 1 }),
     player.bars { colors = c },
   }
 end

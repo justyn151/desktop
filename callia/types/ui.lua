@@ -109,6 +109,12 @@ function ui.indicator(name, radius, color) end
 ---@return callia.Widget
 function ui.roll(t) end
 
+---Text that cross-fades when it changes; options are ui.text's, with an id it needs, and raw = true for a plain Text.
+---@param text string
+---@param options { id: string, raw?: boolean, [string]: any }
+---@return callia.Widget
+function ui.fade_text(text, options) end
+
 ---Where the widget with this id is, in the area the bars leave, as six numbers to send with a message.
 ---@param id string
 ---@return number? x, number? y, number? width, number? height, number? right, number? bottom

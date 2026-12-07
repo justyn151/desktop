@@ -29,6 +29,7 @@
 --   ui.rail { items = { { value, icon, "Label", badge } }, value, on_change, top }
 --   ui.nav_bar { items, value, on_change }           the rail as a row, at a narrow window's foot
 --   ui.roll { "12:45", id, font, size, weight, stretch, round, color, direction }   numbers that roll
+--   ui.fade_text(text, { id, raw, ...ui.text's options })   text that cross-fades when it changes
 --   ui.from(id), ui.origin(...), ui.grow_from(origin, at, leaving)   a panel growing out of what opened it
 --   ui.sheet { title, side, width, on_close, ...children }   a side panel over a scrim
 --   ui.keys { ["ctrl+q"] = quit, Escape = close }   shortcuts, as an on_key
@@ -1059,6 +1060,31 @@ function ui.roll(t)
     }
   end
   return Row { id = id, align = "center", self = t.self, slots }
+end
+
+-- Text that cross-fades when it changes (a track's title): the old fades out
+-- where it was as the new one fades in over it, rising a little, and the
+-- width eases between them. Takes ui.text's options, and an id it needs; raw
+-- = true makes a plain Text of the options (a numeric weight, a font of
+-- one's own) in place of ui.text.
+function ui.fade_text(text, options)
+  options = options or {}
+  local id = options.id or "fade"
+  local props = {}
+  for k, v in pairs(options) do if k ~= "id" and k ~= "raw" and k ~= "grow" then props[k] = v end end
+  props.id = id .. ":" .. tostring(text)
+  props.enter = style.reduced_motion and { opacity = 0 } or { opacity = 0, translate_y = 6 }
+  props.exit = { opacity = 0 }
+  props.animate = { opacity = ease(0.22), translate_y = style.quick, color = style.soft }
+  local inner
+  if options.raw then
+    props[1] = text
+    inner = Text(props)
+  else
+    inner = ui.text(text, props)
+  end
+  -- Clipped: the old one, longer, mustn't spill past the new width while it fades.
+  return Box { id = id, grow = options.grow, clip = true, animate = { width = style.slide }, inner }
 end
 
 -- Material's container transform: a panel that grows out of what opened it

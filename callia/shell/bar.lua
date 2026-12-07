@@ -363,10 +363,11 @@ local function media_pill()
             speed = playing and 0.25 or 0, animate = { to = quick, amplitude = style.slide } },
       Icon { playing and "pause" or "play_arrow", size = 14, fill = 1, color = accent },
     },
-    Text { media.title, font = font, weight = 600, size = 13, color = on_surface, max_width = 200, wrap = true,
-           max_lines = 1 },
-    media.artist and Text { media.artist, font = font, size = 12, color = on_variant, max_width = 120, wrap = true,
-                            max_lines = 1 } or false,
+    ui.fade_text(media.title, { id = "media:title", raw = true, font = font, weight = 600, size = 13, color = on_surface,
+                                max_width = 200, wrap = true, max_lines = 1 }),
+    media.artist and ui.fade_text(media.artist, { id = "media:artist", raw = true, font = font, size = 12,
+                                                  color = on_variant, max_width = 120, wrap = true, max_lines = 1 })
+      or false,
   }
 end
 
