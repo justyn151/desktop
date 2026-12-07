@@ -27,7 +27,7 @@ local on_surface = style.on_surface
 local on_variant = style.on_variant
 local primary = style.primary
 local on_primary = style.on_primary
-local layer_hover = callia.alpha(theme.foreground, 0.07)
+local layer_hover = callia.alpha(style.on_surface, 0.07)
 local clear = style.clear
 
 local quick = style.quick
@@ -229,11 +229,11 @@ end
 -- with an icon. kind "danger" is tinted with the urgent colour.
 local function action(id, icon, text, click, kind)
   local danger = kind == "danger"
-  local tint = danger and theme.urgent or on_surface
+  local tint = danger and style.danger or on_surface
   return Row {
     id = id, grow = 1, height = 38, radius = style.round(19), gap = 8, justify = "center",
-    background = danger and callia.alpha(theme.urgent, 0.12) or container_high,
-    hovered = { background = danger and callia.alpha(theme.urgent, 0.2) or callia.mix(container_high, on_surface, 0.07) },
+    background = danger and callia.alpha(style.danger, 0.12) or container_high,
+    hovered = { background = danger and callia.alpha(style.danger, 0.2) or callia.mix(container_high, on_surface, 0.07) },
     pressed = { scale = 0.97 },
     animate = { background = soft, scale = quick },
     on_click = click,
@@ -363,7 +363,7 @@ local function footer()
   if not text then return nil end
   return Row {
     id = "notice", padding = { 0, 6 }, enter = { opacity = 0 },
-    clipped(text, inner - 12, 12, message.value and theme.urgent or on_variant),
+    clipped(text, inner - 12, 12, message.value and style.danger or on_variant),
   }
 end
 
