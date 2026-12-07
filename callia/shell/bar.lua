@@ -5,8 +5,13 @@
 -- Save this file and callia redraws it; every colour follows the wallpaper.
 --
 --   left    the workspaces            (taskbar: start, then the windows)
---   centre  the clock (click for the date)
+--   centre  the clock (click for the date); what's playing (taskbar: between
+--           the windows and the workspaces)
 --   right   notifications, Bluetooth, network, volume, battery
+--
+-- What's playing: its cover, title and where it is on a wavy line, in the
+-- colours of its cover. Click to play or pause, right-click for the next
+-- track, scroll for the next or previous one.
 --
 -- Taskbar: a window's button focuses it, or minimizes it when it's the
 -- focused one; middle-click closes it. One asking for attention pulses.
@@ -44,8 +49,9 @@ local on_surface = style.on_surface
 local on_variant = style.on_variant
 local primary = style.primary
 local on_primary = style.on_primary
-local layer_hover = callia.alpha(theme.foreground, 0.09)
+local layer_hover = style.hover(style.surface, on_surface)
 local clear = style.clear
+local danger = style.danger
 
 -- Material Symbols, by name.
 local icons = {
@@ -119,43 +125,42 @@ local show_date = callia.keep("show_date", false)
 
 -- Left
 
--- Dots for the workspaces: the one in view is a wide pill in the primary
--- colour, ones with windows are filled, empty ones are faint. Workspaces
--- past the fifth show only once something is on them.
+-- The workspaces as shapes that morph as they change: the one in view a
+-- wide pill in the primary colour, ones with windows a filled cookie, empty
+-- ones a faint circle; one asking for attention in the danger colour.
+-- Workspaces past the fifth show only once something is on them. With
+-- workspace_numbers, each is its number in the shape.
 local function workspace_dots()
   local list = {}
   local last = 5
   for _, w in ipairs(compositor.workspaces()) do
     if w.active or w.occupied or w.urgent then last = math.max(last, w.index) end
   end
+  local morph = { width = spring { stiffness = 380, damping = 28 }, height = quick, background = soft,
+                  shape = style.morph, scale = quick }
   for _, w in ipairs(compositor.workspaces()) do
     if w.index <= last then
-      local colour = w.active and primary
-        or w.urgent and theme.urgent
-        or w.occupied and callia.alpha(on_surface, 0.55)
-        or callia.alpha(on_surface, 0.18)
+      local big = workspace_numbers
+      local shape = w.active and "pill" or (w.occupied or w.urgent) and "cookie4" or "circle"
+      local size = big and 20 or (w.active and 10 or (w.occupied or w.urgent) and 11 or 7)
+      local background = w.active and primary or w.urgent and danger
+        or w.occupied and (big and style.secondary_container or callia.alpha(on_surface, 0.6))
+        or (big and clear or callia.alpha(on_surface, 0.2))
       list[#list + 1] = Box {
         id = "ws" .. w.index,
-        padding = workspace_numbers and { 4, 1 } or { 9, 3 }, -- A bigger target than the dot.
+        height = big and 26 or 22, padding = { 0, big and 1 or 3 }, justify = "center", align = "center", -- A bigger target.
         on_click = closing(function(button)
           if button == "right" then compositor.toggle_view(w.index) else compositor.view(w.index) end
         end),
-        workspace_numbers and Box {
+        Box {
           id = "dot" .. w.index,
-          width = w.active and 30 or 18, height = 18, radius = style.round(9),
-          background = w.active and primary or w.urgent and theme.urgent
-            or w.occupied and callia.alpha(on_surface, 0.16) or clear,
-          hovered = not w.active and { background = callia.alpha(on_surface, 0.24) } or nil,
-          animate = { width = spring { stiffness = 380, damping = 28 }, background = soft },
-          Text { tostring(w.index), font = font .. ":bold", size = 11,
-                 color = (w.active or w.urgent) and on_primary
-                   or w.occupied and on_surface or callia.alpha(on_surface, 0.4) },
-        } or Box {
-          id = "dot" .. w.index,
-          width = w.active and 22 or 8, height = 8, radius = style.round(4),
-          background = colour,
-          hovered = not w.active and { background = callia.alpha(on_surface, 0.8) } or nil,
-          animate = { width = spring { stiffness = 380, damping = 28 }, background = soft },
+          width = w.active and (big and 32 or 24) or size, height = size, shape = shape,
+          justify = "center", align = "center", background = background,
+          hovered = not w.active and { scale = 1.25 } or nil,
+          animate = morph,
+          big and Text { tostring(w.index), font = font, weight = 700, size = 11,
+                         color = w.active and on_primary or w.urgent and style.on_danger
+                           or w.occupied and style.on_secondary_container or callia.alpha(on_surface, 0.5) } or false,
         },
       }
     end
@@ -194,7 +199,9 @@ local clock_chip = chip {
   background = not capsules and container or nil,
   hovered = not capsules and { background = tone(0.16) } or nil,
   on_click = closing(function() show_date.value = not show_date.value end),
-  Text { function() return clock.format(time_format) end, font = font .. ":bold", size = 14, color = on_surface },
+  -- Google Sans Flex's narrow, rounded digits (style.type.digits_bold, small).
+  Text { function() return clock.format(time_format) end, font = font, size = 16, weight = 750, stretch = 62,
+         round = 100, color = on_surface },
   function()
     if not show_date.value then return nil end
     return label(clock.format("%A, %-d %B"), { color = on_variant, enter = { opacity = 0 } })
@@ -308,15 +315,55 @@ local function battery_chip()
   return chip {
     id = "battery",
     on_hover = hover("battery"),
-    background = low and callia.alpha(theme.urgent, 0.2) or nil,
+    background = low and callia.alpha(danger, 0.2) or nil,
     -- The battery glyphs stand upright, 7 px wide in a 16 px square: boxed
     -- to their own width, so the chip isn't wider on both sides than the rest.
     Box {
       width = 9, height = 16, justify = "center", align = "center",
-      Icon { icon, size = 16, fill = 1, color = low and theme.urgent or battery.charging and primary or on_surface },
+      Icon { icon, size = 16, fill = 1, color = low and danger or battery.charging and primary or on_surface },
     },
     label(p .. "%"),
     details and label(details, { color = on_variant, enter = { opacity = 0 } }) or nil,
+  }
+end
+
+-- What's playing, in its cover's colours: the cover, the title over where
+-- it is on a wavy line (flat while paused), and play or pause.
+local function media_pill()
+  if not media.present or not media.title then return nil end
+  local scheme = media.seed and callia.scheme(media.seed)
+  local background = scheme and scheme.primary_container or style.secondary_container
+  local ink = scheme and scheme.on_primary_container or style.on_secondary_container
+  local accent = scheme and scheme.primary or primary
+  local length = media.length
+  local progress = (length and length > 0) and math.min(1, media.position / length) or 0
+  local playing = media.playing
+  local h = taskbar_mode() and button_height or 28
+  local cover = h - 8
+  return Row {
+    id = "media", height = h, radius = style.round(h / 2), padding = { 0, 10, 0, 4 }, gap = 9, align = "center",
+    background = background, clip = true, cursor = "pointer",
+    hovered = { background = style.hover(background, ink) },
+    pressed = { scale = 0.97 },
+    enter = { opacity = 0, scale = 0.85 }, exit = { opacity = 0, scale = 0.85 },
+    animate = { background = soft, width = quick, scale = quick, opacity = soft },
+    on_click = closing(function(button)
+      if button == "right" then media.next() else media.play_pause() end
+    end),
+    on_scroll = function(steps) if steps > 0 then media.next() else media.previous() end end,
+    media.art and Image { media.art, width = cover, height = cover, radius = style.round(cover / 2), fit = "cover" }
+      or Box { width = cover, height = cover, radius = cover / 2, justify = "center", align = "center",
+               background = accent, Icon { "music_note", size = math.floor(cover * 0.55), fill = 1, color = background } },
+    Column {
+      gap = 1, justify = "center",
+      Text { media.title, font = font, weight = 600, size = 12, color = ink, max_width = 150, wrap = true, max_lines = 1 },
+      taskbar_mode() and Wave {
+        width = 150, height = 8, progress = progress, thickness = 2.5, amplitude = playing and 1.6 or 0,
+        wavelength = 14, speed = playing and 18 or 0, color = accent, track = callia.alpha(ink, 0.22),
+        animate = { progress = quick, amplitude = style.slide },
+      } or false,
+    },
+    Icon { playing and "pause" or "play_arrow", size = 18, fill = 1, color = ink },
   }
 end
 
@@ -346,34 +393,20 @@ end
 -- The bar's menu: a right-click where there's no chip opens it at the pointer.
 local menu_open = state(false)
 
-local function menu_item(id, icon, text, action, ticked)
-  return Row {
-    id = id, height = 36, padding = { 0, 12 }, gap = 12, radius = style.round(10),
-    hovered = { background = layer_hover },
-    on_click = function() menu_open.value = false action() end,
-    Icon { icon, size = 16, color = on_variant },
-    Text { text, font = font, size = 13, color = on_surface },
-    Spacer {},
-    ticked and Icon { icons.check, size = 16, color = primary } or nil,
-  }
-end
-
+-- Made in the binding, so do not disturb's tick follows it.
 local function bar_menu()
-  if not menu_open.value then return nil end
-  return Popup {
-    id = "bar-menu", place = "pointer",
-    on_close = function() menu_open.value = false end,
-    min_width = 220, padding = 6, gap = 2, radius = style.round(16),
-    background = surface, border = 1, border_color = style.outline,
-    origin_y = 0,
-    enter = { opacity = 0, scale = 0.96, translate_y = -4 },
-    exit = { opacity = 0 },
-    animate = { opacity = ease { duration = 0.12 }, scale = quick, translate_y = quick },
-    menu_item("menu-wallpaper", icons.wallpaper, "Change wallpaper", function() callia.send("wallpapers", "show") end),
-    notifications.present and menu_item("menu-dnd", icons.bell_off, "Do not disturb",
-                                        notifications.toggle_dnd, notifications.dnd) or nil,
-    menu_item("menu-settings", icons.settings, "Settings", function() apps.run("callia app settings") end),
+  local items = {
+    id = "bar-menu", open = menu_open, place = "pointer", width = 220, icons = true,
+    { "Change wallpaper", icon = icons.wallpaper, on_click = function() callia.send("wallpapers", "show") end },
   }
+  if notifications.present then
+    items[#items + 1] = { "Do not disturb", icon = icons.bell_off, selected = notifications.dnd,
+                          trailing = notifications.dnd and "On" or nil,
+                          on_click = function() notifications.toggle_dnd() end }
+  end
+  items[#items + 1] = "-"
+  items[#items + 1] = { "Settings", icon = icons.settings, on_click = function() apps.run("callia app settings") end }
+  return ui.menu(items)()
 end
 
 -- A click on the bar between the chips closes the panels; a right-click opens the menu.
@@ -404,12 +437,12 @@ end)
 local start = Box {
   id = "start",
   width = button_height, height = button_height, radius = style.round(14),
-  background = callia.alpha(primary, 0.16),
-  hovered = { background = callia.alpha(primary, 0.26) },
-  pressed = { scale = 0.92 },
-  animate = { background = soft, scale = quick },
+  background = style.primary_container,
+  hovered = { background = style.hover(style.primary_container, style.on_primary_container) },
+  pressed = { scale = 0.92, radius = style.round(button_height / 2) },
+  animate = { background = soft, scale = quick, radius = quick },
   on_click = closing(function() callia.send("launcher", "toggle") end),
-  Icon { icons.apps, size = math.floor(icon_size * 0.8), fill = 1, color = primary },
+  Icon { icons.apps, size = math.floor(icon_size * 0.8), fill = 1, color = style.on_primary_container },
 }
 
 local function window_button(w)
@@ -425,7 +458,7 @@ local function window_button(w)
     height = button_height, width = not titles and button_height or nil,
     padding = { 0, titles and 10 or 0 }, gap = 0, radius = style.round(12),
     justify = "center", align = not titles and "center" or nil,
-    background = urgent and callia.alpha(theme.urgent, 0.32)
+    background = urgent and callia.alpha(danger, 0.32)
       or w.focused and container or clear,
     hovered = not w.focused and { background = layer_hover } or nil,
     pressed = { scale = 0.95 },
@@ -452,7 +485,7 @@ local function window_button(w)
       self = "center",
       width = w.focused and 18 or 5, height = 3, radius = style.round(1.5),
       background = w.minimized and clear
-        or w.urgent and theme.urgent
+        or w.urgent and danger
         or w.focused and primary or callia.alpha(on_surface, 0.35),
       translate_y = 4,
       animate = { width = spring { stiffness = 380, damping = 28 }, background = soft },
@@ -490,6 +523,8 @@ local function taskbar()
       Box { width = 1, height = button_height - 14, background = style.outline },
       Row { id = "windows", gap = 4, align = "center", window_buttons },
       Spacer {},
+      media_pill,
+      Spacer {},
       taskbar_workspaces,
       status,
       clock_chip,
@@ -510,6 +545,7 @@ local function top_bar()
       cursor = "default",
       capsule("left", workspaces),
       Spacer {},
+      media_pill,
       capsule("right", status),
       bar_menu,
     }
@@ -525,6 +561,7 @@ local function top_bar()
       gap = 8,
       workspaces,
       Spacer {},
+      media_pill,
       status,
     },
     -- The clock, centred on the island whatever the sides hold.

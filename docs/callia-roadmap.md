@@ -508,6 +508,8 @@ The shipped components rebuilt on 1.2 to 1.5. Each one announced before it's rew
 - **OSD, notifications, the polkit dialog, the switcher, the wallpaper picker:** onto the library and the motion tokens.
 - **Lock and login:** the `callia` login theme ([login-roadmap.md](login-roadmap.md)) in the same style, so the look holds from boot to the desktop.
 
+- Done (2026-12-07): the bar. `media`, the MPRIS service (the player playing, else the last to play; track, position, cover and its seed colour; play, pause, next, previous, seek) and `callia.scheme(seed)`. The bar on the style roles (`callia check` clean); workspaces as shapes (a circle empty, a cookie with windows, a pill in view, morphing on `style.morph`); the clock in narrow rounded digits; the start button on the primary container; the menu from `ui.menu`; what's playing as a pill in its cover's colours (cover, title, the wave on the taskbar; click to play or pause, right-click for next, scroll to step). Left: the cover clipped to a shape waits for clipping to shapes; the media pill sits beside the status on the top bar, since the clock holds the centre.
+
 ### 1.7: Desktop widgets and the editor
 
 - Widgets on the background layer, above the wallpaper and below windows: clock, date, media, weather, calendar and to-do (with cal and todo), system stats, a photo. Each is a Lua component with a size class (1×1, 2×1, 2×2, 4×2) on a grid that follows the output.
