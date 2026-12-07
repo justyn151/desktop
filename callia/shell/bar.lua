@@ -456,25 +456,31 @@ local function window_button(w)
   local ink = w.minimized and on_variant or on_surface
   -- Icons alone: the title shows over the icon once the pointer rests there.
   local tip = not titles and ui.tip(title, { key = "win" .. w.id, place = taskbar_mode() and "above" or "below" })
-  return Column {
+  -- The focused window's container is one indicator that travels from
+  -- button to button as the focus moves (ui.indicator); the buttons slide to
+  -- their new places when a window comes or goes.
+  return Box {
     id = "win" .. w.id,
     on_hover = tip and tip.on_hover or nil,
     height = button_height, width = not titles and button_height or nil,
-    padding = { 0, titles and 10 or 0 }, gap = 0, radius = style.round(12),
-    justify = "center", align = not titles and "center" or nil,
-    background = urgent and callia.alpha(danger, 0.32)
-      or w.focused and container or clear,
+    radius = style.round(12),
+    background = urgent and callia.alpha(danger, 0.32) or clear,
     hovered = not w.focused and { background = layer_hover } or nil,
     pressed = { scale = 0.95 },
     enter = { opacity = 0, scale = 0.8 },
     exit = { opacity = 0, scale = 0.8 },
-    animate = { background = soft, scale = quick, opacity = soft, width = quick },
+    animate = { background = soft, scale = quick, opacity = soft, width = quick, position = style.slide },
     on_click = closing(function(button)
       if tip then tip.hide() end
       if button == "middle" then compositor.close(w.id)
       elseif w.focused and not w.minimized then compositor.minimize(w.id)
       else compositor.focus(w.id) end
     end),
+    w.focused and not urgent and ui.indicator("taskbar:focus", style.round(12), container) or nil,
+    Column {
+    id = "win" .. w.id .. ":content", self = "stretch",
+    padding = { 0, titles and 10 or 0 }, gap = 0,
+    justify = "center", align = not titles and "center" or nil,
     Row {
       gap = 8, align = "center",
       app and app.icon and Image { app.icon, width = icon_size, height = icon_size, fit = "contain",
@@ -493,6 +499,7 @@ local function window_button(w)
         or w.focused and primary or callia.alpha(on_surface, 0.35),
       translate_y = 4,
       animate = { width = spring { stiffness = 380, damping = 28 }, background = soft },
+    },
     },
     tip and tip.popup or nil,
   }

@@ -829,7 +829,9 @@ instead of jumping. Each edge springs on its own: the edge it moves towards
 leads and the one behind follows on a softer spring, so it stretches on the
 way and gathers up as it lands (Material 3 Expressive's indicators). Its
 children go with its middle. `animate = { travel = spring { ... } }` sets
-the leading edge's spring (stiffness 520, damping 38 by default). One
+the leading edge's spring (stiffness 520, damping 38 by default). Only a
+new place in the layout sets it travelling: an enclosing widget that slides
+(`animate.position`) carries it along, and scrolling doesn't move it. One
 widget of a name at a time on a surface; a name that's gone for a frame
 starts afresh where it next appears.
 

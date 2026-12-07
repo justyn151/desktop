@@ -42,7 +42,8 @@ struct slide {
    the surface's corner, and how far each is drawn from there now. */
 struct travel {
     uint64_t name;
-    float edge[4];
+    float edge[4];       /* As laid out. */
+    float carried[2];    /* How far enclosing slides and scrolling drew it from there, then. */
     float offset[4], velocity[4];
     signed char lead[2]; /* Along x and y: +1 the far edge leads, -1 the near one, 0 still. */
     unsigned generation;
@@ -589,32 +590,39 @@ static void travel_place(Node *node, const struct travel *travel)
    edge it moves towards leads and the one behind follows on a softer
    spring, so it stretches on the way and gathers up when it lands, as
    Material 3 Expressive's indicators do. */
-static bool travel_step(Widgets *widgets, Node *node, float scrolled, double dt)
+static bool travel_step(Widgets *widgets, Node *node, float carried_x, float carried_y, double dt)
 {
     bool created;
     struct travel *travel = travel_get(widgets, node->travel, &created);
     if (!travel)
         return false;
     travel->generation = widgets->generation;
-    /* In the scrolled content's terms: scrolling isn't travelling. */
-    float edge[4] = {node->x, node->y + scrolled, node->x + node->w, node->y + node->h + scrolled};
+    /* A new place in the layout is a travel, from where it was drawn to
+       where it's drawn now: the enclosing widgets' slides at that moment
+       count (a button sliding away carries it, it doesn't travel), and so
+       does scrolling (scrolling isn't travelling). Afterwards their slides
+       just carry it. */
+    float edge[4] = {node->x, node->y, node->x + node->w, node->y + node->h};
+    float carried[2] = {carried_x, carried_y};
     if (!created) {
         bool moved = false;
-        for (int i = 0; i < 4; ++i) {
-            if (fabsf(edge[i] - travel->edge[i]) > 0.01f) {
-                travel->offset[i] += travel->edge[i] - edge[i];
-                moved = true;
-            }
-        }
+        for (int i = 0; i < 4; ++i)
+            moved |= fabsf(edge[i] - travel->edge[i]) > 0.01f;
         if (moved) {
+            float toward[2] = {0, 0};
+            for (int i = 0; i < 4; ++i) {
+                float was = travel->edge[i] + travel->carried[i % 2], is = edge[i] + carried[i % 2];
+                travel->offset[i] += was - is;
+                toward[i % 2] += is - was;
+            }
             for (int axis = 0; axis < 2; ++axis) {
-                float toward = (edge[axis] + edge[axis + 2]) - (travel->edge[axis] + travel->edge[axis + 2]);
-                if (fabsf(toward) > 0.01f)
-                    travel->lead[axis] = toward > 0 ? 1 : -1;
+                if (fabsf(toward[axis]) > 0.01f)
+                    travel->lead[axis] = toward[axis] > 0 ? 1 : -1;
             }
         }
     }
     memcpy(travel->edge, edge, sizeof edge);
+    memcpy(travel->carried, carried, sizeof carried);
 
     AnimSpec spec = node->anim && node->anim->travel.kind != ANIM_NONE
                         ? node->anim->travel
@@ -685,7 +693,10 @@ static bool rows_built(const Widgets *widgets, const Node *node)
     return last < first || (low <= first && high >= last);
 }
 
-static int after(Widgets *widgets, Node *node, const Node *parent, double dt, double scale, float scrolled)
+/* carried_x, carried_y: how far the enclosing widgets' slides draw this one
+   from its place, plus the scroll it's under (for travel). */
+static int after(Widgets *widgets, Node *node, const Node *parent, double dt, double scale, float carried_x,
+                 float carried_y)
 {
     int result = 0;
     if (node->ghost)
@@ -698,11 +709,12 @@ static int after(Widgets *widgets, Node *node, const Node *parent, double dt, do
         settle_input(widgets, node, scale);
     if (parent && node->anim && node->anim->position.kind != ANIM_NONE && slide(widgets, node, parent, dt))
         result |= WIDGETS_MOVING;
-    if (node->travel && travel_step(widgets, node, scrolled, dt))
+    if (node->travel && travel_step(widgets, node, carried_x, carried_y, dt))
         result |= WIDGETS_MOVING;
-    float inside = scrolled + (node->kind == NODE_SCROLL ? node->scroll_y : 0);
+    float inside_x = carried_x + node->shift_x;
+    float inside_y = carried_y + node->shift_y + (node->kind == NODE_SCROLL ? node->scroll_y : 0);
     for (int i = 0; i < node->child_count; ++i)
-        result |= after(widgets, node->children[i], node, dt, scale, inside);
+        result |= after(widgets, node->children[i], node, dt, scale, inside_x, inside_y);
     return result;
 }
 
@@ -712,7 +724,7 @@ int widgets_after_layout(Widgets *widgets, Node *root, double now, double scale)
     dt = dt < 0 ? 0 : dt > 0.1 ? 0.1 : dt;
     widgets->slide_last = now;
     widgets->generation++;
-    int result = after(widgets, root, NULL, dt, scale, 0);
+    int result = after(widgets, root, NULL, dt, scale, 0, 0);
     /* Slides of widgets that went are forgotten. */
     size_t kept = 0;
     for (size_t i = 0; i < widgets->slide_count; ++i) {
