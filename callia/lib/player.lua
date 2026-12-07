@@ -171,7 +171,10 @@ function player.card(t)
   -- card's colour: the card carries the picture's grain and light.
   local wash = media.art and Box {
     self = "stretch", clip = true, radius = radius,
-    Image { media.art, id = "wash:" .. media.art, self = "stretch", fit = "cover", scale = 1.8, opacity = 0.35,
+    -- A fixed size under the card's own, so the picture never sizes the
+    -- card (its natural size is the cover's pixels); stretching fills the rest.
+    Image { media.art, id = "wash:" .. media.art, width = width, height = 160, self = "stretch", fit = "cover",
+            scale = 1.8, opacity = 0.35,
             enter = { opacity = 0 }, exit = { opacity = 0 }, animate = { opacity = style.soft } },
     Box { self = "stretch",
           gradient = { callia.alpha(c.background, 0.55), callia.alpha(c.background, 0.95), angle = 90 } },
