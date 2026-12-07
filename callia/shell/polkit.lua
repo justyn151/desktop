@@ -10,6 +10,12 @@ local ui = require "ui"
 local icons = { lock = "lock", shield = "shield", account = "account_circle", warning = "warning" }
 
 local typed = state("")
+-- The badge's turns while the password is checked.
+local turns = state(0)
+callia.every(0.6, function()
+  local r = polkit.request
+  if r and (r.busy or not r.prompt) then turns.value = turns.value + 1 end
+end)
 -- A new question starts the field empty.
 callia.on_change(function() local r = polkit.request return r and r.serial end,
                  function() typed.value = "" end)
@@ -38,15 +44,25 @@ local function card(r)
     on_click = function() end, -- Clicks on the card stay on it.
     cursor = "default",
     width = 420, padding = { 28, 24, 20, 24 }, gap = 16, radius = style.round(28), align = "stretch",
-    background = style.container, border = 1, border_color = style.outline, shadow = style.shadow_high,
+    background = style.container, shadow = style.shadow_high,
     enter = { opacity = 0, scale = 0.94 }, exit = { opacity = 0, scale = 0.96 },
-    animate = { opacity = ease { duration = 0.18 }, scale = style.quick },
+    animate = { opacity = ease { duration = 0.18 }, scale = style.slide, height = style.slide },
 
-    Box {
-      self = "center", width = 56, height = 56, radius = style.round(28),
-      background = callia.alpha(style.primary, 0.16),
-      Icon { icons.shield, size = 28, color = style.primary },
-    },
+    -- The shield in a cookie, turning while polkit checks the password; a
+    -- wrong one turns it red.
+    function()
+      local turning = busy and turns.value * 40 or 0
+      return Box {
+        self = "center", width = 64, height = 64, justify = "center", align = "center",
+        shape = busy and "cookie9" or "cookie6",
+        background = r.error and style.danger_container or style.primary_container,
+        rotation = turning,
+        animate = { shape = style.morph, background = style.soft, rotation = ease { duration = 0.6, curve = "linear" } },
+        Icon { icons.shield, size = 30, fill = 1, rotation = -turning,
+               animate = { rotation = ease { duration = 0.6, curve = "linear" } },
+               color = r.error and style.on_danger_container or style.on_primary_container },
+      }
+    end,
     Column {
       gap = 6, align = "center",
       ui.text("Password needed", { size = 22, weight = "bold" }),
@@ -61,9 +77,10 @@ local function card(r)
     Row {
       gap = 10,
       Box {
-        width = 28, height = 28, radius = style.round(14), background = callia.alpha(style.primary, 0.16),
+        width = 28, height = 28, radius = style.round(14), justify = "center", align = "center",
+        background = style.secondary_container,
         ui.text((r.real_name ~= "" and r.real_name or r.user):sub(1, 1):upper(),
-                { size = 13, weight = "bold", color = style.primary }),
+                { size = 13, weight = "bold", color = style.on_secondary_container }),
       },
       ui.text(r.real_name ~= "" and r.real_name or r.user, { size = 14, weight = "semibold" }),
       r.real_name ~= r.user and ui.text(r.user, { size = 13, color = style.on_variant }) or nil,
@@ -109,13 +126,7 @@ return Layer {
     return false
   end,
 
-  Box {
-    id = "polkit-scrim",
-    self = "stretch",
-    background = "#00000080",
-    enter = { opacity = 0 }, exit = { opacity = 0 },
-    animate = { opacity = ease { duration = 0.22 } },
-  },
+  ui.scrim {},
   Column {
     self = "stretch", align = "center", justify = "center", cursor = "default",
     function()

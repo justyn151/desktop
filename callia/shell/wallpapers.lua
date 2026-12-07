@@ -28,12 +28,27 @@ local soft = style.soft
 
 local icons = { search = "search", close = "close", check = "check", image = "image" }
 
--- The colour dots: a wallpaper belongs to the one nearest its hue.
+-- The colour dots: a wallpaper belongs to the one nearest its hue. Each
+-- dot is the primary of the Material scheme grown from its hue; grey is
+-- the outline.
+local function hue_seed(h)
+  -- A saturated colour of hue h (HSV, full value and saturation).
+  local function f(n)
+    local k = (n + h / 60) % 6
+    return 1 - math.max(0, math.min(k, 4 - k, 1))
+  end
+  return string.format("#%02x%02x%02x", math.floor(f(5) * 255 + 0.5), math.floor(f(3) * 255 + 0.5),
+                       math.floor(f(1) * 255 + 0.5))
+end
 local dots = {
-  { "red", "#e5484d", 0 }, { "orange", "#f76b15", 28 }, { "yellow", "#f5c518", 52 },
-  { "green", "#46a758", 120 }, { "teal", "#12a594", 170 }, { "blue", "#3e63dd", 220 },
-  { "purple", "#8e4ec6", 275 }, { "pink", "#d6409f", 325 }, { "grey", "#8b8d98", nil },
+  { "red", nil, 0 }, { "orange", nil, 28 }, { "yellow", nil, 52 }, { "green", nil, 120 }, { "teal", nil, 170 },
+  { "blue", nil, 220 }, { "purple", nil, 275 }, { "pink", nil, 325 }, { "grey", nil, nil },
 }
+local function dot_colour(d)
+  if not d[3] then return style.outline end
+  -- The light scheme's primary: deep enough that red and orange stay apart in either mode.
+  return callia.scheme(hue_seed(d[3]), false, "vibrant").primary
+end
 
 local function dot_of(w)
   if w.neutral then return "grey" end
@@ -165,7 +180,7 @@ local function item(w, offset, index)
     opacity = chosen and 1 or math.max(0.25, 1 - distance * 0.12),
     border = chosen and 2 or 0,
     border_color = callia.alpha(on_surface, 0.85),
-    shadow = chosen and { y = 18, blur = 48, color = "#000000aa" } or { y = 6, blur = 16, color = "#00000066" },
+    shadow = chosen and style.shadow_high or style.shadow,
     cursor = "pointer",
     on_click = function()
       if chosen then apply(w) else selected.value = index end
@@ -183,11 +198,11 @@ local function item(w, offset, index)
     chosen and current and Column {
       self = "stretch", padding = 14, align = "start", justify = "start",
       Row {
-        height = 30, radius = style.round(15), padding = { 0, 12 }, gap = 6,
-        background = callia.alpha("#000000", 0.55),
-        enter = { opacity = 0 },
-        Icon { icons.check, size = 15, color = "#ffffff" },
-        Text { "Current", font = font .. ":semibold", size = 12, color = "#ffffff" },
+        height = 30, radius = style.round(15), padding = { 0, 12 }, gap = 6, align = "center",
+        background = style.inverse,
+        enter = { opacity = 0, scale = 0.8 }, animate = { opacity = soft, scale = style.slide },
+        Icon { icons.check, size = 15, weight = 600, color = style.on_inverse },
+        Text { "Current", font = font .. ":semibold", size = 12, color = style.on_inverse },
       },
     } or nil,
   }
@@ -222,16 +237,18 @@ local function accordion()
   }
 end
 
+-- A colour dot: a circle, or a cookie ringed when it's the filter.
 local function dot(d)
   local on = colour.value == d[1]
   return Box {
-    id = "dot-" .. d[1], width = 26, height = 26, radius = style.round(13),
-    border = on and 2 or 0, border_color = on_surface,
+    id = "dot-" .. d[1], width = 30, height = 30, justify = "center", align = "center",
+    shape = on and "cookie9" or "circle", border = on and 2 or 0, border_color = on_surface,
     hovered = { scale = 1.12 }, pressed = { scale = 0.92 },
-    animate = { scale = slide, border = soft },
+    animate = { scale = slide, border = soft, shape = style.morph },
     cursor = "pointer",
     on_click = function() refilter(function() colour.value = (not on) and d[1] or nil end) end,
-    Box { width = 18, height = 18, radius = style.round(9), background = d[2] },
+    Box { width = on and 20 or 18, height = on and 20 or 18, shape = on and "cookie9" or "circle",
+          background = dot_colour(d), animate = { shape = style.morph, width = slide, height = slide } },
   }
 end
 
@@ -239,9 +256,9 @@ local function controls()
   local row = {}
   for _, d in ipairs(dots) do row[#row + 1] = dot(d) end
   return Row {
-    id = "controls", gap = 16, height = 48, padding = { 0, 8, 0, 18 }, radius = style.round(24),
-    background = surface,
-    border = 1, border_color = style.outline,
+    id = "controls", gap = 16, height = 52, padding = { 0, 10, 0, 20 }, radius = style.round(26), align = "center",
+    background = style.container,
+    shadow = style.shadow,
     on_click = function() end,
     Icon { icons.search, size = 18, color = on_variant },
     Input {
@@ -259,10 +276,12 @@ local function caption()
   local list = matches()
   local w = list[math.max(1, math.min(#list, selected.value))]
   if not w then return Box { height = 40 } end
-  return Column {
-    id = "caption", gap = 2, align = "center", height = 40,
-    Text { stem(w.name), font = font .. ":semibold", size = 16, color = "#ffffff" },
-    Text { selected.value .. " of " .. #list, font = font, size = 12, color = "#ffffffaa" },
+  return Row {
+    id = "caption", gap = 10, align = "center", height = 40, padding = { 0, 18 }, radius = style.round(20),
+    background = style.container,
+    Text { stem(w.name), font = font .. ":semibold", size = 15, color = on_surface, max_width = 420, wrap = true,
+           max_lines = 1 },
+    Text { selected.value .. " of " .. #list, font = font, size = 12, color = on_variant },
   }
 end
 
@@ -272,7 +291,7 @@ local function backdrop()
   local w = list[math.max(1, math.min(#list, selected.value))]
   local soft_image = w and wallpaper.thumbnail(w.path, true)
   return Box {
-    id = "backdrop", self = "stretch", background = "#000000",
+    id = "backdrop", self = "stretch", background = style.scrim,
     enter = { opacity = 0 }, exit = { opacity = 0 },
     animate = { opacity = ease { duration = 0.25 } },
     soft_image and Image {
@@ -280,7 +299,7 @@ local function backdrop()
       enter = { opacity = 0 }, exit = { opacity = 0 },
       animate = { opacity = ease { duration = 0.35 } },
     } or nil,
-    Box { self = "stretch", background = "#00000066" },
+    Box { self = "stretch", background = callia.alpha(style.scrim, 0.5) },
   }
 end
 

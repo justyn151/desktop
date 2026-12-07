@@ -8,6 +8,7 @@
 -- Thumbnails come from the compositor (livia's toplevel capture); without
 -- them the cards show the app's icon.
 
+local ui = require "ui"
 local font = style.font
 local surface = style.surface
 local container = style.container
@@ -121,42 +122,32 @@ local function card(w, i, count)
   local app = apps.for_window(w.app_id)
   local title = w.title ~= "" and w.title or (app and app.name) or w.app_id
   local chosen = i == chosen_index(count)
-  -- Fades between versions of one colour: from clear (transparent white)
-  -- a dark colour would pass through grey and flash.
-  local fill = chosen and callia.alpha(primary, 0.16) or callia.alpha(container, 0)
+  -- The chosen one: on the secondary container, a little larger, its
+  -- corners tighter (Material 3 Expressive's selected shape).
   return Column {
     id = "w" .. w.id,
-    width = card_width, padding = 8, gap = 8, radius = style.round(20),
-    background = fill,
-    border = 2, border_color = chosen and primary or callia.alpha(primary, 0),
-    hovered = not chosen and { background = container } or nil,
+    width = card_width, padding = 8, gap = 8, radius = style.round(chosen and 18 or 26),
+    background = chosen and style.secondary_container or clear,
+    scale = chosen and 1.04 or 1,
+    hovered = not chosen and { background = style.hover(style.container, on_surface) } or nil,
     pressed = { scale = 0.97 },
     cursor = "pointer",
-    animate = { background = style.soft, border_color = style.soft, scale = style.quick },
+    animate = { background = style.soft, scale = style.slide, radius = style.slide },
     on_click = function() selected.value = i commit() end,
     Row {
       gap = 8, align = "center", height = 22, padding = { 0, 4 },
       app and app.icon and Image { app.icon, width = 18, height = 18, fit = "contain" }
         or Icon { icons.window, size = 16, color = on_variant },
       Text { title, font = font .. (chosen and ":semibold" or ""), size = 13,
-             color = chosen and on_surface or on_variant,
+             color = chosen and style.on_secondary_container or on_variant,
              max_width = card_width - 80, wrap = true, max_lines = 1 },
       Spacer { grow = 1 },
-      Box {
-        id = "close" .. w.id,
-        width = 24, height = 24, radius = style.round(12), justify = "center", align = "center",
-        background = callia.alpha(style.danger, 0),
-        hovered = { background = style.danger },
-        pressed = { scale = 0.9 },
-        animate = { background = style.soft, scale = style.quick },
-        cursor = "pointer",
-        on_click = function() close_window(w) end,
-        Icon { icons.close, size = 14, color = on_variant },
-      },
+      ui.icon_button { icons.close, id = "close" .. w.id, size = 26, on_click = function() close_window(w) end },
     },
     Box {
-      width = thumb_width, height = thumb_height, radius = style.round(12), clip = true,
-      background = "#00000033", justify = "center", align = "center",
+      width = thumb_width, height = thumb_height, radius = style.round(chosen and 12 or 18), clip = true,
+      background = style.container_high, justify = "center", align = "center",
+      animate = { radius = style.slide },
       thumbnail(w),
     },
   }
@@ -197,13 +188,7 @@ return Layer {
     return true
   end,
 
-  Box {
-    id = "scrim",
-    self = "stretch",
-    background = "#00000040",
-    enter = { opacity = 0 }, exit = { opacity = 0 },
-    animate = { opacity = ease { duration = 0.16 } },
-  },
+  ui.scrim { opacity = 0.5 },
 
   Column {
     self = "stretch", align = "center", justify = "center",
@@ -213,13 +198,12 @@ return Layer {
       id = "panel",
       on_click = function() end,
       cursor = "default",
-      padding = 12, gap = 6, radius = style.round(28),
-      background = surface,
-      border = 1, border_color = style.outline,
+      padding = 14, gap = 8, radius = style.round(32),
+      background = style.container,
       shadow = style.shadow_high,
       enter = { opacity = 0, scale = 0.96 },
       exit = { opacity = 0, scale = 0.98 },
-      animate = { opacity = ease { duration = 0.14, curve = "out" }, scale = spring { stiffness = 420, damping = 32 } },
+      animate = { opacity = ease { duration = 0.14, curve = "out" }, scale = style.slide },
       rows,
     },
   },
