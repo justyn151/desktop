@@ -229,7 +229,7 @@ Progress and deviations (2026-12-05):
 ## 0.8: Polish
 
 - Several outputs: components per output or on the focused one, outputs coming and going. Done (2026-12-07), checked headless on livia: two outputs at scales 1 and 2 each get a bar built for its own `screen`, sharp at its scale; the wallpaper covers each at its size; the launcher opens on the focused one only; turning the second output off and on in livia.conf's `[monitor]` twice closes its surfaces and brings them back, callia running throughout. A real external monitor is still a hand check.
-- `callia --defaults`, a reference of every widget, property and service in `callia/README.md`, type annotations for lua-language-server. Done (2026-12-07): `callia --defaults` (each shipped component as shipped, edited, an earlier callia's, deleted or not there yet, and your own; with a name its `diff -u` against the shipped one, with `--print` the shipped one).
+- `callia --defaults`, a reference of every widget, property and service in `callia/README.md`, type annotations for lua-language-server. Done (2026-12-07): the annotations (`callia/types/`, written to the directory's `.types/` on every start, with a `.luarc.json` when there's none); the reference checked against them, `compositor.available` added. Checking them with lua-language-server on the shipped components is left until it's installed. Also done: `callia --defaults` (each shipped component as shipped, edited, an earlier callia's, deleted or not there yet, and your own; with a name its `diff -u` against the shipped one, with `--print` the shipped one).
 - Measuring: memory against the programs it replaced, startup time, frame times.
   - First measures (2026-12-07), headless livia on the Intel GPU, the shipped components: the bar's first frame 92 to 103 ms after start, at 105 to 114 MB resident of which 65 to 73 MB callia's own. Opening each panel once raises its own memory to about 165 MB (the launcher about 50 MB, the wallpaper picker about 55, the mixer and Wi-Fi less), where it stays: opening them again adds nothing, and on the real session it sat at 178 MB after 20 minutes without growing. Not memory glibc keeps after a free (`malloc_trim` after each closed surface took back about 10 MB, so it isn't kept): the next step is heaptrack on the launcher's first opening, to see whether it's icons, fonts (fontconfig's fallbacks, FreeType faces), Lua trees or Mesa.
   - glvnd loads NVIDIA's EGL beside Mesa's in callia, though callia draws on the Intel GPU (`renderD128`) and opens nothing of NVIDIA's: about 20 MB resident and 7 ms of start for nothing. `__EGL_VENDOR_LIBRARY_FILENAMES` set to Mesa's file avoids it; doing that from callia only when the compositor's main device isn't NVIDIA's is the fix to try.
@@ -352,6 +352,8 @@ Checks run headless in livia (its `make check` probe gets a callia window) and b
 
 ## 1.0
 
+The week of use is dropped (decided 2026-12-07): 1.2 starts after 0.8. What's left of 0.8 (frame times, the old programs' memory) and the rest of 1.0 (fuzzing, failure checks, the tag) come when there's a reason to.
+
 - A week as the only shell.
 - Fuzzing what comes from elsewhere: D-Bus input to the notification server, markup, the thumbnail decoder, IPC messages, under ASan and UBSan.
 - A component written to fail in every way (errors, loops, huge trees) never takes down the others or the host.
@@ -394,7 +396,7 @@ The wallpaper can move: a short looping clip (an MP4 or WebM of a few seconds), 
 
 ## 1.2 to 1.8: The expressive look (decided 2026-12-07)
 
-**Order (decided 2026-12-07):** 1.2 to 1.5 come straight after 1.0, before clip, power, cal and todo, so those are built on the widget library and the scheme instead of being redone on them. 1.1 (video wallpapers) waits: nothing depends on it. 1.6 and 1.7 come after cal and todo or alongside them (the bar's calendar and the desktop's calendar and to-do widgets want cal and todo to exist). 1.8 goes with livia's effects, whenever they land. The whole order: 0.8, 0.10, 1.0, 1.2 to 1.5, clip, power, cal, todo, then 1.6, 1.7, 1.1 and 1.8.
+**Order (decided 2026-12-07):** 1.2 to 1.5 come straight after 1.0, before clip, power, cal and todo, so those are built on the widget library and the scheme instead of being redone on them. 1.1 (video wallpapers) waits: nothing depends on it. 1.6 and 1.7 come after cal and todo or alongside them (the bar's calendar and the desktop's calendar and to-do widgets want cal and todo to exist). 1.8 goes with livia's effects, whenever they land. The whole order: 0.8, 0.10, 1.0, 1.2 to 1.5 (changed the same day: 1.2 straight after 0.8, without 1.0's week of use), clip, power, cal, todo, then 1.6, 1.7, 1.1 and 1.8.
 
 The goal for how the shell looks and moves is [ii-p3drovfx](https://github.com/P3DROVFX/ii-p3drovfx), a Quickshell setup for Hyprland in Material 3 Expressive (a fork of ii-vynx, itself a fork of end-4's illogical-impulse). Its rules are in its `dots/.config/quickshell/ii/docs/design/material3-expressive.md` and are worth reading before any milestone below. In short:
 

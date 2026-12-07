@@ -57,6 +57,14 @@ differs from the shipped one as `diff -u` does, shipped first, and with
 ~/.config/callia/bar.lua` takes you back to it. It exits 0 when nothing
 differs, 1 when something does, 2 on trouble.
 
+For an editor, callia writes `.types/` into the directory on every start:
+annotations for [lua-language-server](https://luals.github.io/) of every
+widget and its properties, the services, `style`, `theme`, and the `ui` and
+`conf` modules, so a component gets completion, hover docs and warnings as
+it's written. `.luarc.json` points the server at them; it's written only
+when there's none, so yours stays yours. `.types/` is callia's: edits there
+are lost at the next start.
+
 One callia runs per Wayland display: a second one says so and exits.
 `callia msg NAME WORD...` hands the words to the running callia's `NAME.lua`
 (its `callia.on_message`), and exits 0 when it took them, 1 with why on
@@ -511,6 +519,7 @@ Read in a binding, these build the component again when they change.
 | `compositor.workspaces()` | A list of `{ index, active, occupied, urgent, focused, windows }`, for the screen |
 | `compositor.window()` | The focused window on the screen, `{ title, app_id, fullscreen, floating }`, or `nil` |
 | `compositor.layout()`, `compositor.focused()` | The layout's symbol, such as `[]=`; whether the screen has focus |
+| `compositor.available()` | Whether the compositor's workspaces are there to read |
 | `compositor.view(i)`, `toggle_view(i)`, `move_window(i)`, `set_layout(i)` | Show workspace `i` alone; add or take it from the view; move the focused window there; dwl's layout by number |
 | `compositor.mode()`, `compositor.set_mode(name)` | livia's mode, `"floating"` or `"tiling"` (`nil` under another compositor), and switching it, through `livia-mode-v1` |
 | `compositor.windows()` | Every window, in the order they opened: `{ id, title, app_id, focused, minimized, maximized, fullscreen, urgent, recent }`, from foreign toplevel management (livia; empty under dwl), `urgent` through `livia-mode-v1` version 2; `recent` is higher for the more recently focused (livia-mode-v1 version 3 gives the order from before callia started), and a captured window has `thumbnail` (an image name for `Image`), `thumbnail_width` and `thumbnail_height` |

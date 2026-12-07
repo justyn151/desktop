@@ -48,6 +48,15 @@ static const struct {
 #include "default-shell.h"
 };
 
+/* The annotations for lua-language-server, from types/. */
+static const struct {
+    const char *name;
+    const unsigned char *bytes;
+    size_t size;
+} type_files[] = {
+#include "types-lua.h"
+};
+
 struct output {
     struct wl_list link;
     struct wl_output *wl_output;
@@ -2748,6 +2757,46 @@ static bool shipped_list(const char *list_path, struct shipped_entry *entries, s
     return true;
 }
 
+/* .types/ holds the annotations for lua-language-server, replaced when
+   they differ from this callia's; .luarc.json points the server at them
+   and is written only when there's none, since it's yours to change. */
+static void write_types(const char *directory)
+{
+    char *types = NULL;
+    if (asprintf(&types, "%s/.types", directory) < 0)
+        return;
+    mkdir(types, 0755);
+    for (size_t i = 0; i < sizeof type_files / sizeof *type_files; ++i) {
+        char *path = NULL;
+        uint64_t now;
+        if (asprintf(&path, "%s/%s", types, type_files[i].name) < 0)
+            continue;
+        if (!file_hash(path, &now) || now != content_hash(type_files[i].bytes, type_files[i].size)) {
+            DeskAtomic atomic;
+            if (desk_atomic_open(&atomic, path, 0644) == 0) {
+                fwrite(type_files[i].bytes, 1, type_files[i].size, atomic.file);
+                if (desk_atomic_commit(&atomic, true) != 0)
+                    fprintf(stderr, "callia: can't write %s\n", path);
+                desk_atomic_abort(&atomic);
+            }
+        }
+        free(path);
+    }
+    free(types);
+    static const char luarc[] = "{\n"
+                                "  \"runtime.version\": \"Lua 5.4\",\n"
+                                "  \"workspace.library\": [\".types\"],\n"
+                                "  \"workspace.checkThirdParty\": false\n"
+                                "}\n";
+    char *path = NULL;
+    if (asprintf(&path, "%s/.luarc.json", directory) >= 0) {
+        int error = desk_write_default(path, (const unsigned char *)luarc, sizeof luarc - 1);
+        if (error && error != EEXIST)
+            fprintf(stderr, "callia: can't write %s: %s\n", path, strerror(error));
+        free(path);
+    }
+}
+
 /* The shipped components go into the directory: each is written once, and
    .shipped lists those that were with the hash of what was written. A new
    callia adds the components it brings, replaces the ones still as an
@@ -2819,6 +2868,7 @@ static void write_defaults(const char *directory)
         }
         free(path);
     }
+    write_types(directory);
     DeskAtomic atomic;
     if (changed && desk_atomic_open(&atomic, list_path, 0644) == 0) {
         fputs("# Shipped components callia has written here, with the hash of what it wrote.\n"

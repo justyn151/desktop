@@ -47,7 +47,7 @@ callia: $(OBJECTS)
 
 SHELL_FILES = $(sort $(wildcard shell/*.lua)) $(sort $(wildcard apps/*.lua))
 
-$(BUILD)/%.o: %.c callia.h $(HEADERS) $(DESK)/desk.h $(BUILD)/default-shell.h $(BUILD)/style-lua.h $(BUILD)/lib-modules.h \
+$(BUILD)/%.o: %.c callia.h $(HEADERS) $(DESK)/desk.h $(BUILD)/default-shell.h $(BUILD)/style-lua.h $(BUILD)/lib-modules.h $(BUILD)/types-lua.h \
 		$(BUILD)/fallback-lua.h
 	$(CC) $(CPPFLAGS) $(PKG_CFLAGS) $(CFLAGS) $(CALLIA_CFLAGS) -c -o $@ $<
 
@@ -66,6 +66,17 @@ LIB_FILES = $(filter-out lib/style.lua,$(sort $(wildcard lib/*.lua)))
 $(BUILD)/lib-modules.h: $(LIB_FILES) | $(BUILD)
 	for f in $(LIB_FILES); do \
 		printf '{"%s", (const unsigned char[]){' "$${f#lib/}"; \
+		LC_ALL=C od -An -v -tu1 "$$f" | awk '{ for (i = 1; i <= NF; ++i) printf "%s,", $$i }'; \
+		printf '}, %s},\n' "$$(wc -c < "$$f")"; \
+	done > "$@.tmp"
+	mv -f "$@.tmp" "$@"
+
+TYPE_FILES = $(sort $(wildcard types/*.lua))
+
+# The annotations for lua-language-server, written to the components' .types/.
+$(BUILD)/types-lua.h: $(TYPE_FILES) | $(BUILD)
+	for f in $(TYPE_FILES); do \
+		printf '{"%s", (const unsigned char[]){' "$${f#types/}"; \
 		LC_ALL=C od -An -v -tu1 "$$f" | awk '{ for (i = 1; i <= NF; ++i) printf "%s,", $$i }'; \
 		printf '}, %s},\n' "$$(wc -c < "$$f")"; \
 	done > "$@.tmp"
