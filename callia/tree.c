@@ -417,6 +417,21 @@ int shape_index(const char *name)
     return -1;
 }
 
+/* Whether a wave under node travels: its surface draws every frame. */
+bool tree_waving(const Node *node)
+{
+    if (!node || node->ghost_done)
+        return false;
+    if ((node->kind == NODE_WAVE || node->kind == NODE_ARC) && node->wave_speed != 0 && node->amplitude > 0 &&
+        node->opacity > 0)
+        return true;
+    for (int i = 0; i < node->child_count; ++i) {
+        if (tree_waving(node->children[i]))
+            return true;
+    }
+    return false;
+}
+
 /* The value the build gave: the base size for width and height. */
 void node_prop_get(const Node *node, int prop, float v[4])
 {
@@ -444,6 +459,7 @@ void node_prop_get(const Node *node, int prop, float v[4])
     case PROP_STRETCH: v[0] = node->stretch; break;
     case PROP_ROUND: v[0] = node->font_round; break;
     case PROP_FILL: v[0] = node->fill; break;
+    case PROP_AMPLITUDE: v[0] = node->amplitude; break;
     case PROP_SHAPE: v[0] = node->shape, v[1] = node->shape, v[2] = 1; break;
     }
 }
@@ -473,6 +489,7 @@ void node_prop_write(Node *node, int prop, const float v[4])
     case PROP_FROM: node->arc_from = v[0]; break;
     case PROP_TO: node->arc_to = v[0]; break;
     case PROP_PROGRESS: node->progress = fmaxf(0, fminf(1, v[0])); break;
+    case PROP_AMPLITUDE: node->amplitude = fmaxf(0, v[0]); break;
     case PROP_SHAPE:
         node->shape_from = v[0], node->shape = v[1], node->morph = fmaxf(-0.2f, fminf(1.2f, v[2]));
         break;

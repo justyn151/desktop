@@ -46,7 +46,7 @@ const char *const prop_names[PROP_COUNT] = {
     "width", "height", "opacity", "translate_x", "translate_y", "scale",
     "rotation", "radius", "border", "background", "color", "border_color",
     "skew_x", "skew_y", "tilt", "reveal", "from", "to", "progress",
-    "weight", "stretch", "round", "fill", "shape",
+    "weight", "stretch", "round", "fill", "shape", "amplitude",
 };
 
 /* callia.keep */
@@ -382,7 +382,7 @@ static bool call_callback_result(Script *script, int nargs)
 
 static const char *const widget_names[] = {"Layer", "Window", "Box",  "Stack",  "Row",   "Column", "Spacer",
                                            "Text",  "Icon", "Image", "Input", "Scroll", "List", "Arc",
-                                           "Popup"};
+                                           "Wave",  "Popup"};
 
 /* Row { ... }: mark the table with its widget name. Text "hi" and Icon "x"
    take a bare string. */
@@ -1930,7 +1930,8 @@ static const char *const input_keys[] = {"value", "placeholder", "font", "size",
                                          "secret", NULL};
 static const char *const scroll_keys[] = {"follow", "scrollbar", "items", "row", "key", "row_height", "start", NULL};
 static const char *const popup_keys[] = {"place", "offset", "on_close", NULL};
-static const char *const arc_keys[] = {"from", "to", "thickness", "color", "track", NULL};
+static const char *const arc_keys[] = {"from", "to", "thickness", "color", "track", "amplitude", "waves", "speed", NULL};
+static const char *const wave_keys[] = {"progress", "thickness", "color", "track", "amplitude", "wavelength", "speed", NULL};
 static const char *const layer_keys[] = {"layer", "anchor", "margin", "exclusive", "output",
                                          "namespace", "visible", "input", "keyboard", NULL};
 static const char *const window_keys[] = {"title", "app_id", "size", "min_size", "visible", NULL};
@@ -2991,6 +2992,8 @@ static Node *read_node(Script *script, int t, uint64_t parent_key, int index)
         kind = NODE_COLUMN, keys = popup_keys;
     } else if (strcmp(name, "Arc") == 0) {
         kind = NODE_ARC, keys = arc_keys, container = false;
+    } else if (strcmp(name, "Wave") == 0) {
+        kind = NODE_WAVE, keys = wave_keys, container = false;
     } else if (strcmp(name, "Layer") == 0) {
         keys = layer_keys;
     } else if (strcmp(name, "Window") == 0) {
@@ -3130,6 +3133,19 @@ static Node *read_node(Script *script, int t, uint64_t parent_key, int index)
         color_field(script, t, "color", &node->color);
         node->track = (Color){0};
         color_field(script, t, "track", &node->track);
+        node->amplitude = number_field(script, t, "amplitude", 0, 0, 512);
+        node->wavelength = number_field(script, t, "waves", 12, 1, 200);
+        node->wave_speed = number_field(script, t, "speed", 0, -50, 50);
+    } else if (kind == NODE_WAVE) {
+        node->progress = number_field(script, t, "progress", 1, 0, 1);
+        node->thickness = number_field(script, t, "thickness", 4, 0, 512);
+        node->color = theme_color(theme, "primary");
+        color_field(script, t, "color", &node->color);
+        node->track = theme_color(theme, "secondary_container");
+        color_field(script, t, "track", &node->track);
+        node->amplitude = number_field(script, t, "amplitude", 3, 0, 512);
+        node->wavelength = number_field(script, t, "wavelength", 32, 4, 4096);
+        node->wave_speed = number_field(script, t, "speed", 0, -50, 50);
     } else if (container) {
         if (kind == NODE_SCROLL && lua_getfield(L, t, "items") != LUA_TNIL) {
             lua_pop(L, 1);

@@ -323,7 +323,8 @@ return Layer {
 | `Text { "text" }` | Text: one line, or wrapped, with markup and links |
 | `Icon { "wifi" }` | A Material Symbol by name ([fonts.google.com/icons](https://fonts.google.com/icons) lists them), or any character of the icon font |
 | `Image { "~/path.png" }` | A PNG, JPEG, GIF (first frame) or SVG |
-| `Arc { from = 0, to = 0.7 }` | A ring's stretch, as a gauge: turns from the top, clockwise, with round ends |
+| `Arc { from = 0, to = 0.7 }` | A ring's stretch, as a gauge: turns from the top, clockwise, with round ends; wavy with `amplitude` |
+| `Wave { progress = 0.6 }` | Material's wavy progress line: wavy to `progress`, a flat track after |
 | `Input { value = ..., on_change = ... }` | A one-line text field |
 | `Scroll { ... }` | A column taller than the room it has, scrolled by the wheel or touchpad; clips its children. In a column with too much in it, a Scroll without a `height` gives up room and scrolls the rest |
 | `List { ... }` | A column whose children come in, go out and move to new places animated (give each an `id`) |
@@ -435,8 +436,16 @@ box 1.2 times larger, as Material draws a 20 px symbol in 24), `color`,
 `size`. `Image`: `path` (or the first entry),
 `fit`: `contain` (default), `cover`, `fill`, `center` (the image's own pixels, one to one with the output's, centered), or `screen` (the image covers the whole output, and the widget shows the part of it that's behind it: frosted glass with `wallpaper.soft`; it has no size of its own, so give it one or `self = "stretch"`). `previous`, `map` and `progress` (0 to 1, animatable) draw a transition from `previous` to it while `progress` is below 1, for `cover` and `fill`: `map` is `wallpaper.map`'s kind of image, its edges sketched first, then the image spreading in by the reveal times. `Arc`: `from` and `to`
 (fractions of the turn, so `to = 0.25` is a quarter), `thickness` (4),
-`color` (`theme.accent`), `track` (a color drawn under the whole ring, or
-nil); its size is its `width` and `height`.
+`color` (`theme.primary`), `track` (a color drawn under the whole ring, or
+nil), and Material 3 Expressive's wave: `amplitude` (pixels, 0 a plain
+ring; animates, so a paused one can ease flat), `waves` around (12) and
+`speed`, waves a second it travels (0 still; while one travels its surface
+draws every frame); its size is its `width` and `height`. `Wave`: a line
+across its box, wavy from the start to `progress` (0 to 1, animates), then
+after a gap a flat `track` (`theme.secondary_container`) to the end, with
+round ends: `thickness` (4), `color` (`theme.primary`), `amplitude` (3;
+animates), `wavelength` (32 pixels), `speed`. Give it the height its
+amplitude and thickness need.
 
 `Input`: `value` (what it holds: setting it, as a binding, replaces what's
 typed), `placeholder` (shown while empty), `font`, `size`, `color`,
@@ -734,7 +743,7 @@ Box {
 | `ease { duration = 0.25, curve = "out" }` | A fixed-length tween. `curve`: `linear`, `in`, `out`, `in-out`, `out-expo`, `out-back`, or `{ x1, y1, x2, y2 }` as CSS's `cubic-bezier`. `ease(0.4)` is short for `ease { duration = 0.4 }` |
 | `true` | `spring {}` |
 
-What animates: `width`, `height`, `opacity`, `translate_x`, `translate_y`, `shape`,
+What animates: `width`, `height`, `opacity`, `translate_x`, `translate_y`, `shape`, `amplitude`,
 `scale`, `rotation`, `radius`, `border`, `background`, `color`,
 `border_color`, an Icon's `fill` and `weight`, and a Text's `weight`, `stretch` and `round` (give it a
 `weight` to animate from: without one it's the font's own). A `width` or `height` from the content animates too, as the

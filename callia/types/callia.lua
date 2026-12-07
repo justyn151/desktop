@@ -15,6 +15,10 @@
 
 ---@alias callia.ShapeName "rect"|"circle"|"pill"|"square"|"diamond"|"triangle"|"pentagon"|"hexagon"|"cookie4"|"cookie6"|"cookie7"|"cookie9"|"cookie12"|"clover4"|"clover8"|"flower"|"sunny"|"very_sunny"|"burst"|"soft_burst"
 
+---@param t callia.Props
+---@return callia.Widget
+function Wave(t) end
+
 ---@class callia.Spring
 ---@class callia.Ease
 
@@ -47,6 +51,7 @@
 ---@field border_color? callia.Color
 ---@field reveal? number
 ---@field progress? number
+---@field amplitude? number
 ---@field weight? number
 ---@field stretch? number
 ---@field round? number
@@ -131,7 +136,11 @@
 ---@field from? number|fun(): number Fractions of the turn from the top, clockwise
 ---@field to? number|fun(): number
 ---@field thickness? number|fun(): number 4 by default
----@field track? callia.Color|fun(): callia.Color? Drawn under the whole ring
+---@field track? callia.Color|fun(): callia.Color? Drawn under the whole ring; a Wave's flat part after progress
+---@field amplitude? number|fun(): number An Arc's or a Wave's wave height in pixels; animates
+---@field waves? number|fun(): number An Arc's waves around, 12
+---@field wavelength? number|fun(): number A Wave's wave length in pixels, 32
+---@field speed? number|fun(): number Waves a second it travels; 0 still
 --- Input
 ---@field value? string|fun(): string What it holds; setting it replaces what's typed
 ---@field placeholder? string|fun(): string

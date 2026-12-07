@@ -70,7 +70,7 @@ static struct {
     GLuint program, quad;
     GLint a_corner;
     GLint u_box, u_view, u_uv, u_rect, u_radius, u_fill, u_fill2, u_dir, u_gradient, u_border, u_border_color,
-        u_mode, u_shape0, u_shape1, u_turn, u_morph, u_texture, u_opacity, u_mx, u_my, u_mw, u_clips, u_view_f, u_old, u_map, u_new_uv, u_old_uv,
+        u_mode, u_wave, u_shape0, u_shape1, u_turn, u_morph, u_texture, u_opacity, u_mx, u_my, u_mw, u_clips, u_view_f, u_old, u_map, u_new_uv, u_old_uv,
         u_progress;
     GLint u_clip_inv[2], u_clip_rect[2], u_clip_radius[2], u_clip_circle[2];
     int view_width, view_height;
@@ -253,6 +253,7 @@ static const char fragment_source[] =
     /* Material's shapes by distance, in pixels: s is (kind, sides, depth
        or corner radius, softness or circumradius), turn its rotation. Unit
        space: the shape fills the square of the box's shorter side. */
+    "uniform vec3 u_wave;\n" /* Amplitude, wavelength (an arc: waves around), phase. */
     "uniform vec4 u_shape0;\n"
     "uniform vec4 u_shape1;\n"
     "uniform vec2 u_turn;\n"
@@ -304,6 +305,45 @@ static const char fragment_source[] =
     "    return cover;\n"
     "}\n";
 
+/* The waves: a Wave's line and an Arc's ring. */
+static const char fragment_waves[] =
+    /* An arc's ring, waved: its radius goes up and down u_wave.y times
+       around, moving with the phase. */
+    "float wavy_ring(vec2 p, float ring, float t) {\n"
+    "    float len = length(p);\n"
+    "    if (u_wave.x <= 0.0 || len < ring * 0.5) return abs(len - ring) - t * 0.5;\n"
+    "    float a = atan(p.x, -p.y);\n"
+    "    float r = ring + u_wave.x * sin(u_wave.y * a + u_wave.z);\n"
+    "    float slope = u_wave.x * u_wave.y * cos(u_wave.y * a + u_wave.z) / max(len, 1.0);\n"
+    "    return abs(len - r) / sqrt(1.0 + slope * slope) - t * 0.5;\n"
+    "}\n"
+    /* A line across the box: wavy from the start to u_radius.x (pixels),
+       then after a gap a flat track to the end; round caps. */
+    "vec4 wave_line(vec2 p, vec2 hs) {\n"
+    "    float t = u_radius.w, x = p.x + hs.x, end = u_radius.x, half_t = t * 0.5;\n"
+    "    float k = 6.2831853 / max(u_wave.y, 1.0);\n"
+    "    vec4 color = vec4(0.0);\n"
+    "    if (end > t) {\n"
+    "        float cx = clamp(x, half_t, end - half_t);\n"
+    "        float y = u_wave.x * sin(k * cx + u_wave.z);\n"
+    "        float d;\n"
+    "        if (x == cx) {\n"
+    "            float slope = u_wave.x * k * cos(k * cx + u_wave.z);\n"
+    "            d = abs(p.y - y) / sqrt(1.0 + slope * slope) - half_t;\n"
+    "        } else {\n"
+    "            d = length(vec2(x - cx, p.y - y)) - half_t;\n"
+    "        }\n"
+    "        color = u_fill * clamp(0.5 - d, 0.0, 1.0);\n"
+    "    }\n"
+    "    float from = (end > t ? end + t : 0.0) + half_t, to = hs.x * 2.0 - half_t;\n"
+    "    if (to >= from) {\n"
+    "        float tx = clamp(x, from, to);\n"
+    "        float d = length(vec2(x - tx, p.y)) - half_t;\n"
+    "        color += u_border_color * clamp(0.5 - d, 0.0, 1.0) * (1.0 - color.a);\n"
+    "    }\n"
+    "    return color;\n"
+    "}\n";
+
 /* The rest, apart for C's string length limit. */
 static const char fragment_main[] =
     "void main() {\n"
@@ -330,6 +370,8 @@ static const char fragment_main[] =
     "        color = u_fill * texture2D(u_texture, v_uv).a;\n"
     "    } else if (u_mode < 2.5) {\n"
     "        color = texture2D(u_texture, v_uv) * cover;\n"
+    "    } else if (u_mode > 5.5) {\n"
+    "        color = wave_line(p, hs);\n"
     "    } else if (u_mode > 4.5) {\n"
     /* Three phases over one progress: the new image's lines sketched over
        the old one, staggered by their reveal time; then the new image
@@ -355,19 +397,21 @@ static const char fragment_main[] =
     /* An arc: u_radius is from and to (turns from the top, clockwise) and
        the thickness; round caps. */
     "        float t = u_radius.z;\n"
-    "        float ring = min(hs.x, hs.y) - t * 0.5;\n"
+    "        float ring = min(hs.x, hs.y) - t * 0.5 - u_radius.w;\n"
     "        float span = u_radius.y - u_radius.x;\n"
     "        float ad;\n"
     "        if (span >= 0.9999) {\n"
-    "            ad = abs(length(p) - ring) - t * 0.5;\n"
+    "            ad = wavy_ring(p, ring, t);\n"
     "        } else {\n"
     "            float a = atan(p.x, -p.y) / 6.2831853;\n"
     "            float rel = fract(a - u_radius.x);\n"
     "            if (rel <= span) {\n"
-    "                ad = abs(length(p) - ring) - t * 0.5;\n"
+    "                ad = wavy_ring(p, ring, t);\n"
     "            } else {\n"
     "                float a0 = u_radius.x * 6.2831853, a1 = u_radius.y * 6.2831853;\n"
-    "                vec2 c0 = ring * vec2(sin(a0), -cos(a0)), c1 = ring * vec2(sin(a1), -cos(a1));\n"
+    "                float r0 = ring + u_wave.x * sin(u_wave.y * a0 + u_wave.z);\n"
+    "                float r1 = ring + u_wave.x * sin(u_wave.y * a1 + u_wave.z);\n"
+    "                vec2 c0 = r0 * vec2(sin(a0), -cos(a0)), c1 = r1 * vec2(sin(a1), -cos(a1));\n"
     "                ad = min(length(p - c0), length(p - c1)) - t * 0.5;\n"
     "            }\n"
     "        }\n"
@@ -386,11 +430,11 @@ static const char fragment_main[] =
     "    gl_FragColor = color * u_opacity;\n"
     "}\n";
 
-static GLuint shader(GLenum type, const char *source, const char *more)
+static GLuint shader(GLenum type, const char *source, const char *more, const char *last)
 {
     GLuint id = glCreateShader(type);
-    const char *sources[2] = {source, more};
-    glShaderSource(id, more ? 2 : 1, sources, NULL);
+    const char *sources[3] = {source, more, last};
+    glShaderSource(id, last ? 3 : more ? 2 : 1, sources, NULL);
     glCompileShader(id);
     GLint ok = 0;
     glGetShaderiv(id, GL_COMPILE_STATUS, &ok);
@@ -408,8 +452,8 @@ static bool gl_ready(void)
 {
     if (gl.ready)
         return true;
-    GLuint vertex = shader(GL_VERTEX_SHADER, vertex_source, NULL);
-    GLuint fragment = shader(GL_FRAGMENT_SHADER, fragment_source, fragment_main);
+    GLuint vertex = shader(GL_VERTEX_SHADER, vertex_source, NULL, NULL);
+    GLuint fragment = shader(GL_FRAGMENT_SHADER, fragment_source, fragment_waves, fragment_main);
     if (!vertex || !fragment)
         return false;
     gl.program = glCreateProgram();
@@ -438,6 +482,7 @@ static bool gl_ready(void)
     UNIFORM(u_border);
     UNIFORM(u_border_color);
     UNIFORM(u_mode);
+    UNIFORM(u_wave);
     UNIFORM(u_shape0);
     UNIFORM(u_shape1);
     UNIFORM(u_turn);
@@ -1366,6 +1411,29 @@ static void push_shaped(struct draw *draw, struct shaped_clip clip)
 }
 
 /* An Arc: its track, the whole ring, then the part from..to. */
+/* A wave's phase now: it travels wave_speed waves a second. */
+static float wave_phase(const Node *node)
+{
+    if (node->wave_speed == 0)
+        return 0;
+    return (float)fmod(now_seconds() * node->wave_speed, 1.0) * -6.2831853f;
+}
+
+static void draw_wave(const Node *node, Rect r, double scale, float opacity)
+{
+    float thickness = (float)(node->thickness * scale);
+    if (thickness <= 0)
+        return;
+    glUniform1f(gl.u_mode, 6);
+    glUniform1f(gl.u_opacity, 1);
+    glUniform4f(gl.u_radius, node->progress * r.w, 0, 0, thickness);
+    glUniform3f(gl.u_wave, (float)(node->amplitude * scale), (float)(node->wavelength * scale), wave_phase(node));
+    premultiplied(gl.u_fill, node->color, opacity);
+    premultiplied(gl.u_border_color, node->track, opacity);
+    shape_uniforms(NULL);
+    quad(r, r, no_uv);
+}
+
 static void draw_arc(const Node *node, Rect r, double scale, float opacity)
 {
     float thickness = (float)(node->thickness * scale);
@@ -1373,8 +1441,10 @@ static void draw_arc(const Node *node, Rect r, double scale, float opacity)
         return;
     glUniform1f(gl.u_mode, 4);
     glUniform1f(gl.u_opacity, 1);
+    glUniform3f(gl.u_wave, 0, 0, 0); /* The track is flat, on the wave's middle. */
+    float inset = (float)(node->amplitude * scale);
     if (node->track.a > 0) {
-        glUniform4f(gl.u_radius, 0, 1, thickness, 0);
+        glUniform4f(gl.u_radius, 0, 1, thickness, inset);
         premultiplied(gl.u_fill, node->track, opacity);
         quad(r, r, no_uv);
     }
@@ -1385,7 +1455,8 @@ static void draw_arc(const Node *node, Rect r, double scale, float opacity)
     }
     if (to - from <= 0 || node->color.a <= 0)
         return;
-    glUniform4f(gl.u_radius, from, to, thickness, 0);
+    glUniform3f(gl.u_wave, (float)(node->amplitude * scale), floorf(node->wavelength + 0.5f), wave_phase(node));
+    glUniform4f(gl.u_radius, from, to, thickness, inset);
     premultiplied(gl.u_fill, node->color, opacity);
     quad(r, r, no_uv);
 }
@@ -1455,6 +1526,8 @@ static void draw_node(const Node *node, struct draw *draw, float opacity)
         draw_image(node, r, draw->scale, opacity);
     } else if (node->kind == NODE_ARC) {
         draw_arc(node, r, draw->scale, opacity);
+    } else if (node->kind == NODE_WAVE) {
+        draw_wave(node, r, draw->scale, opacity);
     } else if (node->kind == NODE_INPUT) {
         int saved[4];
         memcpy(saved, draw->clip, sizeof saved);

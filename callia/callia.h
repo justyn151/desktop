@@ -54,6 +54,7 @@ enum node_kind {
     NODE_INPUT,  /* One line of editable text. */
     NODE_SCROLL, /* Children top to bottom, scrolled within its height. */
     NODE_ARC,    /* A ring, or part of one, in the middle of its box. */
+    NODE_WAVE,   /* A line across its box, wavy up to its progress, then a flat track. */
 };
 
 enum align {
@@ -98,6 +99,7 @@ enum prop {
     PROP_ROUND,
     PROP_FILL,     /* An Icon's FILL, 0 outlined to 1 filled. */
     PROP_SHAPE,    /* The shape it's morphing from, to, and how far: (from, to, 0..1). */
+    PROP_AMPLITUDE, /* A Wave's or an Arc's wave height, pixels. */
     PROP_COUNT,
 };
 
@@ -218,6 +220,9 @@ struct Node {
     /* Arc: from and to in turns from the top, clockwise; the ring's
        thickness; the track is the whole ring under it, when it has alpha. */
     float arc_from, arc_to, thickness;
+    /* Wave, and an Arc's wave: its height, the length of one wave (an Arc:
+       how many around), and how many waves a second it travels. */
+    float amplitude, wavelength, wave_speed;
     /* A Material shape (an index in shapes[]; 0 the rounded rectangle its
        radius makes), morphing from shape_from as morph goes 0 to 1. */
     float shape, shape_from, morph;
@@ -362,6 +367,7 @@ Node *tree_copy(Tree *tree, const Node *source);
 void node_prop_get(const Node *node, int prop, float v[4]);
 /* Builds node->font from font_base, the axes and font_axes, stepped so an
    animation uses a few dozen fonts, not one a frame. */
+bool tree_waving(const Node *node);
 void node_font(Node *node);
 void node_prop_write(Node *node, int prop, const float v[4]);
 void node_prop_set(Node *node, int prop, const float v[4]);

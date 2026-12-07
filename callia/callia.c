@@ -634,6 +634,7 @@ static bool surface_layout(struct surface *surface)
     double scale = desk_window_scale(&surface->window), now = now_seconds();
     AnimStore *anims = surface_anims(surface);
     bool moving = anims && anim_apply(anims, root, now, scale);
+    moving |= tree_waving(root); /* A travelling wave draws every frame. */
     if (surface->widgets)
         moving |= widgets_before_layout(surface->widgets, root, anims, now);
     float width = (float)surface->window.width, height = (float)surface->window.height;
