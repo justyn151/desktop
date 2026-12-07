@@ -126,3 +126,41 @@ function style.frost(radius)
     },
   }
 end
+
+-- Material 3's type scale, each a size and a weight; the "emphasized" ones
+-- are Expressive's heavier versions. digits and digits_bold are for the
+-- big numbers (a clock, a percentage): narrow and round, which a variable
+-- font such as Google Sans Flex has; others take only the weight.
+style.type = {
+  display_large = { size = 57, weight = 400 }, display_medium = { size = 45, weight = 400 },
+  display_small = { size = 36, weight = 400 },
+  headline_large = { size = 32, weight = 400 }, headline_medium = { size = 28, weight = 400 },
+  headline_small = { size = 24, weight = 400 },
+  title_large = { size = 22, weight = 400 }, title_medium = { size = 16, weight = 500 },
+  title_small = { size = 14, weight = 500 },
+  body_large = { size = 16, weight = 400 }, body_medium = { size = 14, weight = 400 },
+  body_small = { size = 12, weight = 400 },
+  label_large = { size = 14, weight = 500 }, label_medium = { size = 12, weight = 500 },
+  label_small = { size = 11, weight = 500 },
+  digits = { size = 57, weight = 500, stretch = 70, round = 100 },
+  digits_bold = { size = 57, weight = 800, stretch = 45, round = 100 },
+}
+for _, name in ipairs { "display", "headline", "title", "body", "label" } do
+  for _, size in ipairs { "large", "medium", "small" } do
+    local base = style.type[name .. "_" .. size]
+    style.type[name .. "_" .. size .. "_emphasized"] = { size = base.size, weight = base.weight + 200 }
+  end
+end
+
+-- A Text in one of the type scale's styles: style.text("title_medium",
+-- { "Wi-Fi", color = style.on_surface }). What t sets wins.
+function style.text(kind, t)
+  local preset = style.type[kind]
+  if not preset then error("style.text: no type style " .. tostring(kind), 2) end
+  if type(t) ~= "table" then t = { t } end
+  for key, value in pairs(preset) do
+    if t[key] == nil then t[key] = value end
+  end
+  if t.font == nil then t.font = style.font end
+  return Text(t)
+end

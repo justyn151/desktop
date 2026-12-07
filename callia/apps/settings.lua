@@ -309,7 +309,7 @@ local function appearance()
                        or v < 1.25 and "Rounded (the default)" or "Extra round" end },
     },
     ui.section { "Fonts",
-      font_row { key = "sans", title = "Interface", icon = icons.font, default = "Nunito",
+      font_row { key = "sans", title = "Interface", icon = icons.font, default = "Google Sans Flex",
                  subtitle = "Pick one, or type families in order of preference, then Enter" },
       font_row { key = "mono", title = "Monospace", icon = icons.mono, default = "JetBrains Mono,monospace",
                  subtitle = "For code, and numbers that line up" },

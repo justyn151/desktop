@@ -44,6 +44,9 @@
 ---@field border_color? callia.Color
 ---@field reveal? number
 ---@field progress? number
+---@field weight? number
+---@field stretch? number
+---@field round? number
 
 ---Any property may also be a binding: a function returning its value, run again when what it read changes.
 ---@class callia.Props
@@ -103,6 +106,10 @@
 ---@field color? callia.Color|fun(): callia.Color
 ---@field bold? boolean|fun(): boolean
 ---@field italic? boolean|fun(): boolean
+---@field weight? number|fun(): number A variable font's wght, 100 to 1000 (bold is 700); animates
+---@field stretch? number|fun(): number Its wdth, a percentage; animates
+---@field round? number|fun(): number Its ROND, 0 to 100; animates
+---@field axes? table<string, number> Any other axis by its tag: { opsz = 36, GRAD = 50 }
 ---@field wrap? boolean|fun(): boolean Break at width or max_width
 ---@field max_lines? integer|fun(): integer Cut with … past that many
 ---@field markup? boolean|fun(): boolean <b>, <i>, <u>, <a href>, <br> and entities
@@ -449,6 +456,8 @@ screen = {}
 ---@field slide callia.Spring Surfaces coming and going
 ---@field soft callia.Ease Colours
 ---@field round fun(radius: number): number A radius by [style] roundness
+---@field type table<string, { size: number, weight: number, stretch?: number, round?: number }> Material's type scale: display_large … label_small, each with _emphasized, plus digits and digits_bold
+---@field text fun(kind: string, t: callia.Props|string): callia.Widget A Text in one of style.type's styles; what t sets wins
 ---@field button fun(kind: "filled"|"tonal"|"danger"|"text"): callia.ButtonColors
 ---@field frost fun(radius: number): callia.Widget? Frosted glass, first in a surface's Box that only the wallpaper is behind
 style = {}

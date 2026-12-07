@@ -46,6 +46,7 @@ const char *const prop_names[PROP_COUNT] = {
     "width", "height", "opacity", "translate_x", "translate_y", "scale",
     "rotation", "radius", "border", "background", "color", "border_color",
     "skew_x", "skew_y", "tilt", "reveal", "from", "to", "progress",
+    "weight", "stretch", "round",
 };
 
 /* callia.keep */
@@ -1855,8 +1856,9 @@ static const char *const common_keys[] = {
     "shadow", "translate_x", "translate_y", "scale", "rotation", "skew_x", "skew_y", "tilt", "perspective",
     "reveal", "reveal_x", "reveal_y", "origin_x", "origin_y", "animate", "enter", "exit", "on_click",
     "on_scroll", "on_hover", "on_press", "on_release", "on_key", "on_mods", "on_drag", "cursor", "hovered", "pressed", NULL};
-static const char *const text_keys[] = {"text", "font",      "size",       "color",   "bold", "italic", "markup",
-                                        "wrap", "max_lines", "link_color", "on_link", NULL};
+static const char *const text_keys[] = {"text",   "font",  "size",      "color",      "bold",    "italic",
+                                        "weight", "stretch", "round",   "axes",       "markup",     "wrap",    "max_lines",
+                                        "link_color", "on_link", NULL};
 static const char *const icon_keys[] = {"icon", "font", "size", "color", NULL};
 static const char *const image_keys[] = {"path", "fit", "previous", "map", "progress", NULL};
 static const char *const input_keys[] = {"value", "placeholder", "font", "size", "color", "placeholder_color",
@@ -2943,12 +2945,41 @@ static Node *read_node(Script *script, int t, uint64_t parent_key, int index)
         const char *font = string_field(script, t, "font", icon ? theme->icon_font : theme->font);
         bool bold = !icon && bool_field(script, t, "bold", false);
         bool italic = !icon && bool_field(script, t, "italic", false);
-        if (bold || italic) {
+        /* The axes of a variable font: weight 100 to 1000 (bold is 700),
+           stretch (wdth) a percentage, round 0 to 100; a font without the
+           axis gets the nearest weight fontconfig has, and no stretch or
+           round. All three animate. */
+        node->weight = icon ? 0 : (float)number_field(script, t, "weight", bold ? 700 : 0, 0, 1000);
+        node->stretch = icon ? 0 : (float)number_field(script, t, "stretch", 0, 0, 200);
+        node->font_round = icon ? -1 : (float)number_field(script, t, "round", -1, -1, 100);
+        /* Any axis by its tag: axes = { opsz = 36, GRAD = 50 }. */
+        node->font_axes = NULL;
+        lua_getfield(L, t, "axes");
+        if (lua_istable(L, -1)) {
+            char axes[256] = "";
+            int n = 0;
+            lua_pushnil(L);
+            while (lua_next(L, -2)) {
+                const char *tag = lua_type(L, -2) == LUA_TSTRING ? lua_tostring(L, -2) : NULL;
+                if (!tag || strlen(tag) != 4 || !lua_isnumber(L, -1))
+                    fail(script, "axes", "takes four-letter tags and numbers, such as { opsz = 36 }");
+                if (n < (int)sizeof axes - 16)
+                    n += snprintf(axes + n, sizeof axes - (size_t)n, "%s%s=%g", n ? "," : "", tag,
+                                  floor(lua_tonumber(L, -1) + 0.5));
+                lua_pop(L, 1);
+            }
+            node->font_axes = n ? tree_strdup(script->tree, axes) : NULL;
+        } else if (!lua_isnil(L, -1)) {
+            fail(script, "axes", "is a table, such as { opsz = 36 }");
+        }
+        lua_pop(L, 1);
+        if (italic) {
             char pattern[512];
-            snprintf(pattern, sizeof pattern, "%s%s%s", font, bold ? ":bold" : "", italic ? ":italic" : "");
+            snprintf(pattern, sizeof pattern, "%s:italic", font);
             font = tree_strdup(script->tree, pattern);
         }
-        node->font = font;
+        node->font_base = font;
+        node_font(node);
         node->size = number_field(script, t, "size", theme->font_size, 1, 512);
         node->color = theme_color(theme, "on_surface");
         color_field(script, t, "color", &node->color);

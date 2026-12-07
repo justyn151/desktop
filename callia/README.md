@@ -138,7 +138,7 @@ already has the session, callia says so on stderr and leaves it be;
 
   [font]
   # theme.sans and theme.font.
-  sans = Nunito, Rounded Mplus 1c, NanumGothic, Noto Sans CJK JP, Noto Sans
+  sans = Google Sans Flex, Roboto Flex, Nunito, Rounded Mplus 1c, NanumGothic, Noto Sans CJK JP, Noto Sans
   mono = JetBrains Mono, monospace
 
   [style]
@@ -198,10 +198,12 @@ already has the session, callia says so on stderr and leaves it be;
   Each is a list of font families, the first one installed winning.
   Characters it lacks (Japanese, Korean, Chinese, emoji, …) come from
   whatever installed font has them, through fontconfig, so CJK text needs
-  only a CJK font installed (`noto-fonts-cjk`). The default puts Nunito
-  (`ttf-nunito`) first, M PLUS Rounded 1c for Japanese and Nanum Gothic for
-  Korean (both from Google Fonts, into `~/.local/share/fonts`), then Noto.
-  Nunito has no Medium weight, so the components emphasise with `:semibold`. The shipped components use
+  only a CJK font installed (`noto-fonts-cjk`). The default puts Google
+  Sans Flex first (the `google-sans-flex` recipe, or from Google Fonts into
+  `~/.local/share/fonts`): a variable font whose weight, width and
+  roundness `Text` sets and animates. Roboto Flex is next, then Nunito
+  (`ttf-nunito`), M PLUS Rounded 1c for Japanese and Nanum Gothic for
+  Korean, then Noto. The shipped components use
   `theme.sans`; saving the file rebuilds everything with the new fonts.
 
 `--snapshot` draws one component offscreen into a PNG, without a compositor
@@ -403,11 +405,17 @@ Every widget:
 
 `Text`: `text` (or the first entry), `font` (a fontconfig pattern, default
 `theme.font`), `size` (pixels, default `theme.font_size`), `color` (default
-`theme.foreground`), `bold`, `italic`; over more than one line: `wrap`
+`theme.on_surface`), `bold`, `italic`; a variable font's axes: `weight`
+(100 to 1000, `bold` is 700; a font without the axis gets its nearest
+face), `stretch` (its width, a percentage), `round` (0 to 100) and `axes`
+for any other, `{ opsz = 36, GRAD = 50 }` (an axis the font lacks is
+ignored). `weight`, `stretch` and `round` animate, the weight in steps of
+20, so an animation renders each step once and the rest come from the
+cache; over more than one line: `wrap`
 (break at its `width`, or `max_width`), `max_lines` (cut with `…` past
 that many) and a newline in the text; `markup` (`<b>`, `<i>`, `<u>`,
 `<a href>` for http, https and mailto, `<br>` and entities; other tags are
-dropped with their text kept), `link_color` (default `theme.accent`), and
+dropped with their text kept), `link_color` (default `theme.primary`), and
 `on_link(url)` for a click on a link (the pointer shows a hand over one).
 `Icon`: `icon`, `font` (default
 `theme.icon_font`), `size`, `color`. `Image`: `path` (or the first entry),
@@ -591,7 +599,7 @@ handlers and timers.
 | `theme.light_at`, `theme.dark_at` | `"HH:MM"`: when `auto` turns light and dark today (sunrise and sunset unless `[style]` sets them) |
 | `theme.glass`, `.tint`, `.blur`, `.opacity`, `.roundness`, `.danger` | `callia.conf`'s `[style]`, as `style` reads them; `danger` is the scheme's `error` unless `[style]` names one |
 | `fonts.families()`, `fonts.families("mono")` | The installed font families (the monospaced ones), sorted, each once; fontconfig is asked once, so a font installed later shows after callia restarts. Settings' font picker lists them |
-| `style` | The shared look, made from the Material scheme and `[style]` before the component runs (`lib/style.lua`): `style.font`, `.mono`, `.mode`, `.dark`, `.tone(t)`; the surfaces `.surface` (panels: `surface_container` at `opacity`), `.window` (an app window's, solid), `.container_lowest`, `.container_low`, `.container`, `.container_high`, with `.on_surface`, `.on_variant`, `.outline` (`outline_variant`) and `.strong_outline`; the accents in pairs, `.primary`/`.on_primary`, `.primary_container`/`.on_primary_container`, the same for `secondary` and `tertiary`, `.danger`/`.on_danger`, `.danger_container`/`.on_danger_container`, `.inverse`/`.on_inverse`, `.inverse_primary`; `.clear`, `.scrim`, `.glass_tint`; `.hover(container, content)` and `.press(...)`, Material's 8% and 12% state layers; `.glass`; `.shadow` (on the screen) and `.shadow_high` (floating); the motion `.quick`, `.slide`, `.soft`; `.round(r)`, a radius by `roundness`; `.button(kind)`, `{ background, hovered, text }` for `"filled"`, `"tonal"`, `"danger"` or `"text"`; `.frost(radius)`, frosted glass to put first in a surface's Box that only the wallpaper is behind |
+| `style` | The shared look, made from the Material scheme and `[style]` before the component runs (`lib/style.lua`): `style.font`, `.mono`, `.mode`, `.dark`, `.tone(t)`; the surfaces `.surface` (panels: `surface_container` at `opacity`), `.window` (an app window's, solid), `.container_lowest`, `.container_low`, `.container`, `.container_high`, with `.on_surface`, `.on_variant`, `.outline` (`outline_variant`) and `.strong_outline`; the accents in pairs, `.primary`/`.on_primary`, `.primary_container`/`.on_primary_container`, the same for `secondary` and `tertiary`, `.danger`/`.on_danger`, `.danger_container`/`.on_danger_container`, `.inverse`/`.on_inverse`, `.inverse_primary`; `.clear`, `.scrim`, `.glass_tint`; `.hover(container, content)` and `.press(...)`, Material's 8% and 12% state layers; `.glass`; `.shadow` (on the screen) and `.shadow_high` (floating); the motion `.quick`, `.slide`, `.soft`; `.round(r)`, a radius by `roundness`; `.type`, Material's type scale (`display_large` … `label_small`, each with an `_emphasized`, and `digits` and `digits_bold` for big narrow round numbers), each `{ size, weight, … }`; `.text(kind, t)`, a `Text` in one of them (`style.text("title_medium", { "Wi-Fi" })`); `.button(kind)`, `{ background, hovered, text }` for `"filled"`, `"tonal"`, `"danger"` or `"text"`; `.frost(radius)`, frosted glass to put first in a surface's Box that only the wallpaper is behind |
 | `callia.alpha(color, a)` | The color with its alpha multiplied by `a` |
 | `callia.mix(a, b, t)` | Between two colors: `t` = 0 is `a`, 1 is `b` |
 | `callia.log(...)`, `print(...)` | A line on stderr with the file and line |
@@ -713,7 +721,8 @@ Box {
 
 What animates: `width`, `height`, `opacity`, `translate_x`, `translate_y`,
 `scale`, `rotation`, `radius`, `border`, `background`, `color`,
-`border_color`. A `width` or `height` from the content animates too, as the
+`border_color`, and a Text's `weight`, `stretch` and `round` (give it a
+`weight` to animate from: without one it's the font's own). A `width` or `height` from the content animates too, as the
 content changes. A widget with `enter` and no `animate` eases in over 0.25 s.
 A widget is followed across builds by its place in the tree, or by its `id`:
 give widgets in a list an `id` so they keep their own animation when the

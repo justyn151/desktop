@@ -201,7 +201,7 @@ static struct {
     int status; /* What callia exits with, when the loop ends on its own (the greeter's fallback failing). */
 } callia;
 
-#define DEFAULT_SANS "Nunito,Rounded Mplus 1c,NanumGothic,Noto Sans CJK JP,Noto Sans"
+#define DEFAULT_SANS "Google Sans Flex,Roboto Flex,Nunito,Rounded Mplus 1c,NanumGothic,Noto Sans CJK JP,Noto Sans"
 #define DEFAULT_MONO "JetBrains Mono,monospace"
 enum { MODE_DARK, MODE_LIGHT, MODE_AUTO };
 #define DANGER_UNSET 0xffffffffu /* [style] danger left out: Material's error. */

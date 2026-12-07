@@ -1,4 +1,6 @@
 #define _GNU_SOURCE
+#include <fontconfig/fontconfig.h>
+
 #include "callia.h"
 
 #include <math.h>
@@ -401,6 +403,9 @@ void node_prop_get(const Node *node, int prop, float v[4])
     case PROP_FROM: v[0] = node->arc_from; break;
     case PROP_TO: v[0] = node->arc_to; break;
     case PROP_PROGRESS: v[0] = node->progress; break;
+    case PROP_WEIGHT: v[0] = node->weight; break;
+    case PROP_STRETCH: v[0] = node->stretch; break;
+    case PROP_ROUND: v[0] = node->font_round; break;
     }
 }
 
@@ -429,7 +434,70 @@ void node_prop_write(Node *node, int prop, const float v[4])
     case PROP_FROM: node->arc_from = v[0]; break;
     case PROP_TO: node->arc_to = v[0]; break;
     case PROP_PROGRESS: node->progress = fmaxf(0, fminf(1, v[0])); break;
+    case PROP_WEIGHT:
+    case PROP_STRETCH:
+    case PROP_ROUND: {
+        float *field = prop == PROP_WEIGHT ? &node->weight : prop == PROP_STRETCH ? &node->stretch : &node->font_round;
+        float before = *field;
+        *field = prop == PROP_WEIGHT ? fmaxf(0, fminf(1000, v[0])) : prop == PROP_STRETCH ? fmaxf(0, fminf(200, v[0])) : fmaxf(-1, fminf(100, v[0]));
+        if (*field != before && node->font_base)
+            node_font(node);
+        break;
     }
+    }
+}
+
+/* Every pattern node_font has made, kept for the run: stepping keeps them
+   few, and nodes point at them across builds. */
+static char **font_patterns;
+static size_t font_pattern_count, font_pattern_capacity;
+
+static const char *font_intern(const char *pattern)
+{
+    for (size_t i = 0; i < font_pattern_count; ++i) {
+        if (strcmp(font_patterns[i], pattern) == 0)
+            return font_patterns[i];
+    }
+    if (font_pattern_count == font_pattern_capacity) {
+        size_t capacity = font_pattern_capacity ? font_pattern_capacity * 2 : 32;
+        char **grown = realloc(font_patterns, capacity * sizeof *grown);
+        if (!grown)
+            return NULL;
+        font_patterns = grown, font_pattern_capacity = capacity;
+    }
+    char *copy = strdup(pattern);
+    if (!copy)
+        return NULL;
+    return font_patterns[font_pattern_count++] = copy;
+}
+
+void node_font(Node *node)
+{
+    /* Weight in steps of 20, stretch and round in whole units. */
+    float weight = node->weight > 0 ? 20 * floorf(node->weight / 20 + 0.5f) : 0;
+    float stretch = node->stretch > 0 ? floorf(node->stretch + 0.5f) : 0;
+    float round = node->font_round >= 0 ? floorf(node->font_round + 0.5f) : -1;
+    if (weight == 0 && stretch == 0 && round < 0 && !node->font_axes) {
+        node->font = node->font_base;
+        return;
+    }
+    char axes[320] = "", pattern[768];
+    int n = 0;
+    if (weight > 0)
+        n += snprintf(axes + n, sizeof axes - (size_t)n, "%swght=%g", n ? "," : "", weight);
+    if (stretch > 0)
+        n += snprintf(axes + n, sizeof axes - (size_t)n, "%swdth=%g", n ? "," : "", stretch);
+    if (round >= 0)
+        n += snprintf(axes + n, sizeof axes - (size_t)n, "%sROND=%g", n ? "," : "", round);
+    if (node->font_axes && n < (int)sizeof axes)
+        snprintf(axes + n, sizeof axes - (size_t)n, "%s%s", n ? "," : "", node->font_axes);
+    /* fontconfig's weight too, for a font without the axis: its nearest face. */
+    char weight_part[32] = "";
+    if (weight > 0)
+        snprintf(weight_part, sizeof weight_part, ":weight=%d", FcWeightFromOpenType((int)weight));
+    snprintf(pattern, sizeof pattern, "%s%s:fontvariations=%s", node->font_base, weight_part, axes);
+    const char *interned = font_intern(pattern);
+    node->font = interned ? interned : node->font_base;
 }
 
 /* A value set while building, such as a hovered override: the base size

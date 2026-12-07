@@ -93,6 +93,9 @@ enum prop {
     PROP_FROM, /* An Arc's ends, in turns. */
     PROP_TO,
     PROP_PROGRESS, /* An Image's transition from previous, 0 to 1. */
+    PROP_WEIGHT,   /* A Text's font axes: wght, wdth, ROND. */
+    PROP_STRETCH,
+    PROP_ROUND,
     PROP_COUNT,
 };
 
@@ -211,7 +214,12 @@ struct Node {
     const NodeStyle *style;  /* hovered and pressed as plain values: switched without a build. */
 
     const char *text;        /* Text: UTF-8. */
-    const char *font;        /* Fontconfig pattern. */
+    const char *font;        /* Fontconfig pattern, made by node_font from what's below. */
+    const char *font_base;   /* The families, with :italic. */
+    const char *font_axes;   /* Text's axes table, "opsz=36,GRAD=50", or NULL. */
+    float weight;            /* 0: the font's own. */
+    float stretch;           /* wdth, a percentage; 0: the font's own. */
+    float font_round;        /* ROND, 0 to 100; -1: the font's own. */
     float size;              /* Pixels. */
     Color color;
     bool markup;             /* Text: <b>, <i>, <u>, <a href>, <br>, entities. */
@@ -333,6 +341,9 @@ Node *tree_copy(Tree *tree, const Node *source);
 /* A property by enum prop, as four floats (one for most). get reads what
    the build gave; write sets the drawn value (animation); set sets both. */
 void node_prop_get(const Node *node, int prop, float v[4]);
+/* Builds node->font from font_base, the axes and font_axes, stepped so an
+   animation uses a few dozen fonts, not one a frame. */
+void node_font(Node *node);
 void node_prop_write(Node *node, int prop, const float v[4]);
 void node_prop_set(Node *node, int prop, const float v[4]);
 

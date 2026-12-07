@@ -38,6 +38,7 @@
 #include <fontconfig/fontconfig.h>
 #include <ft2build.h>
 #include FT_FREETYPE_H
+#include FT_MULTIPLE_MASTERS_H
 #endif
 
 /* Palette */
@@ -1384,6 +1385,7 @@ struct DeskFont {
     bool *failed;            /* Couldn't load, or not scalable: skip it. */
     int face_count;
     double size;
+    char *variations;        /* The pattern's fontvariations, "wdth=110,ROND=100", or NULL. */
     DeskFontMetrics metrics;
     struct glyph *glyphs;    /* Open addressing, power-of-two capacity. */
     size_t glyph_count, glyph_capacity;
@@ -1393,6 +1395,46 @@ static void font_error(char *error, size_t size, const char *message, const char
 {
     if (error && size)
         snprintf(error, size, message, pattern);
+}
+
+/* Sets the axes the pattern's fontvariations name ("wdth=110,ROND=100") on
+   a variable face, keeping the others where the face (or its named
+   instance, such as Bold) has them. Axes it lacks are ignored. */
+static void font_vary(FT_Library library, FT_Face face, const char *variations)
+{
+    FT_MM_Var *axes = NULL;
+    if (!variations || !FT_HAS_MULTIPLE_MASTERS(face) || FT_Get_MM_Var(face, &axes))
+        return;
+    FT_Fixed *coords = calloc(axes->num_axis ? axes->num_axis : 1, sizeof *coords);
+    if (coords && !FT_Get_Var_Design_Coordinates(face, axes->num_axis, coords)) {
+        bool changed = false;
+        for (const char *at = variations; *at;) {
+            char tag[5] = {0};
+            int used = 0;
+            double value;
+            if (sscanf(at, " %4[A-Za-z0-9 ] = %lf%n", tag, &value, &used) == 2 && strlen(tag) == 4) {
+                FT_ULong want = FT_MAKE_TAG(tag[0], tag[1], tag[2], tag[3]);
+                for (FT_UInt i = 0; i < axes->num_axis; ++i) {
+                    if (axes->axis[i].tag != want)
+                        continue;
+                    FT_Fixed v = (FT_Fixed)lround(value * 65536);
+                    if (v < axes->axis[i].minimum)
+                        v = axes->axis[i].minimum;
+                    if (v > axes->axis[i].maximum)
+                        v = axes->axis[i].maximum;
+                    coords[i] = v, changed = true;
+                }
+            }
+            const char *next = strchr(at, ',');
+            if (!next)
+                break;
+            at = next + 1;
+        }
+        if (changed)
+            FT_Set_Var_Design_Coordinates(face, axes->num_axis, coords);
+    }
+    free(coords);
+    FT_Done_MM_Var(library, axes);
 }
 
 static FT_Face font_face(DeskFont *font, int index)
@@ -1414,6 +1456,7 @@ static FT_Face font_face(DeskFont *font, int index)
         font->failed[index] = true;
         return NULL;
     }
+    font_vary(font->library, face, font->variations);
     font->faces[index] = face;
     return face;
 }
@@ -1453,6 +1496,19 @@ DeskFont *desk_font_open(const char *pattern_text, double pixel_size, char *erro
             FcPatternDestroy(pattern);
         desk_font_close(font);
         return NULL;
+    }
+    /* fontconfig parses "fontvariations=wght=650,wdth=110" as one value per
+       axis: join them again. */
+    FcChar8 *variation;
+    size_t joined = 0;
+    for (int n = 0; FcPatternGetString(pattern, FC_FONT_VARIATIONS, n, &variation) == FcResultMatch; ++n)
+        joined += strlen((const char *)variation) + 1;
+    if (joined && (font->variations = calloc(1, joined))) {
+        for (int n = 0; FcPatternGetString(pattern, FC_FONT_VARIATIONS, n, &variation) == FcResultMatch; ++n) {
+            if (n)
+                strcat(font->variations, ",");
+            strcat(font->variations, (const char *)variation);
+        }
     }
     FcDefaultSubstitute(pattern);
     font->set = FcFontSort(NULL, pattern, FcTrue, NULL, &result);
@@ -1706,6 +1762,7 @@ void desk_font_close(DeskFont *font)
     free(font->faces);
     free(font->failed);
     free(font->charsets);
+    free(font->variations);
     if (font->set)
         FcFontSetDestroy(font->set);
     if (font->library)
