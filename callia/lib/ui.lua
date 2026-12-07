@@ -19,9 +19,15 @@
 --   ui.scrim { on_click }                            the screen dimmed behind a modal panel
 --   ui.date_picker { value = { year, month, day }, on_change, first_weekday, id }
 --   ui.time_picker { value = { hour, minute }, on_change, twelve, step, id }
---   ui.row { title, subtitle, leading, trailing, on_click, id }
---   ui.section { "Title", ...rows }                  a heading over a card of rows
---   ui.nav { icon, "Label", selected, on_click, id } a sidebar's entry
+--   ui.row { title, subtitle, leading, trailing, selected, on_click, id }
+--   ui.section { "Title", ...rows }                  a heading over a grouped list, each row a segment
+--   ui.nav { icon, "Label", selected, badge, on_click, id }   a sidebar's entry
+--   ui.card { kind, on_click, padding, gap, ...children }    kind: filled, elevated, outlined
+--   ui.stat { value, unit, label, icon, progress, kind }     a big number in a tile
+--   ui.empty { icon, title, text, action }           what shows where there's nothing
+--   ui.rail { items = { { value, icon, "Label", badge } }, value, on_change, top }
+--   ui.nav_bar { items, value, on_change }           the rail as a row, at a narrow window's foot
+--   ui.sheet { title, side, width, on_close, ...children }   a side panel over a scrim
 --   ui.keys { ["ctrl+q"] = quit, Escape = close }   shortcuts, as an on_key
 --   ui.surface(kind, function() ... end)            build what's on a surface of this kind
 --   ui.colors(kind)                                  { background, content, variant, outline, hover, press, nested }
@@ -99,6 +105,15 @@ function ui.surface(kind, build)
   stack[#stack] = nil
   if not ok then error(result, 0) end
   return result
+end
+
+-- The last integer key: where a list with nils in it ends.
+local function maxn(t)
+  local n = #t
+  for k in pairs(t) do
+    if math.type(k) == "integer" and k > n then n = k end
+  end
+  return n
 end
 
 local function merge(t, extra)
@@ -748,56 +763,239 @@ end
 
 -- A list row: an icon, a title over a subtitle, and something at the end.
 function ui.row(t)
+  local on = t.selected
   local leading = t.leading
   if type(leading) == "string" then
     leading = Box {
-      width = 36, height = 36, radius = style.round(12), background = callia.alpha(style.primary, 0.14),
-      Icon { leading, size = 18, color = style.primary },
+      width = 40, height = 40, radius = style.round(20), justify = "center", align = "center",
+      background = on and style.primary or style.secondary_container,
+      animate = { background = style.soft },
+      Icon { leading, size = 20, fill = on and 1 or 0, color = on and style.on_primary or style.on_secondary_container },
     }
   end
   return Row {
-    id = t.id, padding = { 10, 16 }, gap = 14, radius = style.round(16),
+    id = t.id, padding = { 12, 16 }, gap = 14, radius = style.round(t.radius or 16), align = "center",
+    min_height = 56, self = "stretch",
+    background = on and style.secondary_container or style.clear,
     cursor = t.on_click and "pointer" or nil,
-    hovered = t.on_click and { background = callia.alpha(style.on_surface, 0.05) } or nil,
-    animate = { background = style.soft },
+    hovered = t.on_click and { background = style.hover(on and style.secondary_container or style.container,
+                                                         style.on_surface) } or nil,
+    pressed = t.on_click and { scale = 0.99 } or nil,
+    animate = { background = style.soft, scale = style.quick },
     on_click = t.on_click,
-    leading,
+    leading or false,
     Column {
       grow = 1, gap = 2, align = "start",
-      ui.text(t.title, { size = 14, weight = "semibold" }),
+      ui.text(t.title, { size = 15, weight = "medium",
+                         color = on and style.on_secondary_container or style.on_surface }),
       -- subtitle_width: a long subtitle wraps at that width.
-      t.subtitle and ui.text(t.subtitle, { size = 12, color = style.on_variant, wrap = t.subtitle_width and true or nil,
-                                           max_width = t.subtitle_width }) or nil,
+      t.subtitle and ui.text(t.subtitle, { size = 12, color = on and style.on_secondary_container or style.on_variant,
+                                           wrap = t.subtitle_width and true or nil, max_width = t.subtitle_width })
+        or false,
     },
-    t.trailing,
+    t.trailing or false,
   }
 end
 
--- A sidebar's entry: Material 3's navigation drawer item.
+-- A sidebar's entry: Material 3's navigation drawer item, a pill in the
+-- secondary container when selected. badge: a count or a word at its end.
 function ui.nav(t)
   local on = t.selected
   return Row {
-    id = t.id, height = 44, padding = { 0, 16 }, gap = 12, radius = style.round(22), cursor = "pointer",
-    background = on and callia.alpha(style.primary, 0.18) or style.clear,
-    hovered = not on and { background = callia.alpha(style.on_surface, 0.06) } or nil,
+    id = t.id, height = 52, padding = { 0, 20, 0, 16 }, gap = 12, radius = style.round(26), cursor = "pointer",
+    align = "center", self = "stretch",
+    background = on and style.secondary_container or style.clear,
+    hovered = { background = style.hover(on and style.secondary_container or style.surface, style.on_surface) },
     pressed = { scale = 0.97 },
     animate = { background = style.soft, scale = style.quick },
     on_click = t.on_click,
-    Icon { t[1], size = 18, fill = on and 1 or 0, animate = { fill = style.soft },
-           color = on and style.primary or style.on_variant },
-    ui.text(t[2], { size = 14, weight = "semibold", color = on and style.on_surface or style.on_variant }),
+    Icon { t[1], size = 22, fill = on and 1 or 0, animate = { fill = style.soft },
+           color = on and style.on_secondary_container or style.on_variant },
+    ui.text(t[2], { size = 14, weight = on and "semibold" or "medium", grow = 1,
+                    color = on and style.on_secondary_container or style.on_variant }),
+    t.badge and ui.text(tostring(t.badge), { size = 12, weight = "semibold",
+                                             color = on and style.on_secondary_container or style.on_variant }) or false,
   }
 end
 
--- A heading over a card holding rows.
--- The rows can be functions (bindings), as anywhere else.
+-- Material 3 Expressive's grouped list: a heading over rows, each in a
+-- segment of its own a little apart, the group's outer corners round and
+-- the inner ones tight. The rows can be functions (bindings), as anywhere
+-- else. A section with no heading: { false, rows... }.
 function ui.section(t)
-  local card = { gap = 2, padding = 6, radius = style.round(22), background = style.container, align = "stretch" }
-  for i = 2, #t do card[#card + 1] = t[i] end
+  local rows = {}
+  for i = 2, maxn(t) do
+    if t[i] then rows[#rows + 1] = t[i] end
+  end
+  local outer, inner = style.round(t.radius or 22), style.round(6)
+  local segments = {}
+  for i, row in ipairs(rows) do
+    local first, last = i == 1, i == #rows
+    segments[#segments + 1] = Column {
+      self = "stretch", align = "stretch", padding = t.padding or 4, background = t.background or style.container,
+      radius = { first and outer or inner, first and outer or inner, last and outer or inner, last and outer or inner },
+      row,
+    }
+  end
   return Column {
     id = t.id, gap = 8, align = "stretch",
-    Row { padding = { 0, 6 }, ui.text(t[1], { size = 13, weight = "semibold", color = style.primary }) },
-    Column(card),
+    t[1] and Row { padding = { 0, 8 }, ui.text(t[1], { size = 13, weight = "semibold", color = style.primary }) } or false,
+    Column { gap = 2, align = "stretch", segments },
+  }
+end
+
+-- Material 3's cards. kind: filled (default, a container on the surface),
+-- elevated (with a shadow), outlined; on_click makes the whole card a
+-- button. The children are what's in it; padding (16) and gap (8).
+function ui.card(t)
+  local kind = t.kind or "filled"
+  local c = ui.colors()
+  local background = t.background or (kind == "outlined" and style.clear)
+                     or (kind == "elevated" and style.container_low) or style[ui.colors().nested] or style.container
+  local card = {
+    id = t.id, padding = t.padding or 16, gap = t.gap or 8, radius = style.round(t.radius or 20),
+    width = t.width, height = t.height, grow = t.grow, self = t.self, align = t.align or "stretch",
+    background = background,
+    border = kind == "outlined" and 1 or 0, border_color = kind == "outlined" and c.outline or nil,
+    shadow = kind == "elevated" and style.shadow or nil,
+    cursor = t.on_click and "pointer" or nil,
+    hovered = t.on_click and { background = style.hover(kind == "outlined" and c.background or background, c.content) } or nil,
+    pressed = t.on_click and { scale = 0.98 } or nil,
+    animate = t.on_click and { background = style.soft, scale = style.quick } or nil,
+    on_click = t.on_click,
+  }
+  for i = 1, maxn(t) do
+    if t[i] then card[#card + 1] = t[i] end
+  end
+  return Column(card)
+end
+
+-- A stat tile: a big number with its unit, a label under it, an icon, and
+-- a bar or wavy progress for value (0 to 1) when given. kind: the surface
+-- it's on (secondary_container by default).
+function ui.stat(t)
+  local kind = t.kind or "secondary_container"
+  return ui.surface(kind, function()
+    local c = ui.colors()
+    return Column {
+      id = t.id, width = t.width, grow = t.grow, gap = 6, padding = { 14, 16 }, radius = style.round(20),
+      background = c.background, align = "stretch",
+      Row { gap = 8, align = "center",
+        t.icon and Icon { t.icon, size = 18, fill = 1, color = c.content } or false,
+        ui.text(t.label, { size = 13, weight = "medium", color = c.variant, grow = 1 }) },
+      Row { gap = 4, align = "end",
+        ui.text(tostring(t.value), { size = t.size or 36, weight = "bold", stretch = 90 }),
+        t.unit and ui.text(t.unit, { size = 15, weight = "semibold", color = c.variant, translate_y = -5 }) or false },
+      t.progress and Wave { width = t.bar_width or 120, height = 10, self = "stretch", progress = t.progress,
+                            thickness = 4, amplitude = t.wavy and 2 or 0, wavelength = 24,
+                            color = c.content, track = callia.alpha(c.content, 0.2),
+                            animate = { progress = style.quick } } or false,
+    }
+  end)
+end
+
+-- An empty state: an icon in a soft circle, a title, a line under it, and
+-- an action (a widget, a button) to fill it.
+function ui.empty(t)
+  return Column {
+    id = t.id, gap = 10, padding = { 28, 16 }, align = "center", self = "stretch", grow = t.grow, justify = "center",
+    Box { width = 72, height = 72, radius = 36, justify = "center", align = "center", shape = t.shape or "cookie9",
+          background = style.secondary_container,
+          Icon { t.icon or "inbox", size = 34, color = style.on_secondary_container } },
+    ui.text(t.title, { size = 16, weight = "semibold" }),
+    t.text and ui.text(t.text, { size = 13, color = style.on_variant, wrap = true, max_width = t.max_width or 280,
+                                 align = "center" }) or false,
+    t.action or false,
+  }
+end
+
+-- Material 3's navigation rail: items as an icon in a pill (the selected
+-- one's filled in the secondary container) over its label, a FAB or menu
+-- button over them. items: { { value, icon, "Label", badge } }; on_change(value).
+function ui.rail(t)
+  local items = {}
+  for i, item in ipairs(t.items) do
+    local on = item[1] == t.value
+    items[#items + 1] = Column {
+      id = (t.id or "rail") .. ":" .. tostring(item[1]), gap = 4, align = "center", width = 80, cursor = "pointer",
+      on_click = function() if t.on_change and not on then t.on_change(item[1]) end end,
+      Box {
+        width = 56, height = 32, radius = style.round(16), justify = "center", align = "center",
+        background = on and style.secondary_container or style.clear,
+        hovered = { background = style.hover(on and style.secondary_container or style.surface, style.on_surface) },
+        pressed = { scale = 0.94 },
+        animate = { background = style.soft, scale = style.quick },
+        Icon { item[2], size = 24, fill = on and 1 or 0, animate = { fill = style.soft },
+               color = on and style.on_secondary_container or style.on_variant },
+        item[4] and Box { translate_x = 14, translate_y = -10, min_width = 16, height = 16, padding = { 0, 4 },
+                          radius = 8, background = style.danger, justify = "center", align = "center",
+                          ui.text(tostring(item[4]), { size = 10, weight = "bold", color = style.on_danger }) } or false,
+      },
+      ui.text(item[3], { size = 12, weight = on and "bold" or "medium", color = on and style.on_surface or style.on_variant }),
+    }
+  end
+  return Column {
+    id = t.id, width = 80, gap = 12, padding = { 16, 0 }, align = "center", self = "stretch",
+    background = t.background or style.clear,
+    t.top or false,
+    t.top and Box { height = 8 } or false,
+    items,
+  }
+end
+
+-- Material 3's navigation bar, along the foot of a narrow window: the
+-- rail's items in a row, each taking its share.
+function ui.nav_bar(t)
+  local items = {}
+  for _, item in ipairs(t.items) do
+    local on = item[1] == t.value
+    items[#items + 1] = Column {
+      id = (t.id or "navbar") .. ":" .. tostring(item[1]), grow = 1, gap = 4, align = "center", padding = { 12, 0, 16, 0 },
+      cursor = "pointer",
+      on_click = function() if t.on_change and not on then t.on_change(item[1]) end end,
+      Box {
+        width = 64, height = 32, radius = style.round(16), justify = "center", align = "center",
+        background = on and style.secondary_container or style.clear,
+        hovered = { background = style.hover(on and style.secondary_container or style.container, style.on_surface) },
+        animate = { background = style.soft },
+        Icon { item[2], size = 24, fill = on and 1 or 0, color = on and style.on_secondary_container or style.on_variant },
+      },
+      ui.text(item[3], { size = 12, weight = on and "bold" or "medium", color = on and style.on_surface or style.on_variant }),
+    }
+  end
+  return Row { id = t.id, self = "stretch", background = t.background or style.container, items }
+end
+
+-- A side sheet: a panel along the side (right, or left) of a full-screen
+-- Layer, over a scrim, sliding in and out. Put it in the Layer's Box while
+-- it's open; on_close from the scrim, the close button and Escape (give the
+-- Layer on_key = ui.keys { Escape = close }). title, and the children.
+function ui.sheet(t)
+  local right = t.side ~= "left"
+  local width = t.width or 360
+  local body = {
+    width = width, self = "stretch", gap = 12, padding = { 16, 20, 20, 24 }, align = "stretch",
+    background = style.container_low, shadow = style.shadow_high,
+    radius = right and { style.round(28), 0, 0, style.round(28) } or { 0, style.round(28), style.round(28), 0 },
+    enter = { translate_x = right and width or -width }, exit = { translate_x = right and width or -width },
+    animate = { translate_x = style.motion.default_spatial },
+    on_click = function() end,
+    Row { gap = 8, align = "center", height = 48,
+      ui.text(t.title or "", { size = 22, weight = "regular", grow = 1 }),
+      t.on_close and ui.icon_button { "close", on_click = t.on_close } or false },
+  }
+  for i = 1, maxn(t) do
+    if t[i] then body[#body + 1] = t[i] end
+  end
+  -- The scrim only dims; the row over it takes a click beside the sheet.
+  return Box {
+    id = t.id, self = "stretch", grow = 1,
+    ui.scrim(),
+    Row {
+      self = "stretch", justify = right and "end" or "start",
+      on_click = t.on_close or function() end,
+      Column(body),
+    },
   }
 end
 

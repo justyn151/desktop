@@ -171,4 +171,36 @@ function ui.nav(t) end
 ---@return fun(key: string, mods: callia.Mods, text: string?): boolean?
 function ui.keys(map) end
 
+---Material's cards: filled, elevated or outlined; the children are what's in it.
+---@param t { kind?: "filled"|"elevated"|"outlined", on_click?: fun(button: callia.Button), padding?: number|number[], gap?: number, radius?: number, width?: number, height?: number, grow?: number, self?: callia.Align, align?: callia.Align, background?: callia.Color, id?: string|number, [integer]: callia.Widget|false|nil }
+---@return callia.Widget
+function ui.card(t) end
+
+---A big number in a tile.
+---@param t { value: string|number, unit?: string, label: string, icon?: string, progress?: number, wavy?: boolean, kind?: ui.SurfaceKind, size?: number, width?: number, grow?: number, id?: string|number }
+---@return callia.Widget
+function ui.stat(t) end
+
+---What shows where there's nothing.
+---@param t { icon?: string, title: string, text?: string, action?: callia.Widget, shape?: callia.ShapeName, max_width?: number, grow?: number, id?: string|number }
+---@return callia.Widget
+function ui.empty(t) end
+
+---@alias ui.NavItem { [1]: any, [2]: string, [3]: string, [4]?: string|number }
+
+---Material's navigation rail.
+---@param t { items: ui.NavItem[], value: any, on_change?: fun(value: any), top?: callia.Widget, background?: callia.Color, id?: string }
+---@return callia.Widget
+function ui.rail(t) end
+
+---The rail's items in a row, at a narrow window's foot.
+---@param t { items: ui.NavItem[], value: any, on_change?: fun(value: any), background?: callia.Color, id?: string }
+---@return callia.Widget
+function ui.nav_bar(t) end
+
+---A side panel over a scrim; the children are what's in it.
+---@param t { title?: string, side?: "right"|"left", width?: number, on_close?: fun(), id?: string|number, [integer]: callia.Widget|false|nil }
+---@return callia.Widget
+function ui.sheet(t) end
+
 return ui

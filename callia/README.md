@@ -663,8 +663,14 @@ component and app again. callia ships `ui`, widgets in the shared look:
 | `ui.progress { value, ring, size, wavy, playing, speed, width, id }` | Material 3 Expressive's wavy progress, a line or with `ring` a ring; `wavy = false` straight, `playing = false` eases the wave flat, `speed` makes it travel |
 | `ui.control_colors(kind)` | A control's `{ background, hovered, text, border }` for `kind` on the surface being built on |
 | `ui.segmented { options, value, on_change, id }` | `options` as `{ { value, "Label" }, ... }` |
-| `ui.row { title, subtitle, leading, trailing, on_click, id }` | A list row; `leading` an icon or a widget |
-| `ui.section { "Title", row, row, ... }` | A heading over a card of rows |
+| `ui.row { title, subtitle, leading, trailing, selected, on_click, id }` | A list row; `leading` an icon (in a circle) or a widget; `selected` gives it the secondary container's pill |
+| `ui.section { "Title", row, row, ... }` | Material 3 Expressive's grouped list: a heading over rows each in a segment of its own, a little apart, round outside and tight between; `false` for no heading |
+| `ui.card { kind, on_click, padding, gap, width, ... }` | A card holding its children: `kind` `"filled"` (default), `"elevated"` or `"outlined"`; `on_click` makes the whole card a button |
+| `ui.stat { value, unit, label, icon, progress, wavy, kind, grow }` | A tile with a big number, its unit and a label, and a progress line for `progress` (0 to 1); `kind` the surface (`secondary_container`) |
+| `ui.empty { icon, title, text, action, shape }` | What shows where there's nothing: an icon in a soft shape, a title, a line, an action |
+| `ui.rail { items = { { value, icon, "Label", badge } }, value, on_change, top }` | Material's navigation rail: each item an icon in a pill over its label; `top` (a FAB) over them |
+| `ui.nav_bar { items, value, on_change }` | The rail's items in a row along a narrow window's foot |
+| `ui.sheet { title, side, width, on_close, ... }` | A side panel (`"right"` or `"left"`) over a scrim, sliding in and out; put it in a full-screen Layer while it's open |
 | `ui.field { value, label, placeholder, kind, icon, trailing, supporting, error, secret, on_submit, on_change, width, focus, id }` | Material's text field: `kind` `"filled"` (default) or `"outlined"`, a `label` over what's typed, `supporting` text under it, `error` (a message) in the danger colour; `on_submit(text)` on Enter |
 | `ui.search { value, placeholder, on_change, on_submit, leading, trailing, width, grow, id }` | A pill to search in, with a clear button once there's something |
 | `ui.tooltip { "Text", widget, place, delay, id }` | The text in a small pill over `widget` (or on the `place` side) once the pointer has rested on it for `delay` (0.5 s); it takes nothing from the pointer or the keyboard |
@@ -673,7 +679,7 @@ component and app again. callia ships `ui`, widgets in the shared look:
 | `ui.scrim { on_click, opacity }` | The screen dimmed behind a modal panel; a click on it calls `on_click` |
 | `ui.date_picker { value = { year, month, day }, on_change, first_weekday, id }` | A month of days, today ringed, `value` filled; the arrows or the wheel move the month |
 | `ui.time_picker { value = { hour, minute }, on_change, twelve, step, id }` | The hour and minute in big tiles, changed by the wheel, Up and Down or the arrows; `twelve` adds AM and PM |
-| `ui.nav { icon, "Label", selected, on_click, id }` | A sidebar's entry |
+| `ui.nav { icon, "Label", selected, badge, on_click, id }` | A sidebar's entry, a pill when selected |
 | `ui.keys { ["ctrl+q"] = f, Escape = g }` | Shortcuts, as an `on_key`; a function that returns `false` lets the key go on |
 
 and `conf`, for ini files such as `callia.conf`:
