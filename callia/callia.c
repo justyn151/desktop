@@ -2004,6 +2004,7 @@ void services_lua(struct lua_State *L)
     apps_lua(L);
     status_lua(L);
     notifications_lua(L);
+    media_lua(L);
     polkit_lua(L);
     wallpaper_lua(L);
 }
@@ -3454,6 +3455,7 @@ static int loop_timeout(void)
             soonest = deadline;
     }
     double services[] = {battery_deadline(), status_deadline(now), audio_deadline(), notifications_deadline(),
+                         callia_greeter ? -1 : media_deadline(),
                         polkit_deadline(), wallpaper_deadline(), callia_greeter ? greetd_deadline() : -1};
     for (size_t i = 0; i < sizeof services / sizeof *services; ++i) {
         if (services[i] >= 0 && (soonest < 0 || services[i] < soonest))
@@ -3616,6 +3618,7 @@ static int run(const char *directory, const char *app)
     if (!callia_greeter) { /* The greeter has none of the session's buses. */
         status_dispatch(now_seconds());
         notifications_dispatch(now_seconds());
+        media_dispatch(now_seconds());
         polkit_dispatch(now_seconds(), 0);
     }
     wl_display_roundtrip(callia.display); /* Outputs' names, done events and the compositor's state. */
@@ -3626,7 +3629,7 @@ static int run(const char *directory, const char *app)
     errors_update();
 
     enum { FD_DISPLAY, FD_INOTIFY, FD_PALETTE, FD_SIGNAL, FD_AUDIO, FD_BATTERY, FD_REPEAT, FD_IPC, FD_NOTIFY, FD_WALLPAPER, FD_GALLERY,
-           FD_GREETD, FD_OPTIONS, FD_OPTIONS_USER, FD_OPTIONS_LOCAL, FD_POLKIT, FD_POLKIT_HELPER, FD_STATUS, FD_FIXED = FD_STATUS + STATUS_FDS };
+           FD_GREETD, FD_OPTIONS, FD_OPTIONS_USER, FD_OPTIONS_LOCAL, FD_POLKIT, FD_POLKIT_HELPER, FD_MEDIA, FD_STATUS, FD_FIXED = FD_STATUS + STATUS_FDS };
     int status = 0;
     while (callia.running) {
         surfaces_update();
@@ -3655,6 +3658,10 @@ static int run(const char *directory, const char *app)
         fds[FD_IPC] = (struct pollfd){ipc_fd(), POLLIN, 0};
         status_pollfds(fds + FD_STATUS);
         notifications_pollfd(&fds[FD_NOTIFY]);
+        if (callia_greeter)
+            fds[FD_MEDIA] = (struct pollfd){-1, 0, 0};
+        else
+            media_pollfd(&fds[FD_MEDIA]);
         polkit_pollfds(&fds[FD_POLKIT]);
         wallpaper_pollfd(&fds[FD_WALLPAPER]);
         fds[FD_GALLERY] = (struct pollfd){gallery_fd(), POLLIN, 0};
@@ -3741,6 +3748,7 @@ static int run(const char *directory, const char *app)
             audio_tick(now);
             status_dispatch(now);
             notifications_dispatch(now);
+            media_dispatch(now);
             polkit_dispatch(now, fds[FD_POLKIT_HELPER].revents);
             wallpaper_dispatch(fds[FD_WALLPAPER].revents & POLLIN, now);
             gallery_dispatch(fds[FD_GALLERY].revents & POLLIN);
@@ -3782,6 +3790,7 @@ static int run(const char *directory, const char *app)
     battery_stop();
     apps_stop();
     notifications_stop();
+    media_stop();
     polkit_stop();
     wallpaper_stop();
     share_stop();

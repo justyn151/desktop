@@ -437,6 +437,35 @@ static int callia_alpha(lua_State *L)
     return 1;
 }
 
+/* callia.scheme(seed, dark, variant): every Material role of the scheme
+   for seed ("#rrggbb", as media.seed), light or dark (the theme's mode by
+   default), tonal_spot by default: { primary = "#...", on_primary = ...,
+   surface_container = ..., ... }, by the names theme uses. */
+static int callia_scheme(lua_State *L)
+{
+    Color seed;
+    if (!check_color(L, 1, &seed))
+        return luaL_argerror(L, 1, "expected a seed colour such as \"#4285f4\"");
+    bool dark = lua_isnoneornil(L, 2) ? script_of(L)->theme->dark : lua_toboolean(L, 2);
+    int variant = DESK_SCHEME_TONAL_SPOT;
+    if (!lua_isnoneornil(L, 3)) {
+        variant = desk_scheme_variant_from_name(luaL_checkstring(L, 3));
+        if (variant < 0)
+            return luaL_argerror(L, 3, "a variant: tonal_spot, neutral, vibrant, expressive or monochrome");
+    }
+    uint32_t rgb = (uint32_t)lroundf(seed.r * 255) << 16 | (uint32_t)lroundf(seed.g * 255) << 8 |
+                   (uint32_t)lroundf(seed.b * 255);
+    uint32_t roles[DESK_M3_ROLE_COUNT];
+    desk_scheme(rgb, (enum desk_scheme_variant)variant, dark, roles);
+    lua_createtable(L, 0, DESK_M3_ROLE_COUNT);
+    for (int i = 0; i < DESK_M3_ROLE_COUNT; ++i) {
+        uint32_t c = roles[i];
+        push_color(L, (Color){(c >> 16 & 0xff) / 255.0f, (c >> 8 & 0xff) / 255.0f, (c & 0xff) / 255.0f, 1});
+        lua_setfield(L, -2, desk_scheme_role_name((enum desk_scheme_role)i));
+    }
+    return 1;
+}
+
 /* callia.mix(a, b, t): t = 0 is a, 1 is b. */
 static int callia_mix(lua_State *L)
 {
@@ -1627,6 +1656,7 @@ static void open_environment(Script *script)
     lua_newtable(L);
     set_function(L, "log", callia_log);
     set_function(L, "alpha", callia_alpha);
+    set_function(L, "scheme", callia_scheme);
     set_function(L, "mix", callia_mix);
     set_function(L, "keep", callia_keep);
     set_function(L, "every", callia_every);

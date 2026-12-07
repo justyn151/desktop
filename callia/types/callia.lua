@@ -282,6 +282,13 @@ callia = {}
 ---@param a number
 ---@return callia.Color
 function callia.alpha(color, a) end
+
+---Every Material role of the scheme for seed, by theme's names.
+---@param seed callia.Color
+---@param dark? boolean The mode's by default
+---@param variant? "tonal_spot"|"neutral"|"vibrant"|"expressive"|"monochrome"
+---@return table<string, callia.Color>
+function callia.scheme(seed, dark, variant) end
 ---Between two colors: t = 0 is a, 1 is b.
 ---@param a callia.Color
 ---@param b callia.Color
@@ -636,6 +643,34 @@ function audio.move_stream(id, output) end
 ---@param card integer
 ---@param name string
 function audio.set_profile(card, name) end
+
+---@class callia.Media
+---@field present boolean
+---@field player? string
+---@field status "playing"|"paused"|"stopped"
+---@field playing boolean
+---@field title? string
+---@field artist? string
+---@field album? string
+---@field art? string The cover's path, when it's a local file
+---@field art_url? string
+---@field length? number Seconds
+---@field position? number Seconds; moves while it plays
+---@field seed? callia.Color The cover's seed colour
+---@field can_next? boolean
+---@field can_previous? boolean
+---@field can_seek? boolean
+media = {}
+
+---@return boolean ok, string? why
+function media.play_pause() end
+---@return boolean ok, string? why
+function media.next() end
+---@return boolean ok, string? why
+function media.previous() end
+---@param seconds number
+---@return boolean ok, string? why
+function media.seek(seconds) end
 
 ---@class callia.Battery
 ---@field present boolean

@@ -522,6 +522,7 @@ enum {
     WATCH_GREETER = 1 << 16, /* greetd's conversation, in the greeter. */
     WATCH_POLKIT = 1 << 17,  /* A polkit agent's request. */
     WATCH_ROWS = 1 << 18,    /* A Scroll of items scrolled past the rows it built. */
+    WATCH_MEDIA = 1 << 19,   /* The player shown, its track and state. */
 };
 
 /* For services' Lua functions: what = WATCH_* was read; it counts when a
@@ -696,6 +697,13 @@ void notifications_pollfd(struct pollfd *fd);
 double notifications_deadline(void);
 void notifications_dispatch(double now);
 void notifications_lua(struct lua_State *L);
+
+/* media.c: MPRIS players on the session bus, as `media`. */
+void media_pollfd(struct pollfd *fd);
+double media_deadline(void);
+void media_dispatch(double now);
+void media_stop(void);
+void media_lua(struct lua_State *L);
 
 /* polkit.c: the session's polkit agent (the shell's only). */
 void polkit_pollfds(struct pollfd *fds); /* Two: the system bus and the helper. */

@@ -396,6 +396,8 @@ The wallpaper can move: a short looping clip (an MP4 or WebM of a few seconds), 
 
 ## 1.2 to 1.8: The expressive look (decided 2026-12-07)
 
+**Changed 2026-12-07, after clip 0.3:** power, cal, todo and clip 0.4 wait; 1.6 comes next. The calendar parts of 1.6 (the bar's calendar, the dashboard's events) wait for cal.
+
 **Order (decided 2026-12-07):** 1.2 to 1.5 come straight after 1.0, before clip, power, cal and todo, so those are built on the widget library and the scheme instead of being redone on them. 1.1 (video wallpapers) waits: nothing depends on it. 1.6 and 1.7 come after cal and todo or alongside them (the bar's calendar and the desktop's calendar and to-do widgets want cal and todo to exist). 1.8 goes with livia's effects, whenever they land. The whole order: 0.8, 0.10, 1.0, 1.2 to 1.5 (changed the same day: 1.2 straight after 0.8, without 1.0's week of use), clip, power, cal, todo, then 1.6, 1.7, 1.1 and 1.8.
 
 The goal for how the shell looks and moves is [ii-p3drovfx](https://github.com/P3DROVFX/ii-p3drovfx), a Quickshell setup for Hyprland in Material 3 Expressive (a fork of ii-vynx, itself a fork of end-4's illogical-impulse). Its rules are in its `dots/.config/quickshell/ii/docs/design/material3-expressive.md` and are worth reading before any milestone below. In short:
