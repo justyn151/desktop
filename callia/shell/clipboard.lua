@@ -115,14 +115,20 @@ local function row(entry, index)
   local multi = entry.preview:find(" \u{23ce} ", 1, true)
   local title = multi and entry.preview:sub(1, multi - 1) or entry.preview
   local lines = multi and entry.preview:sub(multi + #" \u{23ce} ")
-  return Row {
-    id = "e" .. entry.id, height = row_height, padding = { 0, 12, 0, 10 }, gap = 14, align = "center",
+  -- The secondary container is one indicator that travels from entry to
+  -- entry as the selection moves (ui.indicator).
+  return Box {
+    id = "e" .. entry.id, height = row_height, self = "stretch",
     radius = style.round(18), cursor = "pointer",
-    background = chosen and style.secondary_container or style.clear,
+    background = style.clear,
     hovered = not chosen and { background = style.hover(style.surface, style.on_surface) } or nil,
+    pressed = style.squeeze(18, 0.98),
     enter = style.stagger_from,
-    animate = style.stagger(index, { background = style.soft }),
+    animate = style.stagger(index, { background = style.soft, radius = style.quick, scale = style.quick }),
     on_click = function() pick(entry) end,
+    chosen and ui.indicator("clipboard:indicator", style.round(18), style.secondary_container) or nil,
+    Row {
+    id = "e" .. entry.id .. ":content", self = "stretch", padding = { 0, 12, 0, 10 }, gap = 14, align = "center",
     Box {
       width = 40, height = 40, radius = 20, justify = "center", align = "center",
       background = chosen and style.primary or style.container_high,
@@ -138,6 +144,7 @@ local function row(entry, index)
               { size = 12, color = chosen and style.on_secondary_container or style.on_variant }),
     },
     chosen and ui.icon_button { "delete", size = 32, on_click = function() remove(entry) end } or false,
+    },
   }
 end
 

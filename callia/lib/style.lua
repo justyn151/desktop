@@ -109,6 +109,14 @@ function style.press(container, content) return callia.mix(container, content, 0
 -- A corner radius, scaled by [style] roundness. Pills stay pills at 1.
 function style.round(radius) return radius * roundness end
 
+-- Material 3 Expressive's press: the corners tighten to about half and the
+-- control gives a little (give, 0.96 by default). For pressed = ...; the
+-- widget animates radius and scale. radius is its resting one, before
+-- style.round.
+function style.squeeze(radius, give)
+  return { radius = style.round(radius * 0.55), scale = give or 0.96 }
+end
+
 -- A button's colours by kind: "filled" (primary), "tonal" (the secondary
 -- container), "danger" (error, for what destroys something) or "text" (no
 -- fill). { background, hovered, text }.

@@ -113,8 +113,8 @@ local function icon_button(id, icon, click, on)
     id = id, width = 36, height = 36, radius = style.round(18),
     background = on and primary or container,
     hovered = { background = on and callia.mix(primary, on_surface, 0.12) or container_high },
-    pressed = { scale = 0.92 },
-    animate = { background = soft, scale = quick },
+    pressed = style.squeeze(18, 0.92),
+    animate = { radius = style.quick, background = soft, scale = quick },
     on_click = click,
     Icon { icon, size = 18, color = on and on_primary or on_surface },
   }
@@ -128,8 +128,8 @@ local function entry(n)
       actions[#actions + 1] = Box {
         id = "a" .. n.id .. a.key, grow = 1, height = 32, radius = style.round(16), padding = { 0, 12 },
         background = kind.background,
-        hovered = { background = kind.hovered }, pressed = { scale = 0.97 },
-        animate = { background = soft, scale = quick },
+        hovered = { background = kind.hovered }, pressed = style.squeeze(16, 0.97),
+        animate = { radius = style.quick, background = soft, scale = quick },
         on_click = function() notifications.invoke(n.id, a.key) end,
         label(a.label, 13, kind.text, "semibold"),
       }
@@ -164,8 +164,8 @@ local function entry(n)
           Spacer {},
           Box {
             id = "x" .. n.id, width = 24, height = 24, radius = style.round(12),
-            hovered = { background = layer_hover }, pressed = { scale = 0.9 },
-            animate = { background = soft, scale = quick },
+            hovered = { background = layer_hover }, pressed = style.squeeze(12, 0.9),
+            animate = { radius = style.quick, background = soft, scale = quick },
             on_click = function() notifications.dismiss(n.id) end,
             Icon { icons.close, size = 14, color = on_variant },
           },

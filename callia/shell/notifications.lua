@@ -125,7 +125,8 @@ local function card(n)
     shadow = style.shadow_high,
     clip = true,
     hovered = { background = style.hover(background, on_surface) },
-    pressed = { scale = 0.985 },
+    -- A large card squeezes less: its corners from 28 to 20.
+    pressed = { radius = style.round(20), scale = 0.985 },
     cursor = n.default and "pointer" or "default",
     on_click = function(button)
       if button == "right" then notifications.dismiss_all()
@@ -136,6 +137,7 @@ local function card(n)
     enter = { opacity = 0, translate_x = 90, scale = 0.94 },
     exit = { opacity = 0, translate_x = 90, scale = 0.94 },
     animate = { opacity = ease { duration = 0.2, curve = "out" }, translate_x = style.slide, scale = style.slide,
+                radius = style.quick,
                 background = soft, height = style.slide },
     Row {
       gap = 12, align = "start",

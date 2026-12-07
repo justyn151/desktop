@@ -439,8 +439,9 @@ local function row(item, index, chosen)
     self = "stretch", cursor = "pointer",
     background = style.clear,
     hovered = not chosen and { background = style.hover(style.surface, style.on_surface) } or nil,
+    pressed = { radius = style.round(10), scale = 0.98 },
     enter = style.stagger_from,
-    animate = style.stagger(math.min(index, 8), { background = style.soft, radius = style.quick }),
+    animate = style.stagger(math.min(index, 8), { background = style.soft, radius = style.quick, scale = style.quick }),
     on_click = function() activate(item) end,
     chosen and ui.indicator("launcher:indicator", style.round(18), style.secondary_container) or nil,
     Row {

@@ -132,7 +132,7 @@ local function card(w, i, count)
     background = clear,
     scale = chosen and 1.04 or 1,
     hovered = not chosen and { background = style.hover(style.container, on_surface) } or nil,
-    pressed = { scale = 0.97 },
+    pressed = { radius = style.round(12), scale = 0.97 },
     cursor = "pointer",
     animate = { background = style.soft, scale = style.slide, radius = style.slide },
     on_click = function() selected.value = i commit() end,

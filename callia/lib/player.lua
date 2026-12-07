@@ -151,7 +151,7 @@ local function control(id, icon, click, enabled, c)
     id = id, width = 40, height = 40, radius = style.round(20), justify = "center", align = "center",
     cursor = enabled and "pointer" or nil, opacity = enabled and 1 or 0.38,
     hovered = enabled and { background = callia.alpha(c.ink, 0.08) } or nil,
-    pressed = { scale = 0.88 }, animate = { background = style.soft, scale = style.quick },
+    pressed = style.squeeze(20, 0.88), animate = { radius = style.quick, background = style.soft, scale = style.quick },
     on_click = enabled and click or nil,
     Icon { icon, size = 24, fill = 1, color = c.ink },
   }

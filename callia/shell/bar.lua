@@ -103,10 +103,10 @@ local function chip(t)
   t.gap = t.gap or 6
   t.background = t.background or clear
   t.hovered = t.hovered or { background = layer_hover }
-  t.pressed = { scale = 0.94 }
+  t.pressed = style.squeeze(13, 0.94)
   t.clip = true
   -- Labels unfold on the default spring: the fast one overshoots and snaps.
-  t.animate = t.animate or { width = style.slide, background = soft, scale = quick }
+  t.animate = t.animate or { width = style.slide, background = soft, scale = quick, radius = quick }
   return Row(t)
 end
 
@@ -466,10 +466,10 @@ local function window_button(w)
     radius = style.round(12),
     background = urgent and callia.alpha(danger, 0.32) or clear,
     hovered = not w.focused and { background = layer_hover } or nil,
-    pressed = { scale = 0.95 },
+    pressed = style.squeeze(12, 0.95),
     enter = { opacity = 0, scale = 0.8 },
     exit = { opacity = 0, scale = 0.8 },
-    animate = { background = soft, scale = quick, opacity = soft, width = quick, position = style.slide },
+    animate = { radius = style.quick, background = soft, scale = quick, opacity = soft, width = quick, position = style.slide },
     on_click = closing(function(button)
       if tip then tip.hide() end
       if button == "middle" then compositor.close(w.id)
