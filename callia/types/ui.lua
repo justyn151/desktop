@@ -96,8 +96,8 @@ function ui.control_colors(kind) end
 ---@return callia.Widget
 function ui.segmented(t) end
 
----A list row; leading is an icon or a widget.
----@param t { title: string|fun(): string, subtitle?: string|fun(): string, subtitle_width?: number, leading?: string|callia.Widget, trailing?: callia.Widget, on_click?: fun(button: callia.Button), id?: string|number }
+---A list row; leading is an icon (in a circle) or a widget; selected gives it a pill.
+---@param t { title: string|fun(): string, selected?: boolean, radius?: number, subtitle?: string|fun(): string, subtitle_width?: number, leading?: string|callia.Widget, trailing?: callia.Widget, on_click?: fun(button: callia.Button), id?: string|number }
 ---@return callia.Widget
 function ui.row(t) end
 
