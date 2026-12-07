@@ -30,6 +30,17 @@ local ui = require "ui"
 local height = conf.get("bar", "height", 34)                         -- The bar's own height.
 local workspace_numbers = conf.get("bar", "workspace_numbers", false) -- Each workspace's number in its dot, or plain dots.
 local capsules = conf.get("bar", "layout", "island") == "capsules"   -- One island, or a capsule per group.
+local show = {                                                     -- What the bar shows (Settings, Bar).
+  workspaces = conf.get("bar", "workspaces", true),
+  notifications = conf.get("bar", "notifications", true),
+  bluetooth = conf.get("bar", "bluetooth", true),
+  network = conf.get("bar", "network", true),
+  volume_percent = conf.get("bar", "volume_percent", true),
+  battery_percent = conf.get("bar", "battery_percent", true),
+  date = conf.get("bar", "date", false),                            -- Always beside the time.
+}
+local workspaces_shown = math.max(1, conf.get("bar", "workspaces_shown", 5)) -- At least these, the rest once used.
+local media_mode = conf.get("bar", "media", "island")             -- What's playing: "island" (island.lua), "bar" or "off".
 local taskbar_height = conf.get("bar", "taskbar_height", 44)       -- The taskbar's, in floating mode.
 local titles = conf.get("bar", "titles", true)                     -- The taskbar's windows with titles, or icons alone.
 local icon_size = math.max(16, math.min(48, conf.get("bar", "icon_size", 26))) -- The taskbar's app icons.
@@ -94,7 +105,8 @@ local function chip(t)
   t.hovered = t.hovered or { background = layer_hover }
   t.pressed = { scale = 0.94 }
   t.clip = true
-  t.animate = t.animate or { width = quick, background = soft, scale = quick }
+  -- Labels unfold on the default spring: the fast one overshoots and snaps.
+  t.animate = t.animate or { width = style.slide, background = soft, scale = quick }
   return Row(t)
 end
 
@@ -131,11 +143,11 @@ local show_date = callia.keep("show_date", false)
 -- The workspaces as shapes that morph as they change: the one in view a
 -- wide pill in the primary colour, ones with windows a filled cookie, empty
 -- ones a faint circle; one asking for attention in the danger colour.
--- Workspaces past the fifth show only once something is on them. With
+-- Workspaces past workspaces_shown show only once something is on them. With
 -- workspace_numbers, each is its number in the shape.
 local function workspace_dots()
   local list = {}
-  local last = 5
+  local last = workspaces_shown
   for _, w in ipairs(compositor.workspaces()) do
     if w.active or w.occupied or w.urgent then last = math.max(last, w.index) end
   end
@@ -206,7 +218,7 @@ local clock_chip = chip {
   Text { function() return clock.format(time_format) end, font = font, size = 16, weight = 750, stretch = 62,
          round = 100, color = on_surface },
   function()
-    if not show_date.value then return nil end
+    if not (show_date.value or show.date) then return nil end
     return label(clock.format("%A, %-d %B"), { color = on_variant, enter = { opacity = 0 } })
   end,
 }
@@ -214,7 +226,7 @@ local clock_chip = chip {
 -- Right
 
 local function notifications_chip()
-  if not notifications.present then return nil end
+  if not show.notifications or not notifications.present then return nil end
   local unread = notifications.unread
   return chip {
     id = "notifications",
@@ -237,7 +249,7 @@ local function notifications_chip()
 end
 
 local function bluetooth_chip()
-  if not bluetooth.present then return nil end
+  if not show.bluetooth or not bluetooth.present then return nil end
   local device = bluetooth.device
   local icon = not bluetooth.powered and icons.bluetooth_off or device and icons.bluetooth_on or icons.bluetooth
   local text = device and (device .. (bluetooth.battery and ("  " .. bluetooth.battery .. "%") or ""))
@@ -254,6 +266,7 @@ local function bluetooth_chip()
 end
 
 local function network_chip()
+  if not show.network then return nil end
   local icon, text
   if not network.present or not network.connected then
     icon, text = icons.wifi_off, "Offline"
@@ -290,7 +303,7 @@ local function volume_chip()
     on_scroll = function(steps) audio.change_volume(-steps * 0.05) end,
     -- Muted: the crossed speaker, dimmed like the other off states.
     Icon { icon, size = 16, fill = 1, color = out.muted and on_variant or on_surface },
-    label(percent .. "%", { color = out.muted and on_variant or on_surface }),
+    show.volume_percent and label(percent .. "%", { color = out.muted and on_variant or on_surface }) or nil,
   }
 end
 
@@ -316,7 +329,7 @@ local function battery_chip()
       width = 9, height = 16, justify = "center", align = "center",
       Icon { icon, size = 16, fill = 1, color = low and danger or battery.charging and primary or on_surface },
     },
-    label(p .. "%"),
+    show.battery_percent and label(p .. "%") or nil,
     details and label(details, { color = on_variant, enter = { opacity = 0 } }) or nil,
   }
 end
@@ -325,7 +338,7 @@ end
 -- in a ring that fills as the track goes (gently wavy while it plays), in
 -- its cover's colour, then the title and artist.
 local function media_pill()
-  if not media.present or not media.title then return nil end
+  if media_mode ~= "bar" or not media.present or not media.title then return nil end
   local scheme = media.seed and callia.scheme(media.seed)
   local accent = scheme and scheme.primary or primary
   local length = media.length
@@ -335,7 +348,7 @@ local function media_pill()
   return chip {
     id = "media", gap = 8, padding = { 0, 10, 0, 3 },
     enter = { opacity = 0 }, exit = { opacity = 0 },
-    animate = { width = quick, background = soft, scale = quick, opacity = soft },
+    animate = { width = style.slide, background = soft, scale = quick, opacity = soft },
     on_click = closing(function(button)
       if button == "right" then media.next() else dashboard() end
     end, "dashboard"),
@@ -513,7 +526,7 @@ local function taskbar()
       Spacer {},
       media_pill,
       Spacer {},
-      taskbar_workspaces,
+      show.workspaces and taskbar_workspaces or false,
       status,
       clock_chip,
     },
@@ -531,7 +544,7 @@ local function top_bar()
       self = "stretch",
       on_click = bar_click, -- Between and around the capsules too.
       cursor = "default",
-      capsule("left", workspaces),
+      show.workspaces and capsule("left", workspaces) or false,
       Spacer {},
       media_pill,
       capsule("right", status),
@@ -547,7 +560,7 @@ local function top_bar()
       self = "stretch",
       padding = { 0, 4 },
       gap = 8,
-      workspaces,
+      show.workspaces and workspaces or false,
       Spacer {},
       media_pill,
       status,

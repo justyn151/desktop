@@ -352,14 +352,14 @@ end
 -- the primary colour, a thin handle with a gap each side. value 0 to 1,
 -- dragged, scrolled, or Left and Right. size: "medium" (a 16 px track, the
 -- default) or "large" (40, with icon inside the filled end, as a quick
--- setting's volume).
+-- setting's volume). track and handle set the heights for a tighter one.
 function ui.slider(t)
   local width = t.width or 220
   local step = t.step or 0.01
   local value = math.max(0, math.min(1, t.value or 0))
   local large = t.size == "large"
   local track = t.track or (large and 40 or 16)
-  local handle_h = large and track + 12 or 44
+  local handle_h = t.handle or (large and track + 12 or 44)
   local gap, handle_w = 6, 4
   local function set(v)
     v = math.floor(math.max(0, math.min(1, v)) / step + 0.5) * step

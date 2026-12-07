@@ -7,8 +7,9 @@
 --     is filled and its corners tighten. The arrow on Wi-Fi, Bluetooth and
 --     sound opens their sheet.
 --   volume and brightness sliders
---   what's playing, in its cover's colours: the cover, the track, where it
---     is (drag the line to seek), previous, play or pause, next
+--   what's playing, in its cover's colours: the cover, the track, the
+--     timeline dancing to the sound (drag it to seek), previous, play or
+--     pause (turning while it plays), next
 --
 -- The sheets slide in over it: Wi-Fi's networks, Bluetooth's devices (it
 -- searches while the sheet shows), the outputs and microphones. Escape or
@@ -17,6 +18,7 @@
 
 local ui = require "ui"
 local conf = require "conf"
+local player = require "player"
 
 local width = 404
 local pad = 16
@@ -69,10 +71,12 @@ end
 local function close()
   if page.value == "bluetooth" then bluetooth.scan(false) end
   open.value = false
+  player.showing("dashboard", false) -- Its timeline follows the sound only while it shows.
 end
 
 local function show()
   open.value, page.value, message.value = true, "main", nil
+  player.showing("dashboard", true)
 end
 
 callia.on_message(function(what, which)
@@ -90,11 +94,6 @@ end)
 local function hand_to(panel)
   close()
   callia.send(panel, "show")
-end
-
-local function mmss(seconds)
-  seconds = math.floor(seconds or 0)
-  return string.format("%d:%02d", seconds // 60, seconds % 60)
 end
 
 -- The header
@@ -258,81 +257,9 @@ local function sliders()
   }
 end
 
--- What's playing
+-- What's playing: the player card (lib/player.lua), in its cover's colours.
 
-local function media_card()
-  if not media.present or not media.title then return nil end
-  local scheme = media.seed and callia.scheme(media.seed)
-  local background = scheme and scheme.surface_container_high or style.container_high
-  local ink = scheme and scheme.on_surface or style.on_surface
-  local muted = scheme and scheme.on_surface_variant or style.on_variant
-  local accent = scheme and scheme.primary or style.primary
-  local on_accent = scheme and scheme.on_primary or style.on_primary
-  local track = scheme and scheme.secondary_container or style.secondary_container
-  local playing = media.playing
-  local length = media.length
-  local position = media.position or 0
-  local progress = (length and length > 0) and math.min(1, position / length) or 0
-  local cover = 76
-  local line = inner - 2 * 14
-  local function control(id, icon, click, enabled)
-    return Box {
-      id = id, width = 40, height = 40, radius = style.round(20), justify = "center", align = "center",
-      cursor = enabled and "pointer" or nil, opacity = enabled and 1 or 0.38,
-      hovered = enabled and { background = callia.alpha(ink, 0.08) } or nil,
-      pressed = { scale = 0.9 }, animate = { background = soft, scale = quick },
-      on_click = enabled and click or nil,
-      Icon { icon, size = 24, fill = 1, color = ink },
-    }
-  end
-  return Column {
-    id = "media", self = "stretch", padding = 14, gap = 10, radius = style.round(24), background = background,
-    enter = { opacity = 0, scale = 0.96 }, exit = { opacity = 0 },
-    animate = { background = soft, opacity = soft, scale = quick },
-    Row {
-      gap = 14, align = "center",
-      media.art and Image { media.art, width = cover, height = cover, radius = style.round(18), fit = "cover" }
-        or Box { width = cover, height = cover, radius = style.round(18), justify = "center", align = "center",
-                 background = track, Icon { icons.music, size = 34, fill = 1, color = accent } },
-      Column {
-        grow = 1, gap = 2,
-        ui.text(media.title, { size = 15, weight = "semibold", color = ink, max_width = inner - cover - 42,
-                               wrap = true, max_lines = 1 }),
-        media.artist and ui.text(media.artist, { size = 13, color = muted, max_width = inner - cover - 42,
-                                                 wrap = true, max_lines = 1 }) or false,
-        media.player and ui.text(media.player, { size = 11, color = accent, weight = "medium" }) or false,
-      },
-    },
-    -- Where it is: drag (or click) to seek.
-    Box {
-      id = "seek", width = line, height = 18, align = "center", cursor = media.can_seek and "pointer" or nil,
-      on_drag = media.can_seek and function(x) media.seek(math.max(0, math.min(1, x)) * length) end or nil,
-      Wave {
-        width = line, height = 14, progress = progress, thickness = 4, amplitude = playing and 2.5 or 0,
-        wavelength = 28, speed = playing and 0.5 or 0, color = accent, track = track,
-        animate = { progress = quick, amplitude = style.slide },
-      },
-    },
-    Row {
-      align = "center", gap = 4,
-      ui.text(mmss(position), { size = 11, color = muted }),
-      Spacer {},
-      control("previous", icons.previous, function() media.previous() end, media.can_previous),
-      -- Play and pause: a filled shape, round while paused, a cookie while it plays.
-      Box {
-        id = "play", width = 52, height = 52, justify = "center", align = "center", cursor = "pointer",
-        shape = playing and "cookie9" or "circle", background = accent,
-        hovered = { background = callia.mix(accent, on_accent, 0.1) }, pressed = { scale = 0.9 },
-        animate = { shape = style.morph, background = soft, scale = quick },
-        on_click = function() media.play_pause() end,
-        Icon { playing and icons.pause or icons.play, size = 26, fill = 1, color = on_accent },
-      },
-      control("next", icons.next, function() media.next() end, media.can_next),
-      Spacer {},
-      ui.text(length and mmss(length) or "", { size = 11, color = muted }),
-    },
-  }
-end
+local function media_card() return player.card { id = "media", width = inner } end
 
 -- The sheets
 

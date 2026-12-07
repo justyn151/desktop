@@ -29,8 +29,8 @@ local on_surface = style.on_surface
 local on_variant = style.on_variant
 local primary = style.primary
 local on_primary = style.on_primary
-local track = callia.alpha(theme.foreground, 0.12)
-local layer_hover = callia.alpha(theme.foreground, 0.07)
+local ui = require "ui"
+local layer_hover = style.hover(style.surface, style.on_surface)
 local clear = style.clear
 
 local quick = style.quick
@@ -94,39 +94,21 @@ local function clipped(text, w, size, color, weight)
   return Box { width = w, clip = true, align = "start", label(text, size, color, weight) }
 end
 
--- A level slider: drag or scroll it. value 1 is 100%; the track shows up
--- to 100%, the number past it.
+-- A level slider, Material 3 Expressive's: drag, scroll, or Tab to it and
+-- Left and Right. Past 100% stays as the number. Under it, what's playing
+-- (or being heard) now: a thin glowing line.
 local function slider(id, value, muted, set, meter)
-  local frac = math.max(0, math.min(1, value))
-  local fill = muted and on_variant or primary
-  return Box {
-      id = id, width = slider_width, height = 20, cursor = "pointer", radius = style.round(10), -- For Tab's ring.
-      on_drag = function(x) set(math.floor(x * 100 + 0.5) / 100) end,
-      on_scroll = function(down) set(math.max(0, math.min(1, value - down * 0.05))) end,
-      -- Tab to it, then Left and Right move this one (with nothing focused they're the volume).
-      on_key = function(key)
-        if key ~= "Left" and key ~= "Right" then return false end
-        set(math.max(0, math.min(1, value + (key == "Right" and 0.05 or -0.05))))
-        return true
-      end,
-      -- What's playing (or being heard) now: a thin line under the track.
-      meter and Box {
-        width = slider_width, height = 2, radius = style.round(1), align = "start", translate_y = 7,
-        background = callia.alpha(theme.highlight, 0.18),
-        Box { width = math.max(2, slider_width * meter), height = 2, radius = style.round(1), background = theme.highlight },
-      } or nil,
-      Box {
-        width = slider_width, height = 6, radius = style.round(3), background = track, align = "start",
-        Box { width = math.max(6, slider_width * frac), height = 6, radius = style.round(3), background = fill,
-              animate = { width = quick, background = soft } },
-      },
-      Box {
-        width = 16, height = 16, radius = style.round(8), background = fill,
-        border = 3, border_color = surface,
-        translate_x = slider_width * frac - slider_width / 2,
-        hovered = { scale = 1.15 },
-        animate = { translate_x = quick, scale = quick, background = soft },
-      },
+  return Column {
+    gap = 2,
+    ui.slider { id = id, width = slider_width, value = math.min(1, value), track = 14, handle = 30,
+                on_change = function(v) set(math.floor(v * 100 + 0.5) / 100) end },
+    meter and Box {
+      width = slider_width, height = 3, radius = style.round(1.5), align = "start",
+      background = callia.alpha(muted and on_variant or primary, 0.14),
+      Box { width = math.max(3, slider_width * meter), height = 3, radius = style.round(1.5),
+            background = muted and on_variant or primary,
+            shadow = not muted and meter > 0.05 and { blur = 6, color = callia.alpha(primary, 0.7) } or nil },
+    } or false,
   }
 end
 

@@ -20,7 +20,9 @@ which clip keeps; the component keeps clip's daemon running
 (`clip follow`). The dashboard ([shell/dashboard.lua](shell/dashboard.lua))
 is the first stop from the bar's status: quick settings as tiles, volume and
 brightness, what's playing, and sheets for Wi-Fi, Bluetooth and sound that
-lead on to their full panels.
+lead on to their full panels. What's playing rises as an island at the top
+([shell/island.lua](shell/island.lua)) that grows into the player
+([lib/player.lua](lib/player.lua): its timeline dances to the sound).
 
 ## Build and install
 
@@ -45,7 +47,7 @@ callia --defaults [COMPONENT [--print]] [-d DIRECTORY]
 
 `callia` loads every `*.lua` in `~/.config/callia/` (or `DIRECTORY`) in name
 order and draws each on its layer surfaces. The shipped components
-([shell/](shell/): `bar.lua`, `bluetooth.lua`, `clipboard.lua`, `dashboard.lua`, `history.lua`, `launcher.lua`,
+([shell/](shell/): `bar.lua`, `bluetooth.lua`, `clipboard.lua`, `dashboard.lua`, `island.lua`, `history.lua`, `launcher.lua`,
 `mixer.lua`, `notifications.lua`, `osd.lua`, `polkit.lua`, `switcher.lua`, `wallpaper.lua`, `wallpapers.lua`, `wifi.lua`) are written there
 the first time a callia that has them starts. The directory's `.shipped`
 lists them with a hash of what was written: a new callia adds the components
@@ -191,6 +193,21 @@ already has the session, callia says so on stderr and leaves it be;
   # 24 or 12, and whether the clock shows seconds.
   hours = 24
   seconds = false
+  # The date always beside the time, not only on a click.
+  date = false
+  # The workspaces in the bar, and at least how many (ones past it show
+  # once something is on them).
+  workspaces = true
+  workspaces_shown = 5
+  # What's playing: island (a pill at the top that grows into the player),
+  # bar (a chip in the bar) or off (only in the dashboard).
+  media = island
+  # The status chips, and the numbers beside the speaker and the battery.
+  notifications = true
+  bluetooth = true
+  network = true
+  volume_percent = true
+  battery_percent = true
 
   [notifications]
   # Seconds a card stays, cards on screen at once, entries the history keeps.
@@ -669,7 +686,7 @@ component and app again. callia ships `ui`, widgets in the shared look:
 | `ui.switch { on, on_change, icon, id }` | `on_change(new)`; a check (or `icon`) in the thumb when on |
 | `ui.checkbox { checked, on_change, id }` | |
 | `ui.radio { selected, on_change, id }` | `on_change(true)` when chosen |
-| `ui.slider { value, on_change, width, step, size, icon, id }` | `value` from 0 to 1, dragged, scrolled or Left and Right: a thick track and a thin handle. `size = "large"` makes the track 40 high with `icon` inside, as a quick setting's |
+| `ui.slider { value, on_change, width, step, size, icon, track, handle, id }` | `value` from 0 to 1, dragged, scrolled or Left and Right: a thick track and a thin handle. `size = "large"` makes the track 40 high with `icon` inside, as a quick setting's; `track` and `handle` set the heights for a tighter one (the mixer's: 14 and 30) |
 | `ui.progress { value, ring, size, wavy, playing, speed, width, id }` | Material 3 Expressive's wavy progress, a line or with `ring` a ring; `wavy = false` straight, `playing = false` eases the wave flat, `speed` makes it travel |
 | `ui.control_colors(kind)` | A control's `{ background, hovered, text, border }` for `kind` on the surface being built on |
 | `ui.segmented { options, value, on_change, id }` | `options` as `{ { value, "Label" }, ... }` |
