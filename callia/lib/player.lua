@@ -8,7 +8,7 @@
 --
 -- The timeline: a wave that swells with the sound, over bars of the last
 -- couple of seconds' level, glowing up to where the track is. Drag it to
--- seek. Play and pause: a cookie that turns while it plays, a circle when
+-- seek; a thin handle stands where it is. Play and pause: a cookie that turns while it plays, a circle when
 -- paused.
 
 local ui = require "ui"
@@ -113,6 +113,14 @@ local function timeline(width, c)
         amplitude = playing and (1.6 + recent() * 3.2) or 0,
         wavelength = 28, speed = playing and 0.5 or 0, color = c.accent, track = callia.alpha(c.track, 0.8),
         animate = { progress = style.quick, amplitude = style.slide },
+      },
+      -- Where it is: a thin upright handle, as the slider's.
+      Box {
+        width = 4, height = 26, radius = style.round(2), background = c.accent,
+        translate_x = width * done - width / 2,
+        shadow = playing and { blur = 8, color = callia.alpha(c.accent, 0.5) } or nil,
+        pressed = { width = 2 },
+        animate = { translate_x = style.quick, width = style.quick },
       },
     }
   end

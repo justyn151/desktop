@@ -369,15 +369,22 @@ static void arrange(Node *node, float x, float y, float w, float h)
     arrange_ghosts(node);
 }
 
+/* Colours animate premultiplied: a transparent colour is nothing,
+   whatever its RGB, so fading from style.clear (the foreground at alpha 0)
+   to a dark hover doesn't pass through a half-transparent light grey. */
 static void color_out(Color c, float v[4])
 {
-    v[0] = c.r, v[1] = c.g, v[2] = c.b, v[3] = c.a;
+    v[0] = c.r * c.a, v[1] = c.g * c.a, v[2] = c.b * c.a, v[3] = c.a;
 }
+
+static float unit(float x) { return x < 0 ? 0 : x > 1 ? 1 : x; }
 
 static Color color_in(const float v[4])
 {
-    float a = v[3] < 0 ? 0 : v[3] > 1 ? 1 : v[3];
-    return (Color){v[0], v[1], v[2], a};
+    float a = unit(v[3]);
+    if (a <= 0.0001f)
+        return (Color){0, 0, 0, 0};
+    return (Color){unit(v[0] / a), unit(v[1] / a), unit(v[2] / a), a};
 }
 
 #define PI_F 3.14159265f
