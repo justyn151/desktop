@@ -2,16 +2,8 @@
 -- the microphone or the brightness changes, from the keys, the bar, the
 -- mixer or anything else. It slips away after a moment.
 
-local font = style.font
+local ui = require "ui"
 local seconds = 1.5 -- How long it stays after the last change.
-
-local tone = style.tone
-local surface = style.surface
-local on_surface = style.on_surface
-local on_variant = style.on_variant
-local primary = style.primary
-local on_primary = style.on_primary
-local track = callia.alpha(theme.foreground, 0.12)
 
 local icons = {
   volume = { "volume_mute", "volume_down", "volume_up" }, volume_off = "volume_off",
@@ -57,17 +49,52 @@ local function icon()
   return icons.volume[p < 34 and 1 or p < 67 and 2 or 3]
 end
 
-local height = 52
-local bar_width = 172 -- The track.
-local text_width = 44 -- Room for "100%" and "Muted", right-aligned.
-local width = 8 + 36 + 12 + bar_width + 12 + text_width + 16
+local height = 64
+local track_width = 232
+local number_width = 58 -- Room for "100", right-aligned.
+local width = 12 + track_width + 12 + number_width + 16
+
+-- The level: Material 3 Expressive's large slider (40 px, the icon riding
+-- in the filled end), the number beside it in the narrow rounded digits.
+local function level_row()
+  local p = math.min(level.value, 100)
+  local off = muted.value
+  return Row {
+    id = "level", gap = 12, align = "center",
+    enter = { opacity = 0 }, exit = { opacity = 0 },
+    ui.slider { id = "track", size = "large", width = track_width, value = off and 0 or p / 100, icon = icon() },
+    Row {
+      width = number_width, justify = "end", align = "center",
+      off and ui.text("Muted", { size = 15, weight = "semibold", color = style.on_variant })
+        or Text { tostring(level.value), font = style.font, size = 30, weight = 650, stretch = 70, round = 100,
+                  color = style.on_surface },
+    },
+  }
+end
+
+-- The microphone: a badge, a cookie when it's on and a circle when off.
+local function mic_row()
+  local off = muted.value
+  return Row {
+    id = "mic", gap = 14, align = "center", padding = { 0, 6 }, grow = 1,
+    enter = { opacity = 0 }, exit = { opacity = 0 },
+    Box {
+      width = 44, height = 44, justify = "center", align = "center",
+      shape = off and "circle" or "cookie9",
+      background = off and style.container_high or style.primary,
+      animate = { shape = style.morph, background = style.soft },
+      Icon { icon(), size = 22, fill = 1, color = off and style.on_variant or style.on_primary },
+    },
+    ui.text(off and "Microphone off" or "Microphone on", { size = 16, weight = "semibold" }),
+  }
+end
 
 return Layer {
   layer = "overlay",
   anchor = "bottom",
   output = "focused",
   margin = { 0, 0, 56, 0 },
-  width = width + 40, height = height + 40,  -- Room for the shadow.
+  width = width + 60, height = height + 60,  -- Room for the shadow.
   input = false,
   namespace = "callia-osd",
   visible = function() return shown.value end,
@@ -76,63 +103,17 @@ return Layer {
   Row {
     id = "pill",
     width = width, height = height,
-    padding = { 0, 16, 0, 8 }, gap = 12,
+    padding = { 0, 16, 0, 12 }, align = "center",
     radius = style.round(height / 2),
-    background = surface,
-    border = 1, border_color = style.outline,
+    background = style.container,
     shadow = style.shadow_high,
-    enter = { opacity = 0, translate_y = 20, scale = 0.94 },
-    exit = { opacity = 0, translate_y = 14, scale = 0.96 },
+    enter = { opacity = 0, translate_y = 24, scale = 0.9 },
+    exit = { opacity = 0, translate_y = 16, scale = 0.94 },
     animate = {
       opacity = ease { duration = 0.16 },
-      translate_y = spring { stiffness = 320, damping = 26 },
-      scale = spring { stiffness = 320, damping = 26 },
+      translate_y = style.slide,
+      scale = style.slide,
     },
-
-    -- The icon, in a circle of the primary color (dimmed when off).
-    Box {
-      id = "badge",
-      width = 36, height = 36, radius = style.round(18),
-      background = function() return muted.value and track or primary end,
-      animate = { background = ease { duration = 0.18 } },
-      Icon {
-        function() return icon() end, size = 18,
-        color = function() return muted.value and on_variant or on_primary end,
-      },
-    },
-
-    function()
-      if kind.value == "microphone" then
-        return Text {
-          muted.value and "Microphone off" or "Microphone on",
-          font = font .. ":semibold", size = 14, color = on_surface, grow = 1,
-        }
-      end
-      return Row {
-        grow = 1, gap = 12,
-        -- The level: a track with a fill that springs to the new value.
-        Box {
-          id = "track",
-          width = bar_width, height = 6, radius = style.round(3), background = track,
-          align = "start",
-          Box {
-            id = "fill",
-            width = math.max(6, bar_width * math.min(level.value, 100) / 100), height = 6, radius = style.round(3),
-            background = muted.value and on_variant or primary,
-            animate = { width = spring { stiffness = 420, damping = 34 }, background = ease { duration = 0.18 } },
-          },
-        },
-        -- Right-aligned in a fixed slot, so the edge stays tidy and the
-        -- pill doesn't shift as the number changes width.
-        Row {
-          width = text_width, justify = "end",
-          Text {
-            muted.value and "Muted" or (level.value .. "%"),
-            font = font .. ":semibold", size = 14,
-            color = muted.value and on_variant or on_surface,
-          },
-        },
-      }
-    end,
+    function() return kind.value == "microphone" and mic_row() or level_row() end,
   },
 }

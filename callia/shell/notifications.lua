@@ -17,6 +17,7 @@ local max_visible = conf.get("notifications", "max_visible", 4) -- Cards on scre
 local history = conf.get("notifications", "history", 100)       -- Kept in the history panel.
 notifications.setup { timeout = timeout, max_visible = max_visible, history = history }
 
+local ui = require "ui"
 local font = style.font
 local width = 380       -- A card.
 local margin = 6        -- From the screen's edge, and below the bar.
@@ -32,10 +33,9 @@ local on_surface = style.on_surface
 local on_variant = style.on_variant
 local primary = style.primary
 local on_primary = style.on_primary
-local layer_hover = callia.alpha(theme.foreground, 0.08)
+local danger = style.danger
 
 local quick = style.quick
-local slide = spring { stiffness = 300, damping = 28 }
 local soft = style.soft
 
 local icons = {
@@ -81,92 +81,78 @@ local function preview(n)
   return n.image and n.category and n.category:find("screenshot") and n.image or nil
 end
 
--- The picture: the image it sent, its icon from the theme, a glyph, or
--- the app's first letter, in a rounded square.
+-- The picture: the image it sent in a rounded square; else its icon from
+-- the theme, a glyph or the app's first letter in a cookie, Material 3
+-- Expressive's shape for an avatar. Critical ones in the danger colours.
 local function picture(n, size, critical)
+  local badge_bg = critical and style.danger_container or style.secondary_container
+  local badge_ink = critical and style.on_danger_container or style.on_secondary_container
   if preview(n) then
-    return Box { width = size, height = size, radius = style.round(size * 0.28), background = callia.alpha(primary, 0.16),
-                 Icon { icons.camera, size = size * 0.5, color = primary } }
+    return Box { width = size, height = size, shape = "cookie9", justify = "center", align = "center",
+                 background = badge_bg, Icon { icons.camera, size = size * 0.5, color = badge_ink } }
   end
-  local file = n.image or (n.icon and apps.icon(n.icon)) or (n.desktop and apps.icon(n.desktop))
-  if file then
+  if n.image then
     return Box {
-      width = size, height = size, radius = style.round(size * 0.28), clip = true,
-      Image { file, width = size, height = size, fit = n.image and "cover" or "contain" },
+      width = size, height = size, radius = style.round(size * 0.32), clip = true,
+      Image { n.image, width = size, height = size, radius = style.round(size * 0.32), fit = "cover" },
     }
   end
-  local glyph = n.icon and glyph_for(n.icon)
-  local tint = critical and theme.urgent or primary
+  local file = (n.icon and apps.icon(n.icon)) or (n.desktop and apps.icon(n.desktop))
+  local glyph = not file and n.icon and glyph_for(n.icon)
   return Box {
-    width = size, height = size, radius = style.round(size * 0.28),
-    background = callia.alpha(tint, 0.16),
-    glyph and Icon { glyph, size = size * 0.5, color = tint }
-      or label(((n.app ~= "" and n.app or n.summary):sub(1, 1)):upper(), size * 0.42, tint, "bold"),
-  }
-end
-
-local function close_button(id, click)
-  return Box {
-    id = id, width = 24, height = 24, radius = style.round(12),
-    hovered = { background = layer_hover }, pressed = { scale = 0.9 },
-    animate = { background = soft, scale = quick },
-    on_click = click,
-    Icon { icons.close, size = 14, color = on_variant },
-  }
-end
-
--- A button that destroys something (its key is "delete") is red.
-local function action_button(n, a)
-  local kind = style.button(a.key == "delete" and "danger" or "tonal")
-  return Box {
-    id = "a" .. n.id .. a.key, grow = 1, height = 34, radius = style.round(17), padding = { 0, 12 },
-    background = kind.background,
-    hovered = { background = kind.hovered }, pressed = { scale = 0.97 },
-    animate = { background = soft, scale = quick },
-    on_click = function() notifications.invoke(n.id, a.key) end,
-    label(a.label, 13, kind.text, "semibold"),
+    width = size, height = size, shape = "cookie9", justify = "center", align = "center", background = badge_bg,
+    file and Image { file, width = size * 0.62, height = size * 0.62, fit = "contain" }
+      or glyph and Icon { glyph, size = size * 0.5, fill = 1, color = badge_ink }
+      or label(((n.app ~= "" and n.app or n.summary):sub(1, 1)):upper(), size * 0.42, badge_ink, "bold"),
   }
 end
 
 local function card(n)
   local critical = n.urgency == "critical"
   local actions = {}
-  for _, a in ipairs(n.actions) do actions[#actions + 1] = action_button(n, a) end
+  for _, a in ipairs(n.actions) do
+    -- One that destroys something (its key is "delete") in the danger colour.
+    actions[#actions + 1] = ui.button { a.label, id = "a" .. n.id .. a.key, size = "small", grow = 1,
+                                        kind = a.key == "delete" and "danger" or "tonal",
+                                        on_click = function() notifications.invoke(n.id, a.key) end }
+  end
+  local background = critical and callia.mix(style.container, style.danger_container, 0.35) or style.container
   return Column {
     id = "n" .. n.id,
-    width = width, padding = pad, gap = 12, radius = style.round(24),
-    background = surface,
-    border = critical and 1.5 or 1,
-    border_color = critical and callia.alpha(theme.urgent, 0.7) or callia.alpha(on_surface, 0.07),
+    width = width, padding = pad, gap = 12, radius = style.round(28),
+    background = background,
+    border = critical and 1.5 or 0, border_color = critical and callia.alpha(danger, 0.6) or nil,
     shadow = style.shadow_high,
     clip = true,
-    hovered = { background = callia.mix(surface, on_surface, 0.03) },
+    hovered = { background = style.hover(background, on_surface) },
+    pressed = { scale = 0.985 },
     cursor = n.default and "pointer" or "default",
     on_click = function(button)
       if button == "right" then notifications.dismiss_all()
       elseif button == "left" and n.default then notifications.invoke(n.id)
       else notifications.dismiss(n.id) end
     end,
-    -- In from the right, out to the right; the rest close up.
-    enter = { opacity = 0, translate_x = 80, scale = 0.96 },
-    exit = { opacity = 0, translate_x = 80, scale = 0.96 },
-    animate = { opacity = ease { duration = 0.2, curve = "out" }, translate_x = slide, scale = slide,
-                background = soft },
+    -- In from the side, out to it; the rest close up.
+    enter = { opacity = 0, translate_x = 90, scale = 0.94 },
+    exit = { opacity = 0, translate_x = 90, scale = 0.94 },
+    animate = { opacity = ease { duration = 0.2, curve = "out" }, translate_x = style.slide, scale = style.slide,
+                background = soft, height = style.slide },
     Row {
       gap = 12, align = "start",
       picture(n, icon_size, critical),
       Column {
         gap = 3, grow = 1,
         Row {
-          gap = 6, height = 20,
-          label(n.app ~= "" and n.app or "Notification", 12, critical and theme.urgent or on_variant, "semibold"),
+          gap = 6, height = 22, align = "center",
+          label(n.app ~= "" and n.app or "Notification", 12, critical and danger or on_variant, "semibold"),
           label("\u{00b7}", 12, on_variant),
           label(when(n.time), 12, on_variant),
           Spacer {},
-          close_button("x" .. n.id, function() notifications.dismiss(n.id) end),
+          ui.icon_button { icons.close, id = "x" .. n.id, size = 28,
+                           on_click = function() notifications.dismiss(n.id) end },
         },
         n.summary ~= "" and Text {
-          n.summary, font = font .. ":bold", size = 15, color = on_surface,
+          n.summary, font = font, weight = 650, size = 15, color = on_surface,
           wrap = true, max_lines = 2, width = text_width,
         } or false,
         n.body ~= "" and Text {
@@ -177,9 +163,10 @@ local function card(n)
       },
     },
     preview(n) and Box {
-      width = width - 2 * pad, height = math.floor((width - 2 * pad) * 9 / 16), radius = style.round(14), clip = true,
+      width = width - 2 * pad, height = math.floor((width - 2 * pad) * 9 / 16), radius = style.round(18), clip = true,
       background = container,
-      Image { preview(n), width = width - 2 * pad, height = math.floor((width - 2 * pad) * 9 / 16), fit = "cover" },
+      Image { preview(n), width = width - 2 * pad, height = math.floor((width - 2 * pad) * 9 / 16),
+              radius = style.round(18), fit = "cover" },
     } or false,
     #actions > 0 and Row { gap = 8, actions } or false,
   }

@@ -25,7 +25,7 @@ local on_surface = style.on_surface
 local on_variant = style.on_variant
 local primary = style.primary
 local on_primary = style.on_primary
-local layer_hover = callia.alpha(theme.foreground, 0.07)
+local layer_hover = callia.alpha(style.on_surface, 0.07)
 
 local quick = style.quick
 local soft = style.soft
@@ -100,7 +100,7 @@ local function picture(n, size)
     }
   end
   local glyph = n.icon and glyph_for(n.icon)
-  local tint = n.urgency == "critical" and theme.urgent or primary
+  local tint = n.urgency == "critical" and style.danger or primary
   return Box {
     width = size, height = size, radius = style.round(size * 0.28), background = callia.alpha(tint, 0.16),
     glyph and Icon { glyph, size = size * 0.5, color = tint }
@@ -158,7 +158,7 @@ local function entry(n)
           gap = 6, height = 20,
           n.unread and Box { width = 7, height = 7, radius = style.round(3.5), background = primary } or false,
           label(n.app ~= "" and n.app or "Notification", 12,
-                n.urgency == "critical" and theme.urgent or on_variant, "semibold"),
+                n.urgency == "critical" and style.danger or on_variant, "semibold"),
           label("\u{00b7}", 12, on_variant),
           label(when(n.time), 12, on_variant),
           Spacer {},
