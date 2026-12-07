@@ -325,15 +325,21 @@ local function tab_bar()
   local items = {}
   for i, t in ipairs(tabs) do
     local on = tab.value == t.id
-    items[i] = Row {
-      id = "tab" .. t.id, grow = 1, height = 34, radius = style.round(17), gap = 6, justify = "center",
-      background = on and primary or clear,
+    -- One pill travels between the tabs (ui.indicator), the labels turning as it comes.
+    items[i] = Box {
+      id = "tab" .. t.id, grow = 1, height = 34, radius = style.round(17),
+      background = clear,
       hovered = not on and { background = layer_hover } or nil,
       animate = { background = soft },
       on_click = function() tab.value = t.id expanded.value = nil end,
-      Icon { t.icon, size = 15, fill = on and 1 or 0, animate = { fill = style.soft },
-           color = on and on_primary or on_variant },
-      label(t.label, 12, on and on_primary or on_variant, "semibold"),
+      on and ui.indicator("tabs:indicator", style.round(17), primary) or nil,
+      Row {
+        id = "tab" .. t.id .. ":content", self = "stretch", gap = 6, justify = "center", align = "center",
+        Icon { t.icon, size = 15, fill = on and 1 or 0, animate = { fill = style.soft, color = soft },
+               color = on and on_primary or on_variant },
+        Text { t.label, font = font .. ":semibold", size = 12, color = on and on_primary or on_variant,
+               animate = { color = ease { duration = 0.3, curve = "in-out" } } },
+      },
     }
   end
   return Row { radius = style.round(21), padding = 4, gap = 2, background = container, items }

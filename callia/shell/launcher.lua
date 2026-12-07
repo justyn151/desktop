@@ -432,14 +432,19 @@ end
 local function row(item, index, chosen)
   local title, sub = texts(item)
   local ink = chosen and style.on_secondary_container or style.on_surface
-  return Row {
-    id = item.id, height = row_height, radius = style.round(chosen and 18 or row_height / 2), padding = { 0, 8 },
-    gap = 14, align = "center", self = "stretch", cursor = "pointer",
-    background = chosen and style.secondary_container or style.clear,
+  -- The secondary container is one indicator that travels from row to row
+  -- as the selection moves (ui.indicator), its corners tighter.
+  return Box {
+    id = item.id, height = row_height, radius = style.round(chosen and 18 or row_height / 2),
+    self = "stretch", cursor = "pointer",
+    background = style.clear,
     hovered = not chosen and { background = style.hover(style.surface, style.on_surface) } or nil,
     enter = style.stagger_from,
     animate = style.stagger(math.min(index, 8), { background = style.soft, radius = style.quick }),
     on_click = function() activate(item) end,
+    chosen and ui.indicator("launcher:indicator", style.round(18), style.secondary_container) or nil,
+    Row {
+    id = item.id .. ":content", self = "stretch", padding = { 0, 8 }, gap = 14, align = "center",
     leading(item, chosen),
     Column {
       grow = 1, gap = 1,
@@ -448,6 +453,7 @@ local function row(item, index, chosen)
                              color = chosen and style.on_secondary_container or style.on_variant }) or false,
     },
     chosen and Icon { icons.enter, size = 18, color = ink, enter = { opacity = 0, translate_x = -6 } } or false,
+    },
   }
 end
 

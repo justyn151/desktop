@@ -124,22 +124,27 @@ local function card(w, i, count)
   local chosen = i == chosen_index(count)
   -- The chosen one: on the secondary container, a little larger, its
   -- corners tighter (Material 3 Expressive's selected shape).
-  return Column {
+  -- The secondary container is one indicator that travels from card to
+  -- card (ui.indicator), across rows too.
+  return Box {
     id = "w" .. w.id,
-    width = card_width, padding = 8, gap = 8, radius = style.round(chosen and 18 or 26),
-    background = chosen and style.secondary_container or clear,
+    width = card_width, radius = style.round(chosen and 18 or 26),
+    background = clear,
     scale = chosen and 1.04 or 1,
     hovered = not chosen and { background = style.hover(style.container, on_surface) } or nil,
     pressed = { scale = 0.97 },
     cursor = "pointer",
     animate = { background = style.soft, scale = style.slide, radius = style.slide },
     on_click = function() selected.value = i commit() end,
+    chosen and ui.indicator("switcher:indicator", style.round(18), style.secondary_container) or nil,
+    Column {
+    id = "w" .. w.id .. ":content", self = "stretch", padding = 8, gap = 8,
     Row {
       gap = 8, align = "center", height = 22, padding = { 0, 4 },
       app and app.icon and Image { app.icon, width = 18, height = 18, fit = "contain" }
         or Icon { icons.window, size = 16, color = on_variant },
       Text { title, font = font .. (chosen and ":semibold" or ""), size = 13,
-             color = chosen and style.on_secondary_container or on_variant,
+             color = chosen and style.on_secondary_container or on_variant, animate = { color = style.soft },
              max_width = card_width - 80, wrap = true, max_lines = 1 },
       Spacer { grow = 1 },
       ui.icon_button { icons.close, id = "close" .. w.id, size = 26, on_click = function() close_window(w) end },
@@ -149,6 +154,7 @@ local function card(w, i, count)
       background = style.container_high, justify = "center", align = "center",
       animate = { radius = style.slide },
       thumbnail(w),
+    },
     },
   }
 end

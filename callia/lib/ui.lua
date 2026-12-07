@@ -21,7 +21,8 @@
 --   ui.time_picker { value = { hour, minute }, on_change, twelve, step, id }
 --   ui.row { title, subtitle, leading, trailing, selected, on_click, id }
 --   ui.section { "Title", ...rows }                  a heading over a grouped list, each row a segment
---   ui.nav { icon, "Label", selected, badge, on_click, id }   a sidebar's entry
+--   ui.nav { icon, "Label", selected, badge, on_click, group, id }   a sidebar's entry; one indicator travels per group
+--   ui.indicator(name, radius, color)                a selection indicator that travels between a group's items
 --   ui.card { kind, on_click, padding, gap, ...children }    kind: filled, elevated, outlined
 --   ui.stat { value, unit, label, icon, progress, kind }     a big number in a tile
 --   ui.empty { icon, title, text, action }           what shows where there's nothing
@@ -120,6 +121,15 @@ local function merge(t, extra)
   for k, v in pairs(extra or {}) do t[k] = v end
   return t
 end
+
+-- A group's selection indicator: built in the chosen item, it travels from
+-- the one chosen before (travel, in C), stretching on the way. Put it first
+-- in a Box, so what's in the item draws over it, and give what comes after
+-- it ids: it comes and goes before them.
+local function indicator(name, radius, color)
+  return Box { travel = name, self = "stretch", radius = radius, background = color }
+end
+ui.indicator = indicator
 
 function ui.text(text, options)
   options = options or {}
@@ -449,8 +459,7 @@ function ui.segmented(t)
       on_click = function() if t.on_change and not chosen then t.on_change(option[1]) end end,
       -- One indicator for the group: built in whichever option is chosen, it
       -- travels there from the last one, stretching on the way.
-      chosen and Box { travel = (t.id or "segmented") .. ":indicator", self = "stretch",
-                       radius = style.round(16), background = style.primary } or nil,
+      chosen and indicator((t.id or "segmented") .. ":indicator", style.round(16), style.primary) or nil,
       -- An id of its own: the indicator before it comes and goes, and the
       -- label's colour has to turn as the indicator arrives, not at once.
       Box { id = id_of(option) .. ":label", padding = { 0, 14 },
@@ -810,20 +819,25 @@ end
 -- secondary container when selected. badge: a count or a word at its end.
 function ui.nav(t)
   local on = t.selected
-  return Row {
-    id = t.id, height = 52, padding = { 0, 20, 0, 16 }, gap = 12, radius = style.round(26), cursor = "pointer",
-    align = "center", self = "stretch",
-    background = on and style.secondary_container or style.clear,
-    hovered = { background = style.hover(on and style.secondary_container or style.surface, style.on_surface) },
+  local base = t.id or "nav"
+  return Box {
+    id = t.id, height = 52, radius = style.round(26), cursor = "pointer", self = "stretch",
+    background = style.clear,
+    hovered = not on and { background = style.hover(style.surface, style.on_surface) } or nil,
     pressed = { scale = 0.97 },
     animate = { background = style.soft, scale = style.quick },
     on_click = t.on_click,
-    Icon { t[1], size = 22, fill = on and 1 or 0, animate = { fill = style.soft },
-           color = on and style.on_secondary_container or style.on_variant },
-    ui.text(t[2], { size = 14, weight = on and "semibold" or "medium", grow = 1,
-                    color = on and style.on_secondary_container or style.on_variant }),
-    t.badge and ui.text(tostring(t.badge), { size = 12, weight = "semibold",
-                                             color = on and style.on_secondary_container or style.on_variant }) or false,
+    -- group: the entries one indicator travels between ("nav" by default).
+    on and indicator((t.group or "nav") .. ":indicator", style.round(26), style.secondary_container) or nil,
+    Row {
+      id = base .. ":content", self = "stretch", padding = { 0, 20, 0, 16 }, gap = 12, align = "center",
+      Icon { t[1], size = 22, fill = on and 1 or 0, animate = { fill = style.soft, color = style.soft },
+             color = on and style.on_secondary_container or style.on_variant },
+      ui.text(t[2], { size = 14, weight = on and "semibold" or "medium", grow = 1, animate = { color = style.soft },
+                      color = on and style.on_secondary_container or style.on_variant }),
+      t.badge and ui.text(tostring(t.badge), { size = 12, weight = "semibold",
+                                               color = on and style.on_secondary_container or style.on_variant }) or false,
+    },
   }
 end
 
@@ -930,13 +944,15 @@ function ui.rail(t)
       on_click = function() if t.on_change and not on then t.on_change(item[1]) end end,
       Box {
         width = 56, height = 32, radius = style.round(16), justify = "center", align = "center",
-        background = on and style.secondary_container or style.clear,
-        hovered = { background = style.hover(on and style.secondary_container or style.surface, style.on_surface) },
+        background = style.clear,
+        hovered = not on and { background = style.hover(style.surface, style.on_surface) } or nil,
         pressed = { scale = 0.94 },
         animate = { background = style.soft, scale = style.quick },
-        Icon { item[2], size = 24, fill = on and 1 or 0, animate = { fill = style.soft },
+        on and indicator((t.id or "rail") .. ":indicator", style.round(16), style.secondary_container) or nil,
+        Icon { item[2], id = (t.id or "rail") .. ":" .. tostring(item[1]) .. ":icon", size = 24, fill = on and 1 or 0,
+               animate = { fill = style.soft, color = style.soft },
                color = on and style.on_secondary_container or style.on_variant },
-        item[4] and Box { translate_x = 14, translate_y = -10, min_width = 16, height = 16, padding = { 0, 4 },
+        item[4] and Box { id = (t.id or "rail") .. ":" .. tostring(item[1]) .. ":badge", translate_x = 14, translate_y = -10, min_width = 16, height = 16, padding = { 0, 4 },
                           radius = 8, background = style.danger, justify = "center", align = "center",
                           ui.text(tostring(item[4]), { size = 10, weight = "bold", color = style.on_danger }) } or false,
       },
@@ -964,10 +980,13 @@ function ui.nav_bar(t)
       on_click = function() if t.on_change and not on then t.on_change(item[1]) end end,
       Box {
         width = 64, height = 32, radius = style.round(16), justify = "center", align = "center",
-        background = on and style.secondary_container or style.clear,
-        hovered = { background = style.hover(on and style.secondary_container or style.container, style.on_surface) },
+        background = style.clear,
+        hovered = not on and { background = style.hover(style.container, style.on_surface) } or nil,
         animate = { background = style.soft },
-        Icon { item[2], size = 24, fill = on and 1 or 0, color = on and style.on_secondary_container or style.on_variant },
+        on and indicator((t.id or "navbar") .. ":indicator", style.round(16), style.secondary_container) or nil,
+        Icon { item[2], id = (t.id or "navbar") .. ":" .. tostring(item[1]) .. ":icon", size = 24, fill = on and 1 or 0,
+               animate = { fill = style.soft, color = style.soft },
+               color = on and style.on_secondary_container or style.on_variant },
       },
       ui.text(item[3], { size = 12, weight = on and "bold" or "medium", color = on and style.on_surface or style.on_variant }),
     }

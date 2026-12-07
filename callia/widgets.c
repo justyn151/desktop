@@ -589,14 +589,15 @@ static void travel_place(Node *node, const struct travel *travel)
    edge it moves towards leads and the one behind follows on a softer
    spring, so it stretches on the way and gathers up when it lands, as
    Material 3 Expressive's indicators do. */
-static bool travel_step(Widgets *widgets, Node *node, double dt)
+static bool travel_step(Widgets *widgets, Node *node, float scrolled, double dt)
 {
     bool created;
     struct travel *travel = travel_get(widgets, node->travel, &created);
     if (!travel)
         return false;
     travel->generation = widgets->generation;
-    float edge[4] = {node->x, node->y, node->x + node->w, node->y + node->h};
+    /* In the scrolled content's terms: scrolling isn't travelling. */
+    float edge[4] = {node->x, node->y + scrolled, node->x + node->w, node->y + node->h + scrolled};
     if (!created) {
         bool moved = false;
         for (int i = 0; i < 4; ++i) {
@@ -684,7 +685,7 @@ static bool rows_built(const Widgets *widgets, const Node *node)
     return last < first || (low <= first && high >= last);
 }
 
-static int after(Widgets *widgets, Node *node, const Node *parent, double dt, double scale)
+static int after(Widgets *widgets, Node *node, const Node *parent, double dt, double scale, float scrolled)
 {
     int result = 0;
     if (node->ghost)
@@ -697,10 +698,11 @@ static int after(Widgets *widgets, Node *node, const Node *parent, double dt, do
         settle_input(widgets, node, scale);
     if (parent && node->anim && node->anim->position.kind != ANIM_NONE && slide(widgets, node, parent, dt))
         result |= WIDGETS_MOVING;
-    if (node->travel && travel_step(widgets, node, dt))
+    if (node->travel && travel_step(widgets, node, scrolled, dt))
         result |= WIDGETS_MOVING;
+    float inside = scrolled + (node->kind == NODE_SCROLL ? node->scroll_y : 0);
     for (int i = 0; i < node->child_count; ++i)
-        result |= after(widgets, node->children[i], node, dt, scale);
+        result |= after(widgets, node->children[i], node, dt, scale, inside);
     return result;
 }
 
@@ -710,7 +712,7 @@ int widgets_after_layout(Widgets *widgets, Node *root, double now, double scale)
     dt = dt < 0 ? 0 : dt > 0.1 ? 0.1 : dt;
     widgets->slide_last = now;
     widgets->generation++;
-    int result = after(widgets, root, NULL, dt, scale);
+    int result = after(widgets, root, NULL, dt, scale, 0);
     /* Slides of widgets that went are forgotten. */
     size_t kept = 0;
     for (size_t i = 0; i < widgets->slide_count; ++i) {
