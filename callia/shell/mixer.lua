@@ -65,13 +65,10 @@ end
 -- the mixer's surface (what the bars leave of the output); the card grows
 -- out of it and shrinks back into it, past the surface's edge into the
 -- bar, fading as it goes so nothing lingers there.
-local origin = nil
+local origin = state(nil)
 
-callia.on_message(function(what, which, x, y, w, h, right, bottom)
-  if (what == "toggle" or what == "show") and not open.value then
-    origin = x and { x = tonumber(x), y = tonumber(y), width = tonumber(w), height = tonumber(h),
-                     right = tonumber(right), bottom = tonumber(bottom) } or nil
-  end
+callia.on_message(function(what, which, ...)
+  if (what == "toggle" or what == "show") and not open.value then origin.value = ui.origin(...) end
   if what == "toggle" then
     open.value = not open.value
   elseif what == "show" then
@@ -388,18 +385,9 @@ end
 
 local function from_origin(leaving)
   local floating = compositor.mode() == "floating"
-  if style.reduced_motion then return { opacity = 0 } end
-  local o = origin
-  if not o then
-    return { opacity = 0, scale = 0.9, translate_y = floating and 12 or -12 }
-  end
-  -- The card's right edge is 6 from the output's, its bottom (floating) or
-  -- top 6 from that edge: move its corner onto the chip's.
-  return {
-    width = o.width, height = o.height, radius = o.height / 2, opacity = leaving and 0 or nil,
-    translate_x = 6 - o.right,
-    translate_y = floating and (6 - o.bottom) or (o.y - 6),
-  }
+  local at = floating and { right = 6, bottom = 6 } or { right = 6, top = 6 }
+  return ui.grow_from(origin.value, at, leaving)
+         or { opacity = 0, scale = 0.9, translate_y = floating and 12 or -12 }
 end
 
 return Layer {
@@ -423,6 +411,7 @@ return Layer {
     Column {
       id = "card",
       width = width, padding = pad, gap = 14, radius = style.round(28),
+      align = "start", -- While it's narrower than its content, the content's corner shows.
       background = surface,
       border = 1, border_color = style.outline,
       shadow = style.shadow_high,

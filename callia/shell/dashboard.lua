@@ -79,10 +79,16 @@ local function show()
   player.showing("dashboard", true)
 end
 
-callia.on_message(function(what, which)
+-- What opened it, when it says (ui.from: a chip on the bar): the card grows
+-- out of it and shrinks back into it.
+local origin = state(nil)
+
+callia.on_message(function(what, which, ...)
   if what == "toggle" then
-    if open.value then close() else show() end
+    -- toggle's words after it are where the chip is.
+    if open.value then close() else origin.value = ui.origin(which, ...) show() end
   elseif what == "show" then
+    if not open.value then origin.value = ui.origin(...) end
     show()
     if which then go(which) end
   elseif what == "hide" then
@@ -454,23 +460,44 @@ return Layer {
     Column {
       id = "card",
       width = width, padding = pad, gap = 10, radius = style.round(32),
+      align = "start", -- While it's narrower than its content, the content's corner shows.
       -- The surface, its top tinted with the primary, so the panel has light.
       background = style.surface,
       gradient = { callia.mix(style.surface, style.primary, 0.12), style.surface, angle = 90 },
       border = 1, border_color = style.outline, shadow = style.shadow_high,
       clip = true,
       on_click = function() end,
-      -- Grows out of the bar's corner, where the status is, and back into it.
+      -- Grows out of the chip that opened it and shrinks back into it
+      -- (Material's container transform); out of the bar's corner when
+      -- nothing said where it came from.
       origin_x = 1, origin_y = function() return floating() and 1 or 0 end,
-      enter = function() return { opacity = 0, scale = 0.88, translate_y = floating() and 16 or -16 } end,
-      exit = function() return { opacity = 0, scale = 0.92, translate_y = floating() and 12 or -12 } end,
+      enter = function()
+        local at = floating() and { right = 6, bottom = 6 } or { right = 6, top = 6 }
+        return ui.grow_from(origin.value, at)
+               or { opacity = 0, scale = 0.88, translate_y = floating() and 16 or -16 }
+      end,
+      exit = function()
+        local at = floating() and { right = 6, bottom = 6 } or { right = 6, top = 6 }
+        return ui.grow_from(origin.value, at, true)
+               or { opacity = 0, scale = 0.92, translate_y = floating() and 12 or -12 }
+      end,
       animate = {
-        opacity = ease { duration = 0.2, curve = "out" },
-        scale = style.slide, translate_y = style.slide,
+        -- Going out it fades, gone by the time it's small; coming in from a
+        -- chip it's opaque from the start.
+        opacity = ease { duration = 0.22, curve = "in" },
+        scale = style.slide, translate_x = style.slide, translate_y = style.slide,
+        width = style.slide, radius = style.slide,
         height = spring { stiffness = 380, damping = 36 },
       },
-      body,
-      footer,
+      -- The content at its own width, so it doesn't reflow as the card
+      -- grows: the card clips it, and it fades in.
+      Column {
+        id = "content", width = width - 2 * pad, gap = 10,
+        enter = { opacity = 0 }, exit = { opacity = 0 },
+        animate = { opacity = ease { duration = 0.18, curve = "out" } },
+        body,
+        footer,
+      },
     },
   },
 }

@@ -28,6 +28,7 @@
 --   ui.empty { icon, title, text, action }           what shows where there's nothing
 --   ui.rail { items = { { value, icon, "Label", badge } }, value, on_change, top }
 --   ui.nav_bar { items, value, on_change }           the rail as a row, at a narrow window's foot
+--   ui.from(id), ui.origin(...), ui.grow_from(origin, at, leaving)   a panel growing out of what opened it
 --   ui.sheet { title, side, width, on_close, ...children }   a side panel over a scrim
 --   ui.keys { ["ctrl+q"] = quit, Escape = close }   shortcuts, as an on_key
 --   ui.surface(kind, function() ... end)            build what's on a surface of this kind
@@ -630,7 +631,9 @@ function ui.menu(t)
           background = item.selected and style.secondary_container or style.clear,
           hovered = not item.disabled and { background = style.hover(item.selected and style.secondary_container
                                                                      or style.container, style.on_surface) } or nil,
-          animate = { background = style.soft },
+          -- The rows come in one after another as it unfolds.
+          enter = style.stagger_from,
+          animate = style.stagger(math.min(i, 8), { background = style.soft }),
           on_click = not item.disabled and function()
             open.value = false
             if item.on_click then item.on_click() end
@@ -644,12 +647,17 @@ function ui.menu(t)
         }
       end
     end
+    -- It unfolds from the edge that touches what opened it.
+    local place = t.place or "below"
+    local from_x = place == "right" and 0 or place == "left" and 1 or 0.5
+    local from_y = place == "above" and 1 or (place == "below" and 0 or 0.5)
     return Popup {
-      place = t.place or "below", offset = t.offset or 4,
+      place = place, offset = t.offset or 4, origin_x = from_x, origin_y = from_y,
       on_close = function() open.value = false end,
       min_width = t.width or 200, padding = 6, gap = 2, radius = style.round(16),
       background = style.container, shadow = style.shadow,
-      enter = { opacity = 0, scale = 0.92, translate_y = -6 }, exit = { opacity = 0, scale = 0.96 },
+      enter = { opacity = 0, scale = 0.86, translate_y = place == "above" and 6 or place == "below" and -6 or 0 },
+      exit = { opacity = 0, scale = 0.94 },
       animate = { opacity = ease { duration = 0.14, curve = "out" }, scale = style.quick, translate_y = style.quick },
       rows,
     }
@@ -1008,6 +1016,40 @@ function ui.nav_bar(t)
     }
   end
   return Row { id = t.id, self = "stretch", background = t.background or style.container, items }
+end
+
+-- Material's container transform: a panel that grows out of what opened it
+-- and shrinks back into it. The opener sends ui.from(id) with its message
+-- (where that widget is, in the area the bars leave, as six numbers); the
+-- panel reads them back with ui.origin(...) and makes its card's enter and
+-- exit with ui.grow_from(origin, at, leaving), at saying where the card's
+-- corner sits in that area: { right = 6, top = 6 } or { right = 6, bottom = 6 }
+-- (and origin_x, origin_y on the card that corner). The card animates width,
+-- height, radius, translate_x and translate_y; its content keeps its own
+-- width and fades, so it doesn't reflow as the card grows. nil when there's
+-- no origin: the panel's own enter then.
+function ui.from(id)
+  local b = callia.bounds(id)
+  if not b then return end
+  local a = b.area
+  return b.x - a.x, b.y - a.y, b.width, b.height,
+         a.x + a.width - (b.x + b.width), a.y + a.height - (b.y + b.height)
+end
+
+function ui.origin(x, y, w, h, right, bottom)
+  if not (x and tonumber(x)) then return nil end
+  return { x = tonumber(x), y = tonumber(y), width = tonumber(w), height = tonumber(h),
+           right = tonumber(right), bottom = tonumber(bottom) }
+end
+
+function ui.grow_from(o, at, leaving)
+  if style.reduced_motion then return { opacity = 0 } end
+  if not o then return nil end
+  return {
+    width = o.width, height = o.height, radius = o.height / 2, opacity = leaving and 0 or nil,
+    translate_x = at.left and (o.x - at.left) or (at.right - o.right),
+    translate_y = at.bottom and (at.bottom - o.bottom) or (o.y - (at.top or 0)),
+  }
 end
 
 -- A side sheet: a panel along the side (right, or left) of a full-screen

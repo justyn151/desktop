@@ -122,7 +122,8 @@ end
 local function closing(f, keep)
   return function(...) hide_panels(keep) return f(...) end
 end
-local function dashboard() callia.send("dashboard", "toggle") end
+-- The dashboard grows out of the chip that opened it.
+local function dashboard(from) callia.send("dashboard", "toggle", ui.from(from)) end
 
 -- What the pointer is over, for chips that say more on hover.
 local hovering = {
@@ -256,7 +257,7 @@ local function bluetooth_chip()
     id = "bluetooth",
     on_hover = hover("bluetooth"),
     on_click = closing(function(button)
-      if button == "right" then bluetooth.set_powered(not bluetooth.powered) else dashboard() end
+      if button == "right" then bluetooth.set_powered(not bluetooth.powered) else dashboard("bluetooth") end
     end, "dashboard"),
     Icon { icon, size = 16, fill = 1, color = bluetooth.powered and on_surface or on_variant },
     hovering.bluetooth.value and label(text, { enter = { opacity = 0 } }) or nil,
@@ -280,7 +281,7 @@ local function network_chip()
     id = "network",
     on_hover = hover("network"),
     on_click = closing(function(button)
-      if button == "right" then network.set_wifi(not network.wifi.enabled) else dashboard() end
+      if button == "right" then network.set_wifi(not network.wifi.enabled) else dashboard("network") end
     end, "dashboard"),
     Icon { icon, size = 16, fill = 1, color = network.connected and on_surface or on_variant },
     hovering.network.value and label(text, { enter = { opacity = 0 } }) or nil,
@@ -296,7 +297,7 @@ local function volume_chip()
     id = "volume",
     -- Muting with the dashboard open leaves it open, to show it.
     on_click = closing(function(button)
-      if button == "right" then audio.toggle_muted() else dashboard() end
+      if button == "right" then audio.toggle_muted() else dashboard("volume") end
     end, "dashboard"),
     on_scroll = function(steps) audio.change_volume(-steps * 0.05) end,
     -- Muted: the crossed speaker, dimmed like the other off states.
@@ -319,7 +320,7 @@ local function battery_chip()
   return chip {
     id = "battery",
     on_hover = hover("battery"),
-    on_click = closing(function(button) if button ~= "right" then dashboard() end end, "dashboard"),
+    on_click = closing(function(button) if button ~= "right" then dashboard("battery") end end, "dashboard"),
     background = low and callia.alpha(danger, 0.2) or nil,
     -- The battery glyphs stand upright, 7 px wide in a 16 px square: boxed
     -- to their own width, so the chip isn't wider on both sides than the rest.
@@ -348,7 +349,7 @@ local function media_pill()
     enter = { opacity = 0 }, exit = { opacity = 0 },
     animate = { width = style.slide, background = soft, scale = quick, opacity = soft },
     on_click = closing(function(button)
-      if button == "right" then media.next() else dashboard() end
+      if button == "right" then media.next() else dashboard("media") end
     end, "dashboard"),
     on_scroll = function(steps) if steps > 0 then media.next() else media.previous() end end,
     Box {
