@@ -1,6 +1,6 @@
 # Restructure roadmap
 
-Plan for reorganising this repository now that callia is the shell and livia is on its way to replacing dwl. Written 2026-12-06. The programs callia has replaced move to `legacy/`, the rest is grouped by what it is, and the root gets one Makefile and a README that describe the desktop as it is now rather than the dwl session it started as.
+Plan for reorganising this repository now that callia is the shell and livia is on its way to replacing dwl. Written 2026-12-06. Steps 1, 2, 4 and 5 done 2026-12-07; step 3, step 6 and moving the base system's recipes into `legacy/lfsdev/` (which waits for `pkg deps`) are still to do. The programs callia has replaced move to `legacy/`, the rest is grouped by what it is, and the root gets one Makefile and a README that describe the desktop as it is now rather than the dwl session it started as.
 
 ## Why
 
