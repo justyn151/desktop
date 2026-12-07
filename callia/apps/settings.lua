@@ -53,7 +53,7 @@ local icons = {
   windows = "select_window", screenshots = "screenshot_region", devices = "devices", about = "info",
   glass = "blur_on", blur = "blur_medium", tint = "format_color_fill", opacity = "opacity", corners = "rounded_corner",
   font = "match_case", mono = "code", motion = "animation", speed = "speed",
-  shape = "interests", numbers = "123", height = "height", clock = "schedule", seconds = "timer",
+  shape = "interests", numbers = "123", height = "height", titles = "title", clock = "schedule", seconds = "timer",
   dnd = "do_not_disturb_on", timer = "timer", stack = "stacks", history = "history",
   image = "image", fit = "fit_screen", colour = "format_color_fill", folder = "folder", subfolders = "folder_open",
   gaps = "padding", inner = "border_inner", outer = "border_outer", smart = "auto_awesome",
@@ -346,6 +346,13 @@ local function bar()
                    subtitle = function(on) return on and "Each workspace's number in its dot" or "Plain dots" end,
                    on = function() return get("callia", "bar", "workspace_numbers", false) end,
                    set = function(on) set("callia", "bar", "workspace_numbers", tostring(on)) end },
+      switch_row { id = "titles", title = "Window titles", icon = icons.titles,
+                   subtitle = function(on)
+                     return (on and "Each window's icon and title" or "Each window's app icon alone")
+                       .. " in the taskbar (floating mode)"
+                   end,
+                   on = function() return get("callia", "bar", "titles", true) end,
+                   set = function(on) set("callia", "bar", "titles", tostring(on)) end },
       choice_row { id = "height", title = "Height", icon = icons.height,
                    options = { { "30", "Compact" }, { "34", "Normal" }, { "40", "Tall" } },
                    value = function() return get("callia", "bar", "height", 34) end,

@@ -175,6 +175,9 @@ already has the session, callia says so on stderr and leaves it be;
   workspace_numbers = false
   # The bar's height: 30, 34 or 40 in Settings.
   height = 34
+  # The taskbar's windows (livia's floating mode) with their titles, or
+  # false for each app's icon alone.
+  titles = true
   # 24 or 12, and whether the clock shows seconds.
   hours = 24
   seconds = false

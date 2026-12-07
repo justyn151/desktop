@@ -23,6 +23,7 @@ local height = conf.get("bar", "height", 34)                         -- The bar'
 local workspace_numbers = conf.get("bar", "workspace_numbers", false) -- Each workspace's number in its dot, or plain dots.
 local capsules = conf.get("bar", "layout", "island") == "capsules"   -- One island, or a capsule per group.
 local taskbar_height = conf.get("bar", "taskbar_height", 44)       -- The taskbar's, in floating mode.
+local titles = conf.get("bar", "titles", true)                     -- The taskbar's windows with titles, or icons alone.
 local time_format = (conf.get("bar", "hours", 24) == 12 and "%-I:%M" or "%H:%M")
   .. (conf.get("bar", "seconds", false) and ":%S" or "")
   .. (conf.get("bar", "hours", 24) == 12 and " %p" or "")
@@ -405,8 +406,9 @@ local function window_button(w)
   local ink = w.minimized and on_variant or on_surface
   return Column {
     id = "win" .. w.id,
-    height = button_height, padding = { 0, 10 }, gap = 0, radius = style.round(12),
-    justify = "center",
+    height = button_height, width = not titles and button_height or nil,
+    padding = { 0, titles and 10 or 0 }, gap = 0, radius = style.round(12),
+    justify = "center", align = not titles and "center" or nil,
     background = urgent and callia.alpha(theme.urgent, 0.32)
       or w.focused and container or clear,
     hovered = not w.focused and { background = layer_hover } or nil,
@@ -424,8 +426,8 @@ local function window_button(w)
       app and app.icon and Image { app.icon, width = 20, height = 20, fit = "contain",
                                    opacity = w.minimized and 0.55 or 1 }
         or Icon { icons.window, size = 18, color = ink },
-      Text { title, font = font .. (w.focused and ":semibold" or ""), size = 13, color = ink,
-             max_width = 180, wrap = true, max_lines = 1 },
+      titles and Text { title, font = font .. (w.focused and ":semibold" or ""), size = 13, color = ink,
+                        max_width = 180, wrap = true, max_lines = 1 } or nil,
     },
     -- Under it: a pill, long for the focused window, a dot for the others,
     -- none when minimized.
