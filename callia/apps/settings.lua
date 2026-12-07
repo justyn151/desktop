@@ -1371,6 +1371,10 @@ end
 local title_of = {}
 for _, page in ipairs(pages) do title_of[page[1]] = page[2] end
 
+-- CALLIA_SETTINGS_PAGE=bar callia app settings opens on that page (the launcher does).
+local asked = os.getenv("CALLIA_SETTINGS_PAGE")
+if asked and title_of[asked] then current.value = asked end
+
 return Window {
   title = "Settings",
   app_id = "callia.settings",
