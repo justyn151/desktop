@@ -14,6 +14,18 @@ wall publishes the wallpaper palette in `$XDG_CACHE_HOME/wall/colors.conf`, or `
 | `desk_palette_load(path, &palette)` | Read the ten roles from `[colors]` as `0xRRGGBB` values. Return 0, an `errno` value, or `EINVAL` for a missing role, duplicate or bad color. Unknown keys and sections are ignored so wall can add roles without breaking readers. |
 | `desk_role_name(role)` | The key for a `DESK_*` role, such as `selection_background`. |
 
+## Material colour
+
+Built with `-DDESK_MATERIAL` (and `-lm`): Material 3's colours, from the algorithm Google publishes as material-color-utilities (Apache-2.0), written again here.
+
+| Function | Purpose |
+|---|---|
+| `desk_hct_from_rgb(rgb)` | A colour in HCT: CAM16's hue and chroma, L*'s tone. |
+| `desk_hct_to_rgb(hue, chroma, tone)` | The sRGB colour of that hue and tone with as much of the chroma as sRGB holds. |
+| `desk_scheme(seed, variant, dark, roles)` | Every Material role (`DESK_M3_*`) for a seed: `DESK_SCHEME_TONAL_SPOT`, `_NEUTRAL`, `_VIBRANT`, `_EXPRESSIVE` or `_MONOCHROME`. About 0.6 ms. |
+| `desk_scheme_seed(colors, population, count)` | The seed among an image's colours, scored as Material's quantizer scores them; `0x4285f4` when none has chroma. |
+| `desk_scheme_role_name(role)`, `desk_scheme_variant_name(v)`, `desk_scheme_variant_from_name(name)` | The keys wall writes in `[light]` and `[dark]`, and the variants' names. |
+
 ## Watching files
 
 `desk_watch_open` watches a file that is replaced atomically, which is how wall writes the palette. It watches the file's directory, or the nearest existing ancestor until the directory appears. Poll `watch.fd` for `POLLIN`, then call `desk_watch_changed(&watch, revents)`, which drains the events and returns whether the file may have changed. Close it with `desk_watch_close`.

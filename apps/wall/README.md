@@ -78,6 +78,8 @@ theme = dark
 method = kmeans
 samples = 4096
 contrast = 4.5
+variant = tonal_spot
+seed = auto
 ```
 
 | Option | Behavior |
@@ -87,12 +89,16 @@ contrast = 4.5
 | `method` | Use `kmeans`. |
 | `samples` | Set a limit from 1 through 32,768 pixels. |
 | `contrast` | Set a minimum contrast ratio from 1.0 through 21.0. Text roles use at least 3.0. |
+| `variant` | The Material scheme's kind: `tonal_spot` (Material's default), `neutral`, `vibrant`, `expressive` or `monochrome`. |
+| `seed` | `auto` takes the scheme's seed from the wallpaper; a `#RRGGBB` color uses that one instead. |
 
 The extractor samples a deterministic grid spread over the original decoded image. It skips fully transparent samples and composites partially transparent samples over `[wallpaper] background`. K-means clusters the visible samples in Oklab using farthest-first initialization, up to eight clusters, and at most 16 iterations. Cluster population, lightness, and saturation determine the base and accent colors. Monochrome images yield tonal variations. A solid wallpaper or a sample with no visible pixels uses the configured background as its source color.
 
 The generator measures contrast using sRGB relative luminance. It adjusts foreground, accent, highlight, urgent, and selection text to meet the effective target against their respective backgrounds. The selection background is also separated from the main background. Muted colors and borders use lower contrast targets to preserve hierarchy. Higher contrast targets can move some colors toward black or white.
 
 The palette is written atomically to `$XDG_CACHE_HOME/wall/colors.conf`, or `$HOME/.cache/wall/colors.conf` when `XDG_CACHE_HOME` is unset, empty, or relative. Sessions using the same cache directory share the file. Its INI section is `[colors]`, and each value is a six-digit `#RRGGBB` color. The keys are `background`, `foreground`, `accent`, `highlight`, `muted`, `selection_background`, `selection_foreground`, `border_active`, `border_inactive`, and `urgent`.
+
+After `[colors]` come Material 3's schemes, light and dark both, whatever `theme` says. `[scheme]` names the `seed` and the `variant`; `[light]` and `[dark]` each hold every Material role: `primary`, `on_primary`, `primary_container`, `on_primary_container`, `inverse_primary`, the same for `secondary`, `tertiary` and `error`, `background`, `on_background`, `surface`, `surface_dim`, `surface_bright`, `surface_container_lowest`, `_low`, `surface_container`, `_high` and `_highest`, `on_surface`, `surface_variant`, `on_surface_variant`, `outline`, `outline_variant`, `inverse_surface`, `inverse_on_surface`, `scrim` and `shadow`. The seed is the clusters' color that scores best as Material's quantizer scores colors: one with real chroma that much of the image shares; Google's blue, `#4285f4`, when none has chroma. desk makes the schemes from it (HCT and the tonal palettes, written from material-color-utilities' published algorithm); every role keeps within one step per channel of Material's own. Every text role meets 4.5:1 against its surface in both modes. Readers of `[colors]` stop at the next section, so older ones keep working.
 
 ```sh
 ./wall --colors

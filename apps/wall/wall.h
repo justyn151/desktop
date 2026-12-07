@@ -49,6 +49,9 @@ struct color_config {
     enum color_theme theme;
     unsigned samples;
     double contrast;
+    int variant;    /* enum desk_scheme_variant. */
+    bool fixed_seed; /* seed is the configured one, not the wallpaper's. */
+    uint32_t seed;
 };
 
 enum palette_role {
@@ -65,8 +68,15 @@ enum palette_role {
     PALETTE_COUNT,
 };
 
+/* Material 3's roles, as many as desk's DESK_M3_ROLE_COUNT. */
+#define SCHEME_ROLES 36
+
 struct palette {
     uint32_t rgb[PALETTE_COUNT];
+    bool scheme; /* light and dark are made. */
+    uint32_t seed;
+    int variant;
+    uint32_t light[SCHEME_ROLES], dark[SCHEME_ROLES];
 };
 
 #define WALL_PATH_MAX 4095

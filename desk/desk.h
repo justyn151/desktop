@@ -42,6 +42,85 @@ char *desk_palette_path(void);
    Return 0, an errno value when the file can't be read, or EINVAL. */
 int desk_palette_load(const char *path, DeskPalette *palette);
 
+/* Material colour: HCT, tonal palettes and Material 3's colour roles, from
+   the algorithm Google publishes as material-color-utilities (Apache-2.0),
+   written again here. wall publishes both schemes in colors.conf's [light]
+   and [dark]. */
+enum desk_scheme_role {
+    DESK_M3_PRIMARY,
+    DESK_M3_ON_PRIMARY,
+    DESK_M3_PRIMARY_CONTAINER,
+    DESK_M3_ON_PRIMARY_CONTAINER,
+    DESK_M3_INVERSE_PRIMARY,
+    DESK_M3_SECONDARY,
+    DESK_M3_ON_SECONDARY,
+    DESK_M3_SECONDARY_CONTAINER,
+    DESK_M3_ON_SECONDARY_CONTAINER,
+    DESK_M3_TERTIARY,
+    DESK_M3_ON_TERTIARY,
+    DESK_M3_TERTIARY_CONTAINER,
+    DESK_M3_ON_TERTIARY_CONTAINER,
+    DESK_M3_ERROR,
+    DESK_M3_ON_ERROR,
+    DESK_M3_ERROR_CONTAINER,
+    DESK_M3_ON_ERROR_CONTAINER,
+    DESK_M3_BACKGROUND,
+    DESK_M3_ON_BACKGROUND,
+    DESK_M3_SURFACE,
+    DESK_M3_SURFACE_DIM,
+    DESK_M3_SURFACE_BRIGHT,
+    DESK_M3_SURFACE_CONTAINER_LOWEST,
+    DESK_M3_SURFACE_CONTAINER_LOW,
+    DESK_M3_SURFACE_CONTAINER,
+    DESK_M3_SURFACE_CONTAINER_HIGH,
+    DESK_M3_SURFACE_CONTAINER_HIGHEST,
+    DESK_M3_ON_SURFACE,
+    DESK_M3_SURFACE_VARIANT,
+    DESK_M3_ON_SURFACE_VARIANT,
+    DESK_M3_OUTLINE,
+    DESK_M3_OUTLINE_VARIANT,
+    DESK_M3_INVERSE_SURFACE,
+    DESK_M3_INVERSE_ON_SURFACE,
+    DESK_M3_SCRIM,
+    DESK_M3_SHADOW,
+    DESK_M3_ROLE_COUNT
+};
+
+enum desk_scheme_variant {
+    DESK_SCHEME_TONAL_SPOT, /* Material's default: calm, the seed's hue. */
+    DESK_SCHEME_NEUTRAL,    /* Nearly grey. */
+    DESK_SCHEME_VIBRANT,    /* The seed's hue at full colour. */
+    DESK_SCHEME_EXPRESSIVE, /* The hues turned away from the seed's. */
+    DESK_SCHEME_MONOCHROME, /* Grey. */
+    DESK_SCHEME_VARIANT_COUNT
+};
+
+typedef struct {
+    double hue;    /* Degrees, 0 to 360. */
+    double chroma; /* 0 to about 150. */
+    double tone;   /* L*, 0 (black) to 100 (white). */
+} DeskHct;
+
+/* A colour (0xRRGGBB) in HCT, and the sRGB colour nearest to an HCT one:
+   its hue and tone kept, its chroma lowered until it's in sRGB. */
+DeskHct desk_hct_from_rgb(uint32_t rgb);
+uint32_t desk_hct_to_rgb(double hue, double chroma, double tone);
+
+/* The role's key in colors.conf ("primary_container"), and a variant's name
+   ("tonal_spot") and back: -1 for a name that isn't one. */
+const char *desk_scheme_role_name(enum desk_scheme_role role);
+const char *desk_scheme_variant_name(enum desk_scheme_variant variant);
+int desk_scheme_variant_from_name(const char *name);
+
+/* Every role of the scheme for seed, light or dark. */
+void desk_scheme(uint32_t seed, enum desk_scheme_variant variant, bool dark, uint32_t roles[DESK_M3_ROLE_COUNT]);
+
+/* The seed among an image's colours, each with how many pixels it stands
+   for, scored as Material's quantizer scores them (a colourful hue that
+   much of the image shares); Google's blue, 0x4285f4, when none is
+   colourful enough. */
+uint32_t desk_scheme_seed(const uint32_t *colors, const size_t *population, size_t count);
+
 /* Watch a file that is replaced atomically. When its directory doesn't exist
    yet, the nearest existing ancestor is watched until it appears. */
 typedef struct {

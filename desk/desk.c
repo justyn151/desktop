@@ -124,6 +124,401 @@ int desk_palette_load(const char *path, DeskPalette *palette)
     return 0;
 }
 
+#ifdef DESK_MATERIAL
+/* Material colour. CAM16 under Material's viewing conditions (sRGB's white,
+   an average surround, a background of L* 50), HCT on it (CAM16's hue and
+   chroma, L*'s tone), the tonal palettes and Material 3's roles, from
+   material-color-utilities' published algorithm. */
+
+#include <math.h>
+
+#define DEG_TO_RAD (M_PI / 180.0)
+
+static double srgb_linear(int channel)
+{
+    double c = channel / 255.0;
+    return 100.0 * (c <= 0.040449936 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4));
+}
+
+static int srgb_channel(double linear)
+{
+    double c = linear / 100.0;
+    double v = c <= 0.0031308 ? c * 12.92 : 1.055 * pow(c, 1.0 / 2.4) - 0.055;
+    long rounded = lround(v * 255.0);
+    return rounded < 0 ? 0 : rounded > 255 ? 255 : (int)rounded;
+}
+
+static double lab_f(double t)
+{
+    const double e = 216.0 / 24389.0, kappa = 24389.0 / 27.0;
+    return t > e ? cbrt(t) : (kappa * t + 16.0) / 116.0;
+}
+
+static double lab_inverse_f(double ft)
+{
+    const double e = 216.0 / 24389.0, kappa = 24389.0 / 27.0;
+    double cube = ft * ft * ft;
+    return cube > e ? cube : (116.0 * ft - 16.0) / kappa;
+}
+
+static double y_from_lstar(double lstar) { return 100.0 * lab_inverse_f((lstar + 16.0) / 116.0); }
+static double lstar_from_y(double y) { return 116.0 * lab_f(y / 100.0) - 16.0; }
+
+static uint32_t gray_from_lstar(double lstar)
+{
+    double y = y_from_lstar(lstar);
+    int c = srgb_channel(y);
+    return (uint32_t)c << 16 | (uint32_t)c << 8 | (uint32_t)c;
+}
+
+static double rgb_lstar(uint32_t rgb)
+{
+    double r = srgb_linear(rgb >> 16 & 0xff), g = srgb_linear(rgb >> 8 & 0xff), b = srgb_linear(rgb & 0xff);
+    return lstar_from_y(0.2126 * r + 0.7152 * g + 0.0722 * b);
+}
+
+static struct {
+    bool ready;
+    double n, aw, nbb, ncb, c, nc, fl, fl_root, z;
+    double rgb_d[3];
+} viewing;
+
+static void viewing_make(void)
+{
+    if (viewing.ready)
+        return;
+    const double white[3] = {95.047, 100.0, 108.883};
+    double la = 200.0 / M_PI * y_from_lstar(50.0) / 100.0;
+    double rw = white[0] * 0.401288 + white[1] * 0.650173 + white[2] * -0.051461;
+    double gw = white[0] * -0.250268 + white[1] * 1.204414 + white[2] * 0.045854;
+    double bw = white[0] * -0.002079 + white[1] * 0.048952 + white[2] * 0.953127;
+    double f = 0.8 + 2.0 / 10.0; /* An average surround. */
+    double c = f >= 0.9 ? 0.59 + (0.69 - 0.59) * ((f - 0.9) * 10.0) : 0.525 + (0.59 - 0.525) * ((f - 0.8) * 10.0);
+    double d = f * (1.0 - (1.0 / 3.6) * exp((-la - 42.0) / 92.0));
+    d = d < 0 ? 0 : d > 1 ? 1 : d;
+    double rgb_w[3] = {rw, gw, bw};
+    for (int i = 0; i < 3; ++i)
+        viewing.rgb_d[i] = d * (100.0 / rgb_w[i]) + 1.0 - d;
+    double k = 1.0 / (5.0 * la + 1.0), k4 = k * k * k * k, k4f = 1.0 - k4;
+    double fl = k4 * la + 0.1 * k4f * k4f * cbrt(5.0 * la);
+    double n = y_from_lstar(50.0) / white[1];
+    double z = 1.48 + sqrt(n);
+    double nbb = 0.725 / pow(n, 0.2);
+    double rgb_a[3];
+    for (int i = 0; i < 3; ++i) {
+        double af = pow(fl * viewing.rgb_d[i] * rgb_w[i] / 100.0, 0.42);
+        rgb_a[i] = 400.0 * af / (af + 27.13);
+    }
+    viewing.aw = (2.0 * rgb_a[0] + rgb_a[1] + 0.05 * rgb_a[2]) * nbb;
+    viewing.n = n, viewing.nbb = nbb, viewing.ncb = nbb, viewing.c = c, viewing.nc = f;
+    viewing.fl = fl, viewing.fl_root = pow(fl, 0.25), viewing.z = z;
+    viewing.ready = true;
+}
+
+struct cam {
+    double hue, chroma, j, jstar, astar, bstar;
+};
+
+static struct cam cam_from_rgb(uint32_t rgb)
+{
+    viewing_make();
+    double r = srgb_linear(rgb >> 16 & 0xff), g = srgb_linear(rgb >> 8 & 0xff), b = srgb_linear(rgb & 0xff);
+    double x = 0.41233895 * r + 0.35762064 * g + 0.18051042 * b;
+    double y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    double z = 0.01932141 * r + 0.11916382 * g + 0.95034478 * b;
+    double cone[3] = {
+        0.401288 * x + 0.650173 * y - 0.051461 * z,
+        -0.250268 * x + 1.204414 * y + 0.045854 * z,
+        -0.002079 * x + 0.048952 * y + 0.953127 * z,
+    };
+    double a_[3];
+    for (int i = 0; i < 3; ++i) {
+        double d = viewing.rgb_d[i] * cone[i];
+        double af = pow(viewing.fl * fabs(d) / 100.0, 0.42);
+        a_[i] = copysign(400.0 * af / (af + 27.13), d);
+    }
+    double a = (11.0 * a_[0] - 12.0 * a_[1] + a_[2]) / 11.0;
+    double bb = (a_[0] + a_[1] - 2.0 * a_[2]) / 9.0;
+    double u = (20.0 * a_[0] + 20.0 * a_[1] + 21.0 * a_[2]) / 20.0;
+    double p2 = (40.0 * a_[0] + 20.0 * a_[1] + a_[2]) / 20.0;
+    double hue = atan2(bb, a) / DEG_TO_RAD;
+    hue = hue < 0 ? hue + 360.0 : hue >= 360.0 ? hue - 360.0 : hue;
+    double ac = p2 * viewing.nbb;
+    double j = 100.0 * pow(ac / viewing.aw, viewing.c * viewing.z);
+    double hue_prime = hue < 20.14 ? hue + 360.0 : hue;
+    double e_hue = 0.25 * (cos(hue_prime * DEG_TO_RAD + 2.0) + 3.8);
+    double p1 = 50000.0 / 13.0 * e_hue * viewing.nc * viewing.ncb;
+    double t = p1 * hypot(a, bb) / (u + 0.305);
+    double alpha = pow(t, 0.9) * pow(1.64 - pow(0.29, viewing.n), 0.73);
+    double chroma = alpha * sqrt(j / 100.0);
+    double m = chroma * viewing.fl_root;
+    double mstar = 1.0 / 0.0228 * log1p(0.0228 * m);
+    return (struct cam){
+        .hue = hue, .chroma = chroma, .j = j,
+        .jstar = (1.0 + 100.0 * 0.007) * j / (1.0 + 0.007 * j),
+        .astar = mstar * cos(hue * DEG_TO_RAD), .bstar = mstar * sin(hue * DEG_TO_RAD),
+    };
+}
+
+/* CAM16's J, C, h back to sRGB; false when it's outside sRGB (clamped). */
+static bool cam_to_rgb(double j, double chroma, double hue, uint32_t *rgb)
+{
+    viewing_make();
+    double alpha = chroma == 0.0 || j == 0.0 ? 0.0 : chroma / sqrt(j / 100.0);
+    double t = pow(alpha / pow(1.64 - pow(0.29, viewing.n), 0.73), 1.0 / 0.9);
+    double h = hue * DEG_TO_RAD;
+    double e_hue = 0.25 * (cos(h + 2.0) + 3.8);
+    double ac = viewing.aw * pow(j / 100.0, 1.0 / viewing.c / viewing.z);
+    double p1 = e_hue * (50000.0 / 13.0) * viewing.nc * viewing.ncb;
+    double p2 = ac / viewing.nbb;
+    double hs = sin(h), hc = cos(h);
+    double gamma = 23.0 * (p2 + 0.305) * t / (23.0 * p1 + 11.0 * t * hc + 108.0 * t * hs);
+    double a = gamma * hc, b = gamma * hs;
+    double ra[3] = {
+        (460.0 * p2 + 451.0 * a + 288.0 * b) / 1403.0,
+        (460.0 * p2 - 891.0 * a - 261.0 * b) / 1403.0,
+        (460.0 * p2 - 220.0 * a - 6300.0 * b) / 1403.0,
+    };
+    double f[3];
+    for (int i = 0; i < 3; ++i) {
+        double base = 27.13 * fabs(ra[i]) / (400.0 - fabs(ra[i]));
+        base = base > 0 ? base : 0;
+        f[i] = copysign(100.0 / viewing.fl * pow(base, 1.0 / 0.42), ra[i]) / viewing.rgb_d[i];
+    }
+    double x = 1.86206786 * f[0] - 1.01125463 * f[1] + 0.14918677 * f[2];
+    double y = 0.38752654 * f[0] + 0.62144744 * f[1] - 0.00897398 * f[2];
+    double z = -0.01584150 * f[0] - 0.03412294 * f[1] + 1.04996444 * f[2];
+    double lin[3] = {
+        3.2413774792388685 * x - 1.5376652402851851 * y - 0.49885366846268053 * z,
+        -0.9691452513005321 * x + 1.8758853451067872 * y + 0.04156585616912061 * z,
+        0.05562093689691305 * x - 0.20395524564742123 * y + 1.0571799111220335 * z,
+    };
+    bool inside = true;
+    for (int i = 0; i < 3; ++i)
+        inside = inside && lin[i] >= -0.01 && lin[i] <= 100.01;
+    *rgb = (uint32_t)srgb_channel(lin[0]) << 16 | (uint32_t)srgb_channel(lin[1]) << 8 | (uint32_t)srgb_channel(lin[2]);
+    return inside;
+}
+
+static double cam_distance(struct cam a, struct cam b)
+{
+    double dj = a.jstar - b.jstar, da = a.astar - b.astar, db = a.bstar - b.bstar;
+    return 1.41 * pow(sqrt(dj * dj + da * da + db * db), 0.63);
+}
+
+/* The colour of this hue and chroma whose L* is tone, searching CAM16's J;
+   false when no such colour is in sRGB. */
+static bool find_by_j(double hue, double chroma, double tone, uint32_t *found)
+{
+    double low = 0.0, high = 100.0, best_dl = 1000.0, best_de = 1000.0;
+    bool any = false;
+    while (fabs(low - high) > 0.01) {
+        double mid = low + (high - low) / 2.0;
+        uint32_t clipped;
+        cam_to_rgb(mid, chroma, hue, &clipped);
+        double lstar = rgb_lstar(clipped);
+        double dl = fabs(tone - lstar);
+        if (dl < 0.2) {
+            struct cam got = cam_from_rgb(clipped);
+            uint32_t back;
+            cam_to_rgb(got.j, got.chroma, hue, &back);
+            double de = cam_distance(got, cam_from_rgb(back));
+            if (de <= 1.0 && (dl < best_dl || de < best_de)) {
+                best_dl = dl, best_de = de, *found = clipped, any = true;
+            }
+        }
+        if (best_dl == 0.0 && best_de == 0.0)
+            break;
+        if (lstar < tone)
+            low = mid;
+        else
+            high = mid;
+    }
+    return any;
+}
+
+DeskHct desk_hct_from_rgb(uint32_t rgb)
+{
+    struct cam cam = cam_from_rgb(rgb & 0xffffff);
+    return (DeskHct){cam.hue, cam.chroma, rgb_lstar(rgb & 0xffffff)};
+}
+
+uint32_t desk_hct_to_rgb(double hue, double chroma, double tone)
+{
+    if (chroma < 1.0 || round(tone) <= 0.0 || round(tone) >= 100.0)
+        return gray_from_lstar(tone);
+    hue = fmod(hue, 360.0);
+    hue = hue < 0 ? hue + 360.0 : hue;
+    /* The chroma asked for, or the most of it sRGB has at this hue and tone. */
+    uint32_t answer = 0, attempt;
+    if (find_by_j(hue, chroma, tone, &attempt))
+        return attempt;
+    double low = 0.0, high = chroma, mid = chroma / 2.0;
+    bool any = false;
+    while (fabs(low - high) >= 0.4) {
+        if (find_by_j(hue, mid, tone, &attempt)) {
+            answer = attempt, any = true;
+            low = mid;
+        } else {
+            high = mid;
+        }
+        mid = low + (high - low) / 2.0;
+    }
+    return any ? answer : gray_from_lstar(tone);
+}
+
+static const char *const scheme_role_names[DESK_M3_ROLE_COUNT] = {
+    "primary", "on_primary", "primary_container", "on_primary_container", "inverse_primary",
+    "secondary", "on_secondary", "secondary_container", "on_secondary_container",
+    "tertiary", "on_tertiary", "tertiary_container", "on_tertiary_container",
+    "error", "on_error", "error_container", "on_error_container",
+    "background", "on_background", "surface", "surface_dim", "surface_bright",
+    "surface_container_lowest", "surface_container_low", "surface_container",
+    "surface_container_high", "surface_container_highest",
+    "on_surface", "surface_variant", "on_surface_variant", "outline", "outline_variant",
+    "inverse_surface", "inverse_on_surface", "scrim", "shadow",
+};
+
+static const char *const scheme_variant_names[DESK_SCHEME_VARIANT_COUNT] = {
+    "tonal_spot", "neutral", "vibrant", "expressive", "monochrome",
+};
+
+const char *desk_scheme_role_name(enum desk_scheme_role role)
+{
+    return role < DESK_M3_ROLE_COUNT ? scheme_role_names[role] : NULL;
+}
+
+const char *desk_scheme_variant_name(enum desk_scheme_variant variant)
+{
+    return variant < DESK_SCHEME_VARIANT_COUNT ? scheme_variant_names[variant] : NULL;
+}
+
+int desk_scheme_variant_from_name(const char *name)
+{
+    for (int i = 0; i < DESK_SCHEME_VARIANT_COUNT; ++i) {
+        if (strcmp(name, scheme_variant_names[i]) == 0)
+            return i;
+    }
+    return -1;
+}
+
+/* A hue turned by the rotation for the range the seed's hue is in, as
+   Material's vibrant and expressive schemes turn their secondary and
+   tertiary. */
+static double rotated_hue(double hue, const double rotations[9])
+{
+    static const double hues[9] = {0, 41, 61, 101, 131, 181, 251, 301, 360};
+    for (int i = 0; i < 8; ++i) {
+        if (hues[i] <= hue && hue < hues[i + 1])
+            return fmod(hue + rotations[i] + 360.0, 360.0);
+    }
+    return hue;
+}
+
+struct tonal {
+    double hue, chroma;
+};
+
+void desk_scheme(uint32_t seed, enum desk_scheme_variant variant, bool dark, uint32_t roles[DESK_M3_ROLE_COUNT])
+{
+    DeskHct source = desk_hct_from_rgb(seed);
+    double h = source.hue;
+    struct tonal p, s, t, n, nv, e = {25.0, 84.0};
+    switch (variant) {
+    case DESK_SCHEME_NEUTRAL:
+        p = (struct tonal){h, 12}, s = (struct tonal){h, 8}, t = (struct tonal){h, 16};
+        n = (struct tonal){h, 2}, nv = (struct tonal){h, 2};
+        break;
+    case DESK_SCHEME_VIBRANT: {
+        static const double secondary[9] = {18, 15, 10, 12, 15, 18, 15, 12, 12};
+        static const double tertiary[9] = {35, 30, 20, 25, 30, 35, 30, 25, 25};
+        p = (struct tonal){h, 200}, s = (struct tonal){rotated_hue(h, secondary), 24};
+        t = (struct tonal){rotated_hue(h, tertiary), 32};
+        n = (struct tonal){h, 10}, nv = (struct tonal){h, 12};
+        break;
+    }
+    case DESK_SCHEME_EXPRESSIVE: {
+        static const double secondary[9] = {45, 95, 45, 20, 45, 90, 45, 45, 45};
+        static const double tertiary[9] = {120, 120, 20, 45, 20, 15, 20, 120, 120};
+        p = (struct tonal){fmod(h + 240.0, 360.0), 40}, s = (struct tonal){rotated_hue(h, secondary), 24};
+        t = (struct tonal){rotated_hue(h, tertiary), 32};
+        n = (struct tonal){fmod(h + 15.0, 360.0), 8}, nv = (struct tonal){fmod(h + 15.0, 360.0), 12};
+        break;
+    }
+    case DESK_SCHEME_MONOCHROME:
+        p = s = t = n = nv = (struct tonal){h, 0};
+        break;
+    default: /* Tonal spot. */
+        p = (struct tonal){h, 36}, s = (struct tonal){h, 16}, t = (struct tonal){fmod(h + 60.0, 360.0), 24};
+        n = (struct tonal){h, 6}, nv = (struct tonal){h, 8};
+        break;
+    }
+    /* Each role: its palette, and its tone in light and in dark. */
+    static const struct {
+        char palette; /* p s t e n v */
+        unsigned char light, dark;
+    } tones[DESK_M3_ROLE_COUNT] = {
+        [DESK_M3_PRIMARY] = {'p', 40, 80}, [DESK_M3_ON_PRIMARY] = {'p', 100, 20},
+        [DESK_M3_PRIMARY_CONTAINER] = {'p', 90, 30}, [DESK_M3_ON_PRIMARY_CONTAINER] = {'p', 10, 90},
+        [DESK_M3_INVERSE_PRIMARY] = {'p', 80, 40},
+        [DESK_M3_SECONDARY] = {'s', 40, 80}, [DESK_M3_ON_SECONDARY] = {'s', 100, 20},
+        [DESK_M3_SECONDARY_CONTAINER] = {'s', 90, 30}, [DESK_M3_ON_SECONDARY_CONTAINER] = {'s', 10, 90},
+        [DESK_M3_TERTIARY] = {'t', 40, 80}, [DESK_M3_ON_TERTIARY] = {'t', 100, 20},
+        [DESK_M3_TERTIARY_CONTAINER] = {'t', 90, 30}, [DESK_M3_ON_TERTIARY_CONTAINER] = {'t', 10, 90},
+        [DESK_M3_ERROR] = {'e', 40, 80}, [DESK_M3_ON_ERROR] = {'e', 100, 20},
+        [DESK_M3_ERROR_CONTAINER] = {'e', 90, 30}, [DESK_M3_ON_ERROR_CONTAINER] = {'e', 10, 90},
+        [DESK_M3_BACKGROUND] = {'n', 98, 6}, [DESK_M3_ON_BACKGROUND] = {'n', 10, 90},
+        [DESK_M3_SURFACE] = {'n', 98, 6}, [DESK_M3_SURFACE_DIM] = {'n', 87, 6},
+        [DESK_M3_SURFACE_BRIGHT] = {'n', 98, 24},
+        [DESK_M3_SURFACE_CONTAINER_LOWEST] = {'n', 100, 4}, [DESK_M3_SURFACE_CONTAINER_LOW] = {'n', 96, 10},
+        [DESK_M3_SURFACE_CONTAINER] = {'n', 94, 12}, [DESK_M3_SURFACE_CONTAINER_HIGH] = {'n', 92, 17},
+        [DESK_M3_SURFACE_CONTAINER_HIGHEST] = {'n', 90, 22},
+        [DESK_M3_ON_SURFACE] = {'n', 10, 90}, [DESK_M3_SURFACE_VARIANT] = {'v', 90, 30},
+        [DESK_M3_ON_SURFACE_VARIANT] = {'v', 30, 80}, [DESK_M3_OUTLINE] = {'v', 50, 60},
+        [DESK_M3_OUTLINE_VARIANT] = {'v', 80, 30},
+        [DESK_M3_INVERSE_SURFACE] = {'n', 20, 90}, [DESK_M3_INVERSE_ON_SURFACE] = {'n', 95, 20},
+        [DESK_M3_SCRIM] = {'n', 0, 0}, [DESK_M3_SHADOW] = {'n', 0, 0},
+    };
+    for (int i = 0; i < DESK_M3_ROLE_COUNT; ++i) {
+        struct tonal palette = tones[i].palette == 'p' ? p : tones[i].palette == 's' ? s
+                             : tones[i].palette == 't' ? t : tones[i].palette == 'e' ? e
+                             : tones[i].palette == 'n' ? n : nv;
+        roles[i] = desk_hct_to_rgb(palette.hue, palette.chroma, dark ? tones[i].dark : tones[i].light);
+    }
+}
+
+uint32_t desk_scheme_seed(const uint32_t *colors, const size_t *population, size_t count)
+{
+    double hue_population[360] = {0}, total = 0;
+    DeskHct *hct = calloc(count ? count : 1, sizeof *hct);
+    if (!hct)
+        return 0x4285f4;
+    for (size_t i = 0; i < count; ++i) {
+        hct[i] = desk_hct_from_rgb(colors[i]);
+        hue_population[(int)lround(hct[i].hue) % 360] += (double)population[i];
+        total += (double)population[i];
+    }
+    /* Each hue's share with its neighbours, 14° below and 15° above. */
+    double excited[360] = {0};
+    for (int hue = 0; hue < 360 && total > 0; ++hue) {
+        for (int j = hue - 14; j < hue + 16; ++j)
+            excited[hue] += hue_population[(j + 360) % 360] / total;
+    }
+    double best_score = -INFINITY;
+    uint32_t best = 0x4285f4;
+    for (size_t i = 0; i < count; ++i) {
+        double proportion = excited[(int)lround(hct[i].hue) % 360];
+        if (hct[i].chroma < 5.0 || proportion <= 0.01)
+            continue;
+        double score = proportion * 100.0 * 0.7 + (hct[i].chroma - 48.0) * (hct[i].chroma < 48.0 ? 0.1 : 0.3);
+        if (score > best_score)
+            best_score = score, best = colors[i] & 0xffffff;
+    }
+    free(hct);
+    return best;
+}
+#endif
+
 /* File watching */
 
 static void watch_arm(DeskWatch *watch)

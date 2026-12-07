@@ -10,7 +10,7 @@ PACKAGES = wayland-client wayland-cursor libpng libjpeg freetype2 fontconfig xkb
 PKG_CFLAGS = $(shell $(PKG_CONFIG) --cflags $(PACKAGES))
 PKG_LIBS = $(shell $(PKG_CONFIG) --libs $(PACKAGES))
 CFLAGS ?= -O2
-WALL_CFLAGS = -std=c11 -Wall -Wextra -Wpedantic -DDESK_IMAGE -I$(DESK)
+WALL_CFLAGS = -std=c11 -Wall -Wextra -Wpedantic -DDESK_IMAGE -DDESK_MATERIAL -I$(DESK)
 DESK = ../../desk
 
 LAYER_XML = $(WLR_PROTOCOLS_DIR)/unstable/wlr-layer-shell-unstable-v1.xml

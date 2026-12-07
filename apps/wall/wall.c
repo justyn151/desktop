@@ -54,7 +54,8 @@
 #define MAX_COLOR_SAMPLES 32768
 #define COLOR_CLUSTERS 8
 #define COLOR_ITERATIONS 16
-#define PALETTE_TEXT_SIZE 512
+#define PALETTE_TEXT_SIZE 8192
+_Static_assert(SCHEME_ROLES == DESK_M3_ROLE_COUNT, "wall.h's SCHEME_ROLES follows desk");
 
 static const unsigned char bundled_config[] = {
 #include "default-config.h"
@@ -68,7 +69,7 @@ static const struct config default_config = {
         .enabled = true, .type = TRANSITION_RANDOM, .easing = EASE_IN_OUT,
         .duration_ms = 350, .fps = 60, .effects = ALL_TRANSITION_EFFECTS,
     },
-    .colors = {.theme = THEME_DARK, .samples = 4096, .contrast = 4.5},
+    .colors = {.theme = THEME_DARK, .samples = 4096, .contrast = 4.5, .variant = DESK_SCHEME_TONAL_SPOT},
 };
 
 static const struct browser_config default_browser = {
@@ -358,6 +359,21 @@ static bool color_setting(struct color_config *config, const char *key, const ch
         if (errno || end == value || *end || count < 1 || count > MAX_COLOR_SAMPLES)
             return false;
         config->samples = (unsigned)count;
+    } else if (!strcmp(key, "variant")) {
+        int variant = desk_scheme_variant_from_name(value);
+        if (variant < 0)
+            return false;
+        config->variant = variant;
+    } else if (!strcmp(key, "seed")) {
+        if (!strcmp(value, "auto")) {
+            config->fixed_seed = false;
+        } else {
+            uint32_t seed;
+            if (!parse_background(value, &seed))
+                return false;
+            config->fixed_seed = true;
+            config->seed = seed;
+        }
     } else if (!strcmp(key, "contrast")) {
         char *end;
         errno = 0;
@@ -982,6 +998,23 @@ static bool generate_palette(const struct image *image, uint32_t background,
         sampled = 1;
     }
     semantic_palette(palette, clusters, count, sampled, config, linear);
+    /* Material's schemes, light and dark, from the colour that scores best
+       among the clusters, or the one wall.conf names. */
+    uint32_t seed = config->seed;
+    if (!config->fixed_seed) {
+        uint32_t colors[COLOR_CLUSTERS];
+        size_t population[COLOR_CLUSTERS];
+        for (size_t i = 0; i < count; ++i) {
+            colors[i] = palette_tone(clusters[i].center, clusters[i].center.l, 1);
+            population[i] = clusters[i].population;
+        }
+        seed = desk_scheme_seed(colors, population, count);
+    }
+    palette->scheme = true;
+    palette->seed = seed;
+    palette->variant = config->variant;
+    desk_scheme(seed, (enum desk_scheme_variant)config->variant, false, palette->light);
+    desk_scheme(seed, (enum desk_scheme_variant)config->variant, true, palette->dark);
     return true;
 }
 
@@ -1229,6 +1262,27 @@ static size_t format_palette(const struct palette *palette, char text[PALETTE_TE
             return 0;
         used += (size_t)length;
     }
+    if (!palette->scheme)
+        return used;
+    int length = snprintf(text + used, PALETTE_TEXT_SIZE - used, "\n[scheme]\nseed = #%06x\nvariant = %s\n",
+                          (unsigned)palette->seed, desk_scheme_variant_name(palette->variant));
+    if (length < 0 || (size_t)length >= PALETTE_TEXT_SIZE - used)
+        return 0;
+    used += (size_t)length;
+    for (int mode = 0; mode < 2; ++mode) {
+        const uint32_t *roles = mode ? palette->dark : palette->light;
+        length = snprintf(text + used, PALETTE_TEXT_SIZE - used, "\n[%s]\n", mode ? "dark" : "light");
+        if (length < 0 || (size_t)length >= PALETTE_TEXT_SIZE - used)
+            return 0;
+        used += (size_t)length;
+        for (int i = 0; i < SCHEME_ROLES; ++i) {
+            length = snprintf(text + used, PALETTE_TEXT_SIZE - used, "%s = #%06x\n",
+                              desk_scheme_role_name(i), (unsigned)roles[i]);
+            if (length < 0 || (size_t)length >= PALETTE_TEXT_SIZE - used)
+                return 0;
+            used += (size_t)length;
+        }
+    }
     return used;
 }
 
@@ -1252,7 +1306,7 @@ static bool save_palette(const struct palette *palette)
 
 static bool parse_theme_palette(FILE *file, uint32_t rgb[PALETTE_COUNT])
 {
-    char text[1025];
+    static char text[PALETTE_TEXT_SIZE + 1];
     size_t length = fread(text, 1, sizeof text, file);
     if (length == sizeof text || !feof(file) || ferror(file) || memchr(text, '\0', length))
         return false;
@@ -1272,6 +1326,8 @@ static bool parse_theme_palette(FILE *file, uint32_t rgb[PALETTE_COUNT])
             section = true;
             continue;
         }
+        if (*key == '[')
+            break; /* [scheme], [light] and [dark] follow [colors]. */
         char *value = strchr(key, '=');
         if (!value)
             return false;
@@ -2278,7 +2334,8 @@ static bool outputs_available(struct app *app)
 static bool same_color_settings(const struct color_config *a, const struct color_config *b)
 {
     return a->enabled == b->enabled && a->theme == b->theme &&
-           a->samples == b->samples && a->contrast == b->contrast;
+           a->samples == b->samples && a->contrast == b->contrast && a->variant == b->variant &&
+           a->fixed_seed == b->fixed_seed && (!a->fixed_seed || a->seed == b->seed);
 }
 
 static void publish_pending_palette(struct app *app)
@@ -3257,10 +3314,21 @@ static int saved_palette_command(void)
         } else {
             struct palette palette;
             bool valid = parse_theme_palette(file, palette.rgb);
+            if (valid) {
+                /* All of it, the schemes too. */
+                char copy[4096];
+                size_t got;
+                rewind(file);
+                result = EXIT_SUCCESS;
+                while ((got = fread(copy, 1, sizeof copy, file)) > 0) {
+                    if (fwrite(copy, 1, got, stdout) != got)
+                        result = EXIT_FAILURE;
+                }
+                if (ferror(file) || fflush(stdout) == EOF)
+                    result = EXIT_FAILURE;
+            }
             fclose(file);
-            if (valid)
-                result = print_palette(&palette);
-            else
+            if (!valid)
                 fprintf(stderr, "wall: %s: invalid generated palette\n", path);
         }
     }

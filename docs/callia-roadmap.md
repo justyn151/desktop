@@ -434,6 +434,7 @@ The base the rest stands on.
 - **The mode belongs to callia, not wall:** `[style] mode = dark | light | auto`; `auto` by sunset and sunrise (a fixed time, or the location from settings) or by the wallpaper's brightness. Switching crossfades every component's colours with the `soft` motion.
 - The mode reaches everything else: the portal's `org.freedesktop.appearance color-scheme` (GTK, Qt, Firefox and Electron follow it), the GTK theme's `gtk.css` colours from the scheme, and desk's apps through the shared palette.
 - `style.lua` reads the real roles; `tone()` and the containers mixed from background to foreground go.
+- Done (2026-12-07): the scheme in desk (`DESK_MATERIAL`: HCT, the five variants, the seed's score; within one step per channel of Material's own, against its published values) and wall writing `[scheme]`, `[light]` and `[dark]` after `[colors]`, with `variant` and `seed` in wall.conf. 20 wallpapers × 5 variants × both modes: 4,600 text pairs, none under 4.5:1 (the worst 5.4).
 - **Done when:** five wallpapers give schemes whose pairs all pass 4.5:1 for text in both modes; switching mode changes the shell, a GTK app and Firefox within a second; desk's apps and deal still read their palette.
 
 ### 1.3: Fonts and icons
