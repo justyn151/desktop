@@ -206,10 +206,8 @@ local workspaces = Row {
 
 local clock_chip = chip {
   id = "clock",
-  -- In a capsule of its own, room around it; on the taskbar, next to the
-  -- status without a background between them, spaced as the status chips are
-  -- on that side and with room before the bar's end on the other.
-  padding = function() return taskbar_mode() and { 0, 14, 0, 9 } or { 0, 14 } end,
+  -- Even on both sides, so its hover highlight sits centred on the time.
+  padding = { 0, 12 },
   gap = 8,
   background = not capsules and container or nil,
   hovered = not capsules and { background = tone(0.16) } or nil,

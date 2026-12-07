@@ -245,11 +245,12 @@ through these. Each is explained in its
 | `users` | `avatars`, `list`, `name` (a field) | `avatars` |
 | `middle`, `top_left`, `top_right`, `bottom_left`, `bottom_right` | What shows there, in order: `clock`, `date`, `hostname`, `battery`, `layout`, `session`, `power`, `greeting`; `none` for nothing | `clock, date`; `hostname`; `battery, layout, session`; none; `power` |
 | `palette` | `desktop` (callia's), `user` (the chosen user's), `fixed` | `user` |
-| `background_color`, `foreground_color`, `accent_color`, `danger_color` | The `fixed` palette | |
+| `accent_color` | The `fixed` palette's seed: every colour is Material 3's scheme grown from it, as the desktop's is | |
+| `mode` | `dark` or `light`: the scheme's | `dark` |
 | `font`, `clock_font`, `clock_size`, `date_size`, `text_size` | Fonts (fontconfig names) and sizes in pixels | the desktop's sans, 88, 20, 15 |
 | `roundness` | 0 square, 1 the desktop's, 2 rounder | 1 |
 | `glass` | The login box on frosted glass | `false` |
-| `avatar_shape`, `avatar_size` | `circle`, `rounded`, `square`; pixels | `circle`, 96 |
+| `avatar_shape`, `avatar_size` | `circle`, `rounded`, `square`, `cookie` (initials in Material's cookie; a picture stays round); pixels | `circle`, 96 |
 | `entrance` | `rise`, `fade`, `scale`, `none` | `rise` |
 | `switch` | Choosing another user: `fade`, `slide`, `none` | `fade` |
 | `shake` | The fields shaking at a wrong password | `true` |

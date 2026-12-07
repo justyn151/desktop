@@ -41,10 +41,11 @@ local roundness = number("roundness", 1)
 local quick, soft = style.quick, style.soft
 local function round(r) return r * roundness end
 
+-- Material Symbols, by name.
 local icons = {
-  session = "\u{f0379}", keyboard = "\u{f030c}", chevron = "\u{f0140}", check = "\u{f012c}",
-  suspend = "\u{f0904}", reboot = "\u{f0709}", poweroff = "\u{f0425}", caps = "\u{f0632}",
-  battery = "\u{f0079}", charging = "\u{f0084}",
+  session = "desktop_windows", keyboard = "keyboard", chevron = "expand_more", check = "check",
+  suspend = "bedtime", reboot = "restart_alt", poweroff = "power_settings_new", caps = "keyboard_capslock",
+  battery = "battery_full", charging = "battery_charging_full", go = "arrow_forward",
 }
 
 -- The users, once: who's there doesn't change while the screen is up.
@@ -71,39 +72,39 @@ local switch = state(0) -- The same for a user changing, with switch = slide.
 local dip = state(1)    -- The fields' opacity, dipped for switch = fade.
 local menu = state(nil) -- "session" or "layout" while its menu is open.
 
--- The colours: the desktop's, the chosen user's, or fixed ones, with the
--- rest made from them as `style` makes the desktop's.
+-- The colours: Material 3's scheme grown from one seed, as the desktop's
+-- is: the chosen user's accent (when they share their colours), the
+-- desktop's, or accent_color; dark or light as mode says.
 local palette_mode = choice("palette", "user", { "desktop", "user", "fixed" })
-local desktop = { theme.background, theme.foreground, theme.accent, theme.danger }
-local fixed = {
-  option("background_color", desktop[1]), option("foreground_color", desktop[2]),
-  option("accent_color", desktop[3]), option("danger_color", desktop[4]),
-}
+local dark = choice("mode", "dark", { "dark", "light" }) == "dark"
+local desktop_seed = theme.primary or style.primary
 
 local palettes = {}
-local function make(bg, fg, accent, danger)
-  local function tone(level) return callia.mix(bg, fg, level) end
-  return {
-    bg = bg, fg = fg, accent = accent, danger = danger, tone = tone,
-    container = tone(0.10), container_high = tone(0.14), surface = tone(0.05),
-    variant = callia.alpha(fg, 0.62), outline = callia.alpha(fg, 0.08), hover = callia.alpha(fg, 0.08),
-    clear = callia.alpha(fg, 0), glass = callia.alpha(tone(0.04), 0.45),
-  }
+local function make(seed)
+  local s = callia.scheme(seed, dark)
+  -- The names the theme draws with.
+  s.bg, s.fg, s.accent, s.on_accent, s.danger = s.surface, s.on_surface, s.primary, s.on_primary, s.error
+  s.variant = s.on_surface_variant
+  s.container, s.container_high = s.surface_container, s.surface_container_high
+  s.outline = s.outline_variant
+  s.hover = callia.alpha(s.on_surface, 0.08)
+  s.clear = callia.alpha(s.on_surface, 0)
+  s.glass = callia.alpha(s.surface_container, 0.55)
+  s.tone = function(level) return callia.mix(s.surface, s.on_surface, level) end
+  return s
 end
 
 local function colors()
-  local base, key = palette_mode == "fixed" and fixed or desktop, palette_mode
-  if palette_mode == "user" then
+  local seed, key = desktop_seed, "desktop"
+  if palette_mode == "fixed" then
+    seed, key = option("accent_color", desktop_seed), "fixed"
+  elseif palette_mode == "user" then
     local person = find_user(user.value)
     local p = person and person.palette
-    if p and p.background and p.foreground then
-      base = { p.background, p.foreground, p.accent or p.highlight or desktop[3], p.urgent or desktop[4] }
-      key = "user:" .. person.name
-    else
-      base, key = desktop, "desktop"
-    end
+    local shared = p and (p.primary or p.accent or p.highlight)
+    if shared then seed, key = shared, "user:" .. person.name end
   end
-  if not palettes[key] then palettes[key] = make(base[1], base[2], base[3], base[4]) end
+  if not palettes[key] then palettes[key] = make(seed) end
   return palettes[key]
 end
 
@@ -223,7 +224,7 @@ local function backdrop(layers)
   end
   local dim, tint, amount = number("dim", 0.25), option("tint", nil), number("tint_amount", 0)
   if dim > 0 then
-    layers[#layers + 1] = Box { self = "stretch", background = callia.alpha("#000000", math.min(dim, 1)) }
+    layers[#layers + 1] = Box { self = "stretch", background = function() return callia.alpha(colors().scrim, math.min(dim, 1)) end }
   end
   if tint and amount > 0 then
     layers[#layers + 1] = Box { self = "stretch", background = callia.alpha(tint, math.min(amount, 1)) }
@@ -241,11 +242,11 @@ local function initials(person)
   return table.concat(letters):upper()
 end
 
-local avatar_shape = choice("avatar_shape", "circle", { "circle", "rounded", "square" })
+local avatar_shape = choice("avatar_shape", "circle", { "circle", "rounded", "square", "cookie" })
 local avatar_size = number("avatar_size", 96)
 
 local function avatar_radius(size)
-  if avatar_shape == "circle" then return size / 2 end
+  if avatar_shape == "circle" or avatar_shape == "cookie" then return size / 2 end
   if avatar_shape == "rounded" then return round(size * 0.22) end
   return 0
 end
@@ -256,11 +257,14 @@ local function avatar(person, size)
   if person.avatar then
     return Image { person.avatar, width = size, height = size, fit = "cover", radius = radius }
   end
+  -- Initials: on the primary container, in a cookie when avatar_shape says
+  -- (a picture stays round: pictures clip to the rounded rectangle).
   return Box {
-    width = size, height = size, radius = radius,
-    background = function() local p = colors() return callia.mix(p.accent, p.bg, 0.35) end,
+    width = size, height = size, radius = radius, justify = "center", align = "center",
+    shape = avatar_shape == "cookie" and "cookie9" or nil,
+    background = C("primary_container"),
     animate = { background = soft },
-    Text { initials(person), size = size * 0.36, font = font, bold = true, color = C("fg") },
+    Text { initials(person), size = size * 0.36, font = font, weight = 700, color = C("on_primary_container") },
   }
 end
 
@@ -275,7 +279,7 @@ local function user_card(person)
     on_click = function() choose(person.name) end,
     Box {
       padding = 3, radius = avatar_radius(avatar_size + 6),
-      border = 2, border_color = function() return chosen() and colors().accent or colors().clear end,
+      border = 3, border_color = function() return chosen() and colors().accent or colors().clear end,
       animate = { border_color = soft },
       avatar(person, avatar_size),
     },
@@ -289,7 +293,7 @@ local function user_row(person)
   return Row {
     id = "user-" .. person.name, width = 300, height = 52, padding = { 0, 10 }, gap = 12, align = "center",
     radius = round(16),
-    background = function() return chosen() and colors().container or colors().clear end,
+    background = function() return chosen() and colors().secondary_container or colors().clear end,
     hovered = { background = C("hover") },
     animate = { background = soft },
     on_click = function() choose(person.name) end,
@@ -307,15 +311,20 @@ end
 
 -- Fields and menus ----------------------------------------------------
 
+-- The login button's turns while it checks.
+local turns = state(0)
+callia.every(0.6, function() if greeter.busy then turns.value = turns.value + 1 end end)
+
+-- A field: Material 3's filled pill on the high container, the danger
+-- colour around it after a failure. With options.go, a round button at its
+-- end logs in: a circle, a turning cookie while it checks.
 local function field(id, value, placeholder, options)
   return Row {
     id = id .. "-box",
-    width = 300, height = 48, radius = round(24), padding = { 0, 20 }, align = "center",
-    background = C("container"),
-    border = 1,
-    border_color = function()
-      return greeter.error and id ~= "user" and colors().danger or colors().outline
-    end,
+    width = 320, height = 56, radius = round(28), padding = { 0, options.go and 8 or 22, 0, 22 }, align = "center",
+    background = C("container_high"),
+    border = function() return greeter.error and id ~= "user" and 2 or 0 end,
+    border_color = function() return greeter.error and id ~= "user" and colors().danger or colors().clear end,
     animate = { border_color = soft, background = soft },
     Input {
       id = id, grow = 1, size = text_size + 1, font = font, color = C("fg"),
@@ -325,6 +334,21 @@ local function field(id, value, placeholder, options)
       on_change = function(text) value.value = text end,
       on_submit = options.submit,
     },
+    options.go and function()
+      local busy = greeter.busy
+      local turn = busy and turns.value * 50 or 0
+      return Box {
+        id = id .. "-go", width = 42, height = 42, justify = "center", align = "center", cursor = "pointer",
+        shape = busy and "cookie9" or "circle", rotation = turn,
+        background = C("primary"),
+        hovered = { scale = 1.06 }, pressed = { scale = 0.9 },
+        animate = { shape = style.morph, scale = quick, background = soft,
+                    rotation = ease { duration = 0.6, curve = "linear" } },
+        on_click = function() options.submit(value.value) end,
+        Icon { icons.go, size = 22, weight = 600, color = C("on_primary"), rotation = -turn,
+               animate = { rotation = ease { duration = 0.6, curve = "linear" } } },
+      }
+    end or false,
   }
 end
 
@@ -338,9 +362,9 @@ end
 local function chip(name, icon, label, items, place)
   return Box {
     Row {
-      id = name .. "-chip", height = 36, padding = { 0, 14 }, gap = 8, align = "center",
-      radius = round(18), background = C("container"),
-      hovered = { background = C("container_high") },
+      id = name .. "-chip", height = 40, padding = { 0, 12, 0, 14 }, gap = 8, align = "center",
+      radius = round(20), background = C("container_high"),
+      hovered = { background = C("secondary_container") }, pressed = { scale = 0.96 },
       animate = { background = soft },
       on_click = function() menu.value = menu.value ~= name and name or nil end,
       Icon { icon, size = 16, color = C("variant") },
@@ -354,7 +378,8 @@ local function chip(name, icon, label, items, place)
       for i, entry in ipairs(items()) do
         rows[i] = Row {
           id = name .. "-item-" .. i, height = 36, padding = { 0, 12 }, gap = 10, align = "center",
-          radius = round(10), hovered = { background = p.hover },
+          radius = round(12), hovered = { background = p.hover },
+          background = entry.chosen and p.secondary_container or nil,
           on_click = function() menu.value = nil entry.pick() end,
           Box { width = 16, entry.chosen and Icon { icons.check, size = 16, color = p.accent } or nil },
           Text { entry.label, size = text_size - 1, font = font, color = p.fg },
@@ -364,7 +389,7 @@ local function chip(name, icon, label, items, place)
       rows.on_close = function() menu.value = nil end
       rows.min_width = 200
       rows.padding, rows.gap, rows.radius = 6, 2, round(16)
-      rows.background, rows.border, rows.border_color = p.surface, 1, p.outline
+      rows.background = p.surface_container
       rows.shadow = style.shadow_high
       rows.enter = { opacity = 0, translate_y = place == "above" and 4 or -4 }
       rows.animate = { opacity = soft, translate_y = quick }
@@ -397,8 +422,9 @@ local function power_button(name, label)
     hovered = { background = C("hover") }, animate = { background = soft },
     on_click = function() power[name]() end,
     Box {
-      width = 44, height = 44, radius = round(22), background = C("container"),
-      Icon { icons[name], size = 20, color = C("fg") },
+      width = 48, height = 48, radius = round(24), justify = "center", align = "center",
+      background = C("container_high"),
+      Icon { icons[name], size = 22, color = C("fg") },
     },
     Text { label, size = text_size - 3, font = font, color = C("variant") },
   }
@@ -419,10 +445,14 @@ end
 -- middle's size; `place` is where a menu opens.
 local function item(name, big, place)
   if name == "clock" then
+    -- Google Sans Flex's narrow, rounded digits, unless clock_font says.
+    local own = option("clock_font", nil)
     return Text {
       function() return clock.format(option("clock_format", "%H:%M")) end,
       size = big and number("clock_size", 88) or text_size + 3,
-      font = option("clock_font", font), color = C("fg"), bold = true,
+      font = own or font, color = big and C("primary") or C("fg"),
+      weight = not own and 700 or nil, stretch = not own and 62 or nil, round = not own and 100 or nil,
+      bold = own and true or nil,
     }
   elseif name == "date" then
     return Text {
@@ -487,12 +517,12 @@ local function password_area()
   end
   local secret = option("password_placeholder", "Password")
   if listed then
-    return field("password", password, secret, { secret = true, focus = true, submit = login })
+    return field("password", password, secret, { secret = true, focus = true, submit = login, go = true })
   end
   return Column { align = "center", gap = 14,
     field("user", user, option("user_placeholder", "User"),
       { focus = user.value == "", submit = function() callia.focus("password") end }),
-    field("password", password, secret, { secret = true, focus = user.value ~= "", submit = login }),
+    field("password", password, secret, { secret = true, focus = user.value ~= "", submit = login, go = true }),
   }
 end
 
