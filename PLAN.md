@@ -347,6 +347,7 @@ The desktop shell, after Quickshell. Today every surface on the edge of the scre
 - **What moves into it:** bar, run, notify's cards, OSD and server, vol's mixer, blue and net as panels, clip's picker, wall's browser, power, and later cal and todo widgets. **What stays in C:** real applications (deal, lead, files, page, view, mark, shot), lock, wall's renderer, clip's daemon, and the compositor.
 - It changes Phase 3 for the apps it replaces: bar and run move into callia rather than onto desk, and desk becomes callia's foundation.
 - **0.9, before 1.0 (moved 2026-12-05, done 2026-12-06):** the app runtime (`Window`, partial rebuilds, menus, virtualised lists, shared widgets, keyboard focus and shortcuts) and its first app, the settings window for 0.8's shared look (project 18, `ctl`): 57 ms to its first frame, 26 MB of its own. cal comes after 1.0 as a callia app on it.
+- **The expressive look, 1.2 to 1.8 (decided 2026-12-07):** the target is [ii-p3drovfx](https://github.com/P3DROVFX/ii-p3drovfx)'s Material 3 Expressive, rewritten here rather than copied (it's GPL-3.0): a real Material scheme in both modes, variable fonts, morphing shapes, expressive motion, a widget library that keeps the rules, the components rebuilt on it, desktop widgets with an editor, and blur from livia. Details in the roadmap's 1.2 to 1.8 section.
 - **2.0, after 1.0 (decided 2026-12-04):** callia as the UI toolkit for the apps too. Windows and widgets would be in Lua, with the heavy work in C modules on desk, one process per app, starting with vol's mixer, blue and net, then view, files and page. This replaces "what stays in C" above for everything but deal, lead, lock and the compositor. Details are in the roadmap's 2.0 section.
 
 | Version | Milestone | Status |
@@ -363,6 +364,13 @@ The desktop shell, after Quickshell. Today every surface on the edge of the scre
 | 0.10 | A title bar for callia's apps, drawn by callia and tied to livia: its look from livia's `livia-mode-v1` (version 2), every move, snap and resize done by livia, room in it for the app's own widgets | Planned (asked 2026-12-06) |
 | 1.0 | A week of use, fuzzing, failure checks, README, tag | Planned |
 | 1.1 | Video wallpapers: short loops, GIFs and ordinary videos, muted, decoded on the GPU (FFmpeg and VA-API), paused when covered, on battery or locked; the poster frame for the palette, the transition and the frosted bar | Planned (asked 2026-12-06) |
+| 1.2 | The Material scheme from the wallpaper, light and dark both, the mode (dark, light, auto) in callia and passed on to GTK, Qt and the portal | Planned (decided 2026-12-07) |
+| 1.3 | Variable font axes, Google Sans Flex, Material Symbols, the type scale | Planned |
+| 1.4 | Material shapes and morphing, wavy progress, M3 Expressive motion tokens, panels that grow from what opened them | Planned |
+| 1.5 | The Material widget library in `lib/ui.lua`, and `callia check` | Planned |
+| 1.6 | The bar (media in the centre), a dashboard, the launcher's search and the rest rebuilt on 1.2 to 1.5 | Planned |
+| 1.7 | Desktop widgets and their editor, on the lock screen too | Planned |
+| 1.8 | Blur behind callia's surfaces, with livia | Planned |
 | 2.0 | The existing C apps ported to callia's toolkit: the mixer, blue and net as windows, then view, files, page and mark | Decided, after 1.0 |
 
 ### note (idea, not scheduled)

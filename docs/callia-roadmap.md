@@ -1,6 +1,6 @@
 # callia roadmap
 
-Implementation plan for callia, the desktop shell (project 31 in [PLAN.md](../PLAN.md#the-32-projects)), from 0.1 to 1.0. Decided on 2026-12-03, and first in the order: the existing system is rebuilt in callia before anything new starts, then clip, power, cal and todo are written as callia components. callia takes after [Quickshell](https://quickshell.org): one process in C draws every panel, popup and bar on the edge of the screen, and the panels themselves are Lua scripts that reload the moment they're saved, with animations as fluid as Quickshell's.
+Implementation plan for callia, the desktop shell (project 31 in [PLAN.md](../PLAN.md#the-32-projects)), from 0.1 to 1.0 and on to the expressive look (1.2 to 1.8). Decided on 2026-12-03, and first in the order: the existing system is rebuilt in callia before anything new starts, then clip, power, cal and todo are written as callia components. callia takes after [Quickshell](https://quickshell.org): one process in C draws every panel, popup and bar on the edge of the screen, and the panels themselves are Lua scripts that reload the moment they're saved, with animations as fluid as Quickshell's.
 
 It was called caliv until 2026-12-06 (the commits before then say caliv); the compositor it will run on is livia ([compositor-roadmap.md](compositor-roadmap.md)).
 
@@ -386,6 +386,102 @@ The wallpaper can move: a short looping clip (an MP4 or WebM of a few seconds), 
 - On battery with the default setting, only the poster frame is shown.
 - The palette, transition and frosted bar behave as they do for a still wallpaper.
 
+## 1.2 to 1.8: The expressive look (decided 2026-12-07)
+
+The goal for how the shell looks and moves is [ii-p3drovfx](https://github.com/P3DROVFX/ii-p3drovfx), a Quickshell setup for Hyprland in Material 3 Expressive (a fork of ii-vynx, itself a fork of end-4's illogical-impulse). Its rules are in its `dots/.config/quickshell/ii/docs/design/material3-expressive.md` and are worth reading before any milestone below. In short:
+
+- No borders: depth comes from fills, gaps, corner radii and shadows. The one outline allowed is a dashed one on unselected chips.
+- No card inside a card.
+- Colours come in pairs: text on a surface is always the `on*` colour of that surface. Each role has one job: secondary container is the neutral default, primary is real emphasis, tertiary is status, error is only for destroying things and real failures.
+- A ladder of surfaces: window, pane, row, sheet, field.
+- Shape is state: a circle when idle, a rounded square when active, and a change of state morphs one Material shape into another. Rotation only where it means something (time passing, a swap).
+- Type carries the hierarchy: the one number a screen is about is set tall, condensed and rounded in a variable font, and weight animates instead of switching.
+- Motion: expressive springs that overshoot slightly; no loops, no pulses, no decorative scale (only 0.95 on press and 1.02 on hover); one animation per geometry, never two stacked on the same size.
+- Space is used: dense grids and panes side by side; editors are side sheets that push the page, not centred dialogs.
+
+**Its code and assets are a reference, not a source.** ii-p3drovfx is GPL-3.0: copying its QML, shaders or images into this repository would make what they go into GPL too, with its notices kept and its source offered with every copy. This repository has no license of its own yet, so nothing is copied; each part below is written here from the published Material 3 specs and the open algorithms. The fonts and icons we take are under licenses that ask only for their notice: Material Symbols (Apache-2.0), Google Sans Flex or Roboto Flex (OFL).
+
+What we have and what's missing, as of 2026-12-07:
+
+| | Today | Missing |
+|---|---|---|
+| Palette | wall's k-means in Oklab, ten flat roles, one mode chosen in wall.conf; `style.lua` mixes containers from background to foreground | Material's tonal palettes and full role scheme, both modes |
+| Fonts | FreeType in desk, no font axes | Variable axes (`wght`, `wdth`, `ROND`, Material Symbols' `FILL`) |
+| Shapes | The shader draws rounded rectangles, arcs, clipping | Material's rounded polygons and morphing between them |
+| Shadows | Done: Gaussian shadows (`style.shadow`, `shadow_high`) | Nothing |
+| Blur | The bar's frost is the wallpaper blurred ahead of time | Blur of what's behind, in livia |
+| Motion | Springs and bezier eases (`anim.c`), `quick`, `slide`, `soft` | Material's motion tokens, shared transitions |
+| Widgets | `lib/ui.lua`'s buttons and the 0.9 toolkit; components still build their looks from `Box` and `Text` | A Material widget library that gets the rules right by itself |
+
+### 1.2: The Material scheme, light and dark
+
+The base the rest stands on.
+
+- wall picks a seed colour from the wallpaper (its k-means clusters, scored as Material's quantizer scores them) and builds Material's tonal palettes in HCT from it: primary, secondary, tertiary, neutral, neutral variant and error, then every role of the scheme, **light and dark both, every time**. Written in C from the published material-color-utilities algorithm (Apache-2.0); a few hundred lines.
+- `colors.conf` gains `[light]` and `[dark]` sections with the Material roles (`primary`, `on_primary`, `primary_container`, `on_primary_container`, the same for secondary, tertiary and error, `surface`, `surface_container_lowest` to `_highest`, `on_surface`, `on_surface_variant`, `outline`, `outline_variant`, `inverse_*`, `scrim`, `shadow`). The ten old keys stay in `[colors]`, made from the current mode, so desk's apps, deal and the browser keep working unchanged.
+- A scheme variant like Material's (tonal spot as the default, vibrant, expressive, fidelity, content, monochrome), and a seed colour of your own instead of the wallpaper's.
+- Built-in themes as fixed schemes in the same format (gruvbox, catppuccin, and so on), chosen instead of the wallpaper's.
+- **The mode belongs to callia, not wall:** `[style] mode = dark | light | auto`; `auto` by sunset and sunrise (a fixed time, or the location from settings) or by the wallpaper's brightness. Switching crossfades every component's colours with the `soft` motion.
+- The mode reaches everything else: the portal's `org.freedesktop.appearance color-scheme` (GTK, Qt, Firefox and Electron follow it), the GTK theme's `gtk.css` colours from the scheme, and desk's apps through the shared palette.
+- `style.lua` reads the real roles; `tone()` and the containers mixed from background to foreground go.
+- **Done when:** five wallpapers give schemes whose pairs all pass 4.5:1 for text in both modes; switching mode changes the shell, a GTK app and Firefox within a second; desk's apps and deal still read their palette.
+
+### 1.3: Fonts and icons
+
+- Font axes in desk's FreeType text (`FT_Set_Var_Design_Coordinates`) and on `Text`: `axes = { wght = 760, wdth = 40, ROND = 100 }`. Glyphs are cached per face and per axis value; an animated axis is stepped (every 20 of `wght`, say) so an animation renders a handful of glyph sets, not one per frame.
+- Google Sans Flex as the shell's default font (Roboto Flex if it isn't installed), shipped in login's and callia's packages.
+- Material Symbols Rounded instead of the Nerd Font for the shell's icons, its `FILL` axis for the active state, its `wght` following the text's.
+- `style.type`: Material's type scale (display, headline, title, body, label; large, medium, small), plus `digits` and `digits_bold` for the big numbers.
+- **Done when:** a clock in condensed, rounded digits animates its weight on hover at the output's full frame rate with no new glyphs rendered after the first time.
+
+### 1.4: Shapes and motion
+
+- Material's rounded polygons in the shader: the shape library's set (circle, square, cookies of 4 to 12 sides, sunny, soft burst, clover, flower, pill, and so on) drawn by distance, with shadows and clipping working on them as on rectangles.
+- Morphing: a shape widget whose `shape` changes animates from one polygon to the other (Material's morph, its vertices matched) with the widget's motion.
+- Wavy progress: the M3 Expressive wavy line and ring for sliders, progress and the media position, the wave's height animating to flat when paused.
+- Motion tokens: Material 3 Expressive's springs (fast, default and slow for movement; fast, default and slow without bounce for colour and opacity) as `style.motion.*`, replacing `quick`, `slide` and `soft`, which stay as names for them.
+- Panels that grow from what opened them: a popup or panel opened from a bar item starts as that item's shape and grows into the panel, and shrinks back into it on close (one progress value drives position, size and corner radii). The mixer from the volume pill, the calendar from the clock, the dashboard from its button.
+- `StaggeredEntrance` for lists and grids on their first build, `reduced_motion` in `[style]` honoured by every one of these.
+- **Done when:** the volume panel grows out of the bar's pill and back with no visible jump; a toggle morphs its shape; with `reduced_motion` both are fades.
+
+### 1.5: The Material widget library
+
+So a component can't get the design wrong by hand. In `lib/ui.lua`, each widget choosing its colours from the surface it's on (a `surface` context passed down the tree), so the `on*` pairs never cross:
+
+- Buttons (filled, tonal, outlined dashed, text, icon), the extended FAB that unfolds its label on hover, button groups and the segmented button.
+- Chips (assist, filter, input), switch, checkbox, radio, slider (wavy), progress (wavy, line and ring).
+- Text field, search bar, menus, tooltips.
+- List rows and grouped lists (one shape for the group, the selected row a pill, its neighbours following), cards, the navigation rail and bottom bar, side sheets, the scrim and modal picker for time and date.
+- Empty states (a shape, a title, a call to action).
+- `callia check FILE`: warns on a raw colour, a `border`, a radius or a duration not from `style`, and on a text colour that isn't its surface's pair.
+- **Done when:** the settings window and one panel are rebuilt from the library alone and `callia check` passes on every shipped component.
+
+### 1.6: The components, again
+
+The shipped components rebuilt on 1.2 to 1.5. Each one announced before it's reworked.
+
+- **Bar:** pills on surface containers, workspaces as shapes that morph between idle, occupied and focused, the clock in the condensed digits, **media in the centre** (cover, title, a wavy position) coloured from the cover art with 1.2's scheme code.
+- **Dashboard** (replacing the separate mixer, Bluetooth and Wi-Fi panels as the first stop): quick toggles as tiles that morph when on, volume and brightness sliders, the network and Bluetooth lists one tap deep in side sheets, notifications below; growing from its bar button.
+- **Launcher:** search with no prefixes: apps, maths, unit and currency conversion, commands, files and settings pages in one list, each kind in its own section.
+- **OSD, notifications, the polkit dialog, the switcher, the wallpaper picker:** onto the library and the motion tokens.
+- **Lock and login:** the `callia` login theme ([login-roadmap.md](login-roadmap.md)) in the same style, so the look holds from boot to the desktop.
+
+### 1.7: Desktop widgets and the editor
+
+- Widgets on the background layer, above the wallpaper and below windows: clock, date, media, weather, calendar and to-do (with cal and todo), system stats, a photo. Each is a Lua component with a size class (1×1, 2×1, 2×2, 4×2) on a grid that follows the output.
+- Edit mode (Super + E, or the dashboard): the grid shows, widgets drag, snap and resize, a side sheet adds them, sets their options and removes them. The layout is saved per output in `~/.config/callia/desktop.conf`.
+- A widget's colours follow the scheme, or the part of the wallpaper under it.
+- **On the lock screen too.** The lock screen is drawn by callia from the login theme in a restricted environment without services, so the widgets that show there get a read-only feed of what they need (time, media, battery, weather) through the greeter API; nothing that reads files or D-Bus runs there. To settle with login's roadmap before starting.
+- **Done when:** five widgets placed, moved and resized in edit mode survive a restart and an output being unplugged and plugged back.
+
+### 1.8: Glass, blur and the overview, with livia
+
+- Blur behind callia's surfaces in livia (dual Kawase, chosen by the layer's namespace or a protocol of livia's own), so the glass of 0.8's shared style can go on the cards, panels and launcher over windows. The bar's frost keeps working where livia doesn't blur.
+- The overview (Super + Tab) is livia's, drawn by the compositor ([compositor-roadmap.md](compositor-roadmap.md)); callia's part is the bar above it and the workspace names.
+- **Done when:** a panel over a browser shows the browser blurred behind it at the output's full frame rate on the Intel GPU.
+
+**Left out on purpose:** ii-p3drovfx's AI chat, mail client, phone mirroring and video editor. Its own README calls it unstable; scope like that is why.
+
 ## After 1.0: new components
 
 - clip (its own roadmap): the daemon in C, then `clipboard` and `clipboard.lua` on Super+V as its 0.3.
@@ -447,7 +543,7 @@ If these miss the target, the fallback is one process hosting several apps, whic
 ## Later, not scheduled
 
 - The floating-mode taskbar layout of `bar.lua`, with the new compositor (Phase 7).
-- Blur behind callia's surfaces, which comes from the compositor (dwl's effects plan, scenefx), not from callia.
+- Blur behind callia's surfaces comes from the compositor, not from callia: planned with livia in 1.8 above.
 - A system tray (`StatusNotifierItem`), if an app that needs one shows up.
 - From 0.9 (left 2026-12-06): submenus (a Popup from a Popup), when a menu needs one; a shadow outside a popup's own size, which means growing its surface around the menu without moving it; Tab past the built rows of a Scroll of items (today it goes through the rows built and wraps).
 
