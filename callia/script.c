@@ -915,7 +915,11 @@ static int theme_index(lua_State *L)
             return 1;
         }
     }
-    if (strcmp(key, "font") == 0)
+    if (strcmp(key, "mode") == 0)
+        lua_pushstring(L, theme->dark ? "dark" : "light");
+    else if (strcmp(key, "dark") == 0)
+        lua_pushboolean(L, theme->dark);
+    else if (strcmp(key, "font") == 0)
         lua_pushstring(L, theme->font);
     else if (strcmp(key, "sans") == 0)
         lua_pushstring(L, theme->sans);
@@ -2241,9 +2245,16 @@ static void read_styles(Script *script, int t, Node *node, bool hovered, bool pr
         node_prop_set(node, on_press[i].prop, on_press[i].value);
 }
 
-static Color theme_color(const Theme *theme, int role)
+/* A Material role of the theme by name, such as "on_surface". */
+static Color theme_color(const Theme *theme, const char *name)
 {
-    uint32_t rgb = role < theme->count ? theme->rgb[role] : 0xffffff;
+    uint32_t rgb = 0xffffff;
+    for (int i = 0; i < theme->count; ++i) {
+        if (strcmp(theme->names[i], name) == 0) {
+            rgb = theme->rgb[i];
+            break;
+        }
+    }
     return (Color){(rgb >> 16 & 0xff) / 255.0f, (rgb >> 8 & 0xff) / 255.0f, (rgb & 0xff) / 255.0f, 1};
 }
 
@@ -2284,7 +2295,7 @@ static void read_common(Script *script, int t, Node *node)
 
     sides_field(script, t, "radius", node->radius, 4096);
     node->border = number_field(script, t, "border", 0, 0, 1024);
-    node->border_color = theme_color(script->theme, DESK_BORDER_ACTIVE);
+    node->border_color = theme_color(script->theme, "outline_variant");
     color_field(script, t, "border_color", &node->border_color);
     node->opacity = number_field(script, t, "opacity", 1, 0, 1);
     node->clip = bool_field(script, t, "clip", node->kind == NODE_SCROLL);
@@ -2803,15 +2814,15 @@ static void read_input(Script *script, int t, Node *node)
     node->placeholder = string_field(script, t, "placeholder", "");
     node->font = string_field(script, t, "font", theme->font);
     node->size = number_field(script, t, "size", theme->font_size, 1, 512);
-    node->color = theme_color(theme, DESK_FOREGROUND);
+    node->color = theme_color(theme, "on_surface");
     color_field(script, t, "color", &node->color);
     node->placeholder_color = node->color;
     node->placeholder_color.a *= 0.5f;
     color_field(script, t, "placeholder_color", &node->placeholder_color);
-    node->selection_color = theme_color(theme, DESK_ACCENT);
+    node->selection_color = theme_color(theme, "primary");
     node->selection_color.a *= 0.35f;
     color_field(script, t, "selection_color", &node->selection_color);
-    node->cursor_color = theme_color(theme, DESK_ACCENT);
+    node->cursor_color = theme_color(theme, "primary");
     color_field(script, t, "cursor_color", &node->cursor_color);
     node->autofocus = bool_field(script, t, "focus", false);
     node->secret = bool_field(script, t, "secret", false);
@@ -2935,13 +2946,13 @@ static Node *read_node(Script *script, int t, uint64_t parent_key, int index)
         }
         node->font = font;
         node->size = number_field(script, t, "size", theme->font_size, 1, 512);
-        node->color = theme_color(theme, DESK_FOREGROUND);
+        node->color = theme_color(theme, "on_surface");
         color_field(script, t, "color", &node->color);
         if (!icon) {
             node->markup = bool_field(script, t, "markup", false);
             node->wrap = bool_field(script, t, "wrap", false);
             node->max_lines = (int)number_field(script, t, "max_lines", 0, 0, 10000);
-            node->link_color = theme_color(theme, DESK_ACCENT);
+            node->link_color = theme_color(theme, "primary");
             color_field(script, t, "link_color", &node->link_color);
         }
     } else if (kind == NODE_IMAGE) {
@@ -2967,7 +2978,7 @@ static Node *read_node(Script *script, int t, uint64_t parent_key, int index)
         node->arc_from = number_field(script, t, "from", 0, -100, 100);
         node->arc_to = number_field(script, t, "to", 1, -100, 100);
         node->thickness = number_field(script, t, "thickness", 4, 0, 4096);
-        node->color = theme_color(theme, DESK_ACCENT);
+        node->color = theme_color(theme, "primary");
         color_field(script, t, "color", &node->color);
         node->track = (Color){0};
         color_field(script, t, "track", &node->track);
@@ -2987,7 +2998,7 @@ static Node *read_node(Script *script, int t, uint64_t parent_key, int index)
             else if (type != LUA_TNIL)
                 fail(script, "follow", "expected the id of a widget inside, got %s", lua_typename(L, type));
             lua_pop(L, 1);
-            node->scrollbar = theme_color(theme, DESK_FOREGROUND);
+            node->scrollbar = theme_color(theme, "on_surface");
             node->scrollbar.a *= 0.28f;
             color_field(script, t, "scrollbar", &node->scrollbar);
         } else if (strcmp(name, "List") == 0) {

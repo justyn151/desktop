@@ -112,6 +112,12 @@ const char *desk_scheme_role_name(enum desk_scheme_role role);
 const char *desk_scheme_variant_name(enum desk_scheme_variant variant);
 int desk_scheme_variant_from_name(const char *name);
 
+/* colors.conf's [light] or [dark]: every role once as #RRGGBB, others ignored.
+   0, an errno value when the file can't be read, or EINVAL when it has
+   no such section (a palette from before wall wrote schemes). Needs no
+   DESK_MATERIAL. */
+int desk_scheme_load(const char *path, bool dark, uint32_t roles[DESK_M3_ROLE_COUNT]);
+
 /* Every role of the scheme for seed, light or dark. */
 void desk_scheme(uint32_t seed, enum desk_scheme_variant variant, bool dark, uint32_t roles[DESK_M3_ROLE_COUNT]);
 

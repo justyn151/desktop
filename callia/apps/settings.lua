@@ -49,7 +49,7 @@ local function quote(text) return "'" .. tostring(text):gsub("'", "'\\''") .. "'
 local icons = {
   -- Material Design icons from the Nerd Font (nf-md-*).
   pick = "\u{f0140}", search = "\u{f0349}",
-  appearance = "\u{f03d8}", bar = "\u{f06fc}", notifications = "\u{f009c}", wallpaper = "\u{f0e09}",
+  mode = "\u{f050e}", appearance = "\u{f03d8}", bar = "\u{f06fc}", notifications = "\u{f009c}", wallpaper = "\u{f0e09}",
   windows = "\u{f05b2}", screenshots = "\u{f0e51}", devices = "\u{f0121}", about = "\u{f02fd}",
   glass = "\u{f00b5}", blur = "\u{f00b8}", tint = "\u{f0266}", opacity = "\u{f05cc}", corners = "\u{f0607}",
   font = "\u{f06d6}", mono = "\u{f0169}", motion = "\u{f093a}", speed = "\u{f04c5}",
@@ -277,6 +277,16 @@ end
 local function appearance()
   return {
     ui.section { "Look",
+      choice_row { id = "mode", title = "Mode", icon = icons.mode,
+                   subtitle = function()
+                     local mode = get("callia", "style", "mode", "dark")
+                     if mode ~= "auto" then return "Apps that follow the system's preference follow it too" end
+                     return "Light from " .. get("callia", "style", "light", "07:00") .. " to "
+                       .. get("callia", "style", "dark", "19:00") .. ", " .. theme.mode .. " now"
+                   end,
+                   options = { { "dark", "Dark" }, { "light", "Light" }, { "auto", "Auto" } },
+                   value = function() return get("callia", "style", "mode", "dark") end,
+                   set = function(v) set("callia", "style", "mode", v) end },
       switch_row { id = "glass", title = "Frosted glass", icon = icons.glass,
                    subtitle = "The bar shows the wallpaper behind it, blurred",
                    on = function() return theme.glass end,

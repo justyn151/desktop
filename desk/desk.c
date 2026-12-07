@@ -367,26 +367,10 @@ uint32_t desk_hct_to_rgb(double hue, double chroma, double tone)
     return any ? answer : gray_from_lstar(tone);
 }
 
-static const char *const scheme_role_names[DESK_M3_ROLE_COUNT] = {
-    "primary", "on_primary", "primary_container", "on_primary_container", "inverse_primary",
-    "secondary", "on_secondary", "secondary_container", "on_secondary_container",
-    "tertiary", "on_tertiary", "tertiary_container", "on_tertiary_container",
-    "error", "on_error", "error_container", "on_error_container",
-    "background", "on_background", "surface", "surface_dim", "surface_bright",
-    "surface_container_lowest", "surface_container_low", "surface_container",
-    "surface_container_high", "surface_container_highest",
-    "on_surface", "surface_variant", "on_surface_variant", "outline", "outline_variant",
-    "inverse_surface", "inverse_on_surface", "scrim", "shadow",
-};
-
 static const char *const scheme_variant_names[DESK_SCHEME_VARIANT_COUNT] = {
     "tonal_spot", "neutral", "vibrant", "expressive", "monochrome",
 };
 
-const char *desk_scheme_role_name(enum desk_scheme_role role)
-{
-    return role < DESK_M3_ROLE_COUNT ? scheme_role_names[role] : NULL;
-}
 
 const char *desk_scheme_variant_name(enum desk_scheme_variant variant)
 {
@@ -518,6 +502,75 @@ uint32_t desk_scheme_seed(const uint32_t *colors, const size_t *population, size
     return best;
 }
 #endif
+
+static const char *const scheme_role_names[DESK_M3_ROLE_COUNT] = {
+    "primary", "on_primary", "primary_container", "on_primary_container", "inverse_primary",
+    "secondary", "on_secondary", "secondary_container", "on_secondary_container",
+    "tertiary", "on_tertiary", "tertiary_container", "on_tertiary_container",
+    "error", "on_error", "error_container", "on_error_container",
+    "background", "on_background", "surface", "surface_dim", "surface_bright",
+    "surface_container_lowest", "surface_container_low", "surface_container",
+    "surface_container_high", "surface_container_highest",
+    "on_surface", "surface_variant", "on_surface_variant", "outline", "outline_variant",
+    "inverse_surface", "inverse_on_surface", "scrim", "shadow",
+};
+
+const char *desk_scheme_role_name(enum desk_scheme_role role)
+{
+    return role < DESK_M3_ROLE_COUNT ? scheme_role_names[role] : NULL;
+}
+
+/* One line of colors.conf for desk_scheme_load. */
+struct scheme_reading {
+    const char *section;
+    uint32_t roles[DESK_M3_ROLE_COUNT];
+    uint64_t seen;
+    bool bad;
+};
+
+int desk_scheme_load(const char *path, bool dark, uint32_t roles[DESK_M3_ROLE_COUNT])
+{
+    FILE *file = fopen(path, "r");
+    if (!file) return errno;
+    struct scheme_reading reading = {.section = dark ? "dark" : "light"};
+    char line[256];
+    bool inside = false;
+    while (fgets(line, sizeof line, file)) {
+        char *text = line;
+        while (*text == ' ' || *text == '\t') ++text;
+        text[strcspn(text, "\r\n")] = 0;
+        if (!*text || *text == '#' || *text == ';') continue;
+        if (*text == '[') {
+            char *close = strchr(text, ']');
+            inside = close && (size_t)(close - text - 1) == strlen(reading.section) &&
+                     strncmp(text + 1, reading.section, strlen(reading.section)) == 0;
+            continue;
+        }
+        if (!inside) continue;
+        char *equals = strchr(text, '=');
+        if (!equals) continue;
+        char *end = equals;
+        while (end > text && (end[-1] == ' ' || end[-1] == '\t')) --end;
+        *end = 0;
+        char *value = equals + 1;
+        while (*value == ' ' || *value == '\t') ++value;
+        for (int i = 0; i < DESK_M3_ROLE_COUNT; ++i) {
+            if (strcmp(text, scheme_role_names[i]) != 0) continue;
+            unsigned rgb;
+            char tail;
+            if (value[0] != '#' || strlen(value) != 7 || sscanf(value + 1, "%6x%c", &rgb, &tail) != 1)
+                reading.bad = true;
+            else
+                reading.roles[i] = rgb, reading.seen |= 1ull << i;
+        }
+    }
+    bool failed = ferror(file);
+    fclose(file);
+    if (failed) return EIO;
+    if (reading.bad || reading.seen != (1ull << DESK_M3_ROLE_COUNT) - 1) return EINVAL;
+    memcpy(roles, reading.roles, sizeof reading.roles);
+    return 0;
+}
 
 /* File watching */
 

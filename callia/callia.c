@@ -3,6 +3,7 @@
 
 #include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <getopt.h>
 #include <limits.h>
 #include <math.h>
@@ -191,7 +192,10 @@ static struct {
         bool glass;
         float tint, blur, opacity, roundness;
         uint32_t danger;
+        int mode;              /* MODE_DARK, MODE_LIGHT or MODE_AUTO. */
+        int light_at, dark_at; /* Minutes into the day when auto turns light, and dark. */
     } look;
+    int applied_mode; /* -1, or what the portal was last told: 1 dark, 0 light. */
     uint64_t sections; /* A hash of callia.conf's other sections: the components' own. */
     bool running;
     int status; /* What callia exits with, when the loop ends on its own (the greeter's fallback failing). */
@@ -199,7 +203,11 @@ static struct {
 
 #define DEFAULT_SANS "Nunito,Rounded Mplus 1c,NanumGothic,Noto Sans CJK JP,Noto Sans"
 #define DEFAULT_MONO "JetBrains Mono,monospace"
-#define DEFAULT_LOOK ((struct look){.glass = true, .tint = 0.32f, .blur = 0.35f, .opacity = 0.97f, .roundness = 1, .danger = 0xd93a3f})
+enum { MODE_DARK, MODE_LIGHT, MODE_AUTO };
+#define DANGER_UNSET 0xffffffffu /* [style] danger left out: Material's error. */
+#define DEFAULT_LOOK                                                                                                   \
+    ((struct look){.glass = true, .tint = 0.32f, .blur = 0.35f, .opacity = 0.97f, .roundness = 1, .danger = DANGER_UNSET, \
+                   .mode = MODE_DARK, .light_at = 7 * 60, .dark_at = 19 * 60})
 
 static const DeskPalette fallback_palette = {{
     0x1e1e2e, 0xcdd6f4, 0x89b4fa, 0xf9e2af, 0x6c7086, 0x45475a, 0xcdd6f4, 0x89b4fa, 0x313244, 0xf38ba8,
@@ -209,35 +217,96 @@ bool callia_app;
 const char *callia_lib_directory;
 const char *callia_config_directory;
 
+/* [style] mode now: auto is light from light_at to dark_at, local time. */
+static bool mode_dark(void)
+{
+    if (callia.look.mode != MODE_AUTO)
+        return callia.look.mode == MODE_DARK;
+    time_t now = time(NULL);
+    struct tm local;
+    if (!localtime_r(&now, &local))
+        return true;
+    int minute = local.tm_hour * 60 + local.tm_min, from = callia.look.light_at, to = callia.look.dark_at;
+    bool light = from <= to ? minute >= from && minute < to : minute >= from || minute < to;
+    return !light;
+}
+
+/* The portal's colour scheme follows the mode, through GNOME's setting,
+   which xdg-desktop-portal-gtk reads: GTK, Qt, Firefox and Electron apps
+   follow it. Only the shell sets it, and only when it changes. */
+static void mode_announce(bool dark)
+{
+    if (callia_app || callia_greeter || callia.applied_mode == (int)dark)
+        return;
+    callia.applied_mode = dark;
+    pid_t pid = fork();
+    if (pid == 0) {
+        setsid();
+        if (fork() != 0)
+            _exit(0);
+        int null = open("/dev/null", O_RDWR);
+        if (null >= 0) {
+            dup2(null, STDOUT_FILENO);
+            dup2(null, STDERR_FILENO);
+        }
+        execlp("gsettings", "gsettings", "set", "org.gnome.desktop.interface", "color-scheme",
+               dark ? "prefer-dark" : "prefer-light", (char *)NULL);
+        _exit(127);
+    }
+    if (pid > 0)
+        waitpid(pid, NULL, 0);
+}
+
 static void theme_load(void)
 {
     DeskPalette palette = fallback_palette;
     if (callia.palette_path && desk_palette_load(callia.palette_path, &palette) != 0)
         palette = fallback_palette;
+    if (!callia.fonts.sans[0]) { /* --snapshot reads no callia.conf. */
+        callia.fonts = (struct fonts){DEFAULT_SANS, DEFAULT_MONO};
+        callia.look = DEFAULT_LOOK;
+    }
     callia.theme.count = DESK_ROLE_COUNT;
     for (int i = 0; i < DESK_ROLE_COUNT; ++i) {
         callia.theme.rgb[i] = palette.rgb[i];
         callia.theme.names[i] = desk_role_name((enum desk_role)i);
     }
-    if (!callia.fonts.sans[0]) { /* --snapshot reads no callia.conf. */
-        callia.fonts = (struct fonts){DEFAULT_SANS, DEFAULT_MONO};
-        callia.look = DEFAULT_LOOK;
+    /* Material's roles for the mode: wall's, or made here from the accent
+       when the palette is from before wall wrote them. */
+    bool dark = mode_dark();
+    uint32_t roles[DESK_M3_ROLE_COUNT];
+    if (!callia.palette_path || desk_scheme_load(callia.palette_path, dark, roles) != 0)
+        desk_scheme(palette.rgb[DESK_ACCENT], DESK_SCHEME_TONAL_SPOT, dark, roles);
+    for (int i = 0; i < DESK_M3_ROLE_COUNT; ++i) {
+        if (i == DESK_M3_BACKGROUND || i == DESK_M3_ON_BACKGROUND)
+            continue; /* theme.background is the palette's; Material's is its surface anyway. */
+        callia.theme.rgb[callia.theme.count] = roles[i];
+        callia.theme.names[callia.theme.count++] = desk_scheme_role_name((enum desk_scheme_role)i);
     }
+    callia.theme.dark = dark;
+    mode_announce(dark);
     callia.theme.glass = callia.look.glass;
     callia.theme.tint = callia.look.tint;
     callia.theme.blur = callia.look.blur;
     callia.theme.opacity = callia.look.opacity;
     callia.theme.roundness = callia.look.roundness;
-    callia.theme.danger = callia.look.danger;
+    callia.theme.danger = callia.look.danger == DANGER_UNSET ? roles[DESK_M3_ERROR] : callia.look.danger;
     callia.theme.font = callia.fonts.mono;
     callia.theme.sans = callia.fonts.sans;
     callia.theme.font_size = 14;
     callia.theme.icon_font = "Symbols Nerd Font Mono";
 }
 
-static Color role_color(int role)
+/* A Material role of the theme by name, such as "error". */
+static Color role_color(const char *name)
 {
-    uint32_t rgb = callia.theme.rgb[role];
+    uint32_t rgb = 0xffffff;
+    for (int i = 0; i < callia.theme.count; ++i) {
+        if (strcmp(callia.theme.names[i], name) == 0) {
+            rgb = callia.theme.rgb[i];
+            break;
+        }
+    }
     return (Color){(rgb >> 16 & 0xff) / 255.0f, (rgb >> 8 & 0xff) / 255.0f, (rgb & 0xff) / 255.0f, 1};
 }
 
@@ -321,6 +390,23 @@ static void config_line(void *data, const char *section, const char *key, const 
     } else if (strcmp(section, "login") == 0 && strcmp(key, "share") == 0) {
         if (!desk_parse_bool(value, &config->share))
             fprintf(stderr, "callia: callia.conf:%d: share is true or false\n", line);
+    } else if (strcmp(section, "style") == 0 && strcmp(key, "mode") == 0) {
+        if (strcmp(value, "dark") == 0)
+            config->look.mode = MODE_DARK;
+        else if (strcmp(value, "light") == 0)
+            config->look.mode = MODE_LIGHT;
+        else if (strcmp(value, "auto") == 0)
+            config->look.mode = MODE_AUTO;
+        else
+            fprintf(stderr, "callia: callia.conf:%d: mode is dark, light or auto\n", line);
+    } else if (strcmp(section, "style") == 0 && (strcmp(key, "light") == 0 || strcmp(key, "dark") == 0)) {
+        int hours, minutes;
+        char tail;
+        if (sscanf(value, "%d:%d%c", &hours, &minutes, &tail) != 2 || hours < 0 || hours > 23 || minutes < 0 ||
+            minutes > 59)
+            fprintf(stderr, "callia: callia.conf:%d: %s is a time, as 07:00\n", line, key);
+        else
+            *(strcmp(key, "light") == 0 ? &config->look.light_at : &config->look.dark_at) = hours * 60 + minutes;
     } else if (strcmp(section, "style") == 0 && strcmp(key, "danger") == 0) {
         unsigned rgb;
         char tail;
@@ -350,7 +436,9 @@ static void config_load(void)
     bool changed = memcmp(&config.fonts, &callia.fonts, sizeof config.fonts) != 0 ||
                    config.look.glass != callia.look.glass || config.look.tint != callia.look.tint ||
                    config.look.blur != callia.look.blur || config.look.opacity != callia.look.opacity || config.look.roundness != callia.look.roundness ||
-                   config.look.danger != callia.look.danger || config.sections != callia.sections;
+                   config.look.danger != callia.look.danger || config.look.mode != callia.look.mode ||
+                   config.look.light_at != callia.look.light_at || config.look.dark_at != callia.look.dark_at ||
+                   config.sections != callia.sections;
     callia.fonts = config.fonts;
     callia.look = config.look;
     callia.sections = config.sections;
@@ -913,8 +1001,8 @@ static void surface_draw(void *data, DeskWindow *window)
         moving |= left > 0;
     }
     surface_place(surface);
-    render_ring_color(role_color(DESK_ACCENT));
-    render_draw(surface->target, width, height, scale, root, component->error != NULL, role_color(DESK_URGENT));
+    render_ring_color(role_color("primary"));
+    render_draw(surface->target, width, height, scale, root, component->error != NULL, role_color("error"));
     desk_window_present(window);
     if (!render_swap(surface->target))
         fprintf(stderr, "callia: %s: can't show a frame\n", component->name);
@@ -1257,9 +1345,9 @@ static void errors_update(void)
        and the countdown along the bottom. */
     root->type = "Layer";
     root->align = ALIGN_STRETCH;
-    root->background = role_color(DESK_BACKGROUND);
+    root->background = role_color("surface_container_high");
     root->border = 2;
-    root->border_color = role_color(DESK_URGENT);
+    root->border_color = role_color("error");
     for (int i = 0; i < 4; ++i)
         root->radius[i] = 8;
     root->padding[0] = root->padding[2] = 8;
@@ -1288,7 +1376,7 @@ static void errors_update(void)
         title->text = tree_strdup(&tree, heading);
         title->font = "monospace:bold";
         title->size = 14;
-        title->color = role_color(DESK_URGENT);
+        title->color = role_color("error");
         tree_add(column, title);
         const char *start = component->error;
         for (;;) {
@@ -1304,7 +1392,7 @@ static void errors_update(void)
             free(copy);
             line->font = "monospace";
             line->size = 13;
-            line->color = role_color(DESK_FOREGROUND);
+            line->color = role_color("on_surface");
             tree_add(column, line);
             if (!end)
                 break;
@@ -1315,9 +1403,9 @@ static void errors_update(void)
     tree_add(column, space);
     track->self = ALIGN_STRETCH;
     track->align = ALIGN_START;
-    track->background = role_color(DESK_MUTED);
+    track->background = role_color("outline_variant");
     track->background.a = 0.35f;
-    left->background = role_color(DESK_URGENT);
+    left->background = role_color("error");
     for (int i = 0; i < 4; ++i)
         track->radius[i] = left->radius[i] = 1.5f;
     tree_add(track, left);
@@ -1635,6 +1723,8 @@ static void clock_tick(void)
     unsigned what = (now != callia.second ? WATCH_SECOND : 0) | (minute != callia.minute ? WATCH_MINUTE : 0);
     callia.second = now;
     callia.minute = minute;
+    if ((what & WATCH_MINUTE) && callia.look.mode == MODE_AUTO && callia.theme.count && mode_dark() != callia.theme.dark)
+        palette_changed(); /* auto's time to turn light or dark. */
     if (!what)
         return;
     struct component *component;
@@ -3184,6 +3274,7 @@ bool components_message(int count, char **words, char *reply, size_t size)
 
 static int run(const char *directory, const char *app)
 {
+    callia.applied_mode = -1; /* The portal hasn't been told yet. */
     char problem[512];
     callia_app = app != NULL;
     if (!callia_app && !callia_greeter) { /* `callia msg` talks to the shell. */

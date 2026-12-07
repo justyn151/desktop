@@ -435,6 +435,7 @@ The base the rest stands on.
 - The mode reaches everything else: the portal's `org.freedesktop.appearance color-scheme` (GTK, Qt, Firefox and Electron follow it), the GTK theme's `gtk.css` colours from the scheme, and desk's apps through the shared palette.
 - `style.lua` reads the real roles; `tone()` and the containers mixed from background to foreground go.
 - Done (2026-12-07): the scheme in desk (`DESK_MATERIAL`: HCT, the five variants, the seed's score; within one step per channel of Material's own, against its published values) and wall writing `[scheme]`, `[light]` and `[dark]` after `[colors]`, with `variant` and `seed` in wall.conf. 20 wallpapers × 5 variants × both modes: 4,600 text pairs, none under 4.5:1 (the worst 5.4).
+- Done (2026-12-07): callia reads the roles. `theme` has every Material role for the mode (`desk_scheme_load`; made from `theme.accent` when the palette is older), `theme.mode`; `[style] mode = dark | light | auto` with `light` and `dark` times, checked each minute; the portal's colour scheme told through `gsettings` (GNOME's `color-scheme`, which xdg-desktop-portal-gtk reads); `style.lua` built from the roles (surfaces up the container ladder, the accents in pairs, the state layers), danger the scheme's error unless set; the widgets' defaults (text, links, inputs, arcs, the error panel) on roles; Settings' Appearance page has the mode. Left in 1.2: the crossfade (every component reloads on a theme change, since `style` reads `theme` at the top: fading would reload them each frame, so it needs the theme to change without reloading first); `[colors]` and desk's apps following the mode (they read `[colors]`, made by wall.conf's `theme`); the GTK theme's colours; variants and built-in themes in Settings.
 - **Done when:** five wallpapers give schemes whose pairs all pass 4.5:1 for text in both modes; switching mode changes the shell, a GTK app and Firefox within a second; desk's apps and deal still read their palette.
 
 ### 1.3: Fonts and icons
@@ -464,6 +465,28 @@ So a component can't get the design wrong by hand. In `lib/ui.lua`, each widget 
 - Text field, search bar, menus, tooltips.
 - List rows and grouped lists (one shape for the group, the selected row a pill, its neighbours following), cards, the navigation rail and bottom bar, side sheets, the scrim and modal picker for time and date.
 - Empty states (a shape, a title, a call to action).
+- **The visual reference (given 2026-12-07):** a screenshot of ii-p3drovfx's sidebars (AI chat, translator, phone, dashboard), which the widgets should look like. Keep a copy beside this roadmap if it's wanted again; what it shows:
+  - **Tabs:** a row of pill tabs, icon and label, on a surface-container track; the selected one a filled container pill.
+  - **Sliders:** thick (about 28 px) full-width rounded bars, the filled part in primary with the icon inside its end, a thin vertical handle just past the fill, the rest a tonal track; brightness and volume stacked.
+  - **Stat tiles:** a huge condensed number (`51` with a small raised `%`) beside an icon in a Material shape badge, a label under it with a small up/down chevron that opens a picker (the Wi-Fi network, the Bluetooth device).
+  - **Icon button rows:** equal-width rounded-square tonal buttons filling a row (call, ring, clipboard, upload, link, files); round icon buttons in headers, settings tonal-filled, power as a filled error circle.
+  - **Chips:** filled tonal chips with an icon for what's on, dashed-outline chips for what's off (In sidebar, Screen off, Stay awake, Audio, Wireless, Clipboard).
+  - **Buttons:** a big full-width primary-container pill with icon and label for the main action (Mirror here); a filled model chip with a sparkle icon; round `+` and send buttons beside a text field.
+  - **Fields:** two caption-over-value pills (From English, To Português) with a round swap button between them in tertiary; a large text area on a container with a hint and a copy button at its foot.
+  - **Cards:** a list row card (icon in a shape badge, title, subtitle, chevron); a big primary card with a large scalloped shape clipped at its corner as ornament; an empty state with an expressive shape icon, a title and one line.
+  - **Notifications:** app icon, app name, title and body, the time, and a count pill with a chevron to expand the group; a wide pill counter ("6 notifications") between two icon buttons.
+  - **Calendar:** a month grid, today a primary-container rounded square, dots for days with events; a vertical rail of icon-over-label destinations with the selected one in a tonal pill.
+  - **Floating:** a small "Scroll to bottom" pill over a scrolling list.
+- **The app reference (given 2026-12-07):** a second screenshot, ii-p3drovfx's app windows (Clock, App usage, Cheatsheet, Easy Effects, Modes & Routines), for cal, todo, Settings and 2.0's apps:
+  - **The frame:** a title and subtitle at the top left (World clock, America/Bahia · UTC−03:00) with a rail toggle, a close button at the top right; a left rail of icon-and-label destinations, the selected one a tonal pill, live badges (counts, a dot) at their right, Settings as a tonal pill at the rail's foot; panes as slabs on the window with gaps, no lines.
+  - **The large FAB:** a big rounded-square primary button at the page's bottom right (add, new schedule, lightning).
+  - **Hero panes and big digits:** the time `23:12` in huge condensed digits with small seconds beside it; a ring around `5:46 focused today` on a primary-container hero; `1:00 left` on a primary tile with its switch; an analogue dial carrying the cities as tags.
+  - **List rows with big numbers:** a city's row (a day/night shape badge, name, relation, date) with its time large at the right.
+  - **Charts:** a week of rounded bars, today's in primary with its value in a pill above; stat tiles under it (0 reached, 0 extra time, 0 closed).
+  - **Chips with counts:** filter chips such as `All 11`, a selected one filled; app chips with an icon, a name, a time and a `+`.
+  - **Tiles in a grid:** preset cards (an icon in a shape badge, a wavy line, a name and a count), the one in use filled primary with an "In use" chip; a tall hero card in primary with a topographic pattern, a big shape icon, a huge title, tonal chips and two buttons (Edit effects filled, Bypass outlined).
+  - **Routine cards:** "1 routine armed" in big type on a container with a large shape cut into it; a card with its icon badge, title, description, a play button and a switch; Discover cards, each a coloured icon badge, title, two lines and an `+ Add` pill at the foot.
+  - **Dense pages:** the cheatsheet's month grid with coloured event pills in each day, an agenda list beside it in the accent; a keybind library in a grid of cards with key-cap chips (CTRL, SHIFT, ALT); a tool page with a coloured header card, chips for options and a large output field.
 - `callia check FILE`: warns on a raw colour, a `border`, a radius or a duration not from `style`, and on a text colour that isn't its surface's pair.
 - **Done when:** the settings window and one panel are rebuilt from the library alone and `callia check` passes on every shipped component.
 

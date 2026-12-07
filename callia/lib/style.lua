@@ -1,15 +1,19 @@
 -- The shared look: every component starts with `style` already made, from
--- the wallpaper's palette and callia.conf's [style]:
+-- the wallpaper's Material scheme and callia.conf's [style]:
 --
+--   mode       dark (default), light, or auto: light from `light` (07:00)
+--              to `dark` (19:00); GTK, Qt and Firefox follow it
 --   glass      true: frosted glass where only the wallpaper is behind (the bar)
 --   tint       0.32: the glass's tint, 0 clear to 1 solid
 --   opacity    0.97: solid surfaces: panels, cards, the launcher, the OSD
 --   roundness  1: corner rounding, 0 square to 2 twice as round
---   danger     #d93a3f: buttons that destroy something
+--   danger     buttons that destroy something: the scheme's error by default
 --
 -- Saving callia.conf, or a new wallpaper, redraws every component with it.
+-- The colours are Material 3's roles (theme.primary_container and the rest):
+-- text on a surface is always the on_ colour of that surface.
 
-local fg, bg = theme.foreground, theme.background
+local fg, bg = theme.on_surface, theme.surface
 local function tone(level) return callia.mix(bg, fg, level) end
 local roundness = theme.roundness
 
@@ -17,26 +21,39 @@ style = {
   font = theme.sans,  -- The interface's, callia.conf's [font] sans.
   mono = theme.font,  -- Its [font] mono.
   icons = theme.icon_font,
+  mode = theme.mode,  -- "dark" or "light".
+  dark = theme.dark,
 
-  -- Colours, in Material 3's roles.
-  tone = tone,                          -- The background toward the foreground, 0 to 1.
-  surface = callia.alpha(tone(0.05), theme.opacity),
-  window = tone(0.05),                  -- An app window's background: always solid.
-  container = tone(0.10),               -- A chip or a row on a surface.
-  container_high = tone(0.14),          -- A button on a container.
+  -- The surfaces, a step up the ladder for what sits on what.
+  tone = tone,                                          -- The surface toward its text, 0 to 1.
+  surface = callia.alpha(theme.surface_container, theme.opacity), -- Panels, cards, the launcher.
+  window = theme.surface,                               -- An app window's background: always solid.
+  container = theme.surface_container_high,             -- A chip or a row on a surface.
+  container_high = theme.surface_container_highest,     -- A button on a container.
+  container_low = theme.surface_container_low,
+  container_lowest = theme.surface_container_lowest,
   on_surface = fg,
-  on_variant = callia.alpha(fg, 0.62),   -- Secondary text and off states.
-  outline = callia.alpha(fg, 0.08),      -- A surface's edge.
-  primary = theme.accent,
-  on_primary = bg,
-  danger = theme.danger,
-  on_danger = "#ffffff",
+  on_variant = theme.on_surface_variant,                -- Secondary text and off states.
+  outline = theme.outline_variant,                      -- A surface's edge, where one is needed at all.
+  strong_outline = theme.outline,
+
+  -- The accents, each a container and the colour that goes on it.
+  primary = theme.primary, on_primary = theme.on_primary,
+  primary_container = theme.primary_container, on_primary_container = theme.on_primary_container,
+  secondary = theme.secondary, on_secondary = theme.on_secondary,
+  secondary_container = theme.secondary_container, on_secondary_container = theme.on_secondary_container,
+  tertiary = theme.tertiary, on_tertiary = theme.on_tertiary,
+  tertiary_container = theme.tertiary_container, on_tertiary_container = theme.on_tertiary_container,
+  danger = theme.danger, on_danger = theme.on_error,     -- Only for destroying something, or real failure.
+  danger_container = theme.error_container, on_danger_container = theme.on_error_container,
+  inverse = theme.inverse_surface, on_inverse = theme.inverse_on_surface, inverse_primary = theme.inverse_primary,
+
   clear = callia.alpha(fg, 0),           -- Transparent, for animating to and from.
-  scrim = "#00000066",                  -- Over what's behind a modal.
+  scrim = callia.alpha(theme.scrim, 0.4), -- Over what's behind a modal.
 
   -- Glass: the bar's surface when it's on.
   glass = theme.glass,
-  glass_tint = callia.alpha(tone(0.04), theme.tint),
+  glass_tint = callia.alpha(theme.surface_container_low, theme.tint),
 
   -- Shadows: under a surface on the screen, and under one that floats high.
   shadow = { y = 2, blur = 10, color = "#00000050" },
@@ -48,21 +65,30 @@ style = {
   soft = ease { duration = 0.16 },                  -- Colours.
 }
 
+-- Material's state layers: the content colour over a container, 8% hovered
+-- and 12% pressed.
+function style.hover(container, content) return callia.mix(container, content, 0.08) end
+function style.press(container, content) return callia.mix(container, content, 0.12) end
+
 -- A corner radius, scaled by [style] roundness. Pills stay pills at 1.
 function style.round(radius) return radius * roundness end
 
--- A button's colours by kind: "filled" (the accent), "tonal" (a container),
--- "danger" (red, for what destroys something) or "text" (no fill).
--- { background, hovered, text }.
+-- A button's colours by kind: "filled" (primary), "tonal" (the secondary
+-- container), "danger" (error, for what destroys something) or "text" (no
+-- fill). { background, hovered, text }.
 function style.button(kind)
   if kind == "filled" then
-    return { background = style.primary, hovered = callia.mix(style.primary, bg, 0.12), text = style.on_primary }
+    return { background = style.primary, hovered = style.hover(style.primary, style.on_primary), text = style.on_primary }
   elseif kind == "danger" then
-    return { background = style.danger, hovered = callia.mix(style.danger, "#000000", 0.12), text = style.on_danger }
+    return { background = style.danger, hovered = style.hover(style.danger, style.on_danger), text = style.on_danger }
   elseif kind == "text" then
-    return { background = style.clear, hovered = callia.alpha(fg, 0.08), text = style.primary }
+    return { background = style.clear, hovered = callia.alpha(style.primary, 0.08), text = style.primary }
   end
-  return { background = style.container_high, hovered = callia.mix(style.container_high, fg, 0.08), text = fg }
+  return {
+    background = style.secondary_container,
+    hovered = style.hover(style.secondary_container, style.on_secondary_container),
+    text = style.on_secondary_container,
+  }
 end
 
 -- Frosted glass for a surface that only the wallpaper is behind, such as the
@@ -96,7 +122,7 @@ function style.frost(radius)
     end,
     Box {
       self = "stretch", radius = radius, background = style.glass_tint,
-      border = 1, border_color = style.outline,
+      border = 1, border_color = callia.alpha(style.on_surface, 0.08),
     },
   }
 end

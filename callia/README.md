@@ -142,6 +142,11 @@ already has the session, callia says so on stderr and leaves it be;
   mono = JetBrains Mono, monospace
 
   [style]
+  # dark, light, or auto: light from `light` to `dark`, local time. The
+  # portal's colour scheme follows it, so GTK, Qt and Firefox do too.
+  mode = dark
+  light = 07:00
+  dark = 19:00
   # Frosted glass where only the wallpaper is behind (the bar).
   glass = true
   # The glass's tint, 0 clear to 1 solid.
@@ -152,8 +157,8 @@ already has the session, callia says so on stderr and leaves it be;
   opacity = 0.97
   # Corner rounding, 0 square to 2 twice as round.
   roundness = 1
-  # Buttons that destroy something.
-  danger = #d93a3f
+  # Buttons that destroy something; left out, the scheme's error colour.
+  # danger = #d93a3f
 
   [login]
   # Your wallpaper and colours copied to /var/lib/login/USER/ for the
@@ -579,9 +584,11 @@ handlers and timers.
 |---|---|
 | `theme.background`, `.foreground`, `.accent`, `.highlight`, `.muted`, `.selection_background`, `.selection_foreground`, `.border_active`, `.border_inactive`, `.urgent` | The palette, as colors |
 | `theme.sans`, `theme.font`, `theme.font_size`, `theme.icon_font` | The interface font and the monospace one (both from `callia.conf`'s `[font]`), 14, `Symbols Nerd Font Mono` |
-| `theme.glass`, `.tint`, `.blur`, `.opacity`, `.roundness`, `.danger` | `callia.conf`'s `[style]`, as `style` reads them |
+| `theme.primary`, `.on_primary`, `.primary_container`, … `.surface_container_highest`, `.outline_variant`, … | Material 3's roles for the mode, from wall's `[light]` or `[dark]` (every key there but `background` and `on_background`); made from `theme.accent` when the palette has none |
+| `theme.mode`, `theme.dark` | `"dark"` or `"light"`, as `[style] mode` (and the time, for `auto`) has it now |
+| `theme.glass`, `.tint`, `.blur`, `.opacity`, `.roundness`, `.danger` | `callia.conf`'s `[style]`, as `style` reads them; `danger` is the scheme's `error` unless `[style]` names one |
 | `fonts.families()`, `fonts.families("mono")` | The installed font families (the monospaced ones), sorted, each once; fontconfig is asked once, so a font installed later shows after callia restarts. Settings' font picker lists them |
-| `style` | The shared look, made from the palette and `[style]` before the component runs (`lib/style.lua`): `style.font`, `.mono`, `.tone(t)`; the colours `.surface`, `.window` (an app window's, solid), `.container`, `.container_high`, `.on_surface`, `.on_variant`, `.outline`, `.primary`, `.on_primary`, `.danger`, `.on_danger`, `.clear`, `.scrim`, `.glass_tint`; `.glass`; `.shadow` (on the screen) and `.shadow_high` (floating); the motion `.quick`, `.slide`, `.soft`; `.round(r)`, a radius by `roundness`; `.button(kind)`, `{ background, hovered, text }` for `"filled"`, `"tonal"`, `"danger"` or `"text"`; `.frost(radius)`, frosted glass to put first in a surface's Box that only the wallpaper is behind |
+| `style` | The shared look, made from the Material scheme and `[style]` before the component runs (`lib/style.lua`): `style.font`, `.mono`, `.mode`, `.dark`, `.tone(t)`; the surfaces `.surface` (panels: `surface_container` at `opacity`), `.window` (an app window's, solid), `.container_lowest`, `.container_low`, `.container`, `.container_high`, with `.on_surface`, `.on_variant`, `.outline` (`outline_variant`) and `.strong_outline`; the accents in pairs, `.primary`/`.on_primary`, `.primary_container`/`.on_primary_container`, the same for `secondary` and `tertiary`, `.danger`/`.on_danger`, `.danger_container`/`.on_danger_container`, `.inverse`/`.on_inverse`, `.inverse_primary`; `.clear`, `.scrim`, `.glass_tint`; `.hover(container, content)` and `.press(...)`, Material's 8% and 12% state layers; `.glass`; `.shadow` (on the screen) and `.shadow_high` (floating); the motion `.quick`, `.slide`, `.soft`; `.round(r)`, a radius by `roundness`; `.button(kind)`, `{ background, hovered, text }` for `"filled"`, `"tonal"`, `"danger"` or `"text"`; `.frost(radius)`, frosted glass to put first in a surface's Box that only the wallpaper is behind |
 | `callia.alpha(color, a)` | The color with its alpha multiplied by `a` |
 | `callia.mix(a, b, t)` | Between two colors: `t` = 0 is `a`, 1 is `b` |
 | `callia.log(...)`, `print(...)` | A line on stderr with the file and line |

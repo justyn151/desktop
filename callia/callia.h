@@ -293,9 +293,11 @@ typedef struct {
 
 /* The palette and fonts components see as `theme`. */
 typedef struct {
-    uint32_t rgb[16];
-    const char *names[16];
+    uint32_t rgb[64];
+    const char *names[64];
     int count;
+    bool dark;        /* The mode: theme.mode is "dark" or "light". */
+    uint32_t seed;
     const char *font;  /* Monospace: theme.font. */
     const char *sans;  /* The interface's: theme.sans. */
     float font_size;

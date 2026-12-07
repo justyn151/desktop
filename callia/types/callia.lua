@@ -350,7 +350,44 @@ function fonts.families(kind) end
 ---@field blur number
 ---@field opacity number
 ---@field roundness number
----@field danger callia.Color
+---@field danger callia.Color The scheme's error unless [style] danger names one
+---@field mode "dark"|"light"
+---@field dark boolean
+--- Material 3's roles for the mode
+---@field primary callia.Color
+---@field on_primary callia.Color
+---@field primary_container callia.Color
+---@field on_primary_container callia.Color
+---@field inverse_primary callia.Color
+---@field secondary callia.Color
+---@field on_secondary callia.Color
+---@field secondary_container callia.Color
+---@field on_secondary_container callia.Color
+---@field tertiary callia.Color
+---@field on_tertiary callia.Color
+---@field tertiary_container callia.Color
+---@field on_tertiary_container callia.Color
+---@field error callia.Color
+---@field on_error callia.Color
+---@field error_container callia.Color
+---@field on_error_container callia.Color
+---@field surface callia.Color
+---@field surface_dim callia.Color
+---@field surface_bright callia.Color
+---@field surface_container_lowest callia.Color
+---@field surface_container_low callia.Color
+---@field surface_container callia.Color
+---@field surface_container_high callia.Color
+---@field surface_container_highest callia.Color
+---@field on_surface callia.Color
+---@field surface_variant callia.Color
+---@field on_surface_variant callia.Color
+---@field outline callia.Color
+---@field outline_variant callia.Color
+---@field inverse_surface callia.Color
+---@field inverse_on_surface callia.Color
+---@field scrim callia.Color
+---@field shadow callia.Color
 theme = {}
 
 ---@class callia.Screen
@@ -362,10 +399,32 @@ screen = {}
 ---@field hovered callia.Color
 ---@field text callia.Color
 
----@class callia.Style The shared look, from the palette and callia.conf's [style] (lib/style.lua)
+---@class callia.Style The shared look, from the Material scheme and callia.conf's [style] (lib/style.lua)
 ---@field font string
 ---@field mono string
 ---@field icons string
+---@field mode "dark"|"light"
+---@field dark boolean
+---@field container_low callia.Color
+---@field container_lowest callia.Color
+---@field strong_outline callia.Color
+---@field primary_container callia.Color
+---@field on_primary_container callia.Color
+---@field secondary callia.Color
+---@field on_secondary callia.Color
+---@field secondary_container callia.Color
+---@field on_secondary_container callia.Color
+---@field tertiary callia.Color
+---@field on_tertiary callia.Color
+---@field tertiary_container callia.Color
+---@field on_tertiary_container callia.Color
+---@field danger_container callia.Color
+---@field on_danger_container callia.Color
+---@field inverse callia.Color
+---@field on_inverse callia.Color
+---@field inverse_primary callia.Color
+---@field hover fun(container: callia.Color, content: callia.Color): callia.Color Material's 8% state layer
+---@field press fun(container: callia.Color, content: callia.Color): callia.Color Its 12%
 ---@field tone fun(t: number): callia.Color The background toward the foreground, 0 to 1
 ---@field surface callia.Color
 ---@field window callia.Color An app window's background, solid
