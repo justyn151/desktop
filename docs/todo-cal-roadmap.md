@@ -2,7 +2,7 @@
 
 Implementation plan for `todo`, the to-do list, and `cal`, the calendar (projects 28 and 29 in [PLAN.md](../PLAN.md#the-32-projects)), from their shared store to 1.0. Written 2026-12-06. Both are callia apps: Lua windows on the toolkit from callia 0.9 (`Window`, partial rebuilds, the virtualised `Scroll`, `Popup`, the keyboard, the `ui` module), started with `callia app cal` and `callia app todo`, with the store and anything heavy in C on callia's side. The plan for callia is [callia-roadmap.md](callia-roadmap.md); its title bar for apps (0.10) is the one both use.
 
-They come after callia 1.0 and clip, in the order PLAN gives: cal first, then todo, then connected.
+They come after callia 1.0, its expressive look's foundation (1.2 to 1.5: the Material scheme, variable fonts, shapes and motion, the widget library; decided 2026-12-07) and clip, in the order PLAN gives, so both are built from 1.5's widgets: cal first, then todo, then connected.
 
 ## What they are
 

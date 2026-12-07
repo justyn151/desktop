@@ -355,6 +355,8 @@ Checks run headless in livia (its `make check` probe gets a callia window) and b
 
 ## 1.1: Video wallpapers (asked 2026-12-06)
 
+Done after 1.2 to 1.5 and cal and todo (decided 2026-12-07; the order is in the 1.2 to 1.8 section): its number stays, its place doesn't.
+
 The wallpaper can move: a short looping clip (an MP4 or WebM of a few seconds), an animated GIF or WebP, or a longer ordinary video, played behind the windows on every output. Everything 0.7 built around the still wallpaper keeps working: the picker, the palette, the transition, the frosted bar, and later login's background ([login-roadmap.md](login-roadmap.md)).
 
 **Decisions:**
@@ -387,6 +389,8 @@ The wallpaper can move: a short looping clip (an MP4 or WebM of a few seconds), 
 - The palette, transition and frosted bar behave as they do for a still wallpaper.
 
 ## 1.2 to 1.8: The expressive look (decided 2026-12-07)
+
+**Order (decided 2026-12-07):** 1.2 to 1.5 come straight after 1.0, before clip, power, cal and todo, so those are built on the widget library and the scheme instead of being redone on them. 1.1 (video wallpapers) waits: nothing depends on it. 1.6 and 1.7 come after cal and todo or alongside them (the bar's calendar and the desktop's calendar and to-do widgets want cal and todo to exist). 1.8 goes with livia's effects, whenever they land. The whole order: 0.8, 0.10, 1.0, 1.2 to 1.5, clip, power, cal, todo, then 1.6, 1.7, 1.1 and 1.8.
 
 The goal for how the shell looks and moves is [ii-p3drovfx](https://github.com/P3DROVFX/ii-p3drovfx), a Quickshell setup for Hyprland in Material 3 Expressive (a fork of ii-vynx, itself a fork of end-4's illogical-impulse). Its rules are in its `dots/.config/quickshell/ii/docs/design/material3-expressive.md` and are worth reading before any milestone below. In short:
 
@@ -482,12 +486,14 @@ The shipped components rebuilt on 1.2 to 1.5. Each one announced before it's rew
 
 **Left out on purpose:** ii-p3drovfx's AI chat, mail client, phone mirroring and video editor. Its own README calls it unstable; scope like that is why.
 
-## After 1.0: new components
+## After 1.5: new components
+
+In this order, after 1.2 to 1.5 (decided 2026-12-07), each one built on 1.5's widget library.
 
 - clip (its own roadmap): the daemon in C, then `clipboard` and `clipboard.lua` on Super+V as its 0.3.
 - `power.lua`: lock, logout, suspend, reboot, shut down.
 - A window switcher on Alt+Tab in the picker's accordion style: each window a strip with its preview (from screencopy) or icon, the selected one open. Needs foreign toplevels (the new compositor, or dwl with that protocol).
-- cal, the calendar, as a callia app on 0.9's toolkit (month, week and day views), and its widget in the bar's clock; todo after it. Both on one store of iCalendar files, a `calendar` service in callia, and 0.10's title bar; the plan is [todo-cal-roadmap.md](todo-cal-roadmap.md).
+- cal, the calendar, as a callia app on 0.9's toolkit and 1.5's widgets (month, week and day views), and its widget in the bar's clock; todo after it. Both on one store of iCalendar files, a `calendar` service in callia, and 0.10's title bar; the plan is [todo-cal-roadmap.md](todo-cal-roadmap.md).
 - note, the note-taking app, as a callia app on its own markup language: [note-roadmap.md](note-roadmap.md).
 
 ## 2.0 (decided 2026-12-04, after 1.0): callia as the toolkit for the apps
