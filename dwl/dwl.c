@@ -1669,8 +1669,8 @@ spawnwallbrowser(const Arg *arg)
 		dup2(STDERR_FILENO, STDOUT_FILENO);
 		setsid();
 		execl("/bin/sh", "sh", "-c",
-				"callia msg wallpapers toggle 2>/dev/null || { [ -n \"$0\" ] && exec \"$0\" --browse; }",
-				wall_path ? wall_path : "", (char *)NULL);
+				"callia msg wallpapers toggle",
+				(char *)NULL);
 		_exit(127);
 	}
 }

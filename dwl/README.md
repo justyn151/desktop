@@ -103,20 +103,18 @@ automatically, you will need to configure it prior to launching `dwl`, e.g.:
 
 ### Wallpaper session
 
-Build and install `wall`, `bar`, `run`, and `dwl` using their Makefiles.
+Build and install `wall`, `callia` and `dwl` using their Makefiles.
 With the installed programs available to the session, start the compositor
-with the bar:
+with callia as its shell:
 
 ```sh
-dwl -s 'exec bar'
+dwl -s 'exec callia'
 ```
 
-The default key table binds **Super+D** to `run` on the session's `PATH`
-and **Super+W** to callia's wallpaper picker (`callia msg wallpapers toggle`),
-or wall's browser when callia isn't running. The browser opens centered and
-floating on the current monitor, like the Wi-Fi selector, and can be resized.
-`blue`, the Bluetooth manager (app ID `blue`), opens the same way. So does
-`page`, the document viewer (app ID `page`), over whatever has focus; opened
+The default key table binds **Super+D** to callia's launcher
+(`callia msg launcher toggle`) and **Super+W** to callia's wallpaper picker
+(`callia msg wallpapers toggle`); neither does anything while callia isn't
+running. `page`, the document viewer (app ID `page`), over whatever has focus; opened
 from `files`, it floats centered over the files window instead.
 
 The bar keeps its existing `-s` status input and IPC connection. dwl
