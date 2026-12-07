@@ -46,7 +46,7 @@ const char *const prop_names[PROP_COUNT] = {
     "width", "height", "opacity", "translate_x", "translate_y", "scale",
     "rotation", "radius", "border", "background", "color", "border_color",
     "skew_x", "skew_y", "tilt", "reveal", "from", "to", "progress",
-    "weight", "stretch", "round",
+    "weight", "stretch", "round", "fill",
 };
 
 /* callia.keep */
@@ -1859,7 +1859,47 @@ static const char *const common_keys[] = {
 static const char *const text_keys[] = {"text",   "font",  "size",      "color",      "bold",    "italic",
                                         "weight", "stretch", "round",   "axes",       "markup",     "wrap",    "max_lines",
                                         "link_color", "on_link", NULL};
-static const char *const icon_keys[] = {"icon", "font", "size", "color", NULL};
+static const char *const icon_keys[] = {"icon", "font", "size", "color", "weight", "fill", NULL};
+
+/* Material Symbols by name, sorted as strcmp sorts. */
+static const struct symbol {
+    const char *name;
+    uint32_t code;
+} symbols[] = {
+#include "symbols.h"
+};
+
+static int symbol_compare(const void *key, const void *entry)
+{
+    return strcmp(key, ((const struct symbol *)entry)->name);
+}
+
+/* An Icon's text: a Material Symbol's name ("wifi", "battery_5_bar") as its
+   character, anything else (a character itself) as it is. NULL for a name
+   that isn't one. */
+static const char *icon_text(Script *script, const char *text)
+{
+    size_t length = strlen(text);
+    if (length < 2)
+        return text;
+    for (const char *c = text; *c; ++c) {
+        if (!((*c >= 'a' && *c <= 'z') || (*c >= '0' && *c <= '9') || *c == '_'))
+            return text;
+    }
+    const struct symbol *found = bsearch(text, symbols, sizeof symbols / sizeof *symbols, sizeof *symbols,
+                                         symbol_compare);
+    if (!found)
+        return NULL;
+    char utf8[5] = {0};
+    uint32_t c = found->code;
+    if (c < 0x10000) {
+        utf8[0] = (char)(0xe0 | c >> 12), utf8[1] = (char)(0x80 | (c >> 6 & 0x3f)), utf8[2] = (char)(0x80 | (c & 0x3f));
+    } else {
+        utf8[0] = (char)(0xf0 | c >> 18), utf8[1] = (char)(0x80 | (c >> 12 & 0x3f));
+        utf8[2] = (char)(0x80 | (c >> 6 & 0x3f)), utf8[3] = (char)(0x80 | (c & 0x3f));
+    }
+    return tree_strdup(script->tree, utf8);
+}
 static const char *const image_keys[] = {"path", "fit", "previous", "map", "progress", NULL};
 static const char *const input_keys[] = {"value", "placeholder", "font", "size", "color", "placeholder_color",
                                          "selection_color", "cursor_color", "on_change", "on_submit", "focus",
@@ -2942,6 +2982,15 @@ static Node *read_node(Script *script, int t, uint64_t parent_key, int index)
     if (kind == NODE_TEXT) {
         bool icon = strcmp(name, "Icon") == 0;
         node->text = content_field(script, t, icon ? "icon" : "text");
+        bool symbol_named = false;
+        if (icon && node->text) {
+            const char *symbol = icon_text(script, node->text);
+            symbol_named = symbol && symbol != node->text;
+            if (!symbol)
+                fail(script, "icon", "no Material Symbol is named %s (fonts.google.com/icons has their names)",
+                     node->text);
+            node->text = symbol;
+        }
         const char *font = string_field(script, t, "font", icon ? theme->icon_font : theme->font);
         bool bold = !icon && bool_field(script, t, "bold", false);
         bool italic = !icon && bool_field(script, t, "italic", false);
@@ -2952,6 +3001,13 @@ static Node *read_node(Script *script, int t, uint64_t parent_key, int index)
         node->weight = icon ? 0 : (float)number_field(script, t, "weight", bold ? 700 : 0, 0, 1000);
         node->stretch = icon ? 0 : (float)number_field(script, t, "stretch", 0, 0, 200);
         node->font_round = icon ? -1 : (float)number_field(script, t, "round", -1, -1, 100);
+        node->fill = -1;
+        if (icon) {
+            /* Material Symbols' axes: FILL for the active state, wght to
+               match the text beside it, opsz following the size. */
+            node->weight = (float)number_field(script, t, "weight", 0, 0, 1000);
+            node->fill = (float)number_field(script, t, "fill", 0, 0, 1);
+        }
         /* Any axis by its tag: axes = { opsz = 36, GRAD = 50 }. */
         node->font_axes = NULL;
         lua_getfield(L, t, "axes");
@@ -2978,9 +3034,18 @@ static Node *read_node(Script *script, int t, uint64_t parent_key, int index)
             snprintf(pattern, sizeof pattern, "%s:italic", font);
             font = tree_strdup(script->tree, pattern);
         }
+        node->size = number_field(script, t, "size", theme->font_size, 1, 512);
+        if (icon) {
+            char opsz[24];
+            snprintf(opsz, sizeof opsz, "opsz=%g", fmin(48, fmax(20, round(node->size))));
+            node->font_axes = tree_strdup(script->tree, opsz);
+            /* Material draws a 20 px symbol in a 24 px em: size is the
+               symbol's, as a Nerd Font glyph's was. */
+            if (symbol_named)
+                node->size *= 1.2f;
+        }
         node->font_base = font;
         node_font(node);
-        node->size = number_field(script, t, "size", theme->font_size, 1, 512);
         node->color = theme_color(theme, "on_surface");
         color_field(script, t, "color", &node->color);
         if (!icon) {

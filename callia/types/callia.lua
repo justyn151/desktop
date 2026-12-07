@@ -47,6 +47,7 @@
 ---@field weight? number
 ---@field stretch? number
 ---@field round? number
+---@field fill? number
 
 ---Any property may also be a binding: a function returning its value, run again when what it read changes.
 ---@class callia.Props
@@ -100,7 +101,7 @@
 ---@field on_key? fun(key: string, mods: callia.Mods, text: string?): boolean? Return true when it took the key
 --- Text and Icon
 ---@field text? string|fun(): string
----@field icon? string|fun(): string
+---@field icon? string|fun(): string A Material Symbol's name ("wifi") or a character
 ---@field font? string|fun(): string A fontconfig pattern
 ---@field size? number|fun(): number Pixels
 ---@field color? callia.Color|fun(): callia.Color
@@ -109,6 +110,7 @@
 ---@field weight? number|fun(): number A variable font's wght, 100 to 1000 (bold is 700); animates
 ---@field stretch? number|fun(): number Its wdth, a percentage; animates
 ---@field round? number|fun(): number Its ROND, 0 to 100; animates
+---@field fill? number|fun(): number An Icon's FILL, 0 outlined to 1 filled; animates
 ---@field axes? table<string, number> Any other axis by its tag: { opsz = 36, GRAD = 50 }
 ---@field wrap? boolean|fun(): boolean Break at width or max_width
 ---@field max_lines? integer|fun(): integer Cut with … past that many

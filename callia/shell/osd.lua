@@ -14,9 +14,9 @@ local on_primary = style.on_primary
 local track = callia.alpha(theme.foreground, 0.12)
 
 local icons = {
-  volume = { "\u{f057f}", "\u{f0580}", "\u{f057e}" }, volume_off = "\u{f0581}",
-  mic = "\u{f036c}", mic_off = "\u{f036d}",
-  brightness = { "\u{f00de}", "\u{f00df}", "\u{f00e0}" },
+  volume = { "volume_mute", "volume_down", "volume_up" }, volume_off = "volume_off",
+  mic = "mic", mic_off = "mic_off",
+  brightness = { "brightness_low", "brightness_medium", "brightness_high" },
 }
 
 -- What it shows: kind is "volume", "microphone" or "brightness".

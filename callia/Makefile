@@ -48,7 +48,7 @@ callia: $(OBJECTS)
 SHELL_FILES = $(sort $(wildcard shell/*.lua)) $(sort $(wildcard apps/*.lua))
 
 $(BUILD)/%.o: %.c callia.h $(HEADERS) $(DESK)/desk.h $(BUILD)/default-shell.h $(BUILD)/style-lua.h $(BUILD)/lib-modules.h $(BUILD)/types-lua.h \
-		$(BUILD)/fallback-lua.h
+		$(BUILD)/fallback-lua.h $(BUILD)/symbols.h
 	$(CC) $(CPPFLAGS) $(PKG_CFLAGS) $(CFLAGS) $(CALLIA_CFLAGS) -c -o $@ $<
 
 $(BUILD)/desk.o: $(DESK)/desk.c $(DESK)/desk.h $(HEADERS) | $(BUILD)
@@ -74,6 +74,12 @@ $(BUILD)/lib-modules.h: $(LIB_FILES) | $(BUILD)
 TYPE_FILES = $(sort $(wildcard types/*.lua))
 
 # The annotations for lua-language-server, written to the components' .types/.
+# Material Symbols' names and codepoints (Apache-2.0, google/material-design-icons),
+# sorted for a binary search: Icon { "wifi" }.
+$(BUILD)/symbols.h: symbols.codepoints | $(BUILD)
+	LC_ALL=C sort -k1,1 symbols.codepoints | awk '{ printf "{\"%s\", 0x%s},\n", $$1, $$2 }' > "$@.tmp"
+	mv -f "$@.tmp" "$@"
+
 $(BUILD)/types-lua.h: $(TYPE_FILES) | $(BUILD)
 	for f in $(TYPE_FILES); do \
 		printf '{"%s", (const unsigned char[]){' "$${f#types/}"; \

@@ -37,10 +37,10 @@ local quick = style.quick
 local soft = style.soft
 
 local icons = {
-  speaker = "\u{f04c3}", headphones = "\u{f02cb}", headset = "\u{f02ce}", hdmi = "\u{f0502}",
-  bluetooth = "\u{f00b0}", usb = "\u{f0553}", microphone = "\u{f036c}", mic_off = "\u{f036d}",
-  muted = "\u{f0581}", apps = "\u{f003b}", card = "\u{f08ae}", sound = "\u{f057e}",
-  check = "\u{f012c}", down = "\u{f0140}", music = "\u{f075a}",
+  speaker = "speaker", headphones = "headphones", headset = "headset_mic", hdmi = "settings_input_hdmi",
+  bluetooth = "bluetooth_audio", usb = "usb", microphone = "mic", mic_off = "mic_off",
+  muted = "volume_off", apps = "apps", card = "memory", sound = "volume_up",
+  check = "check", down = "expand_more", music = "music_note",
 }
 
 local tabs = {
@@ -136,7 +136,8 @@ local function badge_button(icon, on, click, image)
     animate = { background = soft, scale = quick },
     on_click = click,
     image and Image { image, width = 24, height = 24 }
-      or Icon { icon, size = 20, color = on and on_primary or on_surface },
+      or Icon { icon, size = 20, fill = on and 1 or 0, animate = { fill = style.soft },
+                color = on and on_primary or on_surface },
   }
 end
 
@@ -338,7 +339,8 @@ local function tab_bar()
       hovered = not on and { background = layer_hover } or nil,
       animate = { background = soft },
       on_click = function() tab.value = t.id expanded.value = nil end,
-      Icon { t.icon, size = 15, color = on and on_primary or on_variant },
+      Icon { t.icon, size = 15, fill = on and 1 or 0, animate = { fill = style.soft },
+           color = on and on_primary or on_variant },
       label(t.label, 12, on and on_primary or on_variant, "semibold"),
     }
   end

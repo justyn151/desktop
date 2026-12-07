@@ -27,7 +27,7 @@ local selected_bg = callia.alpha(theme.accent, 0.16)
 local layer_hover = callia.alpha(theme.foreground, 0.06)
 local clear = style.clear
 
-local icons = { search = "\u{f0349}", close = "\u{f0156}", console = "\u{f018d}", enter = "\u{f0311}" }
+local icons = { search = "search", close = "close", console = "terminal", enter = "keyboard_return" }
 
 local open = state(false)
 local query = state("")

@@ -30,10 +30,10 @@ local quick = style.quick
 local soft = style.soft
 
 local icons = {
-  wifi = { "\u{f092f}", "\u{f091f}", "\u{f0922}", "\u{f0925}", "\u{f0928}" },
-  wifi_lock = { "\u{f092a}", "\u{f0921}", "\u{f0924}", "\u{f0927}", "\u{f092a}" },
-  off = "\u{f092e}", down = "\u{f0140}", lock = "\u{f033e}", forget = "\u{f0a7a}",
-  refresh = "\u{f0450}", eye = "\u{f0208}", eye_off = "\u{f0209}", enter = "\u{f0311}",
+  wifi = { "signal_wifi_0_bar", "network_wifi_1_bar", "network_wifi_2_bar", "network_wifi_3_bar", "signal_wifi_4_bar" },
+  wifi_lock = { "signal_wifi_4_bar_lock", "network_wifi_1_bar_locked", "network_wifi_2_bar_locked", "network_wifi_3_bar_locked", "signal_wifi_4_bar_lock" },
+  off = "signal_wifi_off", down = "expand_more", lock = "lock", forget = "delete",
+  refresh = "refresh", eye = "visibility", eye_off = "visibility_off", enter = "keyboard_return",
 }
 
 local open = state(false)

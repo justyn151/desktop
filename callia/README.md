@@ -314,7 +314,7 @@ return Layer {
 | `Row`, `Column` | Children side by side, or one under another |
 | `Spacer` | Empty space that grows (`grow = 1`) |
 | `Text { "text" }` | Text: one line, or wrapped, with markup and links |
-| `Icon { "\u{f028}" }` | A glyph from the icon font (Nerd Font symbols) |
+| `Icon { "wifi" }` | A Material Symbol by name ([fonts.google.com/icons](https://fonts.google.com/icons) lists them), or any character of the icon font |
 | `Image { "~/path.png" }` | A PNG, JPEG, GIF (first frame) or SVG |
 | `Arc { from = 0, to = 0.7 }` | A ring's stretch, as a gauge: turns from the top, clockwise, with round ends |
 | `Input { value = ..., on_change = ... }` | A one-line text field |
@@ -417,8 +417,14 @@ that many) and a newline in the text; `markup` (`<b>`, `<i>`, `<u>`,
 `<a href>` for http, https and mailto, `<br>` and entities; other tags are
 dropped with their text kept), `link_color` (default `theme.primary`), and
 `on_link(url)` for a click on a link (the pointer shows a hand over one).
-`Icon`: `icon`, `font` (default
-`theme.icon_font`), `size`, `color`. `Image`: `path` (or the first entry),
+`Icon`: `icon`, a Material Symbol's name (`"wifi"`, `"battery_5_bar"`;
+a name it doesn't know is an error) or a character, `font` (default
+`theme.icon_font`: Material Symbols Rounded, then the Nerd Font for
+older characters), `size` (the symbol's drawn size: a named one gets a
+box 1.2 times larger, as Material draws a 20 px symbol in 24), `color`,
+`fill` (0 outlined to 1 filled, for the active state; animates),
+`weight` (its stroke, 100 to 700; animates); the optical size follows
+`size`. `Image`: `path` (or the first entry),
 `fit`: `contain` (default), `cover`, `fill`, `center` (the image's own pixels, one to one with the output's, centered), or `screen` (the image covers the whole output, and the widget shows the part of it that's behind it: frosted glass with `wallpaper.soft`; it has no size of its own, so give it one or `self = "stretch"`). `previous`, `map` and `progress` (0 to 1, animatable) draw a transition from `previous` to it while `progress` is below 1, for `cover` and `fill`: `map` is `wallpaper.map`'s kind of image, its edges sketched first, then the image spreading in by the reveal times. `Arc`: `from` and `to`
 (fractions of the turn, so `to = 0.25` is a quarter), `thickness` (4),
 `color` (`theme.accent`), `track` (a color drawn under the whole ring, or
@@ -721,7 +727,7 @@ Box {
 
 What animates: `width`, `height`, `opacity`, `translate_x`, `translate_y`,
 `scale`, `rotation`, `radius`, `border`, `background`, `color`,
-`border_color`, and a Text's `weight`, `stretch` and `round` (give it a
+`border_color`, an Icon's `fill` and `weight`, and a Text's `weight`, `stretch` and `round` (give it a
 `weight` to animate from: without one it's the font's own). A `width` or `height` from the content animates too, as the
 content changes. A widget with `enter` and no `animate` eases in over 0.25 s.
 A widget is followed across builds by its place in the tree, or by its `id`:
@@ -744,7 +750,7 @@ One EGL context (OpenGL ES 3 when there is one, else 2) draws every surface.
 Each widget is one quad through one shader: a rounded rectangle as a signed
 distance, with its border, gradient and antialiased edge, or a texture for
 text and images. Text is rendered by desk's fonts (with fontconfig's
-fallback, so Nerd Font icons and other scripts work) into a texture per
+fallback, so icons and other scripts work) into a texture per
 string, at the output's scale; images are decoded by desk and mipmapped.
 Shadows come from the same distance, blurred as a Gaussian would; moves,
 scales, turns, slants and tilts are one projective transform on each quad,

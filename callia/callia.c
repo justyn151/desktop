@@ -408,7 +408,7 @@ static void theme_load(void)
     callia.theme.font = callia.fonts.mono;
     callia.theme.sans = callia.fonts.sans;
     callia.theme.font_size = 14;
-    callia.theme.icon_font = "Symbols Nerd Font Mono";
+    callia.theme.icon_font = "Material Symbols Rounded,Symbols Nerd Font Mono";
 }
 
 /* A Material role of the theme by name, such as "error". */

@@ -43,19 +43,19 @@ local on_primary = style.on_primary
 local layer_hover = callia.alpha(theme.foreground, 0.09)
 local clear = style.clear
 
--- Material Design icons from the Nerd Font.
+-- Material Symbols, by name.
 local icons = {
-  wifi = { "\u{f092f}", "\u{f091f}", "\u{f0922}", "\u{f0925}", "\u{f0928}" },
-  wifi_off = "\u{f092e}",
-  ethernet = "\u{f0200}",
-  bluetooth = "\u{f00af}", bluetooth_on = "\u{f00b1}", bluetooth_off = "\u{f00b2}",
-  volume = { "\u{f057f}", "\u{f0580}", "\u{f057e}" }, volume_off = "\u{f0581}",
-  battery = { "\u{f007a}", "\u{f007b}", "\u{f007c}", "\u{f007d}", "\u{f007e}",
-              "\u{f007f}", "\u{f0080}", "\u{f0081}", "\u{f0082}", "\u{f0079}" },
-  charging = "\u{f0084}",
-  bell = "\u{f009a}", bell_off = "\u{f009b}",
-  wallpaper = "\u{f0e09}", settings = "\u{f0493}", check = "\u{f012c}",
-  apps = "\u{f003b}", window = "\u{f05b2}",
+  wifi = { "signal_wifi_0_bar", "network_wifi_1_bar", "network_wifi_2_bar", "network_wifi_3_bar", "signal_wifi_4_bar" },
+  wifi_off = "signal_wifi_off",
+  ethernet = "lan",
+  bluetooth = "bluetooth", bluetooth_on = "bluetooth_connected", bluetooth_off = "bluetooth_disabled",
+  volume = { "volume_mute", "volume_down", "volume_up" }, volume_off = "volume_off",
+  battery = { "battery_0_bar", "battery_1_bar", "battery_1_bar", "battery_2_bar", "battery_3_bar",
+              "battery_3_bar", "battery_4_bar", "battery_5_bar", "battery_6_bar", "battery_full" },
+  charging = "battery_charging_full",
+  bell = "notifications", bell_off = "notifications_off",
+  wallpaper = "wallpaper", settings = "settings", check = "check",
+  apps = "apps", window = "select_window",
 }
 
 -- livia in floating mode: the taskbar along the bottom. Anywhere else
@@ -208,7 +208,7 @@ local function notifications_chip()
       if button == "left" then callia.send("history", "toggle") else notifications.toggle_dnd() end
     end, "history"),
     Box {
-      Icon { notifications.dnd and icons.bell_off or icons.bell, size = 16,
+      Icon { notifications.dnd and icons.bell_off or icons.bell, size = 16, fill = 1,
              color = notifications.dnd and on_variant or on_surface },
       -- A dot while there's something unread.
       unread > 0 and not notifications.dnd and Box {
@@ -234,7 +234,7 @@ local function bluetooth_chip()
     on_click = closing(function(button)
       if button == "right" then bluetooth.set_powered(not bluetooth.powered) else callia.send("bluetooth", "toggle") end
     end, "bluetooth"),
-    Icon { icon, size = 16, color = bluetooth.powered and on_surface or on_variant },
+    Icon { icon, size = 16, fill = 1, color = bluetooth.powered and on_surface or on_variant },
     hovering.bluetooth.value and label(text, { enter = { opacity = 0 } }) or nil,
   }
 end
@@ -257,7 +257,7 @@ local function network_chip()
     on_click = closing(function(button)
       if button == "right" then network.set_wifi(not network.wifi.enabled) else callia.send("wifi", "toggle") end
     end, "wifi"),
-    Icon { icon, size = 16, color = network.connected and on_surface or on_variant },
+    Icon { icon, size = 16, fill = 1, color = network.connected and on_surface or on_variant },
     hovering.network.value and label(text, { enter = { opacity = 0 } }) or nil,
   }
 end
@@ -275,7 +275,7 @@ local function volume_chip()
     end, "mixer"),
     on_scroll = function(steps) audio.change_volume(-steps * 0.05) end,
     -- Muted: the crossed speaker, dimmed like the other off states.
-    Icon { icon, size = 16, color = out.muted and on_variant or on_surface },
+    Icon { icon, size = 16, fill = 1, color = out.muted and on_variant or on_surface },
     label(percent .. "%", { color = out.muted and on_variant or on_surface }),
   }
 end
@@ -299,7 +299,7 @@ local function battery_chip()
     -- to their own width, so the chip isn't wider on both sides than the rest.
     Box {
       width = 9, height = 16, justify = "center", align = "center",
-      Icon { icon, size = 16, color = low and theme.urgent or battery.charging and primary or on_surface },
+      Icon { icon, size = 16, fill = 1, color = low and theme.urgent or battery.charging and primary or on_surface },
     },
     label(p .. "%"),
     details and label(details, { color = on_variant, enter = { opacity = 0 } }) or nil,
@@ -395,7 +395,7 @@ local start = Box {
   pressed = { scale = 0.92 },
   animate = { background = soft, scale = quick },
   on_click = closing(function() callia.send("launcher", "toggle") end),
-  Icon { icons.apps, size = 20, color = primary },
+  Icon { icons.apps, size = 20, fill = 1, color = primary },
 }
 
 local function window_button(w)

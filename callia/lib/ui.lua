@@ -43,7 +43,7 @@ function ui.button(t)
     hovered = { background = kind.hovered }, pressed = { scale = 0.96 },
     animate = { background = style.soft, scale = style.quick },
     on_click = t.on_click,
-    t.icon and Icon { t.icon, size = 16, color = kind.text } or nil,
+    t.icon and Icon { t.icon, size = 16, weight = 600, color = kind.text } or nil,
     ui.text(t[1], { size = 13, color = kind.text, weight = "semibold" }),
   }
 end
@@ -58,7 +58,8 @@ function ui.icon_button(t)
     pressed = { scale = 0.92 },
     animate = { background = style.soft, scale = style.quick },
     on_click = t.on_click,
-    Icon { t[1], size = math.floor(size * 0.5), color = on and style.on_primary or style.on_surface },
+    Icon { t[1], size = math.floor(size * 0.5), fill = on and 1 or 0, animate = { fill = style.soft },
+           color = on and style.on_primary or style.on_surface },
   }
 end
 
@@ -197,7 +198,8 @@ function ui.nav(t)
     pressed = { scale = 0.97 },
     animate = { background = style.soft, scale = style.quick },
     on_click = t.on_click,
-    Icon { t[1], size = 18, color = on and style.primary or style.on_variant },
+    Icon { t[1], size = 18, fill = on and 1 or 0, animate = { fill = style.soft },
+           color = on and style.primary or style.on_variant },
     ui.text(t[2], { size = 14, weight = "semibold", color = on and style.on_surface or style.on_variant }),
   }
 end

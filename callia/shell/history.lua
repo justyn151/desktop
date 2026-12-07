@@ -31,11 +31,11 @@ local quick = style.quick
 local soft = style.soft
 
 local icons = {
-  bell = "\u{f009a}", bell_off = "\u{f009b}", bell_check = "\u{f11e5}", close = "\u{f0156}",
-  clear = "\u{f05e9}", info = "\u{f02fc}", warning = "\u{f0026}", error = "\u{f0159}",
-  mail = "\u{f01ee}", download = "\u{f01da}", battery = "\u{f0079}", wifi = "\u{f05a9}",
-  bluetooth = "\u{f00af}", music = "\u{f075a}", camera = "\u{f0100}", calendar = "\u{f00ed}",
-  update = "\u{f06b0}", chat = "\u{f0b79}", check = "\u{f012c}",
+  bell = "notifications", bell_off = "notifications_off", bell_check = "notifications_active", close = "close",
+  clear = "clear_all", info = "info", warning = "warning", error = "error",
+  mail = "mail", download = "download", battery = "battery_full", wifi = "wifi",
+  bluetooth = "bluetooth", music = "music_note", camera = "photo_camera", calendar = "calendar_today",
+  update = "update", chat = "chat", check = "check",
 }
 
 local glyphs = {

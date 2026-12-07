@@ -26,7 +26,7 @@ local primary = style.primary
 local slide = spring { stiffness = 260, damping = 28 }
 local soft = style.soft
 
-local icons = { search = "\u{f0349}", close = "\u{f0156}", check = "\u{f012c}", image = "\u{f02e9}" }
+local icons = { search = "search", close = "close", check = "check", image = "image" }
 
 -- The colour dots: a wallpaper belongs to the one nearest its hue.
 local dots = {

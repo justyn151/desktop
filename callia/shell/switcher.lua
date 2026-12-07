@@ -20,7 +20,7 @@ local card_width = 232
 local thumb_width, thumb_height = card_width - 16, 136
 local per_row = 5
 
-local icons = { window = "\u{f05b2}", close = "\u{f0156}" }
+local icons = { window = "select_window", close = "close" }
 
 local open = state(false)
 local order = state({})   -- The window ids when it opened, most recent first.

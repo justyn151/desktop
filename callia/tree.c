@@ -406,6 +406,7 @@ void node_prop_get(const Node *node, int prop, float v[4])
     case PROP_WEIGHT: v[0] = node->weight; break;
     case PROP_STRETCH: v[0] = node->stretch; break;
     case PROP_ROUND: v[0] = node->font_round; break;
+    case PROP_FILL: v[0] = node->fill; break;
     }
 }
 
@@ -436,10 +437,15 @@ void node_prop_write(Node *node, int prop, const float v[4])
     case PROP_PROGRESS: node->progress = fmaxf(0, fminf(1, v[0])); break;
     case PROP_WEIGHT:
     case PROP_STRETCH:
-    case PROP_ROUND: {
-        float *field = prop == PROP_WEIGHT ? &node->weight : prop == PROP_STRETCH ? &node->stretch : &node->font_round;
+    case PROP_ROUND:
+    case PROP_FILL: {
+        float *field = prop == PROP_WEIGHT ? &node->weight : prop == PROP_STRETCH ? &node->stretch
+                       : prop == PROP_ROUND ? &node->font_round : &node->fill;
         float before = *field;
-        *field = prop == PROP_WEIGHT ? fmaxf(0, fminf(1000, v[0])) : prop == PROP_STRETCH ? fmaxf(0, fminf(200, v[0])) : fmaxf(-1, fminf(100, v[0]));
+        *field = prop == PROP_WEIGHT    ? fmaxf(0, fminf(1000, v[0]))
+                 : prop == PROP_STRETCH ? fmaxf(0, fminf(200, v[0]))
+                 : prop == PROP_ROUND   ? fmaxf(-1, fminf(100, v[0]))
+                                        : fmaxf(-1, fminf(1, v[0]));
         if (*field != before && node->font_base)
             node_font(node);
         break;
@@ -477,7 +483,8 @@ void node_font(Node *node)
     float weight = node->weight > 0 ? 20 * floorf(node->weight / 20 + 0.5f) : 0;
     float stretch = node->stretch > 0 ? floorf(node->stretch + 0.5f) : 0;
     float round = node->font_round >= 0 ? floorf(node->font_round + 0.5f) : -1;
-    if (weight == 0 && stretch == 0 && round < 0 && !node->font_axes) {
+    float fill = node->fill >= 0 ? floorf(node->fill * 20 + 0.5f) / 20 : -1; /* Steps of 0.05. */
+    if (weight == 0 && stretch == 0 && round < 0 && fill < 0 && !node->font_axes) {
         node->font = node->font_base;
         return;
     }
@@ -489,6 +496,8 @@ void node_font(Node *node)
         n += snprintf(axes + n, sizeof axes - (size_t)n, "%swdth=%g", n ? "," : "", stretch);
     if (round >= 0)
         n += snprintf(axes + n, sizeof axes - (size_t)n, "%sROND=%g", n ? "," : "", round);
+    if (fill >= 0)
+        n += snprintf(axes + n, sizeof axes - (size_t)n, "%sFILL=%g", n ? "," : "", fill);
     if (node->font_axes && n < (int)sizeof axes)
         snprintf(axes + n, sizeof axes - (size_t)n, "%s%s", n ? "," : "", node->font_axes);
     /* fontconfig's weight too, for a font without the axis: its nearest face. */

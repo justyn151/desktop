@@ -34,11 +34,11 @@ local quick = style.quick
 local soft = style.soft
 
 local icons = {
-  bluetooth = "\u{f00af}", connected = "\u{f00b1}", off = "\u{f00b2}",
-  headset = "\u{f02ce}", headphones = "\u{f02cb}", speaker = "\u{f04c3}", keyboard = "\u{f030c}",
-  mouse = "\u{f037d}", gamepad = "\u{f0296}", phone = "\u{f011c}", computer = "\u{f0322}",
-  display = "\u{f0379}", watch = "\u{f0897}", down = "\u{f0140}", search = "\u{f0349}",
-  forget = "\u{f0a7a}", key = "\u{f0306}", shield = "\u{f0498}",
+  bluetooth = "bluetooth", connected = "bluetooth_connected", off = "bluetooth_disabled",
+  headset = "headset_mic", headphones = "headphones", speaker = "speaker", keyboard = "keyboard",
+  mouse = "mouse", gamepad = "sports_esports", phone = "smartphone", computer = "computer",
+  display = "monitor", watch = "watch", down = "expand_more", search = "search",
+  forget = "delete", key = "key", shield = "shield",
 }
 
 -- BlueZ's icon names (freedesktop's) to the glyphs.

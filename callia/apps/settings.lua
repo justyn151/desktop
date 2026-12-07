@@ -47,22 +47,22 @@ end
 local function quote(text) return "'" .. tostring(text):gsub("'", "'\\''") .. "'" end
 
 local icons = {
-  -- Material Design icons from the Nerd Font (nf-md-*).
-  pick = "\u{f0140}", search = "\u{f0349}",
-  mode = "\u{f050e}", appearance = "\u{f03d8}", bar = "\u{f06fc}", notifications = "\u{f009c}", wallpaper = "\u{f0e09}",
-  windows = "\u{f05b2}", screenshots = "\u{f0e51}", devices = "\u{f0121}", about = "\u{f02fd}",
-  glass = "\u{f00b5}", blur = "\u{f00b8}", tint = "\u{f0266}", opacity = "\u{f05cc}", corners = "\u{f0607}",
-  font = "\u{f06d6}", mono = "\u{f0169}", motion = "\u{f093a}", speed = "\u{f04c5}",
-  shape = "\u{f0570}", numbers = "\u{f03a0}", height = "\u{f084e}", clock = "\u{f0150}", seconds = "\u{f0e97}",
-  dnd = "\u{f00a0}", timer = "\u{f051b}", stack = "\u{f09fe}", history = "\u{f02da}",
-  image = "\u{f02e9}", fit = "\u{f0a24}", colour = "\u{f0266}", folder = "\u{f0770}", subfolders = "\u{f107f}",
-  gaps = "\u{f00c7}", inner = "\u{f0bcc}", outer = "\u{f00ce}", smart = "\u{f05af}",
-  border = "\u{f00d0}", palette = "\u{f03d8}",
-  clipboard = "\u{f014c}", bell = "\u{f009e}", open = "\u{f02e9}", pointer = "\u{f01c0}",
-  sound = "\u{f057e}", bluetooth = "\u{f00af}", wifi = "\u{f05a9}", chevron = "\u{f0142}",
-  file = "\u{f107b}",
-  login = "\u{f0342}", users = "\u{f000e}", account = "\u{f0009}", session = "\u{f0379}",
-  keyboard = "\u{f030c}", play = "\u{f040a}", reset = "\u{f099b}", warning = "\u{f0026}", check = "\u{f012c}",
+  -- Material Symbols, by name.
+  pick = "expand_more", search = "search",
+  mode = "contrast", appearance = "palette", bar = "toolbar", notifications = "notifications", wallpaper = "wallpaper",
+  windows = "select_window", screenshots = "screenshot_region", devices = "devices", about = "info",
+  glass = "blur_on", blur = "blur_medium", tint = "format_color_fill", opacity = "opacity", corners = "rounded_corner",
+  font = "match_case", mono = "code", motion = "animation", speed = "speed",
+  shape = "interests", numbers = "123", height = "height", clock = "schedule", seconds = "timer",
+  dnd = "do_not_disturb_on", timer = "timer", stack = "stacks", history = "history",
+  image = "image", fit = "fit_screen", colour = "format_color_fill", folder = "folder", subfolders = "folder_open",
+  gaps = "padding", inner = "border_inner", outer = "border_outer", smart = "auto_awesome",
+  border = "border_style", palette = "palette",
+  clipboard = "content_paste", bell = "notifications", open = "image", pointer = "arrow_selector_tool",
+  sound = "volume_up", bluetooth = "bluetooth", wifi = "wifi", chevron = "chevron_right",
+  file = "description",
+  login = "login", users = "group", account = "person", session = "monitor",
+  keyboard = "keyboard", play = "play_arrow", reset = "restart_alt", warning = "warning", check = "check",
 }
 
 -- Writes from a slider wait until it's been still a moment.

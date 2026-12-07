@@ -7,7 +7,7 @@
 
 local ui = require "ui"
 
-local icons = { lock = "\u{f033e}", shield = "\u{f0565}", account = "\u{f0004}", warning = "\u{f0026}" }
+local icons = { lock = "lock", shield = "shield", account = "account_circle", warning = "warning" }
 
 local typed = state("")
 -- A new question starts the field empty.

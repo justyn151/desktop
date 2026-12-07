@@ -96,6 +96,7 @@ enum prop {
     PROP_WEIGHT,   /* A Text's font axes: wght, wdth, ROND. */
     PROP_STRETCH,
     PROP_ROUND,
+    PROP_FILL,     /* An Icon's FILL, 0 outlined to 1 filled. */
     PROP_COUNT,
 };
 
@@ -220,6 +221,7 @@ struct Node {
     float weight;            /* 0: the font's own. */
     float stretch;           /* wdth, a percentage; 0: the font's own. */
     float font_round;        /* ROND, 0 to 100; -1: the font's own. */
+    float fill;              /* An Icon's FILL, 0 to 1; -1: the font's own. */
     float size;              /* Pixels. */
     Color color;
     bool markup;             /* Text: <b>, <i>, <u>, <a href>, <br>, entities. */
