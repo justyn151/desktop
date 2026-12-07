@@ -13,8 +13,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/inotify.h>
+#include <sys/mman.h>
 #include <sys/signalfd.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -2724,6 +2726,28 @@ static bool unedited(uint64_t now, uint64_t written)
     return false;
 }
 
+/* .shipped's entries, at most 64; false when it can't be read. */
+static bool shipped_list(const char *list_path, struct shipped_entry *entries, size_t *count)
+{
+    *count = 0;
+    FILE *stream = fopen(list_path, "r");
+    if (!stream)
+        return false;
+    char line[256];
+    while (*count < 64 && fgets(line, sizeof line, stream)) {
+        if (line[0] == '#' || line[0] == '\n')
+            continue;
+        struct shipped_entry entry = {0};
+        unsigned long long hash = 0;
+        if (sscanf(line, "%127s %llx", entry.name, &hash) >= 1) {
+            entry.hash = hash;
+            entries[(*count)++] = entry;
+        }
+    }
+    fclose(stream);
+    return true;
+}
+
 /* The shipped components go into the directory: each is written once, and
    .shipped lists those that were with the hash of what was written. A new
    callia adds the components it brings, replaces the ones still as an
@@ -2739,24 +2763,10 @@ static void write_defaults(const char *directory)
         return;
     struct shipped_entry entries[64];
     size_t count = 0;
-    FILE *stream = fopen(list_path, "r");
-    if (stream) {
-        char line[256];
-        while (count < 64 && fgets(line, sizeof line, stream)) {
-            if (line[0] == '#' || line[0] == '\n')
-                continue;
-            struct shipped_entry entry = {0};
-            unsigned long long hash = 0;
-            if (sscanf(line, "%127s %llx", entry.name, &hash) >= 1) {
-                entry.hash = hash;
-                entries[count++] = entry;
-            }
-        }
-        fclose(stream);
-    } else if (!fresh) {
+    bool listed = shipped_list(list_path, entries, &count);
+    if (!listed && !fresh)
         entries[count++] = (struct shipped_entry){"bar.lua", 0};
-    }
-    bool changed = !stream;
+    bool changed = !listed;
     char *apps = NULL;
     if (asprintf(&apps, "%s/apps", directory) >= 0) {
         mkdir(directory, 0755);
@@ -2820,6 +2830,132 @@ static void write_defaults(const char *directory)
         desk_atomic_abort(&atomic);
     }
     free(list_path);
+}
+
+/* callia --defaults: how the directory's components stand against the
+   shipped ones; with a name, its differences (diff -u, shipped first) or,
+   with print, the shipped version itself. Returns diff's kind of status:
+   0 the same, 1 different, 2 trouble. */
+static int defaults_report(const char *directory, const char *name, bool print)
+{
+    if (name) {
+        size_t n = strlen(name);
+        bool lua = n > 4 && strcmp(name + n - 4, ".lua") == 0;
+        for (size_t i = 0; i < sizeof shipped / sizeof *shipped; ++i) {
+            const char *candidate = shipped[i].name;
+            const char *base = strncmp(candidate, "apps/", 5) == 0 ? candidate + 5 : candidate;
+            size_t m = strlen(candidate), b = strlen(base);
+            bool match = strcmp(candidate, name) == 0 || strcmp(base, name) == 0 ||
+                         (!lua && ((m == n + 4 && strncmp(candidate, name, n) == 0) ||
+                                   (b == n + 4 && strncmp(base, name, n) == 0)));
+            if (!match)
+                continue;
+            if (print) {
+                fwrite(shipped[i].bytes, 1, shipped[i].size, stdout);
+                return fflush(stdout) == 0 ? 0 : 2;
+            }
+            char *path = NULL, *label = NULL;
+            if (asprintf(&path, "%s/%s", directory, candidate) < 0)
+                return 2;
+            if (access(path, F_OK) != 0) {
+                printf("%s isn't there: callia writes the shipped one when it starts if .shipped doesn't list it\n",
+                       path);
+                free(path);
+                return 1;
+            }
+            int fd = memfd_create("shipped", MFD_CLOEXEC);
+            if (fd < 0 || write(fd, shipped[i].bytes, shipped[i].size) != (ssize_t)shipped[i].size ||
+                asprintf(&label, "shipped/%s", candidate) < 0) {
+                fprintf(stderr, "callia: %s\n", strerror(errno));
+                free(path);
+                return 2;
+            }
+            fflush(stdout);
+            pid_t pid = fork();
+            if (pid == 0) {
+                lseek(fd, 0, SEEK_SET);
+                dup2(fd, STDIN_FILENO);
+                execlp("diff", "diff", "-u", "--label", label, "--label", path, "-", path, (char *)NULL);
+                fprintf(stderr, "callia: can't run diff: %s\n", strerror(errno));
+                _exit(2);
+            }
+            int status = 2;
+            if (pid > 0 && waitpid(pid, &status, 0) == pid)
+                status = WIFEXITED(status) ? WEXITSTATUS(status) : 2;
+            else
+                status = 2;
+            close(fd);
+            free(label);
+            free(path);
+            return status;
+        }
+        fprintf(stderr, "callia: %s isn't a shipped component; `callia --defaults` lists them\n", name);
+        return 2;
+    }
+    char *list_path = NULL;
+    if (asprintf(&list_path, "%s/.shipped", directory) < 0)
+        return 2;
+    struct shipped_entry entries[64];
+    size_t count = 0;
+    shipped_list(list_path, entries, &count);
+    free(list_path);
+    printf("In %s, against callia %s:\n", directory, CALLIA_VERSION);
+    int status = 0;
+    for (size_t i = 0; i < sizeof shipped / sizeof *shipped; ++i) {
+        const struct shipped_entry *entry = NULL;
+        for (size_t j = 0; j < count; ++j) {
+            if (strcmp(entries[j].name, shipped[i].name) == 0)
+                entry = &entries[j];
+        }
+        char *path = NULL;
+        if (asprintf(&path, "%s/%s", directory, shipped[i].name) < 0)
+            return 2;
+        uint64_t now, ours = content_hash(shipped[i].bytes, shipped[i].size);
+        bool there = file_hash(path, &now);
+        const char *how;
+        if (!there && access(path, F_OK) == 0)
+            how = "can't be read";
+        else if (!there)
+            how = entry ? "deleted: stays away until its line in .shipped goes" : "not there: written at the next start";
+        else if (now == ours)
+            how = "as shipped";
+        else if (entry && entry->hash != 1 && unedited(now, entry->hash))
+            how = "an earlier callia's, unedited: updated at the next start";
+        else if (entry && entry->hash == 1)
+            how = "yours: it was there before callia wrote one";
+        else
+            how = "edited";
+        if (now != ours)
+            status = 1;
+        printf("  %-24s %s\n", shipped[i].name, how);
+        free(path);
+    }
+    /* Components of your own: neither shipped nor listed. */
+    const char *subdirectories[] = {"", "apps/"};
+    for (size_t k = 0; k < 2; ++k) {
+        char *where = NULL;
+        if (asprintf(&where, "%s/%s", directory, subdirectories[k]) < 0)
+            return 2;
+        DIR *folder = opendir(where);
+        free(where);
+        if (!folder)
+            continue;
+        struct dirent *d;
+        while ((d = readdir(folder))) {
+            size_t n = strlen(d->d_name);
+            if (d->d_name[0] == '.' || n < 5 || strcmp(d->d_name + n - 4, ".lua") != 0)
+                continue;
+            char name_here[300];
+            snprintf(name_here, sizeof name_here, "%s%s", subdirectories[k], d->d_name);
+            bool known = false;
+            for (size_t i = 0; i < sizeof shipped / sizeof *shipped; ++i)
+                known = known || strcmp(shipped[i].name, name_here) == 0;
+            if (!known)
+                printf("  %-24s your own\n", name_here);
+        }
+        closedir(folder);
+    }
+    return status;
 }
 
 static void component_surfaces_update(struct component *component)
@@ -3571,6 +3707,7 @@ static void usage(FILE *stream)
             "       callia app NAME [-d DIRECTORY]\n"
             "       callia greeter [--test | --check [-o PREVIEW.png]] [-t THEME]\n"
             "       callia --snapshot COMPONENT.lua OUT.png [-w WIDTH] [-H HEIGHT] [-s SCALE]\n"
+            "       callia --defaults [COMPONENT [--print]] [-d DIRECTORY]\n"
             "\n"
             "Draw the desktop's panels from the Lua components in DIRECTORY\n"
             "(default ~/.config/callia), reloading each one when it's saved.\n"
@@ -3590,6 +3727,9 @@ static void usage(FILE *stream)
             "                        say what's wrong with it; -o draws its usual screen\n"
             "  -o, --output PNG      with --check, the preview to draw\n"
             "  -d, --directory DIR   load components from DIR\n"
+            "      --defaults        how DIRECTORY's components stand against the shipped ones;\n"
+            "                        with COMPONENT, how it differs (diff -u)\n"
+            "  -p, --print           with --defaults COMPONENT, the shipped version itself\n"
             "      --snapshot        draw one component offscreen into a PNG and exit\n"
             "  -w, --width N         the snapshot's width (default the component's, or 1280)\n"
             "  -H, --height N        the snapshot's height (default the component's)\n"
@@ -3625,6 +3765,8 @@ int main(int argc, char **argv)
         {"directory", required_argument, NULL, 'd'},
         {"theme", required_argument, NULL, 't'},
         {"snapshot", no_argument, NULL, 'S'},
+        {"defaults", no_argument, NULL, 'D'},
+        {"print", no_argument, NULL, 'p'},
         {"test", no_argument, NULL, 'T'},
         {"check", no_argument, NULL, 'C'},
         {"output", required_argument, NULL, 'o'},
@@ -3636,11 +3778,11 @@ int main(int argc, char **argv)
         {NULL, 0, NULL, 0},
     };
     const char *directory = NULL, *theme = NULL, *output = NULL;
-    bool snap = false;
+    bool snap = false, defaults = false, print = false;
     int width = 0, height = 0;
     double scale = 1;
     int option;
-    while ((option = getopt_long(argc, argv, "d:t:o:w:H:s:hv", options, NULL)) != -1) {
+    while ((option = getopt_long(argc, argv, "d:t:o:w:H:s:phv", options, NULL)) != -1) {
         char *end;
         switch (option) {
         case 'd':
@@ -3651,6 +3793,12 @@ int main(int argc, char **argv)
             break;
         case 'S':
             snap = true;
+            break;
+        case 'D':
+            defaults = true;
+            break;
+        case 'p':
+            print = true;
             break;
         case 'T':
         case 'C':
@@ -3691,6 +3839,20 @@ int main(int argc, char **argv)
             usage(stderr);
             return 2;
         }
+    }
+    if (defaults || print) {
+        if (!defaults || callia_greeter || app || snap || argc - optind > 1 || (print && argc - optind != 1)) {
+            usage(stderr);
+            return 2;
+        }
+        char *home = directory ? NULL : components_directory();
+        if (!directory && !home) {
+            fprintf(stderr, "callia: neither XDG_CONFIG_HOME nor HOME is set\n");
+            return 2;
+        }
+        int status = defaults_report(directory ? directory : home, optind < argc ? argv[optind] : NULL, print);
+        free(home);
+        return status;
     }
     if (snap) {
         if (argc - optind != 2) {

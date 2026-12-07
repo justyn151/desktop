@@ -34,6 +34,7 @@ pipewire-pulse serves it) and libsystemd (sd-bus).
 callia [-d DIRECTORY]
 callia msg COMPONENT [WORD...]
 callia --snapshot COMPONENT.lua OUT.png [-w WIDTH] [-H HEIGHT] [-s SCALE]
+callia --defaults [COMPONENT [--print]] [-d DIRECTORY]
 ```
 
 `callia` loads every `*.lua` in `~/.config/callia/` (or `DIRECTORY`) in name
@@ -45,6 +46,16 @@ lists them with a hash of what was written: a new callia adds the components
 it brings and replaces the ones still exactly as an earlier callia wrote
 them, while one you edited is left alone (callia says so on stderr) and one
 you deleted stays deleted.
+
+`callia --defaults` says where each shipped component stands in the
+directory: as shipped, edited, an earlier callia's still unedited (updated
+at the next start), deleted, there before callia wrote one, or not there
+yet; and it lists the components of your own. With a component's name
+(`bar` or `bar.lua`, `settings` for `apps/settings.lua`) it shows how yours
+differs from the shipped one as `diff -u` does, shipped first, and with
+`--print` it prints the shipped one, so `callia --defaults bar --print >
+~/.config/callia/bar.lua` takes you back to it. It exits 0 when nothing
+differs, 1 when something does, 2 on trouble.
 
 One callia runs per Wayland display: a second one says so and exits.
 `callia msg NAME WORD...` hands the words to the running callia's `NAME.lua`
