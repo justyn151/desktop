@@ -191,7 +191,7 @@ function ui.date_picker(t) end
 function ui.time_picker(t) end
 
 ---A sidebar's entry: { icon, "Label", selected, on_click }.
----@param t { icon: string, [1]: string, selected?: boolean, on_click?: fun(button: callia.Button), id?: string|number }
+---@param t { icon: string, [1]: string, selected?: boolean, group?: string, badge?: string|number, on_click?: fun(button: callia.Button), id?: string|number }
 ---@return callia.Widget
 function ui.nav(t) end
 
