@@ -516,6 +516,25 @@ The shipped components rebuilt on 1.2 to 1.5. Each one announced before it's rew
 - Done (2026-12-07): the launcher. One search, sections: an answer card (maths through a sandboxed `load` over a few functions, `15% of 80`; units of length, mass, data, time, volume, speed and temperature; currencies at the ECB's rate from frankfurter.dev, fetched once a day and only when a currency pair is typed; Enter copies it), Apps, Settings' pages by keyword (opened on that page through `CALLIA_SETTINGS_PAGE`), Files under home (`find`, from three letters, after a pause), Commands. `callia msg launcher show TEXT`. Left: ranking across sections (each section keeps its own order).
 - Done (2026-12-07): the OSD on the large slider (the icon in the filled end, the number in the narrow digits; the microphone a badge morphing circle to cookie) and the notification cards on surface containers (the app in a cookie badge, an image in a rounded square, the library's close and action buttons, critical ones in the danger colours); the history panel off the old palette. Then the polkit dialog (its shield in a cookie that turns while the password is checked, red when it's wrong), the switcher (the chosen window on the secondary container, larger, its corners tighter) and the wallpaper picker (colour dots from each hue's scheme, morphing to a cookie as the filter; captions and badges on the roles). Every shipped component passes `callia check` now, but one colour in Settings.
 
+### 1.6.1: Motion and style, refined (asked 2026-12-07)
+
+After 1.6's components, before 1.7. ii-p3drovfx's settings and sidebar stay the reference for the look (nothing copied from it). The user's examples: the selection pill in `ui.segmented` (Dark, Light, Auto) jumps between buttons; it should slide. And the buttons generally should look more like Expressive's.
+
+**Motion**
+- **Selection that travels.** One indicator per group that moves and stretches to the chosen item instead of each item fading its own background: `ui.segmented`, `ui.nav` and the rail, the mixer's and Settings' tabs, the dashboard's tile rows, the launcher's selection, the switcher's chosen card. Needs a way to animate a widget between two places in a layout (a shared element: the pill measured where it was and where it goes, springing between them, stretching on the way, Expressive's way), in C, not faked per component.
+- **Containers that morph into what they open.** The dashboard from the chip that was clicked (as the mixer does), a menu from its button, the island already; the same helper for all.
+- **Content changes that move rather than cut:** numbers that roll (the clock's digits, percentages, the OSD), text that cross-fades when it changes (titles, the island's track), lists that reorder with movement (notifications, the workspaces).
+- **Press feedback everywhere:** the shape squeeze (corners tighten, the width gives a little) on every button, tile and chip, not only some.
+- **An Animation page in Settings,** its own page: overall speed (there today under Appearance), reduced motion, springiness (Expressive's bouncy or a calmer standard set), and per kind on or off: surfaces opening, selection travelling, shapes morphing, the wave and visualiser, numbers rolling. A preview at the top that plays them.
+
+**Style**
+- **Button groups.** Expressive's connected buttons: a row of choices touching, the outer corners round and the inner ones tight, the chosen one filled and fully round (its neighbours give it room), icons with the labels. For `ui.segmented` and Settings' choices (Island, In the bar, Off; Draggable / Least busy / Most busy in the reference).
+- **The other buttons:** icon plus label in tonal and filled pills of consistent heights (32, 40, 56), a FAB-like action for a page's main thing (the reference's "Config file"), number steppers (− 107 +), split buttons, and the toolbar of icon buttons in a header (the reference's dashboard header).
+- **Settings' rows:** a leading icon on every row, switches and controls aligned in a column, two settings to a row where they're short (the reference's two-column toggles), section headings with an icon, an info button for a row's detail.
+- **Notifications grouped by app** with a count and an expand chevron, as in the reference's sidebar.
+- **Sliders with an icon at each end** (brightness low and high) and a value bubble while dragging.
+- **Done when:** every selection in the shell travels instead of jumping, the Animation page changes each kind live, and Settings and the dashboard use button groups and the new buttons throughout.
+
 ### 1.7: Desktop widgets and the editor
 
 - Widgets on the background layer, above the wallpaper and below windows: clock, date, media, weather, calendar and to-do (with cal and todo), system stats, a photo. Each is a Lua component with a size class (1×1, 2×1, 2×2, 4×2) on a grid that follows the output.
