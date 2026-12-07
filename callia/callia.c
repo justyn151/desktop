@@ -193,7 +193,7 @@ static struct {
         float tint, blur, opacity, roundness;
         uint32_t danger;
         int mode;              /* MODE_DARK, MODE_LIGHT or MODE_AUTO. */
-        int light_at, dark_at; /* Minutes into the day when auto turns light, and dark. */
+        int light_at, dark_at; /* Minutes into the day when auto turns light, and dark; -1: the sun's. */
     } look;
     int applied_mode; /* -1, or what the portal was last told: 1 dark, 0 light. */
     uint64_t sections; /* A hash of callia.conf's other sections: the components' own. */
@@ -207,7 +207,7 @@ enum { MODE_DARK, MODE_LIGHT, MODE_AUTO };
 #define DANGER_UNSET 0xffffffffu /* [style] danger left out: Material's error. */
 #define DEFAULT_LOOK                                                                                                   \
     ((struct look){.glass = true, .tint = 0.32f, .blur = 0.35f, .opacity = 0.97f, .roundness = 1, .danger = DANGER_UNSET, \
-                   .mode = MODE_DARK, .light_at = 7 * 60, .dark_at = 19 * 60})
+                   .mode = MODE_DARK, .light_at = -1, .dark_at = -1})
 
 static const DeskPalette fallback_palette = {{
     0x1e1e2e, 0xcdd6f4, 0x89b4fa, 0xf9e2af, 0x6c7086, 0x45475a, 0xcdd6f4, 0x89b4fa, 0x313244, 0xf38ba8,
@@ -217,7 +217,111 @@ bool callia_app;
 const char *callia_lib_directory;
 const char *callia_config_directory;
 
-/* [style] mode now: auto is light from light_at to dark_at, local time. */
+/* The time zone's place, from tzdata's zone1970.tab: the zone TZ names,
+   or /etc/localtime's. False when it isn't known. */
+static bool zone_place(double *latitude, double *longitude)
+{
+    char zone[256] = "";
+    const char *tz = getenv("TZ");
+    if (tz && *tz) {
+        snprintf(zone, sizeof zone, "%s", tz[0] == ':' ? tz + 1 : tz);
+    } else {
+        char link[PATH_MAX];
+        ssize_t n = readlink("/etc/localtime", link, sizeof link - 1);
+        if (n <= 0)
+            return false;
+        link[n] = 0;
+        const char *at = strstr(link, "zoneinfo/");
+        if (!at)
+            return false;
+        snprintf(zone, sizeof zone, "%s", at + 9);
+    }
+    /* zone1970.tab, then zone.tab, which still lists the zones the first
+       folds into others (Europe/Oslo). */
+    static const char *const tables[] = {"/usr/share/zoneinfo/zone1970.tab", "/usr/share/zoneinfo/zone.tab"};
+    bool found = false;
+    for (size_t t = 0; t < 2 && !found; ++t) {
+        FILE *table = fopen(tables[t], "r");
+        if (!table)
+            continue;
+        char line[512];
+        while (!found && fgets(line, sizeof line, table)) {
+            char codes[64], place[32], name[256];
+            if (line[0] == '#' || sscanf(line, "%63s %31s %255s", codes, place, name) != 3 || strcmp(name, zone) != 0)
+                continue;
+            /* ±DDMM±DDDMM or ±DDMMSS±DDDMMSS. */
+            char *split = strpbrk(place + 1, "+-");
+            if (!split)
+                break;
+            size_t lat_digits = (size_t)(split - place - 1), lon_digits = strlen(split + 1);
+            if ((lat_digits != 4 && lat_digits != 6) || (lon_digits != 5 && lon_digits != 7))
+                break;
+            double parts[2];
+            const char *fields[2] = {place, split};
+            size_t degrees[2] = {2, 3}, digits[2] = {lat_digits, lon_digits};
+            for (int k = 0; k < 2; ++k) {
+                const char *f = fields[k] + 1;
+                double v = 0;
+                for (size_t d = 0; d < degrees[k]; ++d)
+                    v = v * 10 + (f[d] - '0');
+                v += ((f[degrees[k]] - '0') * 10 + (f[degrees[k] + 1] - '0')) / 60.0;
+                if (digits[k] == degrees[k] + 4)
+                    v += ((f[degrees[k] + 2] - '0') * 10 + (f[degrees[k] + 3] - '0')) / 3600.0;
+                parts[k] = fields[k][0] == '-' ? -v : v;
+            }
+            *latitude = parts[0], *longitude = parts[1];
+            found = true;
+        }
+        fclose(table);
+    }
+    return found;
+}
+
+/* Today's sunrise and sunset at the zone's place, in minutes into the local
+   day (NOAA's approximation, within a few minutes). Polar day and night
+   give 0 to 1440 and nothing. False without a place. */
+static bool sun_times(const struct tm *local, int *rise, int *set)
+{
+    static bool looked, known;
+    static double latitude, longitude;
+    if (!looked) {
+        looked = true;
+        known = zone_place(&latitude, &longitude);
+    }
+    if (!known)
+        return false;
+    double gamma = 2 * M_PI / 365 * local->tm_yday;
+    double eqtime = 229.18 * (0.000075 + 0.001868 * cos(gamma) - 0.032077 * sin(gamma) -
+                              0.014615 * cos(2 * gamma) - 0.040849 * sin(2 * gamma));
+    double decl = 0.006918 - 0.399912 * cos(gamma) + 0.070257 * sin(gamma) - 0.006758 * cos(2 * gamma) +
+                  0.000907 * sin(2 * gamma) - 0.002697 * cos(3 * gamma) + 0.00148 * sin(3 * gamma);
+    double lat = latitude * M_PI / 180;
+    double cos_ha = cos(90.833 * M_PI / 180) / (cos(lat) * cos(decl)) - tan(lat) * tan(decl);
+    if (cos_ha > 1) { /* The sun stays down. */
+        *rise = *set = 0;
+        return true;
+    }
+    if (cos_ha < -1) { /* It stays up. */
+        *rise = 0, *set = 1440;
+        return true;
+    }
+    double ha = acos(cos_ha) * 180 / M_PI, offset = local->tm_gmtoff / 60.0;
+    *rise = (int)lround(fmod(720 - 4 * (longitude + ha) - eqtime + offset + 2880, 1440));
+    *set = (int)lround(fmod(720 - 4 * (longitude - ha) - eqtime + offset + 2880, 1440));
+    return true;
+}
+
+/* When auto turns light and dark today: [style] light and dark, or else
+   sunrise and sunset, or else 07:00 and 19:00. */
+static void mode_times(const struct tm *local, int *light_at, int *dark_at)
+{
+    int rise = 7 * 60, set = 19 * 60;
+    sun_times(local, &rise, &set);
+    *light_at = callia.look.light_at >= 0 ? callia.look.light_at : rise;
+    *dark_at = callia.look.dark_at >= 0 ? callia.look.dark_at : set;
+}
+
+/* [style] mode now: auto is light from its light time to its dark time. */
 static bool mode_dark(void)
 {
     if (callia.look.mode != MODE_AUTO)
@@ -226,7 +330,10 @@ static bool mode_dark(void)
     struct tm local;
     if (!localtime_r(&now, &local))
         return true;
-    int minute = local.tm_hour * 60 + local.tm_min, from = callia.look.light_at, to = callia.look.dark_at;
+    int minute = local.tm_hour * 60 + local.tm_min, from, to;
+    mode_times(&local, &from, &to);
+    if (from == to)
+        return to == 0; /* Polar night: never light. */
     bool light = from <= to ? minute >= from && minute < to : minute >= from || minute < to;
     return !light;
 }
@@ -284,6 +391,13 @@ static void theme_load(void)
         callia.theme.names[callia.theme.count++] = desk_scheme_role_name((enum desk_scheme_role)i);
     }
     callia.theme.dark = dark;
+    time_t now = time(NULL);
+    struct tm local;
+    int light_at = 7 * 60, dark_at = 19 * 60;
+    if (localtime_r(&now, &local))
+        mode_times(&local, &light_at, &dark_at);
+    snprintf(callia.theme.light_at, sizeof callia.theme.light_at, "%02d:%02d", light_at / 60 % 24, light_at % 60);
+    snprintf(callia.theme.dark_at, sizeof callia.theme.dark_at, "%02d:%02d", dark_at / 60 % 24, dark_at % 60);
     mode_announce(dark);
     callia.theme.glass = callia.look.glass;
     callia.theme.tint = callia.look.tint;

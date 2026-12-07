@@ -142,11 +142,13 @@ already has the session, callia says so on stderr and leaves it be;
   mono = JetBrains Mono, monospace
 
   [style]
-  # dark, light, or auto: light from `light` to `dark`, local time. The
-  # portal's colour scheme follows it, so GTK, Qt and Firefox do too.
+  # dark, light, or auto: light from sunrise to sunset where the time
+  # zone is (tzdata's zone1970.tab, else zone.tab), or from `light` to
+  # `dark` when they're set (07:00 and 19:00 when the zone has no place).
+  # The portal's colour scheme follows it, so GTK, Qt and Firefox do too.
   mode = dark
-  light = 07:00
-  dark = 19:00
+  # light = 07:00
+  # dark = 19:00
   # Frosted glass where only the wallpaper is behind (the bar).
   glass = true
   # The glass's tint, 0 clear to 1 solid.
@@ -586,6 +588,7 @@ handlers and timers.
 | `theme.sans`, `theme.font`, `theme.font_size`, `theme.icon_font` | The interface font and the monospace one (both from `callia.conf`'s `[font]`), 14, `Symbols Nerd Font Mono` |
 | `theme.primary`, `.on_primary`, `.primary_container`, … `.surface_container_highest`, `.outline_variant`, … | Material 3's roles for the mode, from wall's `[light]` or `[dark]` (every key there but `background` and `on_background`); made from `theme.accent` when the palette has none |
 | `theme.mode`, `theme.dark` | `"dark"` or `"light"`, as `[style] mode` (and the time, for `auto`) has it now |
+| `theme.light_at`, `theme.dark_at` | `"HH:MM"`: when `auto` turns light and dark today (sunrise and sunset unless `[style]` sets them) |
 | `theme.glass`, `.tint`, `.blur`, `.opacity`, `.roundness`, `.danger` | `callia.conf`'s `[style]`, as `style` reads them; `danger` is the scheme's `error` unless `[style]` names one |
 | `fonts.families()`, `fonts.families("mono")` | The installed font families (the monospaced ones), sorted, each once; fontconfig is asked once, so a font installed later shows after callia restarts. Settings' font picker lists them |
 | `style` | The shared look, made from the Material scheme and `[style]` before the component runs (`lib/style.lua`): `style.font`, `.mono`, `.mode`, `.dark`, `.tone(t)`; the surfaces `.surface` (panels: `surface_container` at `opacity`), `.window` (an app window's, solid), `.container_lowest`, `.container_low`, `.container`, `.container_high`, with `.on_surface`, `.on_variant`, `.outline` (`outline_variant`) and `.strong_outline`; the accents in pairs, `.primary`/`.on_primary`, `.primary_container`/`.on_primary_container`, the same for `secondary` and `tertiary`, `.danger`/`.on_danger`, `.danger_container`/`.on_danger_container`, `.inverse`/`.on_inverse`, `.inverse_primary`; `.clear`, `.scrim`, `.glass_tint`; `.hover(container, content)` and `.press(...)`, Material's 8% and 12% state layers; `.glass`; `.shadow` (on the screen) and `.shadow_high` (floating); the motion `.quick`, `.slide`, `.soft`; `.round(r)`, a radius by `roundness`; `.button(kind)`, `{ background, hovered, text }` for `"filled"`, `"tonal"`, `"danger"` or `"text"`; `.frost(radius)`, frosted glass to put first in a surface's Box that only the wallpaper is behind |

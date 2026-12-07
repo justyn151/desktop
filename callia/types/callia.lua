@@ -353,6 +353,8 @@ function fonts.families(kind) end
 ---@field danger callia.Color The scheme's error unless [style] danger names one
 ---@field mode "dark"|"light"
 ---@field dark boolean
+---@field light_at string "HH:MM": when auto turns light today (sunrise unless [style] light is set)
+---@field dark_at string "HH:MM": when it turns dark (sunset unless [style] dark is set)
 --- Material 3's roles for the mode
 ---@field primary callia.Color
 ---@field on_primary callia.Color

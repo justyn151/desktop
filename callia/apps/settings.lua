@@ -281,8 +281,9 @@ local function appearance()
                    subtitle = function()
                      local mode = get("callia", "style", "mode", "dark")
                      if mode ~= "auto" then return "Apps that follow the system's preference follow it too" end
-                     return "Light from " .. get("callia", "style", "light", "07:00") .. " to "
-                       .. get("callia", "style", "dark", "19:00") .. ", " .. theme.mode .. " now"
+                     local sun = get("callia", "style", "light", "") == "" and get("callia", "style", "dark", "") == ""
+                     return "Light from " .. theme.light_at .. " to " .. theme.dark_at
+                       .. (sun and " (sunrise and sunset here)" or "") .. ", " .. theme.mode .. " now"
                    end,
                    options = { { "dark", "Dark" }, { "light", "Light" }, { "auto", "Auto" } },
                    value = function() return get("callia", "style", "mode", "dark") end,

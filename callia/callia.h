@@ -297,6 +297,7 @@ typedef struct {
     const char *names[64];
     int count;
     bool dark;        /* The mode: theme.mode is "dark" or "light". */
+    char light_at[8], dark_at[8]; /* "HH:MM": when auto turns light and dark today. */
     uint32_t seed;
     const char *font;  /* Monospace: theme.font. */
     const char *sans;  /* The interface's: theme.sans. */

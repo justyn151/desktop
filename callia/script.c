@@ -919,6 +919,10 @@ static int theme_index(lua_State *L)
         lua_pushstring(L, theme->dark ? "dark" : "light");
     else if (strcmp(key, "dark") == 0)
         lua_pushboolean(L, theme->dark);
+    else if (strcmp(key, "light_at") == 0)
+        lua_pushstring(L, theme->light_at);
+    else if (strcmp(key, "dark_at") == 0)
+        lua_pushstring(L, theme->dark_at);
     else if (strcmp(key, "font") == 0)
         lua_pushstring(L, theme->font);
     else if (strcmp(key, "sans") == 0)
