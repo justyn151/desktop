@@ -1887,7 +1887,7 @@ static const char *const common_keys[] = {
     "shadow", "translate_x", "translate_y", "scale", "rotation", "skew_x", "skew_y", "tilt", "perspective",
     "reveal", "reveal_x", "reveal_y", "origin_x", "origin_y", "animate", "enter", "exit", "on_click",
     "on_scroll", "on_hover", "on_press", "on_release", "on_key", "on_mods", "on_drag", "cursor", "hovered", "pressed",
-    "shape", NULL};
+    "shape", "border_dash", NULL};
 static const char *const text_keys[] = {"text",   "font",  "size",      "color",      "bold",    "italic",
                                         "weight", "stretch", "round",   "axes",       "markup",     "wrap",    "max_lines",
                                         "link_color", "on_link", NULL};
@@ -2397,6 +2397,21 @@ static void read_common(Script *script, int t, Node *node)
         node->shape = (float)shape_value(script, "shape");
     lua_pop(L, 1);
     node->shape_from = node->shape, node->morph = 1;
+    /* border_dash = 6 (dashes and gaps of 6) or { 6, 4 }. */
+    node->border_dash[0] = node->border_dash[1] = 0;
+    int dash = field(script, t, "border_dash");
+    if (dash == LUA_TNUMBER) {
+        node->border_dash[0] = node->border_dash[1] = (float)number_value(script, "border_dash", 0, 1024);
+    } else if (dash == LUA_TTABLE) {
+        for (int i = 0; i < 2; ++i) {
+            lua_rawgeti(L, -1, i + 1);
+            node->border_dash[i] = lua_isnumber(L, -1) ? (float)lua_tonumber(L, -1) : 0;
+            lua_pop(L, 1);
+        }
+    } else if (dash != LUA_TNIL) {
+        fail(script, "border_dash", "is a number, or { dash, gap }");
+    }
+    lua_pop(L, 1);
     node->border = number_field(script, t, "border", 0, 0, 1024);
     node->border_color = theme_color(script->theme, "outline_variant");
     color_field(script, t, "border_color", &node->border_color);

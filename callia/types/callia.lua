@@ -78,6 +78,7 @@ function Wave(t) end
 ---@field shape? callia.ShapeName|fun(): callia.ShapeName A Material shape in place of the rounded rectangle; morphs when it changes and animate has shape
 ---@field border? number|fun(): number Width inside the edge
 ---@field border_color? callia.Color|fun(): callia.Color
+---@field border_dash? number|{ [1]: number, [2]: number } A dashed border: dash and gap
 ---@field opacity? number|fun(): number 0 to 1, multiplied down the tree
 ---@field clip? boolean|fun(): boolean Cut the children to this widget's shape
 ---@field shadow? callia.Shadow|fun(): callia.Shadow

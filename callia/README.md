@@ -405,6 +405,7 @@ Every widget:
 | `radius` | Corner radius: a number or `{ top-left, top-right, bottom-right, bottom-left }` |
 | `shape` | One of Material 3 Expressive's shapes in place of the rounded rectangle, filling the square of the widget's shorter side: `circle`, `pill`, `square`, `diamond`, `triangle`, `pentagon`, `hexagon`, `cookie4`, `cookie6`, `cookie7`, `cookie9`, `cookie12`, `clover4`, `clover8`, `flower`, `sunny`, `very_sunny`, `burst`, `soft_burst`, or `rect` (the rectangle `radius` makes). Drawn by distance, with its border and shadow. With `animate = { shape = … }` a change morphs from one to the other, `rect` included; a change during a morph starts from the nearer of the two |
 | `border`, `border_color` | Width inside the edge, and its color (the palette's `border_active` by default) |
+| `border_dash` | A dashed border: `6` for dashes and gaps of 6, or `{ dash, gap }`; the dashes are spaced evenly, a whole number to each quarter |
 | `opacity` | 0 to 1, multiplied down the tree |
 | `clip` | `true` cuts the children to this widget's shape: its rounded corners, through its transform (two nested shaped clips at most; one further out cuts to its box) |
 | `shadow` | `{ x = 0, y = 2, blur = 8, spread = 0, color = "#00000059" }`, each optional; follows the radius |
@@ -648,10 +649,16 @@ component and app again. callia ships `ui`, widgets in the shared look:
 | `ui.on()` | The kind of surface being built on |
 | `ui.text(text, { size, color, weight, ... })` | A label in `style.font`, in the surface's content colour |
 | `ui.icon(name, { size, color, fill, ... })` | A Material Symbol in the surface's content colour |
-| `ui.button { "Save", kind, icon, on_click, id, grow }` | A pill; `kind` is `"filled"`, `"tonal"` (default), `"danger"` or `"text"` |
-| `ui.icon_button { icon, on_click, selected, id, size }` | A round button with an icon, filled when `selected` |
-| `ui.switch { on, on_change, id }` | `on_change(new)` |
-| `ui.slider { value, on_change, width, step, id }` | `value` from 0 to 1, dragged or scrolled |
+| `ui.button { "Save", kind, size, icon, on_click, id, grow }` | A pill whose corners tighten as it's pressed; `kind` is `"filled"`, `"tonal"` (default), `"outlined"`, `"text"` or `"danger"`; `size` `"small"` (32), `"medium"` (40) or `"large"` (56) |
+| `ui.icon_button { icon, kind, selected, on_click, id, size, width }` | An icon button; `kind` `"standard"` (default), `"filled"`, `"tonal"`, `"outlined"`. With `selected` a toggle: round when off, a rounded square filled when on. A `width` past its size makes it a wide rounded square |
+| `ui.fab { icon, label, extended, on_click, id, size }` | The floating action button: a rounded square in the primary container that unfolds its `label` on hover, or always with `extended` |
+| `ui.chip { "Label", kind, selected, icon, count, on_click, on_remove, id }` | `kind` `"filter"` (default: selected fills it with a check, off is a dashed outline), `"assist"` (an outlined action) or `"input"` (a value; `on_remove` adds its ×); `count` a badge |
+| `ui.switch { on, on_change, icon, id }` | `on_change(new)`; a check (or `icon`) in the thumb when on |
+| `ui.checkbox { checked, on_change, id }` | |
+| `ui.radio { selected, on_change, id }` | `on_change(true)` when chosen |
+| `ui.slider { value, on_change, width, step, size, icon, id }` | `value` from 0 to 1, dragged, scrolled or Left and Right: a thick track and a thin handle. `size = "large"` makes the track 40 high with `icon` inside, as a quick setting's |
+| `ui.progress { value, ring, size, wavy, playing, speed, width, id }` | Material 3 Expressive's wavy progress, a line or with `ring` a ring; `wavy = false` straight, `playing = false` eases the wave flat, `speed` makes it travel |
+| `ui.control_colors(kind)` | A control's `{ background, hovered, text, border }` for `kind` on the surface being built on |
 | `ui.segmented { options, value, on_change, id }` | `options` as `{ { value, "Label" }, ... }` |
 | `ui.row { title, subtitle, leading, trailing, on_click, id }` | A list row; `leading` an icon or a widget |
 | `ui.section { "Title", row, row, ... }` | A heading over a card of rows |

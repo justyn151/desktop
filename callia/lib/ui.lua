@@ -1,10 +1,15 @@
 -- Shared widgets in the shared look: local ui = require "ui".
 --
 --   ui.text(text, { size, color, weight, ... })     a label in style.font
---   ui.button { "Save", kind, icon, on_click, id }   kind: filled, tonal (default), danger, text
---   ui.icon_button { icon, on_click, selected, id, size }
---   ui.switch { on, on_change, id }                  on_change(new_value)
---   ui.slider { value, on_change, width, step, id }  value 0 to 1; dragged or scrolled
+--   ui.button { "Save", kind, size, icon, on_click, id }   kind: filled, tonal (default), outlined, text, danger
+--   ui.icon_button { icon, kind, selected, on_click, id, size, width }
+--   ui.fab { icon, label, extended, on_click, id, size }   unfolds its label on hover
+--   ui.chip { "Label", kind, selected, icon, count, on_click, on_remove, id }   kind: filter, assist, input
+--   ui.switch { on, on_change, icon, id }            on_change(new_value)
+--   ui.checkbox { checked, on_change, id }
+--   ui.radio { selected, on_change, id }
+--   ui.slider { value, on_change, width, step, size, icon, id }   value 0 to 1; size "large" with icon
+--   ui.progress { value, ring, wavy, playing, speed, width, size, id }
 --   ui.segmented { options, value, on_change, id }   options: { { value, "Label" }, ... }
 --   ui.field { value, placeholder, on_submit, on_change, width, focus, id }   a one-line text field
 --   ui.row { title, subtitle, leading, trailing, on_click, id }
@@ -103,66 +108,241 @@ function ui.icon(name, options)
   return Icon(t)
 end
 
+-- Colours for a control on the surface being built on: on the neutral
+-- surfaces Material's own roles; on a coloured one (primary, tertiary
+-- container, ...), the surface's content colour and tints of it, so they
+-- never vanish into it.
+local neutral = { surface = true, container_lowest = true, container_low = true, container = true,
+                  container_high = true }
+local function control_colors(kind)
+  local c = ui.colors()
+  if neutral[c.kind] then
+    if kind == "outlined" then
+      return { background = style.clear, hovered = callia.alpha(style.on_variant, 0.08), text = style.on_variant,
+               border = style.strong_outline }
+    end
+    local b = style.button(kind)
+    return { background = b.background, hovered = b.hovered, text = b.text }
+  end
+  if kind == "filled" or kind == "danger" then
+    return { background = c.content, hovered = style.hover(c.content, c.background), text = c.background }
+  elseif kind == "text" or kind == "outlined" then
+    return { background = style.clear, hovered = callia.alpha(c.content, 0.08), text = c.content,
+             border = kind == "outlined" and callia.alpha(c.content, 0.5) or nil }
+  end
+  local tint = callia.alpha(c.content, 0.14)
+  return { background = tint, hovered = callia.alpha(c.content, 0.22), text = c.content }
+end
+ui.control_colors = control_colors
+
+local heights = { small = 32, medium = 40, large = 56 }
+
+-- Material 3 Expressive's button: a pill whose corners tighten as it's
+-- pressed. kind: filled, tonal (default), outlined, text, danger; size:
+-- small (32), medium (40), large (56), or height.
 function ui.button(t)
-  local kind = style.button(t.kind or "tonal")
-  local height = t.height or 36
+  local kind = control_colors(t.kind or "tonal")
+  local height = t.height or heights[t.size] or 36
+  local large = height >= 48
   return Row {
-    id = t.id, height = height, padding = { 0, t.icon and 14 or 18, 0, t.icon and 12 or 18 }, gap = 6,
-    radius = style.round(height / 2), justify = "center", grow = t.grow, self = t.self,
+    id = t.id, height = height, padding = { 0, t.icon and (large and 24 or 14) or (large and 28 or 18), 0,
+                                            t.icon and (large and 20 or 12) or (large and 28 or 18) },
+    gap = large and 10 or 6,
+    radius = style.round(height / 2), justify = "center", align = "center", grow = t.grow, self = t.self,
     background = kind.background, cursor = "pointer",
-    hovered = { background = kind.hovered }, pressed = { scale = 0.96 },
-    animate = { background = style.soft, scale = style.quick },
+    border = kind.border and 1 or 0, border_color = kind.border,
+    hovered = { background = kind.hovered },
+    pressed = { radius = style.round(height * 0.25), scale = 0.98 },
+    animate = { background = style.soft, scale = style.quick, radius = style.quick },
     on_click = t.on_click,
-    t.icon and Icon { t.icon, size = 16, weight = 600, color = kind.text } or nil,
-    ui.text(t[1], { size = 13, color = kind.text, weight = "semibold" }),
+    t.icon and Icon { t.icon, size = large and 22 or 16, weight = 600, fill = t.fill or 0, color = kind.text } or nil,
+    ui.text(t[1], { size = large and 16 or 13, color = kind.text, weight = "semibold" }),
   }
 end
 
+-- An icon button. kind: standard (default, no container), filled, tonal,
+-- outlined. selected makes it a toggle: filled when on, and round when off,
+-- a rounded square when on. width makes it wider than tall, a rounded
+-- square, for a row of them filling the width.
 function ui.icon_button(t)
   local size = t.size or 36
   local on = t.selected
+  local kind = t.kind or (on ~= nil and "tonal" or "standard")
+  local c = ui.colors()
+  local background, content, border
+  if on then
+    background, content = control_colors("filled").background, control_colors("filled").text
+  elseif kind == "filled" then
+    local k = control_colors("filled") background, content = k.background, k.text
+  elseif kind == "tonal" then
+    local k = control_colors("tonal") background, content = k.background, k.text
+  elseif kind == "danger" then
+    background, content = style.danger, style.on_danger
+  else
+    background, content = style.clear, neutral[c.kind] and style.on_variant or c.content
+    border = kind == "outlined" and (neutral[c.kind] and style.outline or callia.alpha(c.content, 0.4)) or nil
+  end
+  local wide = t.width and t.width > size
   return Box {
-    id = t.id, width = size, height = size, radius = style.round(size / 2), cursor = "pointer",
+    id = t.id, width = t.width or size, height = size, grow = t.grow, cursor = "pointer",
+    radius = style.round(wide and size * 0.3 or size / 2),
     -- Round when off, a rounded square when on: Material 3 Expressive's toggle.
-    shape = t.selected ~= nil and (on and "square" or "circle") or nil,
-    background = on and style.primary or style.clear,
-    hovered = { background = on and callia.mix(style.primary, style.on_surface, 0.12) or callia.alpha(style.on_surface, 0.08) },
+    shape = (on ~= nil and not wide) and (on and "square" or "circle") or nil,
+    background = background, border = border and 1 or 0, border_color = border,
+    hovered = { background = style.hover(background.a and background.a > 0 and background or c.background, content) },
     pressed = { scale = 0.92 },
     animate = { background = style.soft, scale = style.quick, shape = style.morph },
     on_click = t.on_click,
-    Icon { t[1], size = math.floor(size * 0.5), fill = on and 1 or 0, animate = { fill = style.soft },
-           color = on and style.on_primary or style.on_surface },
+    Icon { t[1], size = math.floor(size * 0.5), fill = (on or t.fill) and 1 or 0, animate = { fill = style.soft },
+           color = content },
   }
 end
 
--- Material 3's switch: the track fills with the accent and the thumb grows.
+-- Material 3's floating action button: a rounded square in the primary
+-- container, 56 (or size) on a side; with a label, it unfolds the label on
+-- hover, or keeps it out with extended = true.
+local fab_hover = {}
+function ui.fab(t)
+  local size = t.size or 56
+  local key = t.id or ("fab:" .. tostring(t[1]))
+  fab_hover[key] = fab_hover[key] or state(false)
+  local over = fab_hover[key]
+  local open = t.label and (t.extended or over.value)
+  return Row {
+    id = key, height = size, min_width = size, radius = style.round(size * 0.3), cursor = "pointer",
+    padding = { 0, open and 20 or 0, 0, open and 16 or 0 }, gap = open and 10 or 0,
+    justify = "center", align = "center", clip = true,
+    background = style.primary_container, shadow = style.shadow,
+    hovered = { background = style.hover(style.primary_container, style.on_primary_container) },
+    pressed = { radius = style.round(size * 0.2) },
+    animate = { background = style.soft, radius = style.quick, width = style.slide },
+    on_hover = function(inside) if over.value ~= inside then over.value = inside end end,
+    on_click = t.on_click,
+    Icon { t[1], size = math.floor(size * 0.43), fill = 1, color = style.on_primary_container },
+    open and ui.text(t.label, { size = 15, weight = "semibold", color = style.on_primary_container,
+                                enter = { opacity = 0 }, animate = { opacity = style.soft } }) or nil,
+  }
+end
+
+-- Material 3's chips, as pills. kind: filter (default; selected fills it
+-- with the secondary container and a check, off is a dashed outline, as
+-- what's off reads at a glance), assist (an outlined action), input (a
+-- value with on_remove's ×).
+function ui.chip(t)
+  local kind = t.kind or "filter"
+  local on = t.selected
+  local c = ui.colors()
+  local filled = (kind == "filter" and on) or (kind == "input" and on)
+  local background = filled and (neutral[c.kind] and style.secondary_container or callia.alpha(c.content, 0.16))
+                     or style.clear
+  local content = filled and (neutral[c.kind] and style.on_secondary_container or c.content)
+                  or (neutral[c.kind] and style.on_variant or c.content)
+  local outline = neutral[c.kind] and style.strong_outline or callia.alpha(c.content, 0.5)
+  local icon = t.icon or (kind == "filter" and on and "check") or nil
+  return Row {
+    id = t.id, height = t.height or 32, radius = style.round((t.height or 32) / 2), gap = 6, align = "center",
+    padding = { 0, kind == "input" and 8 or 14, 0, icon and 10 or 14 }, cursor = "pointer",
+    background = background,
+    border = filled and 0 or 1, border_color = outline,
+    border_dash = (kind == "filter" and not on) and { 4, 3 } or nil,
+    hovered = { background = style.hover(filled and background or c.background, content) },
+    pressed = { scale = 0.96 },
+    animate = { background = style.soft, scale = style.quick },
+    on_click = t.on_click,
+    icon and Icon { icon, size = 16, weight = 600, fill = filled and 1 or 0, color = content } or nil,
+    ui.text(t[1], { size = 13, weight = "semibold", color = content }),
+    t.count and Box { height = 18, min_width = 18, padding = { 0, 6 }, radius = style.round(9), align = "center",
+                      justify = "center", background = callia.alpha(content, 0.14),
+                      ui.text(tostring(t.count), { size = 11, weight = "bold", color = content }) } or nil,
+    kind == "input" and t.on_remove and Box {
+      width = 20, height = 20, radius = style.round(10), justify = "center", align = "center", cursor = "pointer",
+      hovered = { background = callia.alpha(content, 0.12) },
+      on_click = function() t.on_remove() end,
+      Icon { "close", size = 14, color = content },
+    } or nil,
+  }
+end
+
+-- Material 3's switch: the track fills with the accent and the thumb grows,
+-- with a check in it (or icon) when on.
 function ui.switch(t)
   local on = t.on
   return Box {
     id = t.id, width = 52, height = 32, radius = style.round(16), cursor = "pointer",
     background = on and style.primary or style.container_high,
-    border = on and 0 or 2, border_color = callia.alpha(style.on_surface, 0.3),
+    border = on and 0 or 2, border_color = style.strong_outline,
     animate = { background = style.soft },
     on_click = function() if t.on_change then t.on_change(not on) end end,
     Box {
       width = on and 24 or 16, height = on and 24 or 16, radius = style.round(12),
-      background = on and style.on_primary or style.on_variant,
-      translate_x = on and 10 or -10,
+      background = on and style.on_primary or style.strong_outline,
+      translate_x = on and 10 or -10, justify = "center", align = "center",
+      pressed = { width = 28, height = 28 },
       animate = { translate_x = style.quick, width = style.quick, height = style.quick, background = style.soft },
+      on and Icon { t.icon or "check", size = 14, weight = 600, color = style.primary,
+                    enter = { opacity = 0, scale = 0.5 }, animate = { opacity = style.soft, scale = style.quick } } or nil,
     },
   }
 end
 
+-- Material 3's checkbox: a rounded square, filled with a check when checked.
+function ui.checkbox(t)
+  local on = t.checked
+  return Box {
+    id = t.id, width = 40, height = 40, radius = style.round(20), cursor = "pointer", justify = "center", align = "center",
+    hovered = { background = callia.alpha(on and style.primary or style.on_surface, 0.08) },
+    on_click = function() if t.on_change then t.on_change(not on) end end,
+    Box {
+      width = 18, height = 18, radius = style.round(3), justify = "center", align = "center",
+      background = on and style.primary or style.clear,
+      border = on and 0 or 2, border_color = style.on_variant,
+      animate = { background = style.soft },
+      on and Icon { "check", size = 15, weight = 700, color = style.on_primary,
+                    enter = { opacity = 0, scale = 0.4 }, animate = { opacity = style.soft, scale = style.quick } } or nil,
+    },
+  }
+end
+
+-- Material 3's radio button: a ring, with a dot when selected.
+function ui.radio(t)
+  local on = t.selected
+  return Box {
+    id = t.id, width = 40, height = 40, radius = style.round(20), cursor = "pointer", justify = "center", align = "center",
+    hovered = { background = callia.alpha(on and style.primary or style.on_surface, 0.08) },
+    on_click = function() if t.on_change and not on then t.on_change(true) end end,
+    Box {
+      width = 20, height = 20, radius = 10, justify = "center", align = "center",
+      border = 2, border_color = on and style.primary or style.on_variant,
+      animate = { border_color = style.soft },
+      Box { width = on and 10 or 0, height = on and 10 or 0, radius = 5, background = style.primary,
+            animate = { width = style.quick, height = style.quick } },
+    },
+  }
+end
+
+-- Material 3 Expressive's slider: a thick track, the part up to the value in
+-- the primary colour, a thin handle with a gap each side. value 0 to 1,
+-- dragged, scrolled, or Left and Right. size: "medium" (a 16 px track, the
+-- default) or "large" (40, with icon inside the filled end, as a quick
+-- setting's volume).
 function ui.slider(t)
   local width = t.width or 220
   local step = t.step or 0.01
   local value = math.max(0, math.min(1, t.value or 0))
+  local large = t.size == "large"
+  local track = t.track or (large and 40 or 16)
+  local handle_h = large and track + 12 or 44
+  local gap, handle_w = 6, 4
   local function set(v)
     v = math.floor(math.max(0, math.min(1, v)) / step + 0.5) * step
     if t.on_change and v ~= value then t.on_change(v) end
   end
+  local outer, inner = style.round(track / 2), style.round(math.min(4, track / 4))
+  local used = math.max(0, width * value - gap - handle_w / 2)
+  local left = math.max(0, width * (1 - value) - gap - handle_w / 2)
+  local icon_inside = t.icon and used >= track + 8
   return Box {
-    id = t.id, width = width, height = 24, cursor = "pointer", radius = style.round(12), -- For Tab's ring.
+    id = t.id, width = width, height = handle_h, cursor = "pointer", radius = style.round(handle_h / 2),
     on_drag = function(x) set(x) end,
     on_scroll = function(down) set(value - down * step * 5) end,
     -- Tab stops at it (it has on_drag): Left and Right move it a twentieth, Home and End to the ends.
@@ -173,19 +353,47 @@ function ui.slider(t)
       set(to)
       return true
     end,
-    Box {
-      width = width, height = 6, radius = style.round(3), background = style.container_high, align = "start",
-      Box { width = math.max(6, width * value), height = 6, radius = style.round(3), background = style.primary,
-            animate = { width = style.quick } },
-    },
-    Box {
-      width = 18, height = 18, radius = style.round(9), background = style.primary,
-      border = 3, border_color = style.surface,
-      translate_x = width * value - width / 2,
-      hovered = { scale = 1.15 },
-      animate = { translate_x = style.quick, scale = style.quick },
+    Row {
+      width = width, height = handle_h, align = "center",
+      Row {
+        width = used, height = track, background = style.primary, align = "center",
+        radius = { outer, inner, inner, outer }, padding = { 0, 0, 0, math.floor(track * 0.3) }, clip = true,
+        animate = { width = style.quick },
+        icon_inside and Icon { t.icon, size = math.floor(track * 0.5), fill = 1, color = style.on_primary } or nil,
+      },
+      Box { width = gap },
+      Box { width = handle_w, height = handle_h, radius = style.round(2), background = style.primary,
+            pressed = { width = 2 }, animate = { width = style.quick } },
+      Box { width = gap },
+      Row {
+        width = left, height = track, background = style.secondary_container, align = "center",
+        radius = { inner, outer, outer, inner }, padding = { 0, 0, 0, math.floor(track * 0.3) }, clip = true,
+        animate = { width = style.quick },
+        (t.icon and not icon_inside) and Icon { t.icon, size = math.floor(track * 0.5), fill = 1,
+                                               color = style.on_secondary_container } or nil,
+      },
     },
   }
+end
+
+-- Material 3 Expressive's progress: a wavy line (or ring = true, a wavy
+-- ring of size) to value, a flat track after. wavy = false keeps it
+-- straight; playing = false eases the wave flat (paused media), and speed
+-- makes it travel.
+function ui.progress(t)
+  local value = math.max(0, math.min(1, t.value or 0))
+  local amplitude = (t.wavy == false or t.playing == false) and 0 or (t.amplitude or (t.ring and 1.5 or 3))
+  if t.ring then
+    local size = t.size or 48
+    return Arc { id = t.id, width = size, height = size, from = 0, to = value, thickness = t.thickness or 4,
+                 color = style.primary, track = style.secondary_container, amplitude = amplitude,
+                 waves = t.waves or math.max(5, math.floor(size / 7)), speed = t.speed or 0,
+                 animate = { to = style.quick, amplitude = style.slide } }
+  end
+  return Wave { id = t.id, width = t.width or 220, height = (t.thickness or 4) + 2 * amplitude + 4,
+                progress = value, thickness = t.thickness or 4, amplitude = amplitude,
+                wavelength = t.wavelength or 32, speed = t.speed or 0,
+                animate = { progress = style.quick, amplitude = style.slide } }
 end
 
 -- A row of choices, one of them selected.

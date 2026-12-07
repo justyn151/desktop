@@ -45,24 +45,52 @@ function ui.icon(name, options) end
 ---@return callia.Widget
 function ui.text(text, options) end
 
----A pill: { "Save", kind = "filled", icon, on_click }.
----@param t { [1]: string, kind?: "filled"|"tonal"|"danger"|"text", icon?: string, on_click?: fun(button: callia.Button), id?: string|number, grow?: number, self?: callia.Align, height?: number }
+---A pill whose corners tighten as it's pressed: { "Save", kind = "filled", icon, on_click }.
+---@param t { [1]: string, kind?: "filled"|"tonal"|"outlined"|"text"|"danger", size?: "small"|"medium"|"large", icon?: string, fill?: number, on_click?: fun(button: callia.Button), id?: string|number, grow?: number, self?: callia.Align, height?: number }
 ---@return callia.Widget
 function ui.button(t) end
 
----A round button with an icon, filled when selected.
----@param t { icon: string, on_click?: fun(button: callia.Button), selected?: boolean, id?: string|number, size?: number }
+---An icon button; with selected a toggle, round when off and a filled rounded square when on.
+---@param t { [1]: string, kind?: "standard"|"filled"|"tonal"|"outlined"|"danger", on_click?: fun(button: callia.Button), selected?: boolean, fill?: boolean, id?: string|number, size?: number, width?: number, grow?: number }
 ---@return callia.Widget
 function ui.icon_button(t) end
 
----@param t { on: boolean, on_change: fun(new: boolean), id?: string|number }
+---The floating action button; unfolds its label on hover, or always when extended.
+---@param t { [1]: string, label?: string, extended?: boolean, on_click?: fun(button: callia.Button), id?: string|number, size?: number }
+---@return callia.Widget
+function ui.fab(t) end
+
+---A chip: filter (selected fills it with a check, off is dashed), assist, or input (on_remove adds its ×).
+---@param t { [1]: string, kind?: "filter"|"assist"|"input", selected?: boolean, icon?: string, count?: number, on_click?: fun(button: callia.Button), on_remove?: fun(), id?: string|number, height?: number }
+---@return callia.Widget
+function ui.chip(t) end
+
+---@param t { on: boolean, on_change: fun(new: boolean), icon?: string, id?: string|number }
 ---@return callia.Widget
 function ui.switch(t) end
 
----value from 0 to 1, dragged or scrolled.
----@param t { value: number, on_change: fun(value: number), width?: number, step?: number, id?: string|number }
+---@param t { checked: boolean, on_change: fun(new: boolean), id?: string|number }
+---@return callia.Widget
+function ui.checkbox(t) end
+
+---@param t { selected: boolean, on_change: fun(selected: true), id?: string|number }
+---@return callia.Widget
+function ui.radio(t) end
+
+---value from 0 to 1, dragged, scrolled or Left and Right; size "large" is a 40 px track with icon inside.
+---@param t { value: number, on_change: fun(value: number), width?: number, step?: number, size?: "medium"|"large", icon?: string, track?: number, id?: string|number }
 ---@return callia.Widget
 function ui.slider(t) end
+
+---Wavy progress, a line or a ring; playing = false eases the wave flat.
+---@param t { value: number, ring?: boolean, size?: number, width?: number, thickness?: number, wavy?: boolean, playing?: boolean, amplitude?: number, waves?: number, wavelength?: number, speed?: number, id?: string|number }
+---@return callia.Widget
+function ui.progress(t) end
+
+---A control's colours for kind on the surface being built on.
+---@param kind "filled"|"tonal"|"outlined"|"text"|"danger"
+---@return { background: callia.Color, hovered: callia.Color, text: callia.Color, border?: callia.Color }
+function ui.control_colors(kind) end
 
 ---@param t { options: { [1]: any, [2]: string }[], value: any, on_change: fun(value: any), id?: string|number }
 ---@return callia.Widget

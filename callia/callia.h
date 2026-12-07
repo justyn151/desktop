@@ -226,6 +226,7 @@ struct Node {
     /* A Material shape (an index in shapes[]; 0 the rounded rectangle its
        radius makes), morphing from shape_from as morph goes 0 to 1. */
     float shape, shape_from, morph;
+    float border_dash[2];   /* A dashed border: dash and gap lengths; 0 solid. */
     Color track;
 
     const NodeAnim *anim;    /* NULL when nothing animates. */

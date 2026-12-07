@@ -70,7 +70,7 @@ static struct {
     GLuint program, quad;
     GLint a_corner;
     GLint u_box, u_view, u_uv, u_rect, u_radius, u_fill, u_fill2, u_dir, u_gradient, u_border, u_border_color,
-        u_mode, u_wave, u_shape0, u_shape1, u_turn, u_morph, u_texture, u_opacity, u_mx, u_my, u_mw, u_clips, u_view_f, u_old, u_map, u_new_uv, u_old_uv,
+        u_mode, u_dash, u_wave, u_shape0, u_shape1, u_turn, u_morph, u_texture, u_opacity, u_mx, u_my, u_mw, u_clips, u_view_f, u_old, u_map, u_new_uv, u_old_uv,
         u_progress;
     GLint u_clip_inv[2], u_clip_rect[2], u_clip_radius[2], u_clip_circle[2];
     int view_width, view_height;
@@ -253,6 +253,7 @@ static const char fragment_source[] =
     /* Material's shapes by distance, in pixels: s is (kind, sides, depth
        or corner radius, softness or circumradius), turn its rotation. Unit
        space: the shape fills the square of the box's shorter side. */
+    "uniform vec2 u_dash;\n" /* A dashed border's dash and gap; 0 solid. */
     "uniform vec3 u_wave;\n" /* Amplitude, wavelength (an arc: waves around), phase. */
     "uniform vec4 u_shape0;\n"
     "uniform vec4 u_shape1;\n"
@@ -292,6 +293,20 @@ static const char fragment_source[] =
     "    float r = polar(s, a);\n"
     "    float dr = (polar(s, a + 0.002) - polar(s, a - 0.002)) / 0.004;\n"
     "    return (len - r) / sqrt(1.0 + dr * dr / max(r * r, 1e-4)) * R;\n"
+    "}\n"
+    /* Whether a point of a rounded rectangle's border is in a dash: its
+       place along the outline, quarter by quarter (mirrored, so the dashes
+       meet evenly), a whole number of dashes in each. */
+    "float dashed(vec2 p, vec2 hs, float r) {\n"
+    "    vec2 a = abs(p);\n"
+    "    vec2 q = a - hs + r;\n"
+    "    float edge_x = hs.x - r, edge_y = hs.y - r, arc = 1.5707963 * r;\n"
+    "    float s = q.x <= 0.0 ? a.x : q.y <= 0.0 ? edge_x + arc + (edge_y - a.y)\n"
+    "                                      : edge_x + r * atan(q.x, q.y);\n"
+    "    float quarter = edge_x + arc + edge_y;\n"
+    "    float n = max(1.0, floor(quarter / (u_dash.x + u_dash.y) + 0.5));\n"
+    "    float f = fract(s / quarter * n + u_dash.y / (u_dash.x + u_dash.y) * 0.5);\n"
+    "    return step(u_dash.y / (u_dash.x + u_dash.y), f);\n"
     "}\n"
     "float clip_cover(int i, vec2 screen) {\n"
     "    vec3 local = u_clip_inv[i] * vec3(screen, 1.0);\n"
@@ -365,7 +380,8 @@ static const char fragment_main[] =
     "            fill = mix(u_fill, u_fill2, t);\n"
     "        }\n"
     "        float inner = u_border > 0.0 ? clamp(0.5 - (d + u_border), 0.0, 1.0) : cover;\n"
-    "        color = fill * inner + u_border_color * (cover - inner);\n"
+    "        float dash = u_dash.x > 0.0 ? dashed(p, hs, r) : 1.0;\n"
+    "        color = fill * inner + u_border_color * (cover - inner) * dash;\n"
     "    } else if (u_mode < 1.5) {\n"
     "        color = u_fill * texture2D(u_texture, v_uv).a;\n"
     "    } else if (u_mode < 2.5) {\n"
@@ -483,6 +499,7 @@ static bool gl_ready(void)
     UNIFORM(u_border_color);
     UNIFORM(u_mode);
     UNIFORM(u_wave);
+    UNIFORM(u_dash);
     UNIFORM(u_shape0);
     UNIFORM(u_shape1);
     UNIFORM(u_turn);
@@ -1094,6 +1111,7 @@ static void draw_shape(const Node *node, Rect r, double scale, float opacity)
     }
     glUniform1f(gl.u_gradient, node->has_gradient ? 1 : 0);
     glUniform1f(gl.u_border, border ? (float)(node->border * scale) : 0);
+    glUniform2f(gl.u_dash, (float)(node->border_dash[0] * scale), (float)(node->border_dash[1] * scale));
     premultiplied(gl.u_border_color, border ? node->border_color : (Color){0, 0, 0, 0}, opacity);
     glUniform1f(gl.u_opacity, 1);
     Rect box = {r.x - 1, r.y - 1, r.w + 2, r.h + 2}; /* Room for the antialiased edge. */
