@@ -380,6 +380,43 @@ static Color color_in(const float v[4])
     return (Color){v[0], v[1], v[2], a};
 }
 
+#define PI_F 3.14159265f
+/* Material 3 Expressive's shape library, as distances: name, kind, sides,
+   depth (or a polygon's corner radius), softness (a polygon's
+   circumradius), turn. */
+const ShapeSpec shapes[] = {
+    {"rect", 0, 0, 0, 0, 0},
+    {"circle", 1, 0, 0, 0, 0},
+    {"pill", 5, 0, 0, 0, 0},
+    {"square", 4, 4, 0.3f, 1.41421356f, 0},
+    {"diamond", 4, 4, 0.2f, 1, PI_F / 4},
+    {"triangle", 4, 3, 0.22f, 0, PI_F / 2},
+    {"pentagon", 4, 5, 0.2f, 0, PI_F / 2},
+    {"hexagon", 4, 6, 0.2f, 1, PI_F / 6},
+    {"cookie4", 2, 4, 0.2f, 0.35f, PI_F / 4},
+    {"cookie6", 2, 6, 0.14f, 0.3f, 0},
+    {"cookie7", 2, 7, 0.13f, 0.3f, -PI_F / 2},
+    {"cookie9", 2, 9, 0.11f, 0.3f, -PI_F / 2},
+    {"cookie12", 2, 12, 0.08f, 0.3f, 0},
+    {"clover4", 2, 4, 0.3f, 0.16f, PI_F / 4},
+    {"clover8", 2, 8, 0.22f, 0.12f, 0},
+    {"flower", 2, 8, 0.16f, 0.4f, 0},
+    {"sunny", 3, 8, 0.1f, 0.25f, 0},
+    {"very_sunny", 3, 8, 0.18f, 0.2f, 0},
+    {"burst", 3, 12, 0.17f, 0.14f, 0},
+    {"soft_burst", 3, 10, 0.15f, 0.35f, 0},
+};
+const int shape_count = sizeof shapes / sizeof *shapes;
+
+int shape_index(const char *name)
+{
+    for (int i = 0; i < shape_count; ++i) {
+        if (strcmp(shapes[i].name, name) == 0)
+            return i;
+    }
+    return -1;
+}
+
 /* The value the build gave: the base size for width and height. */
 void node_prop_get(const Node *node, int prop, float v[4])
 {
@@ -407,6 +444,7 @@ void node_prop_get(const Node *node, int prop, float v[4])
     case PROP_STRETCH: v[0] = node->stretch; break;
     case PROP_ROUND: v[0] = node->font_round; break;
     case PROP_FILL: v[0] = node->fill; break;
+    case PROP_SHAPE: v[0] = node->shape, v[1] = node->shape, v[2] = 1; break;
     }
 }
 
@@ -435,6 +473,9 @@ void node_prop_write(Node *node, int prop, const float v[4])
     case PROP_FROM: node->arc_from = v[0]; break;
     case PROP_TO: node->arc_to = v[0]; break;
     case PROP_PROGRESS: node->progress = fmaxf(0, fminf(1, v[0])); break;
+    case PROP_SHAPE:
+        node->shape_from = v[0], node->shape = v[1], node->morph = fmaxf(-0.2f, fminf(1.2f, v[2]));
+        break;
     case PROP_WEIGHT:
     case PROP_STRETCH:
     case PROP_ROUND:

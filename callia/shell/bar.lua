@@ -274,7 +274,15 @@ local function volume_chip()
     id = "volume",
     -- Muting with the mixer open leaves it open, to show it.
     on_click = closing(function(button)
-      if button == "right" then audio.toggle_muted() else callia.send("mixer", "toggle", "output") end
+      if button == "right" then audio.toggle_muted() return end
+      -- The mixer grows out of this chip: where it is, from the output's edges.
+      local at = callia.bounds("volume")
+      if at then
+        callia.send("mixer", "toggle", "output", at.x, at.y, at.width, at.height,
+                    at.output_width - at.x - at.width, at.output_height - at.y - at.height)
+      else
+        callia.send("mixer", "toggle", "output")
+      end
     end, "mixer"),
     on_scroll = function(steps) audio.change_volume(-steps * 0.05) end,
     -- Muted: the crossed speaker, dimmed like the other off states.

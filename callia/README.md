@@ -157,6 +157,8 @@ already has the session, callia says so on stderr and leaves it be;
   blur = 0.35
   # Solid surfaces: panels, cards, the launcher, the OSD.
   opacity = 0.97
+  # Movement without bounce; shapes jump, panels fade instead of growing.
+  reduced_motion = false
   # Corner rounding, 0 square to 2 twice as round.
   roundness = 1
   # Buttons that destroy something; left out, the scheme's error colour.
@@ -395,6 +397,7 @@ Every widget:
 | `background` | A color |
 | `gradient` | `{ "#from", "#to", angle = 90 }`, in place of `background`; 0° runs left to right, 90° top to bottom |
 | `radius` | Corner radius: a number or `{ top-left, top-right, bottom-right, bottom-left }` |
+| `shape` | One of Material 3 Expressive's shapes in place of the rounded rectangle, filling the square of the widget's shorter side: `circle`, `pill`, `square`, `diamond`, `triangle`, `pentagon`, `hexagon`, `cookie4`, `cookie6`, `cookie7`, `cookie9`, `cookie12`, `clover4`, `clover8`, `flower`, `sunny`, `very_sunny`, `burst`, `soft_burst`, or `rect` (the rectangle `radius` makes). Drawn by distance, with its border and shadow. With `animate = { shape = … }` a change morphs from one to the other, `rect` included; a change during a morph starts from the nearer of the two |
 | `border`, `border_color` | Width inside the edge, and its color (the palette's `border_active` by default) |
 | `opacity` | 0 to 1, multiplied down the tree |
 | `clip` | `true` cuts the children to this widget's shape: its rounded corners, through its transform (two nested shaped clips at most; one further out cuts to its box) |
@@ -610,7 +613,7 @@ handlers and timers.
 | `theme.light_at`, `theme.dark_at` | `"HH:MM"`: when `auto` turns light and dark today (sunrise and sunset unless `[style]` sets them) |
 | `theme.glass`, `.tint`, `.blur`, `.opacity`, `.roundness`, `.danger` | `callia.conf`'s `[style]`, as `style` reads them; `danger` is the scheme's `error` unless `[style]` names one |
 | `fonts.families()`, `fonts.families("mono")` | The installed font families (the monospaced ones), sorted, each once; fontconfig is asked once, so a font installed later shows after callia restarts. Settings' font picker lists them |
-| `style` | The shared look, made from the Material scheme and `[style]` before the component runs (`lib/style.lua`): `style.font`, `.mono`, `.mode`, `.dark`, `.tone(t)`; the surfaces `.surface` (panels: `surface_container` at `opacity`), `.window` (an app window's, solid), `.container_lowest`, `.container_low`, `.container`, `.container_high`, with `.on_surface`, `.on_variant`, `.outline` (`outline_variant`) and `.strong_outline`; the accents in pairs, `.primary`/`.on_primary`, `.primary_container`/`.on_primary_container`, the same for `secondary` and `tertiary`, `.danger`/`.on_danger`, `.danger_container`/`.on_danger_container`, `.inverse`/`.on_inverse`, `.inverse_primary`; `.clear`, `.scrim`, `.glass_tint`; `.hover(container, content)` and `.press(...)`, Material's 8% and 12% state layers; `.glass`; `.shadow` (on the screen) and `.shadow_high` (floating); the motion `.quick`, `.slide`, `.soft`; `.round(r)`, a radius by `roundness`; `.type`, Material's type scale (`display_large` … `label_small`, each with an `_emphasized`, and `digits` and `digits_bold` for big narrow round numbers), each `{ size, weight, … }`; `.text(kind, t)`, a `Text` in one of them (`style.text("title_medium", { "Wi-Fi" })`); `.button(kind)`, `{ background, hovered, text }` for `"filled"`, `"tonal"`, `"danger"` or `"text"`; `.frost(radius)`, frosted glass to put first in a surface's Box that only the wallpaper is behind |
+| `style` | The shared look, made from the Material scheme and `[style]` before the component runs (`lib/style.lua`): `style.font`, `.mono`, `.mode`, `.dark`, `.tone(t)`; the surfaces `.surface` (panels: `surface_container` at `opacity`), `.window` (an app window's, solid), `.container_lowest`, `.container_low`, `.container`, `.container_high`, with `.on_surface`, `.on_variant`, `.outline` (`outline_variant`) and `.strong_outline`; the accents in pairs, `.primary`/`.on_primary`, `.primary_container`/`.on_primary_container`, the same for `secondary` and `tertiary`, `.danger`/`.on_danger`, `.danger_container`/`.on_danger_container`, `.inverse`/`.on_inverse`, `.inverse_primary`; `.clear`, `.scrim`, `.glass_tint`; `.hover(container, content)` and `.press(...)`, Material's 8% and 12% state layers; `.glass`; `.shadow` (on the screen) and `.shadow_high` (floating); the motion: `.motion`, Material 3 Expressive's springs (`fast_spatial`, `default_spatial`, `slow_spatial` for movement, with a little bounce; `fast_effects`, `default_effects`, `slow_effects` for colour and opacity), and the names the components use, `.quick`, `.slide`, `.soft` and `.morph`; `.reduced_motion`, with which movement doesn't bounce, shapes jump and the mixer fades; `.stagger_from` and `.stagger(i, t)` for a list's items coming in one after another; `.round(r)`, a radius by `roundness`; `.type`, Material's type scale (`display_large` … `label_small`, each with an `_emphasized`, and `digits` and `digits_bold` for big narrow round numbers), each `{ size, weight, … }`; `.text(kind, t)`, a `Text` in one of them (`style.text("title_medium", { "Wi-Fi" })`); `.button(kind)`, `{ background, hovered, text }` for `"filled"`, `"tonal"`, `"danger"` or `"text"`; `.frost(radius)`, frosted glass to put first in a surface's Box that only the wallpaper is behind |
 | `callia.alpha(color, a)` | The color with its alpha multiplied by `a` |
 | `callia.mix(a, b, t)` | Between two colors: `t` = 0 is `a`, 1 is `b` |
 | `callia.log(...)`, `print(...)` | A line on stderr with the file and line |
@@ -682,6 +685,7 @@ pops up when the volume changes:
 |---|---|
 | `callia.on_change(source, f)` | `source()` runs again whenever what it read changes: a service, a state (`state`, `callia.keep`, `exec.poll`, `exec.watch`, a watched file); when its value is different, `f(now, before)` runs. Not for the first value |
 | `callia.on_message(f)` | `f(word, ...)` gets what `callia msg NAME word ...` sends; an error in it is the sender's error too |
+| `callia.bounds(id)` | Where the widget with this `id` is on its output, `{ x, y, width, height, output_width, output_height }` as last laid out (on the surface the pointer is over, when there are several), or nil. Sent with a message, it lets a panel grow out of what opened it: the bar sends the volume chip's to the mixer |
 | `callia.focus(id)` | The widget with this `id` takes the keyboard's focus, with its ring, after the next build; `ui.segmented` moves it with Left and Right this way |
 | `callia.quit()` | In an app: its window closes and the app ends. Settings binds it to Ctrl+Q and Ctrl+W |
 | `callia.send(name, word, ...)` | Hand words to another component's `on_message`, as `callia msg` does, on the loop's next turn; a failure goes to stderr. The bar opens the mixer this way |
@@ -726,11 +730,11 @@ Box {
 
 | | |
 |---|---|
-| `spring { stiffness = 300, damping = 30 }` | A physical spring: follows a moving target smoothly and keeps its speed when interrupted. Less damping overshoots |
+| `spring { stiffness = 300, damping = 30 }` | A physical spring: follows a moving target smoothly and keeps its speed when interrupted. Less damping overshoots. Both take `delay`, seconds each move waits before it starts (a staggered list's) |
 | `ease { duration = 0.25, curve = "out" }` | A fixed-length tween. `curve`: `linear`, `in`, `out`, `in-out`, `out-expo`, `out-back`, or `{ x1, y1, x2, y2 }` as CSS's `cubic-bezier`. `ease(0.4)` is short for `ease { duration = 0.4 }` |
 | `true` | `spring {}` |
 
-What animates: `width`, `height`, `opacity`, `translate_x`, `translate_y`,
+What animates: `width`, `height`, `opacity`, `translate_x`, `translate_y`, `shape`,
 `scale`, `rotation`, `radius`, `border`, `background`, `color`,
 `border_color`, an Icon's `fill` and `weight`, and a Text's `weight`, `stretch` and `round` (give it a
 `weight` to animate from: without one it's the font's own). A `width` or `height` from the content animates too, as the

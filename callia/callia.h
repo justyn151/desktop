@@ -97,8 +97,20 @@ enum prop {
     PROP_STRETCH,
     PROP_ROUND,
     PROP_FILL,     /* An Icon's FILL, 0 outlined to 1 filled. */
+    PROP_SHAPE,    /* The shape it's morphing from, to, and how far: (from, to, 0..1). */
     PROP_COUNT,
 };
+
+/* Material 3's shapes, drawn by distance in the shader. kind: 0 the
+   rectangle with its radius, 1 circle, 2 scalloped (bumps), 3 rayed,
+   4 rounded polygon, 5 pill. */
+typedef struct {
+    const char *name;
+    float kind, sides, amount, soft, turn;
+} ShapeSpec;
+extern const ShapeSpec shapes[];
+extern const int shape_count;
+int shape_index(const char *name); /* -1 for none by that name. */
 
 extern const char *const prop_names[PROP_COUNT];
 
@@ -108,6 +120,7 @@ typedef struct {
     enum anim_kind kind;
     float stiffness, damping; /* Spring. */
     float duration;           /* Ease, seconds. */
+    float delay;              /* Seconds each move waits before it starts. */
     float bezier[4];          /* Ease: the curve's control points x1, y1, x2, y2. */
 } AnimSpec;
 
@@ -205,6 +218,9 @@ struct Node {
     /* Arc: from and to in turns from the top, clockwise; the ring's
        thickness; the track is the whole ring under it, when it has alpha. */
     float arc_from, arc_to, thickness;
+    /* A Material shape (an index in shapes[]; 0 the rounded rectangle its
+       radius makes), morphing from shape_from as morph goes 0 to 1. */
+    float shape, shape_from, morph;
     Color track;
 
     const NodeAnim *anim;    /* NULL when nothing animates. */
@@ -315,6 +331,7 @@ typedef struct {
     const char *icon_font;
     /* callia.conf's [style], which the built-in `style` turns into the look. */
     bool glass;      /* Frosted glass where only the wallpaper is behind. */
+    bool reduced_motion; /* [style] reduced_motion: no bounce, fades for shapes and panels. */
     float tint;      /* The glass's tint, 0 clear to 1 solid. */
     float blur;      /* How blurred the wallpaper behind the glass is, 0 to 1. */
     float opacity;   /* Solid surfaces' (panels, cards, the launcher). */
@@ -645,6 +662,8 @@ bool components_message(int count, char **words, char *reply, size_t size);
 /* callia.send: the same, delivered on the loop's next turn; false when out
    of memory. */
 bool components_post(int count, char **words);
+/* callia.bounds: a widget's place on its output; false when it isn't shown. */
+bool component_bounds(const Script *script, const char *id, float out[6]); /* x, y, w, h, the output's w, h. */
 /* An app ends after this turn of the loop, its window closed. */
 void app_quit(void);
 

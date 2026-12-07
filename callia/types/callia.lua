@@ -13,6 +13,8 @@
 ---@alias callia.Widget table A widget, as Box { ... } returns it
 ---@alias callia.Child callia.Widget|false|nil|fun(): (callia.Widget|callia.Widget[]|nil)
 
+---@alias callia.ShapeName "rect"|"circle"|"pill"|"square"|"diamond"|"triangle"|"pentagon"|"hexagon"|"cookie4"|"cookie6"|"cookie7"|"cookie9"|"cookie12"|"clover4"|"clover8"|"flower"|"sunny"|"very_sunny"|"burst"|"soft_burst"
+
 ---@class callia.Spring
 ---@class callia.Ease
 
@@ -38,6 +40,7 @@
 ---@field scale? number
 ---@field rotation? number
 ---@field radius? number|number[]
+---@field shape? callia.ShapeName
 ---@field border? number
 ---@field background? callia.Color
 ---@field color? callia.Color
@@ -67,6 +70,7 @@
 ---@field background? callia.Color|fun(): callia.Color
 ---@field gradient? table|fun(): table { "#from", "#to", angle = 90 }, in place of background
 ---@field radius? number|number[]|fun(): (number|number[]) A number, or { top-left, top-right, bottom-right, bottom-left }
+---@field shape? callia.ShapeName|fun(): callia.ShapeName A Material shape in place of the rounded rectangle; morphs when it changes and animate has shape
 ---@field border? number|fun(): number Width inside the edge
 ---@field border_color? callia.Color|fun(): callia.Color
 ---@field opacity? number|fun(): number 0 to 1, multiplied down the tree
@@ -239,6 +243,7 @@ function state(value) end
 ---@class callia.SpringOptions
 ---@field stiffness? number 300
 ---@field damping? number 30; less overshoots
+---@field delay? number Seconds each move waits before it starts
 ---A physical spring.
 ---@param options? callia.SpringOptions
 ---@return callia.Spring
@@ -247,6 +252,7 @@ function spring(options) end
 ---@class callia.EaseOptions
 ---@field duration? number Seconds, 0.25
 ---@field curve? "linear"|"in"|"out"|"in-out"|"out-expo"|"out-back"|number[] Or { x1, y1, x2, y2 } as CSS's cubic-bezier
+---@field delay? number Seconds each move waits before it starts
 ---A fixed-length tween; ease(0.4) is ease { duration = 0.4 }.
 ---@param options? callia.EaseOptions|number
 ---@return callia.Ease
@@ -296,6 +302,10 @@ function callia.on_message(f) end
 ---The widget with this id takes the keyboard's focus after the next build.
 ---@param id string|number
 function callia.focus(id) end
+---Where the widget with this id is on its output, as last laid out; nil when it isn't shown.
+---@param id string
+---@return { x: number, y: number, width: number, height: number, output_width: number, output_height: number }?
+function callia.bounds(id) end
 ---In an app: close its window and end it.
 function callia.quit() end
 ---Hand words to another component's on_message, on the loop's next turn.
@@ -454,9 +464,14 @@ screen = {}
 ---@field glass_tint callia.Color
 ---@field shadow callia.Shadow
 ---@field shadow_high callia.Shadow
----@field quick callia.Spring Presses, small moves
----@field slide callia.Spring Surfaces coming and going
----@field soft callia.Ease Colours
+---@field quick callia.Spring Presses, small moves: motion.fast_spatial
+---@field slide callia.Spring Surfaces coming and going: motion.default_spatial
+---@field soft callia.Spring Colours: motion.default_effects
+---@field morph callia.Spring|false Shapes: motion.default_spatial, or false (they jump) with reduced motion
+---@field motion { fast_spatial: callia.Spring, default_spatial: callia.Spring, slow_spatial: callia.Spring, fast_effects: callia.Spring, default_effects: callia.Spring, slow_effects: callia.Spring } Material 3 Expressive's springs
+---@field reduced_motion boolean [style] reduced_motion
+---@field stagger_from table The enter of a staggered list's items
+---@field stagger fun(i: integer, t?: table): table The animate of a list's i-th item, coming in after the one before
 ---@field round fun(radius: number): number A radius by [style] roundness
 ---@field type table<string, { size: number, weight: number, stretch?: number, round?: number }> Material's type scale: display_large … label_small, each with _emphasized, plus digits and digits_bold
 ---@field text fun(kind: string, t: callia.Props|string): callia.Widget A Text in one of style.type's styles; what t sets wins

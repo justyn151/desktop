@@ -70,7 +70,7 @@ static struct {
     GLuint program, quad;
     GLint a_corner;
     GLint u_box, u_view, u_uv, u_rect, u_radius, u_fill, u_fill2, u_dir, u_gradient, u_border, u_border_color,
-        u_mode, u_texture, u_opacity, u_mx, u_my, u_mw, u_clips, u_view_f, u_old, u_map, u_new_uv, u_old_uv,
+        u_mode, u_shape0, u_shape1, u_turn, u_morph, u_texture, u_opacity, u_mx, u_my, u_mw, u_clips, u_view_f, u_old, u_map, u_new_uv, u_old_uv,
         u_progress;
     GLint u_clip_inv[2], u_clip_rect[2], u_clip_radius[2], u_clip_circle[2];
     int view_width, view_height;
@@ -250,6 +250,48 @@ static const char fragment_source[] =
     "    vec2 q = abs(p) - hs + r;\n"
     "    return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;\n"
     "}\n"
+    /* Material's shapes by distance, in pixels: s is (kind, sides, depth
+       or corner radius, softness or circumradius), turn its rotation. Unit
+       space: the shape fills the square of the box's shorter side. */
+    "uniform vec4 u_shape0;\n"
+    "uniform vec4 u_shape1;\n"
+    "uniform vec2 u_turn;\n"
+    "uniform float u_morph;\n"
+    "float polar(vec4 s, float a) {\n"
+    "    float k = s.w;\n"
+    "    float w = s.x < 2.5 ? cos(s.y * a * 0.5) : sin(s.y * a * 0.5);\n"
+    "    float c = (sqrt(w * w + k * k) - k) / (sqrt(1.0 + k * k) - k);\n"
+    /* Bumps: round tops, the soft point in the valleys; rays: the soft
+       point at the tips, round valleys. */
+    "    return 1.0 - s.z * (s.x < 2.5 ? 1.0 - c : c);\n"
+    "}\n"
+    "float shape_d(vec4 s, float turn, vec2 p, vec2 hs, float drect) {\n"
+    "    if (s.x < 0.5) return drect;\n"
+    "    float R = min(hs.x, hs.y);\n"
+    "    vec2 q = p / R;\n"
+    "    if (s.x > 4.5) {\n"
+    "        vec2 b = abs(p) - hs + R;\n"
+    "        return length(max(b, 0.0)) + min(max(b.x, b.y), 0.0) - R;\n"
+    "    }\n"
+    "    float len = length(q);\n"
+    "    if (s.x < 1.5) return (len - 1.0) * R;\n"
+    "    if (s.x > 3.5) {\n"
+    "        float an = 3.14159265 / s.y;\n"
+    "        float circ = s.w > 0.0 ? s.w : 2.0 / (1.0 + cos(an));\n"
+    "        if (s.w <= 0.0) q.y -= (circ - circ * cos(an)) * 0.5;\n"
+    "        float ap = circ * cos(an) - s.z;\n"
+    "        float h = ap * tan(an);\n"
+    "        float b = mod(atan(q.y, q.x) - turn + an, 2.0 * an) - an;\n"
+    "        vec2 e = length(q) * vec2(cos(b), abs(sin(b)));\n"
+    "        float dx = e.x - ap;\n"
+    "        float d = e.y <= h ? dx : length(vec2(max(dx, 0.0), e.y - h)) + min(dx, 0.0);\n"
+    "        return (d - s.z) * R;\n"
+    "    }\n"
+    "    float a = atan(q.y, q.x) - turn;\n"
+    "    float r = polar(s, a);\n"
+    "    float dr = (polar(s, a + 0.002) - polar(s, a - 0.002)) / 0.004;\n"
+    "    return (len - r) / sqrt(1.0 + dr * dr / max(r * r, 1e-4)) * R;\n"
+    "}\n"
     "float clip_cover(int i, vec2 screen) {\n"
     "    vec3 local = u_clip_inv[i] * vec3(screen, 1.0);\n"
     "    if (local.z <= 0.0) return 0.0;\n"
@@ -271,6 +313,8 @@ static const char fragment_main[] =
     "    float r = min(p.y > 0.0 ? rr.y : rr.x, min(hs.x, hs.y));\n"
     "    vec2 q = abs(p) - hs + r;\n"
     "    float d = min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;\n"
+    "    if (u_shape0.x > 0.5 || u_shape1.x > 0.5)\n"
+    "        d = mix(shape_d(u_shape0, u_turn.x, p, hs, d), shape_d(u_shape1, u_turn.y, p, hs, d), u_morph);\n"
     "    float cover = clamp(0.5 - d, 0.0, 1.0);\n"
     "    vec4 color;\n"
     "    if (u_mode < 0.5) {\n"
@@ -394,6 +438,10 @@ static bool gl_ready(void)
     UNIFORM(u_border);
     UNIFORM(u_border_color);
     UNIFORM(u_mode);
+    UNIFORM(u_shape0);
+    UNIFORM(u_shape1);
+    UNIFORM(u_turn);
+    UNIFORM(u_morph);
     UNIFORM(u_texture);
     UNIFORM(u_old);
     UNIFORM(u_map);
@@ -967,6 +1015,22 @@ static void quad(Rect box, Rect shape, const float uv[4])
 
 static const float no_uv[4] = {0, 0, 1, 1};
 
+/* The node's shape, or the rectangle: before every draw that uses the
+   distance (a shape, its shadow, an image cut to it). */
+static void shape_uniforms(const Node *node)
+{
+    int to = node ? (int)node->shape : 0, from = node ? (int)node->shape_from : 0;
+    if (to < 0 || to >= shape_count)
+        to = 0;
+    if (from < 0 || from >= shape_count)
+        from = 0;
+    const ShapeSpec *a = &shapes[from], *b = &shapes[to];
+    glUniform4f(gl.u_shape0, a->kind, a->sides, a->amount, a->soft);
+    glUniform4f(gl.u_shape1, b->kind, b->sides, b->amount, b->soft);
+    glUniform2f(gl.u_turn, a->turn, b->turn);
+    glUniform1f(gl.u_morph, node && from != to ? node->morph : 1);
+}
+
 static void draw_shape(const Node *node, Rect r, double scale, float opacity)
 {
     bool fill = node->background.a > 0 || (node->has_gradient && node->gradient.a > 0);
@@ -974,6 +1038,7 @@ static void draw_shape(const Node *node, Rect r, double scale, float opacity)
     if (!fill && !border)
         return;
     glUniform1f(gl.u_mode, 0);
+    shape_uniforms(node);
     glUniform4f(gl.u_radius, (float)(node->radius[0] * scale), (float)(node->radius[1] * scale),
                 (float)(node->radius[2] * scale), (float)(node->radius[3] * scale));
     premultiplied(gl.u_fill, node->background, opacity);
@@ -1003,6 +1068,7 @@ static void draw_shadow(const Node *node, Rect r, double scale, float opacity)
     float reach = 3 * sigma + 1;
     Rect box = {shape.x - reach, shape.y - reach, shape.w + 2 * reach, shape.h + 2 * reach};
     glUniform1f(gl.u_mode, 3);
+    shape_uniforms(node);
     float radius[4];
     for (int i = 0; i < 4; ++i)
         radius[i] = fmaxf(0, (float)(node->radius[i] * scale) + spread);
@@ -1237,6 +1303,7 @@ static bool draw_transition(const Node *node, struct image_entry *entry, GLuint 
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, texture);
     glUniform1f(gl.u_mode, 5);
+    shape_uniforms(node);
     glUniform4f(gl.u_new_uv, uv[0], uv[1], uv[2], uv[3]);
     glUniform4f(gl.u_old_uv, old_uv[0], old_uv[1], old_uv[2], old_uv[3]);
     glUniform1f(gl.u_progress, node->progress);
@@ -1262,6 +1329,7 @@ static void draw_image(const Node *node, Rect r, double scale, float opacity)
     fit_uv(node->fit, (float)entry->width, (float)entry->height, r, scale, &box, uv);
     glBindTexture(GL_TEXTURE_2D, texture);
     glUniform1f(gl.u_mode, 2);
+    shape_uniforms(node);
     glUniform4f(gl.u_radius, (float)(node->radius[0] * scale), (float)(node->radius[1] * scale),
                 (float)(node->radius[2] * scale), (float)(node->radius[3] * scale));
     glUniform1f(gl.u_opacity, opacity);

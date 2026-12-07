@@ -61,7 +61,15 @@ local function toggle(which)
   if expanded.value == which then expanded.value = nil else expanded.value = which end
 end
 
-callia.on_message(function(what, which)
+-- What opened it, when it says: { x, y, width, height, right, bottom } on
+-- the output; the card grows out of it and shrinks back into it.
+local origin = nil
+
+callia.on_message(function(what, which, x, y, w, h, right, bottom)
+  if (what == "toggle" or what == "show") and not open.value then
+    origin = x and { x = tonumber(x), y = tonumber(y), width = tonumber(w), height = tonumber(h),
+                     right = tonumber(right), bottom = tonumber(bottom) } or nil
+  end
   if what == "toggle" then
     open.value = not open.value
   elseif what == "show" then
@@ -388,6 +396,22 @@ local function on_key(key, mods)
   return false
 end
 
+local function from_origin()
+  local floating = compositor.mode() == "floating"
+  if style.reduced_motion then return { opacity = 0 } end
+  local o = origin
+  if not o then
+    return { opacity = 0, scale = 0.9, translate_y = floating and 12 or -12 }
+  end
+  -- The card's right edge is 6 from the output's, its bottom (floating) or
+  -- top 6 from that edge: move its corner onto the chip's.
+  return {
+    width = o.width, height = o.height, radius = o.height / 2,
+    translate_x = 6 - o.right,
+    translate_y = floating and (6 - o.bottom) or (o.y - 6),
+  }
+end
+
 return Layer {
   layer = "overlay",
   anchor = "fill",
@@ -414,23 +438,27 @@ return Layer {
       shadow = style.shadow_high,
       clip = true,
       on_click = function() end, -- Clicks on the card stay on it.
-      -- Grows out of the bar's corner, and shrinks back into it on closing.
+      -- Grows out of the chip that opened it and shrinks back into it
+      -- (Material's container transform); from the bar's corner when it
+      -- wasn't a chip; a fade with reduced motion.
       origin_x = 1, origin_y = function() return compositor.mode() == "floating" and 1 or 0 end,
-      enter = function()
-        return { opacity = 0, scale = 0.9, translate_y = compositor.mode() == "floating" and 12 or -12 }
-      end,
-      exit = function()
-        return { opacity = 0, scale = 0.92, translate_y = compositor.mode() == "floating" and 10 or -10 }
-      end,
+      enter = function() return from_origin() end,
+      exit = function() return from_origin() end,
       animate = {
-        opacity = ease { duration = 0.22, curve = "out" },
-        scale = spring { stiffness = 340, damping = 28 },
-        translate_y = spring { stiffness = 340, damping = 28 },
-        height = spring { stiffness = 380, damping = 36 },
+        opacity = ease { duration = 0.12, curve = "out" },
+        scale = style.slide, translate_x = style.slide, translate_y = style.slide,
+        width = style.slide, height = style.slide, radius = style.slide,
       },
-      header,
-      tab_bar,
-      body,
+      -- The content at its own width, so it doesn't reflow as the card grows:
+      -- the card clips it, and it fades in.
+      Column {
+        width = width - 2 * pad, gap = 14,
+        enter = { opacity = 0 }, exit = { opacity = 0 },
+        animate = { opacity = ease { duration = 0.18, curve = "out" } },
+        header,
+        tab_bar,
+        body,
+      },
     },
   },
 }

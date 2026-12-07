@@ -190,6 +190,7 @@ static struct {
     } fonts;
     struct look {
         bool glass;
+        bool reduced_motion; /* Movement without bounce; shapes and panels fade instead. */
         float tint, blur, opacity, roundness;
         uint32_t danger;
         int mode;              /* MODE_DARK, MODE_LIGHT or MODE_AUTO. */
@@ -400,6 +401,7 @@ static void theme_load(void)
     snprintf(callia.theme.dark_at, sizeof callia.theme.dark_at, "%02d:%02d", dark_at / 60 % 24, dark_at % 60);
     mode_announce(dark);
     callia.theme.glass = callia.look.glass;
+    callia.theme.reduced_motion = callia.look.reduced_motion;
     callia.theme.tint = callia.look.tint;
     callia.theme.blur = callia.look.blur;
     callia.theme.opacity = callia.look.opacity;
@@ -488,6 +490,9 @@ static void config_line(void *data, const char *section, const char *key, const 
             fprintf(stderr, "callia: callia.conf:%d: %s is font families, as \"Inter, Noto Sans\"\n", line, key);
         else
             snprintf(field, sizeof config->fonts.sans, "%s", value);
+    } else if (strcmp(section, "style") == 0 && strcmp(key, "reduced_motion") == 0) {
+        if (!desk_parse_bool(value, &config->look.reduced_motion))
+            fprintf(stderr, "callia: callia.conf:%d: reduced_motion is true or false\n", line);
     } else if (strcmp(section, "style") == 0 && strcmp(key, "glass") == 0) {
         if (!desk_parse_bool(value, &config->look.glass))
             fprintf(stderr, "callia: callia.conf:%d: glass is true or false\n", line);
@@ -548,7 +553,8 @@ static void config_load(void)
     }
     anim_settings(config.speed, config.enabled);
     bool changed = memcmp(&config.fonts, &callia.fonts, sizeof config.fonts) != 0 ||
-                   config.look.glass != callia.look.glass || config.look.tint != callia.look.tint ||
+                   config.look.glass != callia.look.glass || config.look.reduced_motion != callia.look.reduced_motion ||
+                   config.look.tint != callia.look.tint ||
                    config.look.blur != callia.look.blur || config.look.opacity != callia.look.opacity || config.look.roundness != callia.look.roundness ||
                    config.look.danger != callia.look.danger || config.look.mode != callia.look.mode ||
                    config.look.light_at != callia.look.light_at || config.look.dark_at != callia.look.dark_at ||
@@ -643,15 +649,13 @@ static bool surface_layout(struct surface *surface)
     return moving;
 }
 
-/* Where the surface sits on its output, for images placed on the screen
-   (fit = "screen"): from its anchors, margins and size. */
-static void surface_place(struct surface *surface)
+/* Where the surface sits on its output: from its anchors, margins and
+   size. False for a window or popup, or before the output has a size. */
+static bool surface_position(const struct surface *surface, double *x, double *y, int *ow, int *oh)
 {
     const struct output *output = surface->output;
-    if (surface->parent || surface_tree(surface)->layer.window) { /* Where a window or popup is isn't known. */
-        render_set_screen(0, 0, 0, 0);
-        return;
-    }
+    if (surface->parent || surface_tree((struct surface *)surface)->layer.window)
+        return false; /* Where a window or popup is isn't known. */
     if (!output) { /* The compositor's choice: the first output that has a size. */
         struct output *any;
         wl_list_for_each(any, &callia.outputs, link) {
@@ -661,20 +665,74 @@ static void surface_place(struct surface *surface)
             }
         }
     }
-    if (!output || output->logical_width <= 0) {
-        render_set_screen(0, 0, 0, 0);
-        return;
-    }
-    const Tree *tree = surface_tree(surface);
+    if (!output || output->logical_width <= 0)
+        return false;
+    const Tree *tree = surface_tree((struct surface *)surface);
     uint32_t anchor = tree->layer.anchor;
     const int *margin = tree->layer.margin;
-    int ow = output->logical_width, oh = output->logical_height;
+    *ow = output->logical_width, *oh = output->logical_height;
     int w = surface->window.width, h = surface->window.height;
     bool left = anchor & ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT, right = anchor & ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT;
     bool top = anchor & ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP, bottom = anchor & ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM;
-    double x = left ? margin[3] : right ? ow - w - margin[1] : (ow - w) / 2.0;
-    double y = top ? margin[0] : bottom ? oh - h - margin[2] : (oh - h) / 2.0;
-    render_set_screen(x, y, ow, oh);
+    *x = left ? margin[3] : right ? *ow - w - margin[1] : (*ow - w) / 2.0;
+    *y = top ? margin[0] : bottom ? *oh - h - margin[2] : (*oh - h) / 2.0;
+    return true;
+}
+
+/* For images placed on the screen (fit = "screen"). */
+static void surface_place(struct surface *surface)
+{
+    double x, y;
+    int ow, oh;
+    if (surface_position(surface, &x, &y, &ow, &oh))
+        render_set_screen(x, y, ow, oh);
+    else
+        render_set_screen(0, 0, 0, 0);
+}
+
+static const Node *node_with_id(const Node *node, const char *id)
+{
+    if (!node || node->ghost)
+        return NULL;
+    if (node->id && strcmp(node->id, id) == 0)
+        return node;
+    for (int i = 0; i < node->child_count; ++i) {
+        const Node *found = node_with_id(node->children[i], id);
+        if (found)
+            return found;
+    }
+    return NULL;
+}
+
+/* callia.bounds: the widget with this id in the script's surface (the one
+   the pointer is over, when it has several), on its output: x, y, width,
+   height in logical pixels, as it was last laid out. */
+bool component_bounds(const Script *script, const char *id, float out[6])
+{
+    struct component *component;
+    wl_list_for_each(component, &callia.components, link) {
+        if (component->script != script)
+            continue;
+        const struct surface *best = NULL;
+        const Node *node = NULL;
+        struct surface *surface;
+        wl_list_for_each(surface, &component->surfaces, link) {
+            const Node *found = surface->parent ? NULL : node_with_id(surface->tree.root, id);
+            if (found && (!best || surface->hovered_count > 0)) {
+                best = surface, node = found;
+                if (surface->hovered_count > 0)
+                    break;
+            }
+        }
+        double x, y;
+        int ow, oh;
+        if (!node || !surface_position(best, &x, &y, &ow, &oh))
+            return false;
+        out[0] = (float)x + node->x, out[1] = (float)y + node->y, out[2] = node->w, out[3] = node->h;
+        out[4] = (float)ow, out[5] = (float)oh;
+        return true;
+    }
+    return false;
 }
 
 /* Handlers are kept by the surface that built them: a popup's are its parent's. */

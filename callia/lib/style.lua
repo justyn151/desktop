@@ -60,13 +60,49 @@ style = {
   shadow_high = { y = 10, blur = 36, color = "#00000066" },
 
   -- Motion.
-  quick = spring { stiffness = 420, damping = 34 }, -- Presses, small moves.
-  slide = spring { stiffness = 260, damping = 26 }, -- Surfaces coming and going.
-  soft = ease { duration = 0.16 },                  -- Colours.
+  reduced_motion = theme.reduced_motion,
 }
 
 -- Material's state layers: the content colour over a container, 8% hovered
 -- and 12% pressed.
+-- Material 3 Expressive's motion: springs for movement (spatial, with a
+-- little bounce) and for colour and opacity (effects, none), each fast,
+-- default and slow. Its damping ratios, as callia's damping: 2 ζ √stiffness.
+-- With [style] reduced_motion, movement takes the effects' springs too.
+local function material(stiffness, ratio, delay)
+  return spring { stiffness = stiffness, damping = 2 * ratio * math.sqrt(stiffness), delay = delay }
+end
+style.motion = {
+  fast_effects = material(3800, 1), default_effects = material(1600, 1), slow_effects = material(800, 1),
+}
+if theme.reduced_motion then
+  style.motion.fast_spatial = material(1400, 1)
+  style.motion.default_spatial = material(700, 1)
+  style.motion.slow_spatial = material(300, 1)
+else
+  style.motion.fast_spatial = material(800, 0.6)
+  style.motion.default_spatial = material(380, 0.8)
+  style.motion.slow_spatial = material(200, 0.8)
+end
+-- The names the components use.
+style.quick = style.motion.fast_spatial    -- Presses, small moves.
+style.slide = style.motion.default_spatial -- Surfaces coming and going.
+style.soft = style.motion.default_effects  -- Colours.
+style.morph = theme.reduced_motion and false or style.motion.default_spatial -- Shapes: they jump when motion is reduced.
+
+-- A list's or grid's items coming in one after another: give the i-th
+-- enter = style.stagger_from and animate = style.stagger(i), or
+-- style.stagger(i, t) to add to an animate table t. From the ninth on
+-- they come together. With reduced motion they only fade.
+style.stagger_from = theme.reduced_motion and { opacity = 0 } or { opacity = 0, translate_y = 14 }
+function style.stagger(i, t)
+  local delay = math.min(i - 1, 8) * 0.025
+  t = t or {}
+  t.opacity = ease { duration = 0.2, curve = "out", delay = delay }
+  if not theme.reduced_motion then t.translate_y = material(380, 0.8, delay) end
+  return t
+end
+
 function style.hover(container, content) return callia.mix(container, content, 0.08) end
 function style.press(container, content) return callia.mix(container, content, 0.12) end
 

@@ -118,7 +118,8 @@ local function row(result, index)
     height = row_height, radius = style.round(18), padding = { 0, 12 }, gap = 14,
     background = chosen and selected_bg or clear,
     hovered = not chosen and { background = layer_hover } or nil,
-    animate = { background = ease { duration = 0.14 } },
+    enter = style.stagger_from,
+    animate = style.stagger(index, { background = ease { duration = 0.14 } }),
     on_click = function() launch(result) end,
     icon(result),
     Column {

@@ -57,7 +57,9 @@ void anim_reset(AnimStore *store)
 
 static int channels(int prop)
 {
-    return prop == PROP_RADIUS || prop == PROP_BACKGROUND || prop == PROP_COLOR || prop == PROP_BORDER_COLOR ? 4 : 1;
+    return prop == PROP_RADIUS || prop == PROP_BACKGROUND || prop == PROP_COLOR || prop == PROP_BORDER_COLOR ? 4
+           : prop == PROP_SHAPE                                                                             ? 3
+                                                                                                            : 1;
 }
 
 /* How close is done. */
@@ -75,9 +77,32 @@ static bool same(const float a[4], const float b[4], int n)
     return true;
 }
 
+/* Whether a target is the one an animation has: a shape's is only where it
+   goes (its from and progress are the animation's own). */
+static bool same_target(const struct anim *anim, const float target[4])
+{
+    if (anim->prop == PROP_SHAPE)
+        return anim->target[1] == target[1];
+    return same(anim->target, target, channels(anim->prop));
+}
+
 static void retarget(struct anim *anim, const float target[4], double now)
 {
     int n = channels(anim->prop);
+    float morph[4];
+    if (anim->prop == PROP_SHAPE && !anim->pending) {
+        /* A morph from the shape showing (the nearer, when one is under way)
+           to the new one, its progress from 0. */
+        float showing = anim->value[2] < 0.5f ? anim->value[0] : anim->value[1];
+        if (showing == target[1]) {
+            morph[0] = morph[1] = target[1], morph[2] = 1, morph[3] = 0;
+        } else {
+            morph[0] = showing, morph[1] = target[1], morph[2] = 1, morph[3] = 0;
+            anim->value[0] = showing, anim->value[1] = target[1], anim->value[2] = 0;
+            memset(anim->velocity, 0, sizeof anim->velocity);
+        }
+        target = morph;
+    }
     memcpy(anim->target, target, sizeof anim->target);
     if (anim->pending) {
         memcpy(anim->value, target, sizeof anim->value);
@@ -165,11 +190,11 @@ static void reconcile_node(AnimStore *store, Node *node, double now)
                while it leaves (a meter's, 25 times a second) mustn't send
                it back toward its value, or start its ease again. */
             anim->spec = spec;
-            if (has_exit && !same(anim->target, settings->exit[prop], channels(prop)))
+            if (has_exit && !same_target(anim, settings->exit[prop]))
                 retarget(anim, settings->exit[prop], now);
         } else {
             anim->spec = spec;
-            if (!auto_size && !same(anim->target, target, channels(prop)))
+            if (!auto_size && !same_target(anim, target))
                 retarget(anim, target, now);
         }
         anim->node = node;
@@ -271,9 +296,12 @@ static void step(struct anim *anim, double dt, double now)
         anim->active = false;
         return;
     }
+    double waited = now - anim->start - anim->spec.delay / speed;
+    if (waited < 0)
+        return; /* Still waiting: it holds where it is. */
     if (anim->spec.kind == ANIM_EASE) {
         double duration = anim->spec.duration / speed;
-        double p = duration > 0 ? (now - anim->start) / duration : 1;
+        double p = duration > 0 ? waited / duration : 1;
         if (p >= 1) {
             memcpy(anim->value, anim->target, sizeof anim->value);
             anim->active = false;
@@ -342,8 +370,7 @@ static bool restyle_node(AnimStore *store, Node *node, const uint64_t *hovered, 
         struct anim *anim = find(store, node->key, prop);
         float now_value[4] = {0};
         node_prop_get(node, prop, now_value);
-        const float *was = anim && !anim->auto_size ? anim->target : now_value;
-        if (same(was, want, channels(prop)))
+        if (anim && !anim->auto_size ? same_target(anim, want) : same(now_value, want, channels(prop)))
             continue;
         node_prop_set(node, prop, want); /* Where it's going; an animation writes where it's got to. */
         if (anim && !anim->auto_size)

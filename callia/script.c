@@ -46,7 +46,7 @@ const char *const prop_names[PROP_COUNT] = {
     "width", "height", "opacity", "translate_x", "translate_y", "scale",
     "rotation", "radius", "border", "background", "color", "border_color",
     "skew_x", "skew_y", "tilt", "reveal", "from", "to", "progress",
-    "weight", "stretch", "round", "fill",
+    "weight", "stretch", "round", "fill", "shape",
 };
 
 /* callia.keep */
@@ -786,6 +786,26 @@ static int callia_send(lua_State *L)
     return 0;
 }
 
+/* callia.bounds(id): where the widget with this id is on its output,
+   { x, y, width, height, output_width, output_height }, or nil. For a panel to grow out of the button
+   that opened it: send these with the message. */
+static int callia_bounds(lua_State *L)
+{
+    const char *id = luaL_checkstring(L, 1);
+    float r[6];
+    if (!component_bounds(script_of(L), id, r)) {
+        lua_pushnil(L);
+        return 1;
+    }
+    lua_createtable(L, 0, 6);
+    static const char *const keys[] = {"x", "y", "width", "height", "output_width", "output_height"};
+    for (int i = 0; i < 6; ++i) {
+        lua_pushnumber(L, r[i]);
+        lua_setfield(L, -2, keys[i]);
+    }
+    return 1;
+}
+
 /* callia.focus(id): the widget with this id takes the keyboard's focus, with
    its ring, after the next build. For a widget that's replaced when chosen,
    such as one of a segmented choice's options. */
@@ -934,6 +954,8 @@ static int theme_index(lua_State *L)
         lua_pushstring(L, theme->icon_font);
     else if (strcmp(key, "glass") == 0)
         lua_pushboolean(L, theme->glass);
+    else if (strcmp(key, "reduced_motion") == 0)
+        lua_pushboolean(L, theme->reduced_motion);
     else if (strcmp(key, "tint") == 0)
         lua_pushnumber(L, theme->tint);
     else if (strcmp(key, "blur") == 0)
@@ -1608,6 +1630,7 @@ static void open_environment(Script *script)
         set_function(L, "quit", callia_quit);
     }
     set_function(L, "focus", callia_focus);
+    set_function(L, "bounds", callia_bounds);
     if (callia_config_directory && !callia_greeter) {
         lua_pushstring(L, callia_config_directory);
         lua_setfield(L, -2, "directory");
@@ -1855,7 +1878,8 @@ static const char *const common_keys[] = {
     "align", "justify", "self", "background", "gradient", "radius", "border", "border_color", "opacity", "clip",
     "shadow", "translate_x", "translate_y", "scale", "rotation", "skew_x", "skew_y", "tilt", "perspective",
     "reveal", "reveal_x", "reveal_y", "origin_x", "origin_y", "animate", "enter", "exit", "on_click",
-    "on_scroll", "on_hover", "on_press", "on_release", "on_key", "on_mods", "on_drag", "cursor", "hovered", "pressed", NULL};
+    "on_scroll", "on_hover", "on_press", "on_release", "on_key", "on_mods", "on_drag", "cursor", "hovered", "pressed",
+    "shape", NULL};
 static const char *const text_keys[] = {"text",   "font",  "size",      "color",      "bold",    "italic",
                                         "weight", "stretch", "round",   "axes",       "markup",     "wrap",    "max_lines",
                                         "link_color", "on_link", NULL};
@@ -1991,6 +2015,7 @@ static AnimSpec spec_value(Script *script, const char *key)
     if (ease) {
         spec.kind = ANIM_EASE;
         spec.duration = number_field(script, t, "duration", 0.25f, 0, 60);
+        spec.delay = number_field(script, t, "delay", 0, 0, 10);
         curve_named("out", spec.bezier);
         int type = field(script, t, "curve");
         if (type == LUA_TSTRING) {
@@ -2015,14 +2040,32 @@ static AnimSpec spec_value(Script *script, const char *key)
     } else {
         spec.stiffness = number_field(script, t, "stiffness", 300, 1, 10000);
         spec.damping = number_field(script, t, "damping", 30, 0, 1000);
+        spec.delay = number_field(script, t, "delay", 0, 0, 10);
     }
     return spec;
 }
 
 /* The value of prop in the table on top, into out[4]. */
+static int shape_value(Script *script, const char *key)
+{
+    const char *name = lua_type(script->L, -1) == LUA_TSTRING ? lua_tostring(script->L, -1) : NULL;
+    int index = name ? shape_index(name) : -1;
+    if (index < 0) {
+        char list[512] = "";
+        size_t n = 0;
+        for (int i = 0; i < shape_count && n < sizeof list; ++i)
+            n += (size_t)snprintf(list + n, sizeof list - n, "%s%s", i ? ", " : "", shapes[i].name);
+        fail(script, key, "a shape is one of %s", list);
+    }
+    return index;
+}
+
 static void prop_value(Script *script, const char *key, int prop, float out[4])
 {
-    if (prop_is_color(prop)) {
+    if (prop == PROP_SHAPE) {
+        float index = (float)shape_value(script, key);
+        out[0] = out[1] = index, out[2] = 1, out[3] = 0;
+    } else if (prop_is_color(prop)) {
         Color color = color_value(script, key);
         out[0] = color.r, out[1] = color.g, out[2] = color.b, out[3] = color.a;
     } else if (prop == PROP_RADIUS) {
@@ -2340,6 +2383,11 @@ static void read_common(Script *script, int t, Node *node)
     lua_pop(L, 1);
 
     sides_field(script, t, "radius", node->radius, 4096);
+    node->shape = 0;
+    if (field(script, t, "shape") != LUA_TNIL)
+        node->shape = (float)shape_value(script, "shape");
+    lua_pop(L, 1);
+    node->shape_from = node->shape, node->morph = 1;
     node->border = number_field(script, t, "border", 0, 0, 1024);
     node->border_color = theme_color(script->theme, "outline_variant");
     color_field(script, t, "border_color", &node->border_color);

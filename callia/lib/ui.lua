@@ -53,10 +53,12 @@ function ui.icon_button(t)
   local on = t.selected
   return Box {
     id = t.id, width = size, height = size, radius = style.round(size / 2), cursor = "pointer",
+    -- Round when off, a rounded square when on: Material 3 Expressive's toggle.
+    shape = t.selected ~= nil and (on and "square" or "circle") or nil,
     background = on and style.primary or style.clear,
     hovered = { background = on and callia.mix(style.primary, style.on_surface, 0.12) or callia.alpha(style.on_surface, 0.08) },
     pressed = { scale = 0.92 },
-    animate = { background = style.soft, scale = style.quick },
+    animate = { background = style.soft, scale = style.quick, shape = style.morph },
     on_click = t.on_click,
     Icon { t[1], size = math.floor(size * 0.5), fill = on and 1 or 0, animate = { fill = style.soft },
            color = on and style.on_primary or style.on_surface },
