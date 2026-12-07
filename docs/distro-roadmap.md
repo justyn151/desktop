@@ -11,7 +11,7 @@ Implementation plan for our own Linux distribution ([PLAN.md](../PLAN.md#phase-8
 It has no name yet. `distro` is the working name below.
 
 **Status (2026-12-03):** 0.1 to 0.4 done, 0.5 half done.
-- The toolchain rebuilds from scratch to the same files, and the base system boots in QEMU with runit. The scripts are in [lfsdev/](../lfsdev/README.md).
+- The toolchain rebuilds from scratch to the same files, and the base system boots in QEMU with runit. The scripts are in [lfsdev/](../legacy/lfsdev/README.md).
 - Every package is built by `pkg` from `recipes/` in a clean root, and `pkg` itself is on the system; sync, upgrade and rollback work there (pkg 1.0, apart from its week of use and tag).
 - 0.5 so far: the network in QEMU (curl, git, dhcpcd), and a live ISO that boots on the laptop from the Ventoy stick, with the screen, Wi-Fi, the touchpad and sound working.
 - Next: the rest of 0.5, devices and sessions first (eudev, D-Bus, elogind, polkit), then NetworkManager and BlueZ. The plan is under 0.5 below.

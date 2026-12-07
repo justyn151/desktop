@@ -11,15 +11,15 @@ builds generate bindings with `wayland-scanner`.
 | Application | Purpose | Build | Additional dependencies |
 | --- | --- | --- | --- |
 | [dwl](dwl/README.md) | Tiling Wayland compositor with desktop IPC and wallpaper lifecycle management | `make -C dwl` | wlroots 0.20, Wayland server, wayland-protocols, libinput, xkbcommon. Optional XWayland support uses xcb and xcb-icccm. |
-| [bar](bar/README.md) | Wayland status bar with workspaces, network status, and a clock | `make -C bar` | Wayland client, wayland-protocols, wlr-protocols, FreeType, Fontconfig, libsystemd. The network shortcut uses deal. |
-| [run](run/README.md) | Wayland launcher for desktop entries and shell commands | `make -C run` | Wayland client, wayland-protocols, wlr-protocols, xkbcommon, FreeType, Noto Sans Mono (`noto-fonts`) by default. |
-| [wall](wall/README.md) | Wayland wallpaper renderer, browser, and color palette generator | `make -C wall` | Wayland client and cursor libraries, wayland-protocols, wlr-protocols, libpng, libjpeg, FreeType, Fontconfig, xkbcommon. |
-| [net](net/README.md) | Terminal interface for Wi-Fi and network management | `make -C net` | libsystemd. NetworkManager must be running for network operations. |
-| [deal](deal/README.md) | Native Wayland terminal emulator | `make -C deal` | Wayland client and EGL libraries, wayland-protocols, EGL, desktop OpenGL, xkbcommon, FreeType, Fontconfig, libutil. `tic` and `xdg-open` are optional. |
-| [lead](lead/README.md) | Modal terminal text editor installed as `editor` | `make -C lead` | C11 compiler and the system C library. |
-| [view](view/README.md) | Wayland image viewer for PNG, JPEG, GIF and WebP | `make -C view` | Wayland client, wayland-protocols, xkbcommon, libpng, libjpeg, libwebp. |
-| [mark](mark/README.md) | Markdown viewer for the terminal | `make -C mark` | C11 compiler and the system C library. `make check` uses `python3`. |
-| [page](page/README.md) | Wayland document viewer for PDFs | `make -C page` | Wayland client, wayland-protocols, xkbcommon, FreeType, Fontconfig, libmupdf. |
+| [bar](legacy/bar/README.md) | Wayland status bar with workspaces, network status, and a clock | `make -C bar` | Wayland client, wayland-protocols, wlr-protocols, FreeType, Fontconfig, libsystemd. The network shortcut uses deal. |
+| [run](legacy/run/README.md) | Wayland launcher for desktop entries and shell commands | `make -C run` | Wayland client, wayland-protocols, wlr-protocols, xkbcommon, FreeType, Noto Sans Mono (`noto-fonts`) by default. |
+| [wall](apps/wall/README.md) | Wayland wallpaper renderer, browser, and color palette generator | `make -C wall` | Wayland client and cursor libraries, wayland-protocols, wlr-protocols, libpng, libjpeg, FreeType, Fontconfig, xkbcommon. |
+| [net](legacy/net/README.md) | Terminal interface for Wi-Fi and network management | `make -C net` | libsystemd. NetworkManager must be running for network operations. |
+| [deal](apps/deal/README.md) | Native Wayland terminal emulator | `make -C deal` | Wayland client and EGL libraries, wayland-protocols, EGL, desktop OpenGL, xkbcommon, FreeType, Fontconfig, libutil. `tic` and `xdg-open` are optional. |
+| [lead](apps/lead/README.md) | Modal terminal text editor installed as `editor` | `make -C lead` | C11 compiler and the system C library. |
+| [view](apps/view/README.md) | Wayland image viewer for PNG, JPEG, GIF and WebP | `make -C view` | Wayland client, wayland-protocols, xkbcommon, libpng, libjpeg, libwebp. |
+| [mark](apps/mark/README.md) | Markdown viewer for the terminal | `make -C mark` | C11 compiler and the system C library. `make check` uses `python3`. |
+| [page](apps/page/README.md) | Wayland document viewer for PDFs | `make -C page` | Wayland client, wayland-protocols, xkbcommon, FreeType, Fontconfig, libmupdf. |
 
 `dwl`, `bar`, `run`, `wall`, and `net` install under `/usr/local` by default.
 `deal` and `lead` use `$HOME/.local`. Pass `PREFIX="$HOME/.local"` to install any

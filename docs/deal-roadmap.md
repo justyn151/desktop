@@ -34,7 +34,7 @@ Gaps found while reading the code. These feed the milestones below.
 
 ## 0.10.3: Verify clipboard, selection and mouse
 
-The code is already merged. This milestone is the manual checklist in [`deal/README.md`](../deal/README.md).
+The code is already merged. This milestone is the manual checklist in [`deal/README.md`](../apps/deal/README.md).
 
 ### Work
 
