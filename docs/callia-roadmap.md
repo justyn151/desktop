@@ -531,6 +531,7 @@ After 1.6's components, before 1.7. ii-p3drovfx's settings and sidebar stay the 
 
 **Style**
 - **Button groups.** Expressive's connected buttons: a row of choices touching, the outer corners round and the inner ones tight, the chosen one filled and fully round (its neighbours give it room), icons with the labels. For `ui.segmented` and Settings' choices (Island, In the bar, Off; Draggable / Least busy / Most busy in the reference).
+  - Done (2026-12-07): `ui.segmented` is a connected button group: tonal buttons 2 px apart (40 high, `small` 32), the outer corners round and the inner ones tight, the chosen one fully round and wider (its corners and width animate), the primary pill travelling under it; an option's icon as its third entry, filled when chosen. Settings' choices pick it up. Checked headless.
 - **The other buttons:** icon plus label in tonal and filled pills of consistent heights (32, 40, 56), a FAB-like action for a page's main thing (the reference's "Config file"), number steppers (− 107 +), split buttons, and the toolbar of icon buttons in a header (the reference's dashboard header).
 - **Settings' rows:** a leading icon on every row, switches and controls aligned in a column, two settings to a row where they're short (the reference's two-column toggles), section headings with an icon, an info button for a row's detail.
 - **Notifications grouped by app** with a count and an expand chevron, as in the reference's sidebar.

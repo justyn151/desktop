@@ -10,7 +10,7 @@
 --   ui.radio { selected, on_change, id }
 --   ui.slider { value, on_change, width, step, size, icon, id }   value 0 to 1; size "large" with icon
 --   ui.progress { value, ring, wavy, playing, speed, width, size, id }
---   ui.segmented { options, value, on_change, id }   options: { { value, "Label" }, ... }
+--   ui.segmented { options, value, on_change, small, id }   a connected button group; options: { { value, "Label", icon }, ... }
 --   ui.field { value, label, placeholder, kind, icon, trailing, supporting, error, secret, on_submit, on_change, width, focus, id }
 --   ui.search { value, placeholder, on_change, on_submit, leading, trailing, width, id }   a pill to search in
 --   ui.tooltip { "Text", widget, place, delay, id }   the text over the widget once the pointer rests on it
@@ -434,12 +434,25 @@ function ui.progress(t)
                 animate = { progress = style.quick, amplitude = style.slide } }
 end
 
--- A row of choices, one of them selected.
+-- Material 3 Expressive's connected button group: a row of choices, one
+-- chosen. Each is a tonal button of its own, 2 px from the next, the group's
+-- outer corners round and the inner ones tight; the chosen one is fully
+-- round, a little wider (its neighbours give it room), and the primary pill
+-- under it travels there from the last one. An option is { value, "Label" },
+-- with an icon as its third entry or icon = "name". small: 32 high, not 40.
 function ui.segmented(t)
   local items = {}
   local function id_of(option) return (t.id or "segmented") .. ":" .. tostring(option[1]) end
+  local height = t.small and 32 or 40
+  local round, tight = style.round(height / 2), style.round(height <= 32 and 6 or 8)
+  local count = #t.options
   for i, option in ipairs(t.options) do
     local chosen = option[1] == t.value
+    local icon = option.icon or option[3]
+    local left = (chosen or i == 1) and round or tight
+    local right = (chosen or i == count) and round or tight
+    local ink = chosen and style.on_primary or style.on_surface
+    local turn = ease { duration = 0.18, curve = "in-out" }
     items[#items + 1] = Box {
       id = id_of(option),
       -- Tab to an option, then Left and Right choose the one beside it, and the focus goes along.
@@ -452,23 +465,26 @@ function ui.segmented(t)
         end
         return true
       end,
-      height = 32, radius = style.round(16), cursor = "pointer", align = "center",
-      background = style.clear,
-      hovered = not chosen and { background = callia.alpha(style.on_surface, 0.08) } or nil,
-      animate = { background = style.soft },
+      height = height, radius = { left, right, right, left }, cursor = "pointer", align = "center",
+      background = style.container_high,
+      hovered = not chosen and { background = style.hover(style.container_high, style.on_surface) } or nil,
+      pressed = { scale = 0.96 },
+      animate = { background = style.soft, radius = style.quick, width = style.quick, scale = style.quick },
       on_click = function() if t.on_change and not chosen then t.on_change(option[1]) end end,
       -- One indicator for the group: built in whichever option is chosen, it
       -- travels there from the last one, stretching on the way.
-      chosen and indicator((t.id or "segmented") .. ":indicator", style.round(16), style.primary) or nil,
+      chosen and indicator((t.id or "segmented") .. ":indicator", round, style.primary) or nil,
       -- An id of its own: the indicator before it comes and goes, and the
       -- label's colour has to turn as the indicator arrives, not at once.
-      Box { id = id_of(option) .. ":label", padding = { 0, 14 },
-            ui.text(option[2], { size = 13, weight = "semibold",
-                                 color = chosen and style.on_primary or style.on_surface,
-                                 animate = { color = ease { duration = 0.3, curve = "in-out" } } }) },
+      Row { id = id_of(option) .. ":label", self = "stretch", align = "center", justify = "center", gap = 6,
+            padding = { 0, chosen and 18 or 14 },
+        icon and Icon { icon, id = id_of(option) .. ":icon", size = height <= 32 and 16 or 18,
+                        fill = chosen and 1 or 0, color = ink, animate = { fill = style.soft, color = turn } } or false,
+        ui.text(option[2], { id = id_of(option) .. ":text", size = 13, weight = "semibold", color = ink,
+                             animate = { color = turn } }) },
     }
   end
-  return Row { id = t.id, padding = 4, gap = 2, radius = style.round(20), background = style.container_high, items }
+  return Row { id = t.id, gap = 2, align = "center", items }
 end
 
 -- Material 3's text field: filled (default; a tinted box with a line along
