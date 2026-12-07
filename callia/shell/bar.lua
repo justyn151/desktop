@@ -24,6 +24,8 @@ local workspace_numbers = conf.get("bar", "workspace_numbers", false) -- Each wo
 local capsules = conf.get("bar", "layout", "island") == "capsules"   -- One island, or a capsule per group.
 local taskbar_height = conf.get("bar", "taskbar_height", 44)       -- The taskbar's, in floating mode.
 local titles = conf.get("bar", "titles", true)                     -- The taskbar's windows with titles, or icons alone.
+local icon_size = math.max(16, math.min(48, conf.get("bar", "icon_size", 26))) -- The taskbar's app icons.
+taskbar_height = math.max(taskbar_height, icon_size + 20)          -- Grown to fit them.
 local time_format = (conf.get("bar", "hours", 24) == 12 and "%-I:%M" or "%H:%M")
   .. (conf.get("bar", "seconds", false) and ":%S" or "")
   .. (conf.get("bar", "hours", 24) == 12 and " %p" or "")
@@ -396,7 +398,7 @@ local start = Box {
   pressed = { scale = 0.92 },
   animate = { background = soft, scale = quick },
   on_click = closing(function() callia.send("launcher", "toggle") end),
-  Icon { icons.apps, size = 20, fill = 1, color = primary },
+  Icon { icons.apps, size = math.floor(icon_size * 0.8), fill = 1, color = primary },
 }
 
 local function window_button(w)
@@ -423,9 +425,9 @@ local function window_button(w)
     end),
     Row {
       gap = 8, align = "center",
-      app and app.icon and Image { app.icon, width = 20, height = 20, fit = "contain",
+      app and app.icon and Image { app.icon, width = icon_size, height = icon_size, fit = "contain",
                                    opacity = w.minimized and 0.55 or 1 }
-        or Icon { icons.window, size = 18, color = ink },
+        or Icon { icons.window, size = math.floor(icon_size * 0.9), color = ink },
       titles and Text { title, font = font .. (w.focused and ":semibold" or ""), size = 13, color = ink,
                         max_width = 180, wrap = true, max_lines = 1 } or nil,
     },

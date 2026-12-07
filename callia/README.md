@@ -178,6 +178,8 @@ already has the session, callia says so on stderr and leaves it be;
   # The taskbar's windows (livia's floating mode) with their titles, or
   # false for each app's icon alone.
   titles = true
+  # The taskbar's app icons, 16 to 48 pixels; the taskbar grows to fit.
+  icon_size = 26
   # 24 or 12, and whether the clock shows seconds.
   hours = 24
   seconds = false

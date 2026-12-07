@@ -53,7 +53,7 @@ local icons = {
   windows = "select_window", screenshots = "screenshot_region", devices = "devices", about = "info",
   glass = "blur_on", blur = "blur_medium", tint = "format_color_fill", opacity = "opacity", corners = "rounded_corner",
   font = "match_case", mono = "code", motion = "animation", speed = "speed",
-  shape = "interests", numbers = "123", height = "height", titles = "title", clock = "schedule", seconds = "timer",
+  shape = "interests", numbers = "123", height = "height", titles = "title", icon_size = "photo_size_select_large", clock = "schedule", seconds = "timer",
   dnd = "do_not_disturb_on", timer = "timer", stack = "stacks", history = "history",
   image = "image", fit = "fit_screen", colour = "format_color_fill", folder = "folder", subfolders = "folder_open",
   gaps = "padding", inner = "border_inner", outer = "border_outer", smart = "auto_awesome",
@@ -353,6 +353,13 @@ local function bar()
                    end,
                    on = function() return get("callia", "bar", "titles", true) end,
                    set = function(on) set("callia", "bar", "titles", tostring(on)) end },
+      slider_row { id = "icon_size", title = "Taskbar icons", icon = icons.icon_size, file = "callia",
+                   low = 16, high = 48, step = 1,
+                   value = function() return get("callia", "bar", "icon_size", 26) end,
+                   set = function(v) set("callia", "bar", "icon_size", tostring(math.floor(v + 0.5))) end,
+                   describe = function(v)
+                     return math.floor(v + 0.5) .. " px" .. (math.floor(v + 0.5) == 26 and " (the default)" or "")
+                   end },
       choice_row { id = "height", title = "Height", icon = icons.height,
                    options = { { "30", "Compact" }, { "34", "Normal" }, { "40", "Tall" } },
                    value = function() return get("callia", "bar", "height", 34) end,
