@@ -99,6 +99,7 @@ struct surface {
     struct surface *parent; /* A popup's surface; NULL for any other. */
     struct surface *popup;  /* Its popup, while one is open. */
     uint64_t popup_key;     /* A popup's Popup widget. */
+    bool passive;           /* A popup only shown (a tooltip): no grab, no keyboard, no input. */
     DeskPopupPlace place;   /* Where it was put. */
     bool leaving;           /* A popup playing its exit. */
     bool focus_shown;       /* Tab moved the focus: it looks hovered until the pointer moves. */
@@ -817,7 +818,7 @@ static void surface_keyboard(struct surface *surface, bool opening)
     if (!surface->window.layer || surface->closing)
         return;
     const struct surface *popup = surface->popup;
-    bool open = opening || (popup && !popup->leaving && !popup->closing && !popup->closed);
+    bool open = opening || (popup && !popup->passive && !popup->leaving && !popup->closing && !popup->closed);
     uint32_t want = open ? ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE
                          : (uint32_t)surface_tree(surface)->layer.keyboard;
     if (want != surface->keyboard) {
@@ -863,6 +864,8 @@ static void popup_free(struct surface *popup)
     free(popup);
 }
 
+static void surface_set_input(struct surface *surface, int input);
+
 static void popup_open(struct surface *surface, const Node *node, const Node *anchor)
 {
     struct surface *popup = calloc(1, sizeof *popup);
@@ -874,6 +877,7 @@ static void popup_open(struct surface *surface, const Node *node, const Node *an
     popup->parent = surface;
     popup->popup_key = node->key;
     popup->input = INPUT_ALL;
+    popup->passive = node->popup_passive;
     popup->widgets = widgets_new();
     popup->anims = anim_new(); /* New: it plays its enter. */
     if (!popup->widgets || !popup->anims || !tree_init(&popup->tree) ||
@@ -890,13 +894,18 @@ static void popup_open(struct surface *surface, const Node *node, const Node *an
         popup->place.rect[2] = popup->place.rect[3] = 1;
     }
     popup_where(popup, anchor, &popup->place);
-    surface_keyboard(surface, true);
-    if (!desk_popup_open_at(&popup->window, &callia.globals, &surface->window, &popup->place, callia.seat,
-                            callia.input_serial, &popup_listener, popup)) {
+    /* A passive one (a tooltip) takes nothing: no grab, the keyboard stays
+       where it is, and the pointer goes through it. */
+    if (!popup->passive)
+        surface_keyboard(surface, true);
+    if (!desk_popup_open_at(&popup->window, &callia.globals, &surface->window, &popup->place,
+                            popup->passive ? NULL : callia.seat, callia.input_serial, &popup_listener, popup)) {
         popup_free(popup);
         surface_keyboard(surface, false);
         return;
     }
+    if (popup->passive)
+        surface_set_input(popup, INPUT_NONE);
     surface->popup = popup;
 }
 
@@ -945,6 +954,7 @@ static void popup_sync(struct surface *surface, const Node *node, const Node *an
     if (popup->leaving) { /* Back while leaving: from wherever it got to. */
         anim_cancel_exit(popup->anims);
         popup->leaving = false;
+        surface_keyboard(surface, false);
     }
     anim_reconcile(popup->anims, popup->tree.root, now_seconds());
     DeskPopupPlace place = popup->place;
@@ -2169,7 +2179,7 @@ static bool popups_dismiss(const struct surface *except, const char *why)
     wl_list_for_each(component, &callia.components, link) {
         wl_list_for_each(surface, &component->surfaces, link) {
             struct surface *popup = surface->popup;
-            if (popup && popup != except && !popup->leaving && !popup->closing && !popup->closed &&
+            if (popup && popup != except && !popup->passive && !popup->leaving && !popup->closing && !popup->closed &&
                 component->script && count < 64)
                 open[count++] = (struct open_popup){component->script, surface, popup->popup_key};
         }

@@ -106,10 +106,60 @@ function ui.row(t) end
 ---@return callia.Widget
 function ui.section(t) end
 
----A one-line text field; on_submit(text) on Enter.
----@param t { value?: string|fun(): string, placeholder?: string, on_submit?: fun(text: string), on_change?: fun(text: string), width?: number, focus?: boolean, id?: string|number }
+---Material's text field: filled or outlined, a label, supporting text, an error.
+---@param t { value?: string|fun(): string, label?: string, placeholder?: string, kind?: "filled"|"outlined", icon?: string, trailing?: callia.Widget, supporting?: string, error?: string|boolean, secret?: boolean, on_submit?: fun(text: string), on_change?: fun(text: string), width?: number, focus?: boolean, id?: string|number }
 ---@return callia.Widget
 function ui.field(t) end
+
+---A pill to search in, with a clear button once there's something.
+---@param t { value?: string, placeholder?: string, on_change?: fun(text: string), on_submit?: fun(text: string), leading?: callia.Widget, trailing?: callia.Widget, width?: number, grow?: number, height?: number, background?: callia.Color, focus?: boolean, id?: string|number }
+---@return callia.Widget
+function ui.search(t) end
+
+---A tooltip around a widget: { "Text", widget }.
+---@param t { [1]: string, [2]: callia.Widget, place?: "above"|"below"|"left"|"right", delay?: number, id?: string|number, grow?: number }
+---@return callia.Widget
+function ui.tooltip(t) end
+
+---@class ui.Tip
+---@field on_hover fun(inside: boolean) The widget's on_hover
+---@field popup fun(): callia.Widget? Among the widget's children
+---@field hide fun() From the widget's on_click
+
+---A tooltip's parts, for a widget of your own.
+---@param text string
+---@param options? { key?: string, place?: "above"|"below"|"left"|"right", delay?: number }
+---@return ui.Tip
+function ui.tip(text, options) end
+
+---@class ui.MenuItem
+---@field [1] string
+---@field icon? string
+---@field on_click? fun()
+---@field trailing? string A shortcut's text
+---@field danger? boolean
+---@field selected? boolean
+---@field disabled? boolean
+
+---Material's menu, shown while open.value: put it in what opens it.
+---@param t { open: callia.State, place?: "below"|"above"|"right"|"left"|"pointer", width?: number, icons?: boolean, offset?: number, id?: string, [integer]: ui.MenuItem|"-" }
+---@return fun(): callia.Widget?
+function ui.menu(t) end
+
+---The screen dimmed behind a modal panel.
+---@param t? { on_click?: fun(), opacity?: number, width?: number, height?: number }
+---@return callia.Widget
+function ui.scrim(t) end
+
+---A month of days; the arrows or the wheel move the month.
+---@param t { value?: { year: integer, month: integer, day: integer }, on_change?: fun(date: { year: integer, month: integer, day: integer }), first_weekday?: 1|7, background?: callia.Color, id?: string }
+---@return fun(): callia.Widget
+function ui.date_picker(t) end
+
+---The hour and minute in big tiles; twelve adds AM and PM.
+---@param t { value?: { hour: integer, minute: integer }, on_change?: fun(time: { hour: integer, minute: integer }), twelve?: boolean, step?: integer, background?: callia.Color, id?: string }
+---@return callia.Widget
+function ui.time_picker(t) end
 
 ---A sidebar's entry: { icon, "Label", selected, on_click }.
 ---@param t { icon: string, [1]: string, selected?: boolean, on_click?: fun(button: callia.Button), id?: string|number }

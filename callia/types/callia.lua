@@ -164,6 +164,7 @@ function Wave(t) end
 ---@field place? "below"|"above"|"right"|"left"|"pointer"
 ---@field offset? number 6 by default
 ---@field on_close? fun(why: "outside"|"escape"|string)
+---@field passive? boolean Only shown, as a tooltip: no keyboard, no grab, the pointer goes through
 
 ---@class callia.LayerProps: callia.Props
 ---@field layer? "background"|"bottom"|"top"|"overlay"|fun(): string

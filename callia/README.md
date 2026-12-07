@@ -335,7 +335,8 @@ return Layer {
 | `List { ... }` | A column whose children come in, go out and move to new places animated (give each an `id`) |
 | `Popup { ... }` | A column in a popup of its own, next to the widget it's in: a menu |
 
-A child can be `nil` or `false`, so `muted and Icon { … }` works, or a
+A child can be `nil` or `false`, anywhere in the list (`{ icon or nil,
+label }` keeps the label), so `muted and Icon { … }` works, or a
 function (a binding) that returns a widget, `nil`, or a list of widgets.
 
 A menu is a `Popup` that's there while a state says so:
@@ -357,7 +358,9 @@ Box { on_click = function() open.value = true end,
 It isn't laid out where it is: it shows in a popup surface, on the
 `place` side of the widget it's in (`below`, `above`, `right`, `left`) and
 `offset` away (6), or at the pointer where it opened (`pointer`, for a
-right-click), flipped or slid to stay on screen. It grows and shrinks with
+right-click), flipped or slid to stay on screen. `passive = true` makes it
+only shown, as a tooltip: it takes no keyboard and no grab, the pointer
+goes through it, and a press outside it isn't spent closing it. It grows and shrinks with
 what's in it, plays its `enter` and `exit`, and its widgets' handlers and
 hover work as anywhere else. A click outside it, Escape, or the compositor
 calls `on_close(why)` (`"outside"`, `"escape"`); it stays until the state
@@ -662,7 +665,14 @@ component and app again. callia ships `ui`, widgets in the shared look:
 | `ui.segmented { options, value, on_change, id }` | `options` as `{ { value, "Label" }, ... }` |
 | `ui.row { title, subtitle, leading, trailing, on_click, id }` | A list row; `leading` an icon or a widget |
 | `ui.section { "Title", row, row, ... }` | A heading over a card of rows |
-| `ui.field { value, placeholder, on_submit, on_change, width, id }` | A one-line text field; `on_submit(text)` on Enter |
+| `ui.field { value, label, placeholder, kind, icon, trailing, supporting, error, secret, on_submit, on_change, width, focus, id }` | Material's text field: `kind` `"filled"` (default) or `"outlined"`, a `label` over what's typed, `supporting` text under it, `error` (a message) in the danger colour; `on_submit(text)` on Enter |
+| `ui.search { value, placeholder, on_change, on_submit, leading, trailing, width, grow, id }` | A pill to search in, with a clear button once there's something |
+| `ui.tooltip { "Text", widget, place, delay, id }` | The text in a small pill over `widget` (or on the `place` side) once the pointer has rested on it for `delay` (0.5 s); it takes nothing from the pointer or the keyboard |
+| `ui.tip(text, { key, place, delay })` | A tooltip's parts for a widget of your own: `on_hover` for its `on_hover`, `popup` among its children, `hide()` from its `on_click` |
+| `ui.menu { open = state, place, width, icons, { "Item", icon, on_click, trailing, danger, selected, disabled }, "-", ... }` | Material's menu, a `Popup` shown while `open.value`: put it in what opens it. `"-"` is a divider, `trailing` a shortcut's text; choosing an item closes it |
+| `ui.scrim { on_click, opacity }` | The screen dimmed behind a modal panel; a click on it calls `on_click` |
+| `ui.date_picker { value = { year, month, day }, on_change, first_weekday, id }` | A month of days, today ringed, `value` filled; the arrows or the wheel move the month |
+| `ui.time_picker { value = { hour, minute }, on_change, twelve, step, id }` | The hour and minute in big tiles, changed by the wheel, Up and Down or the arrows; `twelve` adds AM and PM |
 | `ui.nav { icon, "Label", selected, on_click, id }` | A sidebar's entry |
 | `ui.keys { ["ctrl+q"] = f, Escape = g }` | Shortcuts, as an `on_key`; a function that returns `false` lets the key go on |
 

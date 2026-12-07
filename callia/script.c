@@ -1937,7 +1937,7 @@ static const char *const input_keys[] = {"value", "placeholder", "font", "size",
                                          "selection_color", "cursor_color", "on_change", "on_submit", "focus",
                                          "secret", NULL};
 static const char *const scroll_keys[] = {"follow", "scrollbar", "items", "row", "key", "row_height", "start", NULL};
-static const char *const popup_keys[] = {"place", "offset", "on_close", NULL};
+static const char *const popup_keys[] = {"place", "offset", "on_close", "passive", NULL};
 static const char *const arc_keys[] = {"from", "to", "thickness", "color", "track", "amplitude", "waves", "speed", NULL};
 static const char *const wave_keys[] = {"progress", "thickness", "color", "track", "amplitude", "wavelength", "speed", NULL};
 static const char *const layer_keys[] = {"layer", "anchor", "margin", "exclusive", "output",
@@ -2486,6 +2486,25 @@ static void append_child(Script *script, Node *node, Node ***children, int *capa
     (*children)[node->child_count++] = child;
 }
 
+/* How many children a table lists: up to its last integer key, not its
+   length, which a nil in the middle ({ icon or nil, label }) makes either
+   where the nil is or past it, as the table happens to be laid out. */
+static int child_count(lua_State *L, int t)
+{
+    t = lua_absindex(L, t);
+    int count = (int)lua_rawlen(L, t);
+    lua_pushnil(L);
+    while (lua_next(L, t)) {
+        lua_pop(L, 1);
+        if (lua_type(L, -1) == LUA_TNUMBER && lua_isinteger(L, -1)) {
+            lua_Integer k = lua_tointeger(L, -1);
+            if (k > count && k <= 1 << 20)
+                count = (int)k;
+        }
+    }
+    return count;
+}
+
 static void add_child(Script *script, Node *node, Node ***children, int *capacity, uint64_t key, int *index)
 {
     lua_State *L = script->L;
@@ -2500,7 +2519,7 @@ static void add_child(Script *script, Node *node, Node ***children, int *capacit
     lua_pop(L, 1);
     if (!widget) {
         /* A list of widgets, as a function returns for a list of things. */
-        int count = (int)lua_rawlen(L, child_table);
+        int count = child_count(L, child_table);
         lua_pushnil(L);
         if (lua_next(L, child_table) && count == 0) {
             lua_pop(L, 2);
@@ -2799,7 +2818,7 @@ static void scope_run(Script *script, Node *node, Node ***children, int *capacit
 static void read_children(Script *script, int t, Node *node)
 {
     lua_State *L = script->L;
-    int count = (int)lua_rawlen(L, t);
+    int count = child_count(L, t);
     Node **children = NULL;
     int capacity = 0, index = 0;
     for (int i = 1; i <= count; ++i) {
@@ -3199,6 +3218,7 @@ static Node *read_node(Script *script, int t, uint64_t parent_key, int index)
         node->popup = true;
         node->popup_place = choice_field(script, t, "place", places, values, 5, POPUP_BELOW);
         node->popup_offset = number_field(script, t, "offset", 6, -4096, 4096);
+        node->popup_passive = bool_field(script, t, "passive", false);
     }
     if (node->events && script->handlers) {
         lua_pushvalue(L, t);

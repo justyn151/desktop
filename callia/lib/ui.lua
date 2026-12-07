@@ -11,7 +11,14 @@
 --   ui.slider { value, on_change, width, step, size, icon, id }   value 0 to 1; size "large" with icon
 --   ui.progress { value, ring, wavy, playing, speed, width, size, id }
 --   ui.segmented { options, value, on_change, id }   options: { { value, "Label" }, ... }
---   ui.field { value, placeholder, on_submit, on_change, width, focus, id }   a one-line text field
+--   ui.field { value, label, placeholder, kind, icon, trailing, supporting, error, secret, on_submit, on_change, width, focus, id }
+--   ui.search { value, placeholder, on_change, on_submit, leading, trailing, width, id }   a pill to search in
+--   ui.tooltip { "Text", widget, place, delay, id }   the text over the widget once the pointer rests on it
+--   ui.tip(text, { key, place, delay })             a tooltip's parts for a widget of your own: on_hover, popup, hide
+--   ui.menu { open = state, place, width, { "Item", icon, on_click, trailing, danger, selected, disabled }, "-", ... }
+--   ui.scrim { on_click }                            the screen dimmed behind a modal panel
+--   ui.date_picker { value = { year, month, day }, on_change, first_weekday, id }
+--   ui.time_picker { value = { hour, minute }, on_change, twelve, step, id }
 --   ui.row { title, subtitle, leading, trailing, on_click, id }
 --   ui.section { "Title", ...rows }                  a heading over a card of rows
 --   ui.nav { icon, "Label", selected, on_click, id } a sidebar's entry
@@ -56,6 +63,13 @@ local surfaces = {
   inverse = { "inverse", "on_inverse", "on_inverse", "inverse_primary" },
 }
 local stack = { "surface" }
+
+-- What the widgets remember between builds, made when ui is required (a
+-- binding can't make a state): the tooltip showing (one at a time), the
+-- FAB under the pointer, the month each date picker shows.
+local tip_shown = state(nil)
+local fab_over = state(nil)
+local picker_months = state({})
 
 -- The colours for a kind of surface, or the one being built on.
 function ui.colors(kind)
@@ -201,13 +215,10 @@ end
 -- Material 3's floating action button: a rounded square in the primary
 -- container, 56 (or size) on a side; with a label, it unfolds the label on
 -- hover, or keeps it out with extended = true.
-local fab_hover = {}
 function ui.fab(t)
   local size = t.size or 56
   local key = t.id or ("fab:" .. tostring(t[1]))
-  fab_hover[key] = fab_hover[key] or state(false)
-  local over = fab_hover[key]
-  local open = t.label and (t.extended or over.value)
+  local open = t.label and (t.extended or fab_over.value == key)
   return Row {
     id = key, height = size, min_width = size, radius = style.round(size * 0.3), cursor = "pointer",
     padding = { 0, open and 20 or 0, 0, open and 16 or 0 }, gap = open and 10 or 0,
@@ -216,7 +227,9 @@ function ui.fab(t)
     hovered = { background = style.hover(style.primary_container, style.on_primary_container) },
     pressed = { radius = style.round(size * 0.2) },
     animate = { background = style.soft, radius = style.quick, width = style.slide },
-    on_hover = function(inside) if over.value ~= inside then over.value = inside end end,
+    on_hover = function(inside)
+      if inside then fab_over.value = key elseif fab_over.value == key then fab_over.value = nil end
+    end,
     on_click = t.on_click,
     Icon { t[1], size = math.floor(size * 0.43), fill = 1, color = style.on_primary_container },
     open and ui.text(t.label, { size = 15, weight = "semibold", color = style.on_primary_container,
@@ -425,19 +438,311 @@ function ui.segmented(t)
   return Row { id = t.id, padding = 4, gap = 2, radius = style.round(20), background = style.container_high, items }
 end
 
--- A one-line text field: on_submit(text) on Enter, on_change(text) at
--- every edit.
+-- Material 3's text field: filled (default; a tinted box with a line along
+-- its foot) or outlined, a label over what's typed, a leading and a trailing
+-- icon, and supporting text under it (error = "..." turns it the danger
+-- colour and says why). on_submit(text) on Enter, on_change(text) at every
+-- edit; secret for passwords.
 function ui.field(t)
+  local outlined = t.kind == "outlined"
+  local failing = t.error ~= nil and t.error ~= false
+  local accent = failing and style.danger or style.primary
+  local line = failing and style.danger or style.on_variant
+  local label = t.label and ui.text(t.label, { size = 11, weight = "semibold", color = failing and style.danger or style.on_variant })
+  local box = Row {
+    id = t.id, width = t.width or 240, height = t.label and 52 or 40, gap = 10,
+    padding = { 0, t.trailing and 6 or 14, 0, t.icon and 12 or 14 }, cursor = "text", align = "center",
+    radius = outlined and style.round(10) or { style.round(10), style.round(10), 0, 0 },
+    background = outlined and style.clear or style.container_high,
+    border = outlined and 1 or 0, border_color = outlined and (failing and style.danger or style.strong_outline) or nil,
+    hovered = not outlined and { background = style.hover(style.container_high, style.on_surface) } or nil,
+    animate = { background = style.soft },
+    t.icon and Icon { t.icon, size = 20, color = style.on_variant } or nil,
+    Column {
+      grow = 1, gap = 1, align = "stretch", justify = "center",
+      label,
+      Input {
+        id = (t.id or "field") .. ":input", self = "stretch", value = t.value, placeholder = t.placeholder, secret = t.secret,
+        font = style.font, size = 14, color = style.on_surface, placeholder_color = style.on_variant,
+        cursor_color = accent, selection_color = callia.alpha(accent, 0.3),
+        on_submit = t.on_submit, on_change = t.on_change, focus = t.focus,
+      },
+    },
+    t.trailing,
+  }
+  local foot = (t.error and t.error ~= true and t.error) or t.supporting
+  if outlined and not foot then return box end
+  -- A Column's children stop at the first nil: build the list.
+  local parts = { box }
+  if not outlined then
+    parts[#parts + 1] = Box { width = t.width or 240, height = 1, background = line, translate_y = -4 }
+  end
+  if foot then
+    parts[#parts + 1] = Row { padding = { 0, 14 }, gap = 4, align = "center",
+                              failing and Icon { "error", size = 14, fill = 1, color = style.danger } or false,
+                              ui.text(foot, { size = 11, color = failing and style.danger or style.on_variant }) }
+  end
+  return Column { gap = 4, width = t.width or 240, parts }
+end
+
+-- Material 3's search bar: a pill with a search icon, what's typed, and a
+-- clear button once there's something; leading and trailing replace the
+-- icon and add to the end (an avatar, a menu).
+function ui.search(t)
+  local value = t.value or ""
   return Row {
-    id = t.id, width = t.width or 240, height = 36, padding = { 0, 14 }, radius = style.round(12),
-    background = style.container_high, cursor = "text",
-    border = 1, border_color = style.outline,
+    id = t.id, width = t.width, grow = t.grow, height = t.height or 48, gap = 12, align = "center",
+    padding = { 0, 6, 0, 16 }, radius = style.round((t.height or 48) / 2), cursor = "text",
+    background = t.background or style.container_high,
+    t.leading or Icon { "search", size = 22, color = style.on_variant },
     Input {
-      id = (t.id or "field") .. ":input", grow = 1,
-      value = t.value, placeholder = t.placeholder,
-      font = style.font, size = 13, color = style.on_surface, placeholder_color = style.on_variant,
+      id = (t.id or "search") .. ":input", grow = 1, value = t.value, placeholder = t.placeholder or "Search",
+      font = style.font, size = 15, color = style.on_surface, placeholder_color = style.on_variant,
+      cursor_color = style.primary, selection_color = callia.alpha(style.primary, 0.3),
       on_submit = t.on_submit, on_change = t.on_change, focus = t.focus,
     },
+    (value ~= "" and t.on_change) and ui.icon_button { "close", size = 36, on_click = function()
+      t.on_change("")
+    end } or nil,
+    t.trailing,
+  }
+end
+
+-- A tooltip's parts, for a widget of your own: tip.on_hover as its
+-- on_hover, tip.popup among its children, tip.hide() from its on_click
+-- (Material's tooltips go when it's pressed). text is shown in a small
+-- inverse pill on the place side (above) once the pointer has rested on it
+-- for delay (0.5 s); it takes nothing, so the pointer, clicks and the
+-- keyboard go on as without it. key tells tooltips apart (the text by
+-- default). Make it in the build, as any widget.
+local tip_timer
+function ui.tip(text, options)
+  options = options or {}
+  local key = tostring(options.key or text)
+  local tip = { text = text, place = options.place or "above" }
+  local function stop()
+    if tip_timer then tip_timer:stop() tip_timer = nil end
+  end
+  function tip.hide()
+    stop()
+    if tip_shown.value == key then tip_shown.value = nil end
+  end
+  function tip.on_hover(inside)
+    if inside then
+      stop()
+      tip_timer = callia.after(options.delay or 0.5, function() tip_timer = nil tip_shown.value = key end)
+    else
+      tip.hide()
+    end
+  end
+  tip.popup = function()
+    if tip_shown.value ~= key or not tip.text or tip.text == "" then return nil end
+    return Popup {
+      passive = true, place = tip.place, offset = 8,
+      padding = { 5, 10 }, radius = style.round(8), background = style.inverse,
+      enter = { opacity = 0, scale = 0.9 }, exit = { opacity = 0 },
+      animate = { opacity = ease { duration = 0.12, curve = "out" }, scale = style.quick },
+      ui.text(tip.text, { size = 12, weight = "medium", color = style.on_inverse, max_width = 320, wrap = true }),
+    }
+  end
+  return tip
+end
+
+-- A tooltip around a widget: { "Text", widget, place, delay, id }.
+function ui.tooltip(t)
+  local tip = ui.tip(t[1], { key = t.id, place = t.place, delay = t.delay })
+  return Box {
+    id = "tooltip:" .. tostring(t.id or t[1]), grow = t.grow, self = t.self,
+    on_hover = tip.on_hover,
+    t[2],
+    tip.popup,
+  }
+end
+
+-- Material 3's menu, as a Popup: put it in the widget that opens it, and it
+-- shows while open.value is true. Items: { "Label", icon, on_click,
+-- trailing (a shortcut's text), danger, selected, disabled }, or "-" for a
+-- divider. Choosing one closes it.
+function ui.menu(t)
+  local open = t.open
+  return function()
+    if not open.value then return nil end
+    local rows = {}
+    for i, item in ipairs(t) do
+      if item == "-" then
+        rows[#rows + 1] = Box { height = 9, self = "stretch", align = "center",
+                                Box { height = 1, self = "stretch", background = style.outline } }
+      else
+        local color = item.disabled and callia.alpha(style.on_surface, 0.38)
+                      or item.danger and style.danger or style.on_surface
+        rows[#rows + 1] = Row {
+          id = (t.id or "menu") .. ":" .. i, height = 44, gap = 12, padding = { 0, 16, 0, 12 }, align = "center",
+          self = "stretch", radius = style.round(10), cursor = not item.disabled and "pointer" or nil,
+          background = item.selected and style.secondary_container or style.clear,
+          hovered = not item.disabled and { background = style.hover(item.selected and style.secondary_container
+                                                                     or style.container, style.on_surface) } or nil,
+          animate = { background = style.soft },
+          on_click = not item.disabled and function()
+            open.value = false
+            if item.on_click then item.on_click() end
+          end or nil,
+          item.icon and Icon { item.icon, size = 20, fill = item.selected and 1 or 0,
+                               color = item.selected and style.on_secondary_container or (item.danger and color or style.on_variant) }
+            or (t.icons and Box { width = 20 }) or nil,
+          ui.text(item[1], { size = 14, weight = item.selected and "semibold" or nil, grow = 1,
+                             color = item.selected and style.on_secondary_container or color }),
+          item.trailing and ui.text(item.trailing, { size = 12, color = style.on_variant }) or nil,
+        }
+      end
+    end
+    return Popup {
+      place = t.place or "below", offset = t.offset or 4,
+      on_close = function() open.value = false end,
+      min_width = t.width or 200, padding = 6, gap = 2, radius = style.round(16),
+      background = style.container, shadow = style.shadow,
+      enter = { opacity = 0, scale = 0.92, translate_y = -6 }, exit = { opacity = 0, scale = 0.96 },
+      animate = { opacity = ease { duration = 0.14, curve = "out" }, scale = style.quick, translate_y = style.quick },
+      rows,
+    }
+  end
+end
+
+-- The scrim behind a modal panel or sheet: the screen dimmed, a click on it
+-- calls on_click (close what it's behind). Put it first in a full-screen Box.
+function ui.scrim(t)
+  t = t or {}
+  return Box {
+    self = "stretch", grow = 1, width = t.width, height = t.height,
+    background = t.opacity and callia.alpha(style.scrim, t.opacity) or style.scrim,
+    enter = { opacity = 0 }, exit = { opacity = 0 }, animate = { opacity = style.soft },
+    on_click = t.on_click or function() end,
+  }
+end
+
+-- Material 3's date picker: a month of days, today ringed, value (a
+-- { year, month, day }) filled; the month moves with the arrows or the
+-- wheel. on_change({ year, month, day }). first_weekday: 1 Monday (the
+-- default), 7 Sunday.
+function ui.date_picker(t)
+  local key = tostring(t.id or "date")
+  local now = os.date("*t")
+  local value = t.value
+  local function shown()
+    return picker_months.value[key]
+      or { year = value and value.year or now.year, month = value and value.month or now.month }
+  end
+  local first_weekday = t.first_weekday or 1
+  local function move(by)
+    local at = shown()
+    local m = at.month + by
+    local y = at.year + (m > 12 and 1 or m < 1 and -1 or 0)
+    local months = {}
+    for k, v in pairs(picker_months.value) do months[k] = v end
+    months[key] = { year = y, month = (m - 1) % 12 + 1 }
+    picker_months.value = months
+  end
+  return function()
+    local at = shown()
+    local y, m = at.year, at.month
+    local first = os.time({ year = y, month = m, day = 1, hour = 12 })
+    local days = tonumber(os.date("%d", os.time({ year = y, month = m + 1, day = 0, hour = 12 })))
+    local weekday = tonumber(os.date("%u", first)) -- 1 Monday ... 7 Sunday.
+    local lead = (weekday - first_weekday) % 7
+    local names, rows = {}, {}
+    for i = 0, 6 do
+      local d = os.time({ year = 2024, month = 1, day = 1 + (first_weekday - 1 + i) % 7, hour = 12 }) -- 2024-01-01 is a Monday.
+      names[#names + 1] = Box { width = 40, height = 32, justify = "center", align = "center",
+                                ui.text(os.date("%a", d):sub(1, 1), { size = 12, weight = "semibold", color = style.on_variant }) }
+    end
+    local cells = {}
+    for _ = 1, lead do cells[#cells + 1] = Box { width = 40, height = 40 } end
+    for d = 1, days do
+      local chosen = value and value.year == y and value.month == m and value.day == d
+      local today = now.year == y and now.month == m and now.day == d
+      cells[#cells + 1] = Box {
+        id = key .. ":" .. d, width = 40, height = 40, radius = 20, cursor = "pointer", justify = "center", align = "center",
+        background = chosen and style.primary or style.clear,
+        border = (today and not chosen) and 1 or 0, border_color = style.primary,
+        hovered = not chosen and { background = callia.alpha(style.on_surface, 0.08) } or nil,
+        animate = { background = style.soft },
+        on_click = function() if t.on_change then t.on_change({ year = y, month = m, day = d }) end end,
+        ui.text(tostring(d), { size = 14, weight = (chosen or today) and "semibold" or nil,
+                               color = chosen and style.on_primary or today and style.primary or style.on_surface }),
+      }
+    end
+    for i = 1, #cells, 7 do
+      local row = {}
+      for j = i, math.min(i + 6, #cells) do row[#row + 1] = cells[j] end
+      rows[#rows + 1] = Row { gap = 0, row }
+    end
+    return Column {
+      id = t.id, gap = 4, padding = { 8, 12, 12, 12 }, radius = style.round(24), background = t.background or style.container,
+      on_scroll = function(down) move(down > 0 and 1 or -1) end,
+      Row { align = "center", padding = { 0, 0, 0, 12 },
+        ui.text(os.date("%B %Y", first), { size = 14, weight = "semibold", grow = 1 }),
+        ui.icon_button { "chevron_left", size = 40, on_click = function() move(-1) end },
+        ui.icon_button { "chevron_right", size = 40, on_click = function() move(1) end } },
+      Row { gap = 0, names },
+      rows,
+    }
+  end
+end
+
+-- Material 3's time picker, as its input form: the hour and the minute in
+-- big tiles, each changed by the wheel, Up and Down, or the arrows beside
+-- it; twelve = true adds AM and PM. value { hour, minute } (0 to 23),
+-- on_change({ hour, minute }); step for the minutes (1).
+function ui.time_picker(t)
+  local value = t.value or { hour = 0, minute = 0 }
+  local step = t.step or 1
+  local function set(hour, minute)
+    if t.on_change then t.on_change({ hour = hour % 24, minute = minute % 60 }) end
+  end
+  local function tile(which, text, selected)
+    local function by(n)
+      if which == "hour" then set(value.hour + n, value.minute)
+      else set(value.hour, value.minute + n * step) end
+    end
+    return Column {
+      gap = 2, align = "center",
+      ui.icon_button { "keyboard_arrow_up", size = 32, on_click = function() by(1) end },
+      Box {
+        id = (t.id or "time") .. ":" .. which, width = 96, height = 80, radius = style.round(12),
+        justify = "center", align = "center", cursor = "pointer",
+        background = selected and style.primary_container or style.container_high,
+        on_scroll = function(down) by(down > 0 and -1 or 1) end,
+        on_key = function(key)
+          if key == "Up" then by(1) return true elseif key == "Down" then by(-1) return true end
+          return false
+        end,
+        on_drag = function() end, -- Makes it a Tab stop.
+        ui.text(text, { size = 48, weight = "regular",
+                        color = selected and style.on_primary_container or style.on_surface }),
+      },
+      ui.icon_button { "keyboard_arrow_down", size = 32, on_click = function() by(-1) end },
+    }
+  end
+  local hour = value.hour
+  local shown_hour = t.twelve and ((hour % 12 == 0) and 12 or hour % 12) or hour
+  local pm = hour >= 12
+  return Row {
+    id = t.id, gap = 8, align = "center", padding = 16, radius = style.round(24),
+    background = t.background or style.container,
+    tile("hour", string.format(t.twelve and "%d" or "%02d", shown_hour), true),
+    ui.text(":", { size = 48, color = style.on_surface }),
+    tile("minute", string.format("%02d", value.minute), false),
+    t.twelve and Column {
+      gap = 0, radius = style.round(10), border = 1, border_color = style.strong_outline, clip = true,
+      Box { width = 52, height = 40, justify = "center", align = "center", cursor = "pointer",
+            background = not pm and style.tertiary_container or style.clear,
+            on_click = function() if pm then set(hour - 12, value.minute) end end,
+            ui.text("AM", { size = 14, weight = "semibold", color = not pm and style.on_tertiary_container or style.on_variant }) },
+      Box { width = 52, height = 1, background = style.strong_outline },
+      Box { width = 52, height = 40, justify = "center", align = "center", cursor = "pointer",
+            background = pm and style.tertiary_container or style.clear,
+            on_click = function() if not pm then set(hour + 12, value.minute) end end,
+            ui.text("PM", { size = 14, weight = "semibold", color = pm and style.on_tertiary_container or style.on_variant }) },
+    } or nil,
   }
 end
 

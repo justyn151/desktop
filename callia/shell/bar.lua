@@ -19,6 +19,7 @@
 
 -- callia.conf's [bar] (Settings sets them):
 local conf = require "conf"
+local ui = require "ui"
 local height = conf.get("bar", "height", 34)                         -- The bar's own height.
 local workspace_numbers = conf.get("bar", "workspace_numbers", false) -- Each workspace's number in its dot, or plain dots.
 local capsules = conf.get("bar", "layout", "island") == "capsules"   -- One island, or a capsule per group.
@@ -416,8 +417,11 @@ local function window_button(w)
   local title = w.title ~= "" and w.title or (app and app.name) or w.app_id
   local urgent = w.urgent and pulse.value
   local ink = w.minimized and on_variant or on_surface
+  -- Icons alone: the title shows over the icon once the pointer rests there.
+  local tip = not titles and ui.tip(title, { key = "win" .. w.id, place = taskbar_mode() and "above" or "below" })
   return Column {
     id = "win" .. w.id,
+    on_hover = tip and tip.on_hover or nil,
     height = button_height, width = not titles and button_height or nil,
     padding = { 0, titles and 10 or 0 }, gap = 0, radius = style.round(12),
     justify = "center", align = not titles and "center" or nil,
@@ -429,6 +433,7 @@ local function window_button(w)
     exit = { opacity = 0, scale = 0.8 },
     animate = { background = soft, scale = quick, opacity = soft, width = quick },
     on_click = closing(function(button)
+      if tip then tip.hide() end
       if button == "middle" then compositor.close(w.id)
       elseif w.focused and not w.minimized then compositor.minimize(w.id)
       else compositor.focus(w.id) end
@@ -452,6 +457,7 @@ local function window_button(w)
       translate_y = 4,
       animate = { width = spring { stiffness = 380, damping = 28 }, background = soft },
     },
+    tip and tip.popup or nil,
   }
 end
 
