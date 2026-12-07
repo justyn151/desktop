@@ -1453,13 +1453,23 @@ static void component_apply(struct component *component, Tree *old)
     }
     wl_list_for_each(surface, &component->surfaces, link) {
         AnimStore *anims = surface_anims(surface);
+        /* Shown again while leaving: back from wherever it got to. The exit
+           is called off before the build reconciles, so the fresh tree's
+           values are the targets: after a build, layout has written the
+           exit's values into the nodes, and those would be. */
+        bool back = anims && anim_exiting(anims);
+        if (back) {
+            anim_cancel_exit(anims);
+            surface->closing = false;
+        }
         if (surface->anims)
             surface_build(surface);
-        if (anims && anim_exiting(anims)) {
-            /* Shown again while leaving: back from wherever it got to. */
-            anim_cancel_exit(anims);
+        else if (back)
             anim_reconcile(anims, surface_tree(surface)->root, now_seconds());
-            surface->closing = false;
+        if (back) {
+            /* Nothing else asks for a frame; and the keyboard it gave up. */
+            surface_keyboard(surface, false);
+            desk_window_redraw(&surface->window);
         }
         surface_update_size(surface);
     }
