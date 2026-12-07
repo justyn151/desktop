@@ -669,7 +669,8 @@ bool components_message(int count, char **words, char *reply, size_t size);
    of memory. */
 bool components_post(int count, char **words);
 /* callia.bounds: a widget's place on its output; false when it isn't shown. */
-bool component_bounds(const Script *script, const char *id, float out[6]); /* x, y, w, h, the output's w, h. */
+/* x, y, w, h; the output's w, h; the area its bars leave, x, y, w, h. */
+bool component_bounds(const Script *script, const char *id, float out[10]);
 /* An app ends after this turn of the loop, its window closed. */
 void app_quit(void);
 

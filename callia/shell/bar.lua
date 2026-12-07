@@ -275,11 +275,13 @@ local function volume_chip()
     -- Muting with the mixer open leaves it open, to show it.
     on_click = closing(function(button)
       if button == "right" then audio.toggle_muted() return end
-      -- The mixer grows out of this chip: where it is, from the output's edges.
+      -- The mixer grows out of this chip: where it is, from the edges of
+      -- what the bars leave, where the mixer's surface is.
       local at = callia.bounds("volume")
       if at then
-        callia.send("mixer", "toggle", "output", at.x, at.y, at.width, at.height,
-                    at.output_width - at.x - at.width, at.output_height - at.y - at.height)
+        local area = at.area
+        callia.send("mixer", "toggle", "output", at.x - area.x, at.y - area.y, at.width, at.height,
+                    area.x + area.width - at.x - at.width, area.y + area.height - at.y - at.height)
       else
         callia.send("mixer", "toggle", "output")
       end

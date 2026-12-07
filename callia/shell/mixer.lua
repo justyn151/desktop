@@ -61,8 +61,10 @@ local function toggle(which)
   if expanded.value == which then expanded.value = nil else expanded.value = which end
 end
 
--- What opened it, when it says: { x, y, width, height, right, bottom } on
--- the output; the card grows out of it and shrinks back into it.
+-- What opened it, when it says: { x, y, width, height, right, bottom } in
+-- the mixer's surface (what the bars leave of the output); the card grows
+-- out of it and shrinks back into it, past the surface's edge into the
+-- bar, fading as it goes so nothing lingers there.
 local origin = nil
 
 callia.on_message(function(what, which, x, y, w, h, right, bottom)
@@ -396,7 +398,7 @@ local function on_key(key, mods)
   return false
 end
 
-local function from_origin()
+local function from_origin(leaving)
   local floating = compositor.mode() == "floating"
   if style.reduced_motion then return { opacity = 0 } end
   local o = origin
@@ -406,7 +408,7 @@ local function from_origin()
   -- The card's right edge is 6 from the output's, its bottom (floating) or
   -- top 6 from that edge: move its corner onto the chip's.
   return {
-    width = o.width, height = o.height, radius = o.height / 2,
+    width = o.width, height = o.height, radius = o.height / 2, opacity = leaving and 0 or nil,
     translate_x = 6 - o.right,
     translate_y = floating and (6 - o.bottom) or (o.y - 6),
   }
@@ -443,9 +445,11 @@ return Layer {
       -- wasn't a chip; a fade with reduced motion.
       origin_x = 1, origin_y = function() return compositor.mode() == "floating" and 1 or 0 end,
       enter = function() return from_origin() end,
-      exit = function() return from_origin() end,
+      exit = function() return from_origin(true) end,
       animate = {
-        opacity = ease { duration = 0.12, curve = "out" },
+        -- Going out it fades, gone by the time it's small; coming in from
+        -- a chip it's opaque from the start.
+        opacity = ease { duration = 0.22, curve = "in" },
         scale = style.slide, translate_x = style.slide, translate_y = style.slide,
         width = style.slide, height = style.slide, radius = style.slide,
       },

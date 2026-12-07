@@ -787,12 +787,13 @@ static int callia_send(lua_State *L)
 }
 
 /* callia.bounds(id): where the widget with this id is on its output,
-   { x, y, width, height, output_width, output_height }, or nil. For a panel to grow out of the button
+   { x, y, width, height, output_width, output_height, area = { x, y,
+   width, height } }, area what the bars leave of the output, or nil. For a panel to grow out of the button
    that opened it: send these with the message. */
 static int callia_bounds(lua_State *L)
 {
     const char *id = luaL_checkstring(L, 1);
-    float r[6];
+    float r[10];
     if (!component_bounds(script_of(L), id, r)) {
         lua_pushnil(L);
         return 1;
@@ -803,6 +804,13 @@ static int callia_bounds(lua_State *L)
         lua_pushnumber(L, r[i]);
         lua_setfield(L, -2, keys[i]);
     }
+    /* What the bars leave: where a surface that keeps clear of them is. */
+    lua_createtable(L, 0, 4);
+    for (int i = 0; i < 4; ++i) {
+        lua_pushnumber(L, r[6 + i]);
+        lua_setfield(L, -2, keys[i]);
+    }
+    lua_setfield(L, -2, "area");
     return 1;
 }
 

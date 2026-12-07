@@ -650,9 +650,34 @@ static bool surface_layout(struct surface *surface)
     return moving;
 }
 
+/* The exclusive zones callia's own surfaces reserve on an output (the
+   bar's), but skip's, as the compositor counts them, margin included: top,
+   right, bottom, left. */
+static void output_zones(const struct output *output, const struct surface *skip, int zone[4])
+{
+    struct component *component;
+    wl_list_for_each(component, &callia.components, link) {
+        struct surface *other;
+        wl_list_for_each(other, &component->surfaces, link) {
+            if (other == skip || other->parent || other->closed || other->exclusive <= 0)
+                continue;
+            if (other->output && other->output != output)
+                continue;
+            const Tree *t = surface_tree(other);
+            uint32_t a = t->layer.anchor;
+            bool l = a & ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT, r = a & ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT;
+            bool tp = a & ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP, b = a & ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM;
+            int edge = tp && !b ? 0 : b && !tp ? 2 : l && !r ? 3 : r && !l ? 1 : -1;
+            if (edge >= 0)
+                zone[edge] += other->exclusive + t->layer.margin[edge];
+        }
+    }
+}
+
 /* Where the surface sits on its output: from its anchors, margins and
    size. False for a window or popup, or before the output has a size. */
-static bool surface_position(const struct surface *surface, double *x, double *y, int *ow, int *oh)
+static bool surface_position(const struct surface *surface, double *x, double *y, int *ow, int *oh,
+                             const struct output **on)
 {
     const struct output *output = surface->output;
     if (surface->parent || surface_tree((struct surface *)surface)->layer.window)
@@ -672,11 +697,19 @@ static bool surface_position(const struct surface *surface, double *x, double *y
     uint32_t anchor = tree->layer.anchor;
     const int *margin = tree->layer.margin;
     *ow = output->logical_width, *oh = output->logical_height;
+    /* A surface that keeps clear of others' exclusive zones is put in what's
+       left. */
+    int zone[4] = {0}; /* Top, right, bottom, left. */
+    if (tree->layer.exclusive >= 0)
+        output_zones(output, surface, zone);
+    if (on)
+        *on = output;
+    int aw = *ow - zone[1] - zone[3], ah = *oh - zone[0] - zone[2];
     int w = surface->window.width, h = surface->window.height;
     bool left = anchor & ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT, right = anchor & ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT;
     bool top = anchor & ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP, bottom = anchor & ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM;
-    *x = left ? margin[3] : right ? *ow - w - margin[1] : (*ow - w) / 2.0;
-    *y = top ? margin[0] : bottom ? *oh - h - margin[2] : (*oh - h) / 2.0;
+    *x = zone[3] + (left ? margin[3] : right ? aw - w - margin[1] : (aw - w) / 2.0);
+    *y = zone[0] + (top ? margin[0] : bottom ? ah - h - margin[2] : (ah - h) / 2.0);
     return true;
 }
 
@@ -685,7 +718,7 @@ static void surface_place(struct surface *surface)
 {
     double x, y;
     int ow, oh;
-    if (surface_position(surface, &x, &y, &ow, &oh))
+    if (surface_position(surface, &x, &y, &ow, &oh, NULL))
         render_set_screen(x, y, ow, oh);
     else
         render_set_screen(0, 0, 0, 0);
@@ -708,7 +741,7 @@ static const Node *node_with_id(const Node *node, const char *id)
 /* callia.bounds: the widget with this id in the script's surface (the one
    the pointer is over, when it has several), on its output: x, y, width,
    height in logical pixels, as it was last laid out. */
-bool component_bounds(const Script *script, const char *id, float out[6])
+bool component_bounds(const Script *script, const char *id, float out[10])
 {
     struct component *component;
     wl_list_for_each(component, &callia.components, link) {
@@ -727,10 +760,15 @@ bool component_bounds(const Script *script, const char *id, float out[6])
         }
         double x, y;
         int ow, oh;
-        if (!node || !surface_position(best, &x, &y, &ow, &oh))
+        const struct output *output;
+        if (!node || !surface_position(best, &x, &y, &ow, &oh, &output))
             return false;
         out[0] = (float)x + node->x, out[1] = (float)y + node->y, out[2] = node->w, out[3] = node->h;
         out[4] = (float)ow, out[5] = (float)oh;
+        int zone[4] = {0};
+        output_zones(output, NULL, zone);
+        out[6] = (float)zone[3], out[7] = (float)zone[0];
+        out[8] = (float)(ow - zone[1] - zone[3]), out[9] = (float)(oh - zone[0] - zone[2]);
         return true;
     }
     return false;
