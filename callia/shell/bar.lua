@@ -214,8 +214,11 @@ local clock_chip = chip {
   hovered = not capsules and { background = tone(0.16) } or nil,
   on_click = closing(function() show_date.value = not show_date.value end),
   -- Google Sans Flex's narrow, rounded digits (style.type.digits_bold, small).
-  Text { function() return clock.format(time_format) end, font = font, size = 16, weight = 750, stretch = 62,
-         round = 100, color = on_surface },
+  -- Its digits roll as they change.
+  function()
+    return ui.roll { clock.format(time_format), id = "clock:time", font = font, size = 16, weight = 750, stretch = 62,
+                     round = 100, color = on_surface }
+  end,
   function()
     if not (show_date.value or show.date) then return nil end
     return label(clock.format("%A, %-d %B"), { color = on_variant, enter = { opacity = 0 } })

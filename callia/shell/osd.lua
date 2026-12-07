@@ -66,8 +66,8 @@ local function level_row()
     Row {
       width = number_width, justify = "end", align = "center",
       off and ui.text("Muted", { size = 15, weight = "semibold", color = style.on_variant })
-        or Text { tostring(level.value), font = style.font, size = 30, weight = 650, stretch = 70, round = 100,
-                  color = style.on_surface },
+        or ui.roll { tostring(level.value), id = "number", font = style.font, size = 30, weight = 650, stretch = 70,
+                     round = 100, color = style.on_surface },
     },
   }
 end

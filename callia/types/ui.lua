@@ -92,9 +92,38 @@ function ui.progress(t) end
 ---@return { background: callia.Color, hovered: callia.Color, text: callia.Color, border?: callia.Color }
 function ui.control_colors(kind) end
 
----@param t { options: { [1]: any, [2]: string }[], value: any, on_change: fun(value: any), id?: string|number }
+---Expressive's connected button group: one choice of several, its pill travelling between them.
+---@param t { options: { [1]: any, [2]: string, [3]?: string, icon?: string }[], value: any, on_change: fun(value: any), small?: boolean, id?: string|number }
 ---@return callia.Widget
 function ui.segmented(t) end
+
+---A group's selection indicator, built in the chosen item; it travels from the one chosen before.
+---@param name string
+---@param radius number|number[]
+---@param color callia.Color
+---@return callia.Widget
+function ui.indicator(name, radius, color) end
+
+---Numbers that roll: a character to a clipped slot, the changed ones sliding out and in.
+---@param t { [1]: string|number, text?: string, id?: string|number, font?: string, size?: number, weight?: number, stretch?: number, round?: number, color?: callia.Color, direction?: 1|-1, self?: string }
+---@return callia.Widget
+function ui.roll(t) end
+
+---Where the widget with this id is, in the area the bars leave, as six numbers to send with a message.
+---@param id string
+---@return number? x, number? y, number? width, number? height, number? right, number? bottom
+function ui.from(id) end
+
+---ui.from's numbers read back from a message's words, or nil.
+---@return { x: number, y: number, width: number, height: number, right: number, bottom: number }?
+function ui.origin(x, y, width, height, right, bottom) end
+
+---A card's enter (or exit, leaving) that grows it out of origin; at is where its corner sits in the area.
+---@param origin { x: number, y: number, width: number, height: number, right: number, bottom: number }?
+---@param at { right?: number, left?: number, top?: number, bottom?: number }
+---@param leaving? boolean
+---@return table?
+function ui.grow_from(origin, at, leaving) end
 
 ---A list row; leading is an icon (in a circle) or a widget; selected gives it a pill.
 ---@param t { title: string|fun(): string, selected?: boolean, radius?: number, subtitle?: string|fun(): string, subtitle_width?: number, leading?: string|callia.Widget, trailing?: callia.Widget, on_click?: fun(button: callia.Button), id?: string|number }

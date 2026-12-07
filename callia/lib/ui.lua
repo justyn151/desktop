@@ -28,6 +28,7 @@
 --   ui.empty { icon, title, text, action }           what shows where there's nothing
 --   ui.rail { items = { { value, icon, "Label", badge } }, value, on_change, top }
 --   ui.nav_bar { items, value, on_change }           the rail as a row, at a narrow window's foot
+--   ui.roll { "12:45", id, font, size, weight, stretch, round, color, direction }   numbers that roll
 --   ui.from(id), ui.origin(...), ui.grow_from(origin, at, leaving)   a panel growing out of what opened it
 --   ui.sheet { title, side, width, on_close, ...children }   a side panel over a scrim
 --   ui.keys { ["ctrl+q"] = quit, Escape = close }   shortcuts, as an on_key
@@ -1016,6 +1017,48 @@ function ui.nav_bar(t)
     }
   end
   return Row { id = t.id, self = "stretch", background = t.background or style.container, items }
+end
+
+-- Numbers that roll: text drawn a character to a slot, each slot clipped,
+-- so a character that changes slides out and its successor slides in (a
+-- clock's minutes, a level). Slots are counted from the right, so 9 to 10
+-- keeps the units in place. A number rolls up as it grows and down as it
+-- shrinks; direction = 1 (up) or -1 sets it. Takes a Text's properties
+-- (font, size, weight, stretch, round, color) and an id, which it needs to
+-- tell one roll from another.
+local rolled = {} -- The last text of each roll, by id, for its direction.
+function ui.roll(t)
+  local text = tostring(t[1] or t.text or "")
+  local id = t.id or "roll"
+  local direction = t.direction
+  if not direction then
+    local before, now = tonumber((rolled[id] or ""):match("%-?[%d%.]+")), tonumber(text:match("%-?[%d%.]+"))
+    direction = (before and now and now < before) and -1 or 1
+  end
+  rolled[id] = text
+  local size = t.size or 14
+  local travel = math.ceil(size * 1.1) * direction
+  local still = style.reduced_motion
+  local slots, count = {}, utf8.len(text) or #text
+  local i = 0
+  for _, code in utf8.codes(text) do
+    i = i + 1
+    local char = utf8.char(code)
+    local slot = id .. ":" .. (count - i) -- From the right.
+    slots[#slots + 1] = Box {
+      id = slot, clip = true, animate = { width = style.quick },
+      Text {
+        char, id = slot .. ":" .. char,
+        font = t.font or style.font, size = size, weight = t.weight, stretch = t.stretch, round = t.round,
+        -- The slot's clip hides it outside: the old and the new move as one
+        -- strip, no fading, so there's never an empty slot.
+        color = t.color or ui.colors().content, animate = { translate_y = style.quick, opacity = ease(0.16), color = style.soft },
+        enter = still and { opacity = 0 } or { translate_y = travel },
+        exit = still and { opacity = 0 } or { translate_y = -travel },
+      },
+    }
+  end
+  return Row { id = id, align = "center", self = t.self, slots }
 end
 
 -- Material's container transform: a panel that grows out of what opened it
