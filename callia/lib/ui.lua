@@ -11,11 +11,76 @@
 --   ui.section { "Title", ...rows }                  a heading over a card of rows
 --   ui.nav { icon, "Label", selected, on_click, id } a sidebar's entry
 --   ui.keys { ["ctrl+q"] = quit, Escape = close }   shortcuts, as an on_key
+--   ui.surface(kind, function() ... end)            build what's on a surface of this kind
+--   ui.colors(kind)                                  { background, content, variant, outline, hover, press, nested }
+--   ui.icon(name, { size, color, fill, ... })        a Material Symbol in the surface's content colour
+--
+-- The surface context: what a widget is on decides its colours, so text on a
+-- primary container is on_primary_container, never on_surface. Lua builds a
+-- widget's children before the widget, so the context is a function's:
+--
+--   ui.surface("primary_container", function()
+--     return Box { background = ui.colors().background, ui.text("Hi") }
+--   end)
+--
+-- Kinds: surface (the default), container_lowest, container_low, container,
+-- container_high, primary, primary_container, secondary, secondary_container,
+-- tertiary, tertiary_container, danger, danger_container, inverse.
 --
 -- Everything follows `style`, so callia.conf's [style] changes it too. Put a
 -- file of the same name in ~/.config/callia/lib/ to change them all.
 
 local ui = {}
+
+-- Each kind of surface: its background, what's written on it, quieter
+-- writing, and the surface a card on it takes.
+local surfaces = {
+  surface = { "surface", "on_surface", "on_variant", "container_high" },
+  container_lowest = { "container_lowest", "on_surface", "on_variant", "container_low" },
+  container_low = { "container_low", "on_surface", "on_variant", "container" },
+  container = { "container", "on_surface", "on_variant", "container_high" },
+  container_high = { "container_high", "on_surface", "on_variant", "surface" },
+  primary = { "primary", "on_primary", "on_primary", "primary_container" },
+  primary_container = { "primary_container", "on_primary_container", "on_primary_container", "primary" },
+  secondary = { "secondary", "on_secondary", "on_secondary", "secondary_container" },
+  secondary_container = { "secondary_container", "on_secondary_container", "on_secondary_container", "secondary" },
+  tertiary = { "tertiary", "on_tertiary", "on_tertiary", "tertiary_container" },
+  tertiary_container = { "tertiary_container", "on_tertiary_container", "on_tertiary_container", "tertiary" },
+  danger = { "danger", "on_danger", "on_danger", "danger_container" },
+  danger_container = { "danger_container", "on_danger_container", "on_danger_container", "danger" },
+  inverse = { "inverse", "on_inverse", "on_inverse", "inverse_primary" },
+}
+local stack = { "surface" }
+
+-- The colours for a kind of surface, or the one being built on.
+function ui.colors(kind)
+  kind = kind or stack[#stack]
+  local s = surfaces[kind]
+  if not s then error("ui: no surface called " .. tostring(kind), 2) end
+  local background, content = style[s[1]], style[s[2]]
+  local variant = style[s[3]]
+  if s[3] == s[2] then variant = callia.alpha(content, 0.78) end
+  return {
+    kind = kind, background = background, content = content, variant = variant,
+    outline = callia.alpha(content, 0.16),
+    hover = style.hover(background, content), press = style.press(background, content),
+    nested = s[4],
+  }
+end
+
+-- The kind of surface being built on.
+function ui.on() return stack[#stack] end
+
+-- Build what's on a surface of this kind: the widgets made inside build()
+-- take their colours from it. Returns what build returns.
+function ui.surface(kind, build)
+  if not surfaces[kind] then error("ui.surface: no surface called " .. tostring(kind), 2) end
+  stack[#stack + 1] = kind
+  local ok, result = pcall(build)
+  stack[#stack] = nil
+  if not ok then error(result, 0) end
+  return result
+end
 
 local function merge(t, extra)
   for k, v in pairs(extra or {}) do t[k] = v end
@@ -27,10 +92,15 @@ function ui.text(text, options)
   local weight = options.weight
   local t = {
     text, font = style.font .. (weight and (":" .. weight) or ""),
-    size = options.size or 14, color = options.color or style.on_surface,
+    size = options.size or 14, color = options.color or ui.colors().content,
   }
   options.weight, options.size, options.color = nil, nil, nil
   return Text(merge(t, options))
+end
+
+function ui.icon(name, options)
+  local t = merge({ name, size = 18, color = ui.colors().content }, options)
+  return Icon(t)
 end
 
 function ui.button(t)

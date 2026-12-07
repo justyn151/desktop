@@ -467,6 +467,7 @@ So a component can't get the design wrong by hand. In `lib/ui.lua`, each widget 
 - Text field, search bar, menus, tooltips.
 - List rows and grouped lists (one shape for the group, the selected row a pill, its neighbours following), cards, the navigation rail and bottom bar, side sheets, the scrim and modal picker for time and date.
 - Empty states (a shape, a title, a call to action).
+- Done (2026-12-07): the surface context, `ui.surface(kind, build)` (a function, since Lua builds children before their parent) with `ui.colors()` and `ui.on()`, `ui.text` and `ui.icon` taking the surface's content colour; `callia check FILE...` (colours written out, the old palette's roles; 57 in the shipped components, which 1.6 clears).
 - **The visual reference (given 2026-12-07):** a screenshot of ii-p3drovfx's sidebars (AI chat, translator, phone, dashboard), which the widgets should look like. Keep a copy beside this roadmap if it's wanted again; what it shows:
   - **Tabs:** a row of pill tabs, icon and label, on a surface-container track; the selected one a filled container pill.
   - **Sliders:** thick (about 28 px) full-width rounded bars, the filled part in primary with the icon inside its end, a thin vertical handle just past the fill, the rest a tonal track; brightness and volume stacked.

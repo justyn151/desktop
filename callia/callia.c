@@ -2,6 +2,7 @@
 #include "callia.h"
 
 #include <dirent.h>
+#include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <getopt.h>
@@ -4056,6 +4057,7 @@ static void usage(FILE *stream)
     fprintf(stream,
             "Usage: callia [-d DIRECTORY]\n"
             "       callia msg COMPONENT [WORD...]\n"
+                    "       callia check FILE...\n"
             "       callia app NAME [-d DIRECTORY]\n"
             "       callia greeter [--test | --check [-o PREVIEW.png]] [-t THEME]\n"
             "       callia --snapshot COMPONENT.lua OUT.png [-w WIDTH] [-H HEIGHT] [-s SCALE]\n"
@@ -4068,6 +4070,8 @@ static void usage(FILE *stream)
             "                        (its callia.on_message), as `callia msg launcher toggle`;\n"
             "                        with no words, succeed if COMPONENT is loaded\n"
             "  app NAME              run DIRECTORY/apps/NAME.lua, a Window, as an app of its own\n"
+                    "  check FILE...         warn where a component gets the design wrong by hand: a\n"
+                    "                        colour written out, the old palette's roles\n"
             "  greeter               the login screen, under greetd (in livia --greeter): the\n"
             "                        theme login.conf names, sandboxed, with the greeter table\n"
             "  -t, --theme THEME     the greeter's theme, a folder or an installed one's name,\n"
@@ -4090,10 +4094,94 @@ static void usage(FILE *stream)
             "  -v, --version         show the version\n");
 }
 
+/* callia check FILE...: what in a component gets the design wrong by hand,
+   as warnings with their lines: a colour written out ("#d93a3f"), and the
+   old palette's roles (theme.accent) where Material's are meant. 0 when
+   there's nothing, 1 when there is, 2 when a file can't be read. */
+static int check_files(int count, char **paths)
+{
+    static const char *const old_roles[] = {"background", "foreground", "accent", "highlight", "muted",
+                                            "selection_background", "selection_foreground", "border_active",
+                                            "border_inactive", "urgent"};
+    int status = 0;
+    for (int f = 0; f < count; ++f) {
+        FILE *file = fopen(paths[f], "r");
+        if (!file) {
+            fprintf(stderr, "callia: %s: %s\n", paths[f], strerror(errno));
+            status = 2;
+            continue;
+        }
+        char line[4096];
+        int number = 0, found = 0;
+        bool long_comment = false;
+        while (fgets(line, sizeof line, file)) {
+            ++number;
+            if (long_comment) {
+                if (strstr(line, "]]"))
+                    long_comment = false;
+                continue;
+            }
+            /* The code before a comment: "--" outside a string. */
+            char quote = 0;
+            for (char *c = line; *c; ++c) {
+                if (quote) {
+                    if (*c == '\\' && c[1])
+                        ++c;
+                    else if (*c == quote)
+                        quote = 0;
+                } else if (*c == '"' || *c == '\'') {
+                    quote = *c;
+                } else if (c[0] == '-' && c[1] == '-') {
+                    if (c[2] == '[' && c[3] == '[' && !strstr(c, "]]"))
+                        long_comment = true;
+                    *c = 0;
+                    break;
+                }
+            }
+            for (const char *c = line; (c = strchr(c, '#'));) {
+                size_t digits = strspn(c + 1, "0123456789abcdefABCDEF");
+                bool quoted = c > line && (c[-1] == '"' || c[-1] == '\'');
+                if (quoted && (digits == 3 || digits == 6 || digits == 8) && (c[1 + digits] == '"' || c[1 + digits] == '\'')) {
+                    printf("%s:%d: the colour %.*s written out: use style's roles (style.primary, style.on_surface, "
+                           "style.container, ...) so it follows the wallpaper and the mode\n",
+                           paths[f], number, (int)digits + 1, c);
+                    ++found;
+                }
+                c += 1 + digits;
+            }
+            for (const char *c = line; (c = strstr(c, "theme."));) {
+                bool word_start = c == line || !(isalnum((unsigned char)c[-1]) || c[-1] == '_');
+                const char *name = c + 6;
+                size_t n = strspn(name, "abcdefghijklmnopqrstuvwxyz_");
+                for (size_t r = 0; word_start && r < sizeof old_roles / sizeof *old_roles; ++r) {
+                    if (strlen(old_roles[r]) == n && strncmp(name, old_roles[r], n) == 0) {
+                        printf("%s:%d: theme.%s is the old palette's: style's Material roles follow the mode "
+                               "(style.on_surface, style.primary, style.outline, style.danger, ...)\n",
+                               paths[f], number, old_roles[r]);
+                        ++found;
+                    }
+                }
+                c = name + n;
+            }
+        }
+        fclose(file);
+        if (found && status == 0)
+            status = 1;
+    }
+    return status;
+}
+
 int main(int argc, char **argv)
 {
     if (getenv("CALLIA_TIMING"))
         timing_from = now_seconds();
+    if (argc >= 2 && strcmp(argv[1], "check") == 0) {
+        if (argc < 3) {
+            fprintf(stderr, "Usage: callia check FILE...\n");
+            return 2;
+        }
+        return check_files(argc - 2, argv + 2);
+    }
     if (argc >= 2 && strcmp(argv[1], "msg") == 0) {
         if (argc < 3) {
             fprintf(stderr, "Usage: callia msg COMPONENT [WORD...]\n");

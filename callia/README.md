@@ -213,6 +213,11 @@ already has the session, callia says so on stderr and leaves it be;
   Korean, then Noto. The shipped components use
   `theme.sans`; saving the file rebuilds everything with the new fonts.
 
+`callia check FILE...` warns where a component gets the design wrong by
+hand: a colour written out (`"#d93a3f"`) and the old palette's roles
+(`theme.accent`, `theme.urgent`, …), each with its line. It exits 1 when
+it found something, so it can run before a commit.
+
 `--snapshot` draws one component offscreen into a PNG, without a compositor
 (through Mesa's surfaceless EGL), and exits: for checking a component, or
 callia itself, without touching the screen. A bar anchored on both sides is
@@ -638,7 +643,11 @@ component and app again. callia ships `ui`, widgets in the shared look:
 
 | `local ui = require "ui"` | |
 |---|---|
-| `ui.text(text, { size, color, weight, ... })` | A label in `style.font` |
+| `ui.surface(kind, function() ... end)` | Build what's on a surface of this `kind`: widgets made inside take their colours from it, so the `on_` colours never cross. `kind`: `surface` (the default), `container_lowest` … `container_high`, `primary`, `primary_container`, `secondary`, `secondary_container`, `tertiary`, `tertiary_container`, `danger`, `danger_container`, `inverse`. A function because Lua builds a widget's children before the widget |
+| `ui.colors(kind)` | The colours of a kind of surface, or the one being built on: `{ background, content, variant, outline, hover, press, nested }`, `nested` the kind a card on it takes |
+| `ui.on()` | The kind of surface being built on |
+| `ui.text(text, { size, color, weight, ... })` | A label in `style.font`, in the surface's content colour |
+| `ui.icon(name, { size, color, fill, ... })` | A Material Symbol in the surface's content colour |
 | `ui.button { "Save", kind, icon, on_click, id, grow }` | A pill; `kind` is `"filled"`, `"tonal"` (default), `"danger"` or `"text"` |
 | `ui.icon_button { icon, on_click, selected, id, size }` | A round button with an icon, filled when `selected` |
 | `ui.switch { on, on_change, id }` | `on_change(new)` |

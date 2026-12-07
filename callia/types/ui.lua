@@ -5,7 +5,41 @@
 ---@class ui
 local ui = {}
 
----A label in style.font; other options are Text's properties.
+---@alias ui.SurfaceKind "surface"|"container_lowest"|"container_low"|"container"|"container_high"|"primary"|"primary_container"|"secondary"|"secondary_container"|"tertiary"|"tertiary_container"|"danger"|"danger_container"|"inverse"
+
+---@class ui.Colors
+---@field kind ui.SurfaceKind
+---@field background callia.Color
+---@field content callia.Color What's written on it
+---@field variant callia.Color Quieter writing
+---@field outline callia.Color
+---@field hover callia.Color
+---@field press callia.Color
+---@field nested ui.SurfaceKind The surface a card on it takes
+
+---Build what's on a surface of this kind: widgets made inside take their colours from it.
+---@generic T
+---@param kind ui.SurfaceKind
+---@param build fun(): T
+---@return T
+function ui.surface(kind, build) end
+
+---The colours of a kind of surface, or of the one being built on.
+---@param kind? ui.SurfaceKind
+---@return ui.Colors
+function ui.colors(kind) end
+
+---The kind of surface being built on.
+---@return ui.SurfaceKind
+function ui.on() end
+
+---A Material Symbol in the surface's content colour.
+---@param name string
+---@param options? callia.Props
+---@return callia.Widget
+function ui.icon(name, options) end
+
+---A label in style.font, in the surface's content colour; other options are Text's properties.
 ---@param text string|fun(): string
 ---@param options? callia.Props|{ weight?: string }
 ---@return callia.Widget
