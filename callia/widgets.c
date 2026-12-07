@@ -38,6 +38,16 @@ struct slide {
     unsigned generation;
 };
 
+/* A travel widget: its edges (left, top, right, bottom) last laid out, from
+   the surface's corner, and how far each is drawn from there now. */
+struct travel {
+    uint64_t name;
+    float edge[4];
+    float offset[4], velocity[4];
+    signed char lead[2]; /* Along x and y: +1 the far edge leads, -1 the near one, 0 still. */
+    unsigned generation;
+};
+
 struct Widgets {
     struct field *fields;
     size_t field_count;
@@ -49,6 +59,8 @@ struct Widgets {
     unsigned generation;
     double last;       /* When scrolls last stepped. */
     double slide_last; /* When slides did. */
+    struct travel *travels;
+    size_t travel_count, travel_capacity;
 };
 
 Widgets *widgets_new(void)
@@ -67,6 +79,7 @@ void widgets_free(Widgets *widgets)
     free(widgets->fields);
     free(widgets->scrolls);
     free(widgets->slides);
+    free(widgets->travels);
     free(widgets);
 }
 
@@ -527,6 +540,127 @@ static bool slide(Widgets *widgets, Node *node, const Node *parent, double dt)
     return moving;
 }
 
+/* Travel */
+
+static struct travel *travel_get(Widgets *widgets, uint64_t name, bool *created)
+{
+    *created = false;
+    for (size_t i = 0; i < widgets->travel_count; ++i) {
+        if (widgets->travels[i].name == name)
+            return &widgets->travels[i];
+    }
+    if (widgets->travel_count == widgets->travel_capacity) {
+        size_t capacity = widgets->travel_capacity ? widgets->travel_capacity * 2 : 8;
+        struct travel *grown = realloc(widgets->travels, capacity * sizeof *grown);
+        if (!grown)
+            return NULL;
+        widgets->travels = grown;
+        widgets->travel_capacity = capacity;
+    }
+    struct travel *travel = &widgets->travels[widgets->travel_count++];
+    *travel = (struct travel){.name = name};
+    *created = true;
+    return travel;
+}
+
+static void move_subtree(Node *node, float dx, float dy)
+{
+    for (int i = 0; i < node->child_count; ++i) {
+        Node *child = node->children[i];
+        child->x += dx, child->y += dy;
+        move_subtree(child, dx, dy);
+    }
+}
+
+/* Drawn with each edge offset from where layout put it; the children go with its middle. */
+static void travel_place(Node *node, const struct travel *travel)
+{
+    const float *o = travel->offset;
+    if (o[0] == 0 && o[1] == 0 && o[2] == 0 && o[3] == 0)
+        return;
+    float w = node->w + o[2] - o[0], h = node->h + o[3] - o[1];
+    node->x += o[0], node->y += o[1];
+    node->w = w > 0 ? w : 0, node->h = h > 0 ? h : 0;
+    move_subtree(node, (o[0] + o[2]) / 2, (o[1] + o[3]) / 2);
+}
+
+/* A widget with travel: when the one of that name was drawn elsewhere last
+   time (another parent, another size), its edges spring from there. The
+   edge it moves towards leads and the one behind follows on a softer
+   spring, so it stretches on the way and gathers up when it lands, as
+   Material 3 Expressive's indicators do. */
+static bool travel_step(Widgets *widgets, Node *node, double dt)
+{
+    bool created;
+    struct travel *travel = travel_get(widgets, node->travel, &created);
+    if (!travel)
+        return false;
+    travel->generation = widgets->generation;
+    float edge[4] = {node->x, node->y, node->x + node->w, node->y + node->h};
+    if (!created) {
+        bool moved = false;
+        for (int i = 0; i < 4; ++i) {
+            if (fabsf(edge[i] - travel->edge[i]) > 0.01f) {
+                travel->offset[i] += travel->edge[i] - edge[i];
+                moved = true;
+            }
+        }
+        if (moved) {
+            for (int axis = 0; axis < 2; ++axis) {
+                float toward = (edge[axis] + edge[axis + 2]) - (travel->edge[axis] + travel->edge[axis + 2]);
+                if (fabsf(toward) > 0.01f)
+                    travel->lead[axis] = toward > 0 ? 1 : -1;
+            }
+        }
+    }
+    memcpy(travel->edge, edge, sizeof edge);
+
+    AnimSpec spec = node->anim && node->anim->travel.kind != ANIM_NONE
+                        ? node->anim->travel
+                        : (AnimSpec){.kind = ANIM_SPRING, .stiffness = 520, .damping = 38};
+    if (spec.kind != ANIM_SPRING) /* An ease: a stiff spring, as for slides. */
+        spec = (AnimSpec){.kind = ANIM_SPRING, .stiffness = 400, .damping = 40};
+    /* The trailing edge on a spring about half as stiff, damped alike. */
+    AnimSpec trail = spec;
+    trail.stiffness = spec.stiffness * 0.45f;
+    trail.damping = spec.damping * sqrtf(0.45f);
+
+    bool moving = false;
+    for (int i = 0; i < 4; ++i) {
+        if (travel->offset[i] == 0 && travel->velocity[i] == 0)
+            continue;
+        int axis = i % 2;
+        bool far = i >= 2, leads = travel->lead[axis] == 0 || (travel->lead[axis] > 0) == far;
+        moving |= spring_step(&travel->offset[i], &travel->velocity[i], 0, leads ? spec : trail, dt);
+    }
+    if (!moving)
+        travel->lead[0] = travel->lead[1] = 0;
+    travel_place(node, travel);
+    return moving;
+}
+
+static void travel_again(Widgets *widgets, Node *node)
+{
+    if (node->ghost)
+        return;
+    if (node->travel) {
+        for (size_t i = 0; i < widgets->travel_count; ++i) {
+            if (widgets->travels[i].name == node->travel) {
+                travel_place(node, &widgets->travels[i]);
+                break;
+            }
+        }
+    }
+    for (int i = 0; i < node->child_count; ++i)
+        travel_again(widgets, node->children[i]);
+}
+
+void widgets_travel_again(Widgets *widgets, Node *root)
+{
+    if (widgets->travel_count)
+        travel_again(widgets, root);
+}
+
 /* A Scroll of items: the rows in view now or on the way are all built. */
 static bool rows_built(const Widgets *widgets, const Node *node)
 {
@@ -563,6 +697,8 @@ static int after(Widgets *widgets, Node *node, const Node *parent, double dt, do
         settle_input(widgets, node, scale);
     if (parent && node->anim && node->anim->position.kind != ANIM_NONE && slide(widgets, node, parent, dt))
         result |= WIDGETS_MOVING;
+    if (node->travel && travel_step(widgets, node, dt))
+        result |= WIDGETS_MOVING;
     for (int i = 0; i < node->child_count; ++i)
         result |= after(widgets, node->children[i], node, dt, scale);
     return result;
@@ -582,6 +718,12 @@ int widgets_after_layout(Widgets *widgets, Node *root, double now, double scale)
             widgets->slides[kept++] = widgets->slides[i];
     }
     widgets->slide_count = kept;
+    kept = 0;
+    for (size_t i = 0; i < widgets->travel_count; ++i) {
+        if (widgets->travels[i].generation == widgets->generation)
+            widgets->travels[kept++] = widgets->travels[i];
+    }
+    widgets->travel_count = kept;
     return result;
 }
 

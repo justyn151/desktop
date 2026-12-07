@@ -133,6 +133,7 @@ typedef struct {
     float enter[PROP_COUNT][4], exit[PROP_COUNT][4];
     uint32_t has_enter, has_exit; /* Bits by prop. */
     AnimSpec position; /* How it slides when its place changes; ANIM_NONE: it jumps. */
+    AnimSpec travel;   /* How a travel widget's edges spring; ANIM_NONE: the default. */
 } NodeAnim;
 
 /* hovered = { ... } and pressed = { ... } as plain values: kept with the
@@ -287,6 +288,9 @@ struct Node {
     bool ghost_done;         /* Its exit has played: not drawn either. */
     float ghost_x, ghost_y;  /* Where it was, from its parent's corner. */
     float shift_x, shift_y;  /* Drawn this far from its place as it slides to a new one. */
+    /* travel = "name": one thing wherever the build puts it. Its edges spring
+       from where the widget of that name was drawn last, in any parent. */
+    uint64_t travel;         /* Hash of the name; 0: none. */
 
     /* Layout output, logical pixels relative to the surface. */
     float x, y, w, h;
@@ -417,6 +421,8 @@ bool widgets_before_layout(Widgets *widgets, Node *root, const AnimStore *anims,
 /* After layout: scrolls kept in range and following, Inputs scrolled to
    their cursor, widgets that changed places slide. WIDGETS_* bits. */
 int widgets_after_layout(Widgets *widgets, Node *root, double now, double scale);
+/* After a second layout: travel widgets drawn where their springs are again, without stepping them. */
+void widgets_travel_again(Widgets *widgets, Node *root);
 /* The focused widget's key (an Input, or a widget with on_click Tab
    went to), or 0. */
 uint64_t widgets_focus(const Widgets *widgets);

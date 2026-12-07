@@ -1917,7 +1917,7 @@ static const char *const common_keys[] = {
     "shadow", "translate_x", "translate_y", "scale", "rotation", "skew_x", "skew_y", "tilt", "perspective",
     "reveal", "reveal_x", "reveal_y", "origin_x", "origin_y", "animate", "enter", "exit", "on_click",
     "on_scroll", "on_hover", "on_press", "on_release", "on_key", "on_mods", "on_drag", "cursor", "hovered", "pressed",
-    "shape", "border_dash", NULL};
+    "shape", "border_dash", "travel", NULL};
 static const char *const text_keys[] = {"text",   "font",  "size",      "color",      "bold",    "italic",
                                         "weight", "stretch", "round",   "axes",       "markup",     "wrap",    "max_lines",
                                         "link_color", "on_link", NULL};
@@ -2182,10 +2182,16 @@ static void read_anim(Script *script, int t, Node *node)
                 lua_pop(L, 1);
                 continue;
             }
+            if (name && strcmp(name, "travel") == 0) {
+                /* Not a property either: how travel's edges spring. */
+                anim->travel = spec_value(script, "animate");
+                lua_pop(L, 1);
+                continue;
+            }
             int prop = name ? prop_index(name) : -1;
             if (prop < 0)
                 fail(script, "animate", "%s isn't something that animates: %s", name ? name : "a number",
-                     "position, width, height, opacity, translate_x, translate_y, scale, rotation, skew_x, skew_y, "
+                     "position, travel, width, height, opacity, translate_x, translate_y, scale, rotation, skew_x, skew_y, "
                      "tilt, reveal, radius, border, background, color, border_color, and an Arc's from and to");
             anim->spec[prop] = spec_value(script, "animate");
             lua_pop(L, 1);
@@ -2386,6 +2392,8 @@ static Color theme_color(const Theme *theme, const char *name)
     return (Color){(rgb >> 16 & 0xff) / 255.0f, (rgb >> 8 & 0xff) / 255.0f, (rgb & 0xff) / 255.0f, 1};
 }
 
+static uint64_t hash_bytes(uint64_t hash, const void *data, size_t length);
+
 static void read_common(Script *script, int t, Node *node)
 {
     node->width = node->base_width = number_field(script, t, "width", -1, 0, 16384);
@@ -2460,6 +2468,15 @@ static void read_common(Script *script, int t, Node *node)
     node->reveal_y = number_field(script, t, "reveal_y", 0.5, -10, 10);
     node->origin_x = number_field(script, t, "origin_x", 0.5, -10, 10);
     node->origin_y = number_field(script, t, "origin_y", 0.5, -10, 10);
+    int travel = field(script, t, "travel");
+    if (travel == LUA_TSTRING) {
+        size_t length;
+        const char *name = lua_tolstring(L, -1, &length);
+        node->travel = hash_bytes(0x7a5e11e57a5e11e5ull, name, length) | 1; /* Never 0. */
+    } else if (travel != LUA_TNIL) {
+        fail(script, "travel", "expected a name, got %s", lua_typename(L, travel));
+    }
+    lua_pop(L, 1);
     read_shadow(script, t, node);
     read_anim(script, t, node);
     read_events(script, t, node);

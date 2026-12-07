@@ -442,6 +442,7 @@ Every widget:
 | `tilt`, `perspective` | Turned by degrees (±85) about the vertical axis, in perspective: the near edge grows. `perspective` is the eye's distance, 1000 by default |
 | `reveal`, `reveal_x`, `reveal_y` | 0 to 1: shows only a circle that grows from (`reveal_x`, `reveal_y`), fractions of the widget (the center by default), until at 1 it covers it; with `enter = { reveal = 0 }` it opens as a growing circle |
 | `id` | A name that keeps a widget's animation when its place changes, as in a list |
+| `travel` | A name that makes the widget one thing wherever a build puts it: when the widget of that name was drawn elsewhere (in another parent, at another size), its edges spring from there. See [Animation](#animation) |
 | `animate`, `enter`, `exit` | See [Animation](#animation) |
 
 `Text`: `text` (or the first entry), `font` (a fontconfig pattern, default
@@ -820,6 +821,22 @@ leaves out plays it too, in the place it was, before it goes.
 `animate = { position = spring {} }` slides a widget from where it was to
 where a build puts it, as rows in a filtered list close up; children of a
 `List` do this by default.
+
+`travel = "name"` is for one thing that moves between parents, as a
+selection indicator does: build it inside whichever item is chosen, and
+when the choice changes it travels from the old item to the new one
+instead of jumping. Each edge springs on its own: the edge it moves towards
+leads and the one behind follows on a softer spring, so it stretches on the
+way and gathers up as it lands (Material 3 Expressive's indicators). Its
+children go with its middle. `animate = { travel = spring { ... } }` sets
+the leading edge's spring (stiffness 520, damping 38 by default). One
+widget of a name at a time on a surface; a name that's gone for a frame
+starts afresh where it next appears.
+
+```lua
+-- In each option of a row of choices:
+chosen and Box { travel = "theme:indicator", self = "stretch", radius = 16, background = style.primary } or nil,
+```
 
 ## How it draws
 

@@ -96,7 +96,8 @@ function Wave(t) end
 ---@field reveal_x? number|fun(): number
 ---@field reveal_y? number|fun(): number
 ---@field id? string|number Keeps a widget's animation when its place changes; the target of callia.focus
----@field animate? callia.Motion|table<string, callia.Motion> Every property, or by property (`position` slides it between places)
+---@field travel? string One thing wherever it's built: its edges spring from where the widget of this name was drawn last, in any parent (a selection indicator)
+---@field animate? callia.Motion|table<string, callia.Motion> Every property, or by property (`position` slides it between places, `travel` sets travel's spring)
 ---@field enter? callia.Looks Where it comes in from
 ---@field exit? callia.Looks Where it leaves to
 ---@field hovered? callia.Looks While the pointer is over it

@@ -442,12 +442,21 @@ function ui.segmented(t)
         end
         return true
       end,
-      height = 32, padding = { 0, 14 }, radius = style.round(16), cursor = "pointer",
-      background = chosen and style.primary or style.clear,
+      height = 32, radius = style.round(16), cursor = "pointer", align = "center",
+      background = style.clear,
       hovered = not chosen and { background = callia.alpha(style.on_surface, 0.08) } or nil,
       animate = { background = style.soft },
       on_click = function() if t.on_change and not chosen then t.on_change(option[1]) end end,
-      ui.text(option[2], { size = 13, weight = "semibold", color = chosen and style.on_primary or style.on_surface }),
+      -- One indicator for the group: built in whichever option is chosen, it
+      -- travels there from the last one, stretching on the way.
+      chosen and Box { travel = (t.id or "segmented") .. ":indicator", self = "stretch",
+                       radius = style.round(16), background = style.primary } or nil,
+      -- An id of its own: the indicator before it comes and goes, and the
+      -- label's colour has to turn as the indicator arrives, not at once.
+      Box { id = id_of(option) .. ":label", padding = { 0, 14 },
+            ui.text(option[2], { size = 13, weight = "semibold",
+                                 color = chosen and style.on_primary or style.on_surface,
+                                 animate = { color = ease { duration = 0.3, curve = "in-out" } } }) },
     }
   end
   return Row { id = t.id, padding = 4, gap = 2, radius = style.round(20), background = style.container_high, items }

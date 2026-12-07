@@ -643,8 +643,10 @@ static bool surface_layout(struct surface *surface)
     tree_layout(root, width, height, scale);
     if (surface->widgets) {
         int result = widgets_after_layout(surface->widgets, root, now, scale);
-        if (result & WIDGETS_RELAYOUT)
+        if (result & WIDGETS_RELAYOUT) {
             tree_layout(root, width, height, scale);
+            widgets_travel_again(surface->widgets, root);
+        }
         moving |= result & WIDGETS_MOVING;
         if (result & WIDGETS_ROWS)
             surface->rows_wanted = true; /* Built on the loop's next turn, not in the middle of a frame. */
