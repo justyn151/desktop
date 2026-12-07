@@ -228,7 +228,7 @@ Progress and deviations (2026-12-05):
 
 ## 0.8: Polish
 
-- Several outputs: components per output or on the focused one, outputs coming and going.
+- Several outputs: components per output or on the focused one, outputs coming and going. Done (2026-12-07), checked headless on livia: two outputs at scales 1 and 2 each get a bar built for its own `screen`, sharp at its scale; the wallpaper covers each at its size; the launcher opens on the focused one only; turning the second output off and on in livia.conf's `[monitor]` twice closes its surfaces and brings them back, callia running throughout. A real external monitor is still a hand check.
 - `callia --defaults`, a reference of every widget, property and service in `callia/README.md`, type annotations for lua-language-server.
 - Measuring: memory against the programs it replaced, startup time, frame times.
 - Done: the shared style (2026-12-05). `lib/style.lua`, embedded, runs before every component and makes `style` from the palette and `callia.conf`'s new `[style]` (glass, tint, opacity, roundness, danger): the colours, edges, shadows, motion, radii by roundness, button kinds and the bar's frost. Every shipped component reads it, so `glass = false` or `roundness = 0` changes them all. Glass stays on the bar only; glass over windows is still the open choice below.
