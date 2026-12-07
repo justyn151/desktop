@@ -402,6 +402,8 @@ Done in livia (2026-12-06):
 
 ## Later, not scheduled
 
+- **Let the NVIDIA GPU sleep** (found 2026-12-07, left for later the same day: the laptop runs plugged in). livia holds it open (`/dev/nvidia0`, `renderD129`, card0 for its DP-2 port), so it never powers down. Open it only while an output on it is connected, or render on the Intel GPU and hand that output's frames across.
+
 Extensions and effects. None of these count toward the 5,000 lines; each goes in its own files, or in callia.
 
 - **Alt + Tab:** a switcher for recently used windows with thumbnails, in both modes, drawn by callia (the accordion switcher in callia's roadmap, "After 1.0"). The compositor's part: the windows in most-recently-used order and thumbnails through `ext-foreign-toplevel-image-capture-source`. Tiling mode takes after niri's recent-windows switcher, floating mode after Windows' Alt + Tab.
