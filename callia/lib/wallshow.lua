@@ -6,30 +6,23 @@
 --                                        a change plays (fit: the mode's
 --                                        own unless given)
 --
--- How a change plays is callia.conf's [wallpaper] transition, each from
--- the new one's subject (rembg's cut-out, or the middle without it): ink
--- (its lines sketched, its subject, then blots), dust (the subject flashes
--- white, grains gather from it and settle), sketch (the subject outlined,
--- inked, painted; then the old one folds away), pencil (a sheet sweeps
--- across: pencil on paper, flat paint, the picture), cutout (the subject
--- traced, filled flat, then pictured; a dark slab brings the background),
--- or random (the default: another each time). Between modes that don't
--- both fill the screen it fades.
+-- How a change plays is callia.conf's [wallpaper] transition: one of
+-- lib/transitions.lua's (the subject's: ink, dust, sketch, pencil, cutout;
+-- the simple ones: fade, wipe, iris, blinds, pixels, shatter, burn, swirl,
+-- zoom, glitch, tiles, ripple), a family (subject or simple: another of it
+-- each time) or random (the default: another of any each time). Between
+-- modes that don't both fill the screen it fades.
 
 local conf = require "conf"
+local transitions = require "transitions"
 
 local wallshow = {}
 
-wallshow.kinds = { "ink", "dust", "sketch", "pencil", "cutout" }
-local seconds = { ink = 2.6, dust = 2.8, sketch = 3.2, pencil = 2.8, cutout = 2.6 }
 local fade = 0.45
+local function seconds(kind) local t = transitions.by_name[kind] return t and t.seconds or 2.6 end
 
 local function chosen(last)
-  local want = conf.get("wallpaper", "transition", "random")
-  if seconds[want] then return want end
-  local pick
-  repeat pick = wallshow.kinds[math.random(#wallshow.kinds)] until pick ~= last or #wallshow.kinds < 2
-  return pick
+  return transitions.pick(conf.get("wallpaper", "transition", "random"), last)
 end
 
 -- What was there before a change, kept until the new one has taken over.
@@ -48,7 +41,7 @@ end })
 local done
 local function finish(kind)
   if done then done:stop() end
-  done = callia.after(seconds[kind] + 0.1, function() kept.value = "" end)
+  done = callia.after(seconds(kind) + 0.1, function() kept.value = "" end)
 end
 if kept.value ~= "" then finish(kept.value:match("|([^|]*)$") or "ink") end
 callia.on_change(function() return (wallpaper.image or "") .. "|" .. wallpaper.mode end, function(_, before)
@@ -76,7 +69,7 @@ local function picture(shown, old, fit)
     map = plays and wallpaper.map or nil,
     transition = plays and kind or nil,
     enter = old and (plays and { progress = 0 } or { opacity = 0 }) or nil,
-    animate = plays and { progress = ease { duration = seconds[kind], curve = "linear" } } -- Each paces its own phases.
+    animate = plays and { progress = ease { duration = seconds(kind), curve = "linear" } } -- Each paces its own phases.
       or { opacity = ease { duration = fade, curve = "out" } },
   }
 end

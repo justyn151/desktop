@@ -19,6 +19,7 @@ local conf = require "conf"
 local widgets = require "widgets"
 local layout = require "layout"
 local wallshow = require "wallshow"
+local transitions = require "transitions"
 local presets = require "presets"
 
 -- Kept when the components run again, as a new wallpaper's colours or a
@@ -574,19 +575,23 @@ local function wall_row(pair) -- At the top: the same function each build.
   return Row { gap = 8, height = 96, wall_tile(pair[1]), pair[2] and wall_tile(pair[2]) or Box { width = 0, grow = 1 } }
 end
 
--- How the next wallpaper comes in: a chip each, in two rows of three.
-local TRANSITIONS = { { "random", "Any", "shuffle" }, { "ink", "Ink", "water_drop" }, { "dust", "Dust", "grain" },
-                      { "sketch", "Sketch", "draw" }, { "pencil", "Pencil", "edit" }, { "cutout", "Cutout", "content_cut" } }
+-- How the next wallpaper comes in: the family (any, the subject's, the
+-- simple ones), then a chip for each of the family's, in rows of three. A
+-- chip picks that one; clicked again, it's back to any of the family.
+local FAMILIES = { { "random", "Any" }, { "subject", "Subject" }, { "simple", "Simple" } }
 local function transition_chips()
   local value = conf.get("wallpaper", "transition", "random")
-  local rows = {}
-  for i = 1, #TRANSITIONS, 3 do
+  local family = transitions.family(value)
+  local function set(v) conf.set(conf.path, "wallpaper", "transition", v) end
+  local rows = { ui.segmented { id = "tr:family", value = family, options = FAMILIES, small = true, on_change = set } }
+  local list = transitions[family] or {}
+  for i = 1, #list, 3 do
     local row = { gap = 6 }
-    for j = i, i + 2 do
-      local t = TRANSITIONS[j]
+    for j = i, math.min(i + 2, #list) do
+      local t = list[j]
       row[#row + 1] = ui.chip { id = "tr:" .. t[1], t[2], icon = value ~= t[1] and t[3] or nil,
                                 selected = value == t[1],
-                                on_click = function() conf.set(conf.path, "wallpaper", "transition", t[1]) end }
+                                on_click = function() set(value == t[1] and family or t[1]) end }
     end
     rows[#rows + 1] = Row(row)
   end

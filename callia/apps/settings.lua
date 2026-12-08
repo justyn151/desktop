@@ -14,6 +14,7 @@
 
 local ui = require "ui"
 local conf = require "conf"
+local transitions = require "transitions"
 
 local home = os.getenv("HOME") or ""
 local function xdg(variable, fallback)
@@ -752,6 +753,7 @@ local function selection()
 end
 
 local wallpaper_menu = state(false)
+local transition_menu = state(false)
 
 local function wallpaper_page()
   return {
@@ -789,12 +791,31 @@ local function wallpaper_page()
         }
       end,
       choice_row { id = "transition", title = "Changing it", icon = icons.transition,
-                   info = "How one wallpaper becomes the next when both fill the screen, each starting from the new one's subject (cut out by rembg when it's installed, or the middle): ink sketches its lines, then spreads it in blots; dust flashes the subject white and gathers the picture from grains; sketch outlines the subject, inks and paints it, then folds the old one away; pencil sweeps a sheet across, pencil on paper, then paint; cutout traces the subject, fills it flat, then a dark slab brings in the background. Random takes another each time.",
+                   info = "How one wallpaper becomes the next when both fill the screen. The ones from the subject start from the new wallpaper's subject (cut out by rembg when it's installed, or the middle) and play in phases over about three seconds. The simple ones use the two pictures alone and take about a second. Any, or a family, takes another each time; the next row picks one.",
                    subtitle = "How the next one comes in",
-                   options = { { "random", "Random" }, { "ink", "Ink" }, { "dust", "Dust" }, { "sketch", "Sketch" },
-                               { "pencil", "Pencil" }, { "cutout", "Cutout" } },
-                   value = function() return get("callia", "wallpaper", "transition", "random") end,
+                   options = { { "random", "Any" }, { "subject", "From the subject" }, { "simple", "Simple" } },
+                   value = function() return transitions.family(get("callia", "wallpaper", "transition", "random")) end,
                    set = function(v) set("callia", "wallpaper", "transition", v) end },
+      function()
+        local value = get("callia", "wallpaper", "transition", "random")
+        local family = transitions.family(value)
+        if family == "random" then return nil end
+        local one = transitions.by_name[value]
+        local items = { { "Another each time", icon = "shuffle", selected = not one,
+                          on_click = function() set("callia", "wallpaper", "transition", family) end }, "-" }
+        for _, t in ipairs(transitions[family]) do
+          items[#items + 1] = { t[2], icon = t[3], selected = one and one.name == t[1],
+                                trailing = string.format("%.1f s", t[4]),
+                                on_click = function() set("callia", "wallpaper", "transition", t[1]) end }
+        end
+        return ui.row {
+          id = "transition-one", title = "Which one", leading = one and one.icon or "shuffle",
+          subtitle = one and (one.label .. ": " .. one.what) or "Another of them each time",
+          trailing = ui.split_button { one and one.label or "Any of them", id = "transition-one:split",
+                                       open = transition_menu, menu_width = 240, items = items,
+                                       on_click = function() transition_menu.value = not transition_menu.value end },
+        }
+      end,
       field_row { id = "background", title = "Background", icon = icons.colour, width = 120,
                   subtitle = "Around a fitted or centred one, as #353535",
                   value = function() return get("wall", "wallpaper", "background", "#353535") end,

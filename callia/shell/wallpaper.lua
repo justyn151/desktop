@@ -5,9 +5,10 @@
 --
 -- Modes, as in wall.conf: fill (cover the output, cut to it), fit (all of
 -- it, on the background), stretch, center (at its own size), solid (only
--- the background). A change plays one of the transitions in
--- lib/wallshow.lua (ink, dust, shards, static), as [wallpaper] transition
--- says.
+-- the background). A change plays one of lib/transitions.lua's (ink,
+-- dust, sketch, pencil and cutout from the subject; fade, wipe and ten
+-- more simple ones), as [wallpaper] transition says, through
+-- lib/wallshow.lua.
 --
 -- A right-click on it opens the desktop's menu (lib/deskmenu.lua):
 -- wallpapers, colours, the editor, a new widget, Settings.

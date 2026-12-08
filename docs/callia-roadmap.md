@@ -649,6 +649,22 @@ On 1.7's edit mode and 1.7.1's split. Where things are, decided by the user:
   - Not done: switching style morphs the ends only as far as a rerun's enter animation goes (the bar slides in again in its new shape), not a true morph between round ends and fillets; a module dragged off the bar isn't drawn outside the bar's surface while held; latch with glass is solid.
   - Left: the hand checks on the laptop (dragging with a real pointer, each style on each edge with the dock beside it, a restart keeping a dragged layout, the framed corners on the panel).
 
+### 1.7.3: The wallpaper, again (asked 2026-12-09)
+
+After a look through [skwd-wall](https://github.com/liixini/skwd-wall), a wallpaper manager with 44 transitions in six families (fade, wipe, warp, break up, sand, staged "studio" pieces) and seven picker styles (slices, depth, geometric, wall, sandy, card hand, collection). Like ii-p3drovfx above, **it's a reference for ideas, not a source:** our shaders and layouts are our own, written for callia's renderer. Where we stood: five transitions, all from the subject (ink, dust, sketch, pencil, cutout, about 3 s each, with a fade where they can't play), and one picker style, the accordion, which is close to skwd-wall's slices.
+
+In this order:
+
+1. **Simple transitions.** A second family beside the subject's: short (about 1 s), from the two pictures alone, so they need no map and play the moment a wallpaper is set. `[wallpaper] transition` takes a name, a family (`subject`, `simple`: another of it each time) or `random` (another of any). Settings and the editor's Wallpaper panel choose the family, then one of it.
+   - Done (2026-12-09): twelve, in the shader beside the subject's (`render.c`'s `fragment_simple1` to `3`, kinds 5 to 16): fade, wipe, iris, blinds, pixels, shatter, burn, swirl, zoom, glitch, tiles, ripple. `lib/transitions.lua` names both families with their lengths, icons and a line each; `lib/wallshow.lua` picks from it. Settings: the family as a segmented row, then "Which one" (a split button whose menu lists the family with each one's length, or another each time); the editor's panel: the family, then the family's chips. Checked headless on livia (GLES on the Intel GPU): each of the twelve captured through its run, Settings' rows and the editor's chips on each family.
+   - Left: the hand check on the laptop (each one at the real size and refresh rate, the frosted bar following each).
+2. **A second picker style: a wall.** A justified grid of thumbnails (rows of equal height, each wallpaper at its own aspect), scrolling down, for folders too big for the accordion's dozen at a time. The same colour dots, search and keys, with up and down moving between rows. `[wallpapers] style = accordion | wall`, and a switch in the picker's header.
+3. **A showpiece style, one of** (the user's choice when it starts): *depth*, cards stacked going back into the screen, the selected one at the front and the rest stepping away behind it; or *card hand*, a fan of cards held at the bottom of the screen, dealt out and in when the page turns.
+4. **Transition settings:** a duration of your own beside each one's, and a preview in Settings that loops the chosen one on two thumbnails while the page shows.
+5. **Later, the heavy ones:** sand, every pixel a grain flying along a path into the new picture (a particle pass in `render.c`, drawing a point per grain from the two pictures, not a per-pixel trick like dust); once it exists, a *sandy* picker style whose cards change in sand. And a card flip: a card in the picker turning over to show its details (name, size, folder, colours) on the back.
+
+Not planned from it: browsing Steam Workshop or Wallhaven, schedules and playlists, search by description, wallpapers per workspace.
+
 ### 1.8: Glass, blur and the overview, with livia
 
 - Blur behind callia's surfaces in livia (dual Kawase, chosen by the layer's namespace or a protocol of livia's own), so the glass of 0.8's shared style can go on the cards, panels and launcher over windows. The bar's frost keeps working where livia doesn't blur.

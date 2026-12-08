@@ -134,7 +134,7 @@ function Wave(t) end
 ---@field previous? string|fun(): string? The image a transition starts from
 ---@field map? string|fun(): string? wallpaper.map's kind of image, for the transition
 ---@field progress? number|fun(): number 0 to 1, the transition from previous
----@field transition? "ink"|"dust"|"sketch"|"pencil"|"cutout" How the transition from previous plays (ink needs map)
+---@field transition? "ink"|"dust"|"sketch"|"pencil"|"cutout"|"fade"|"wipe"|"iris"|"blinds"|"pixels"|"shatter"|"burn"|"swirl"|"zoom"|"glitch"|"tiles"|"ripple" How the transition from previous plays (ink needs map)
 --- Arc
 ---@field from? number|fun(): number Fractions of the turn from the top, clockwise
 ---@field to? number|fun(): number

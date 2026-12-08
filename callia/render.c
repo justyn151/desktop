@@ -242,7 +242,8 @@ static const char fragment_source[] =
     "uniform vec4 u_new_uv;\n"
     "uniform vec4 u_old_uv;\n"
     "uniform float u_progress;\n"
-    /* Which transition: 0 ink, 1 dust, 2 shards, 3 static; negative when
+    /* Which transition: 0 ink, 1 dust, 2 sketch, 3 pencil, 4 cutout (from
+       the subject), 5 to 16 the simple ones (fade to ripple); negative when
        there's no map (its subject isn't known). */
     "uniform float u_kind;\n"
     "float rounded(vec2 at, vec4 rect, vec4 radius) {\n"
@@ -514,6 +515,155 @@ static const char fragment_transition2[] =
     "    return mix(col, painted, smoothstep(-0.002, 0.002, dist));\n"
     "}\n";
 
+/* The simple transitions: short, from the pictures alone, no subject. Each
+   eases its own progress. */
+static const char fragment_simple1[] =
+    "float tease(float x) { x = clamp(x, 0.0, 1.0); return x * x * (3.0 - 2.0 * x); }\n"
+    "vec2 taspect(vec2 size) { return vec2(size.x / max(size.y, 1.0), 1.0); }\n"
+    /* Past the edges, the picture mirrored rather than its last pixels smeared. */
+    "vec2 tmirror(vec2 q) { return 1.0 - abs(1.0 - mod(q, 2.0)); }\n"
+    "vec2 trot(vec2 c, float a) { float s = sin(a), k = cos(a); return vec2(k * c.x - s * c.y, s * c.x + k * c.y); }\n"
+/* Fade: one into the other, both drifting in a little. */
+    "vec3 s_fade(vec2 f, float P) {\n"
+    "    float e = tease(P);\n"
+    "    return mix(told(0.5 + (f - 0.5) / (1.0 + 0.04 * e)).rgb, tnew(0.5 + (f - 0.5) / (1.04 - 0.04 * e)).rgb, e);\n"
+    "}\n"
+/* Wipe: a slanted soft edge crosses from the left, shading the old one ahead of it. */
+    "vec3 s_wipe(vec2 f, vec2 size, float P) {\n"
+    "    float a = size.x / max(size.y, 1.0);\n"
+    "    float x = f.x * a + (1.0 - f.y) * 0.3, soft = 0.05;\n"
+    "    float edge = mix(-soft, a + 0.3 + soft, tease(P));\n"
+    "    float m = 1.0 - smoothstep(edge - soft, edge + soft, x);\n"
+    "    float shade = 1.0 - 0.4 * exp(-max(x - edge, 0.0) * 12.0) * smoothstep(0.0, 0.1, P);\n"
+    "    return mix(told(f).rgb * shade, tnew(f).rgb, m);\n"
+    "}\n"
+/* Iris: a circle opens from the middle with a light rim, the new one settling inside it. */
+    "vec3 s_iris(vec2 f, vec2 size, float P) {\n"
+    "    vec2 a = taspect(size);\n"
+    "    float d = length((f - 0.5) * a), e = tease(P);\n"
+    "    float r = e * (length(0.5 * a) + 0.03), w = 1.5 / max(size.y, 1.0);\n"
+    "    float m = 1.0 - smoothstep(r - w, r + w, d);\n"
+    "    vec3 nw = tnew(0.5 + (f - 0.5) * (0.92 + 0.08 * e)).rgb;\n"
+    "    float rim = exp(-(d - r) * (d - r) * 10000.0) * step(0.001, P) * (1.0 - e);\n"
+    "    return mix(mix(told(f).rgb * (1.0 - 0.3 * e), nw, m), vec3(1.0), rim * 0.5);\n"
+    "}\n"
+/* Blinds: upright slats turn over one after another from the left. */
+    "vec3 s_blinds(vec2 f, float P) {\n"
+    "    float n = 9.0, i = floor(f.x * n), u = fract(f.x * n);\n"
+    "    float t = tease((P - i / n * 0.4) / 0.6);\n"
+    "    float w = abs(cos(t * 3.14159265));\n"
+    "    float c = (u - 0.5) / max(w, 0.001);\n"
+    "    vec2 q = vec2((i + 0.5 + c) / n, f.y);\n"
+    "    vec3 col = mix(told(q).rgb, tnew(q).rgb, step(0.5, t)) * (0.5 + 0.5 * w);\n"
+    "    return mix(vec3(0.02), col, step(abs(c), 0.5));\n"
+    "}\n"
+/* Pixels: the old one breaks into ever larger squares, and the new one
+   comes back out of them. */
+    "vec3 s_pixels(vec2 f, vec2 size, float P) {\n"
+    "    float k = 1.0 - abs(2.0 * P - 1.0);\n"
+    "    float cell = exp2(floor(k * 6.5)) * max(size.y / 1080.0, 0.5);\n"
+    "    vec2 g = cell / size;\n"
+    "    vec2 q = mix(f, (floor(f / g) + 0.5) * g, step(1.5, cell));\n"
+    "    return mix(told(q).rgb, tnew(q).rgb, smoothstep(0.42, 0.58, P));\n"
+    "}\n";
+
+static const char fragment_simple2[] =
+/* Shatter: the old one cracks into cells that shrink away, from the middle
+   out and in no order, each edged in light as it goes. */
+    "vec3 s_shatter(vec2 f, vec2 size, float P) {\n"
+    "    vec2 a = taspect(size) * 7.0;\n"
+    "    vec3 v = cells(f * a);\n"
+    "    float delay = hash12(v.xy * 1.7) * 0.32 + length(v.xy / a - 0.5) * 0.36;\n"
+    "    float t = clamp((P - delay) / 0.32, 0.0, 1.0);\n"
+    "    float inset = mix(-0.05, 0.9, tease(t));\n"
+    "    float keep = smoothstep(inset - 0.012, inset + 0.012, v.z) * step(t, 0.999);\n"
+    "    vec3 col = mix(tnew(f).rgb, told(f).rgb * (1.0 - 0.35 * t), keep);\n"
+    "    float edge = (1.0 - smoothstep(0.0, 0.025, abs(v.z - inset))) * step(0.001, t) * (1.0 - t);\n"
+    "    return mix(col, vec3(1.0), edge * 0.6);\n"
+    "}\n"
+/* Burn: the old one burns away in noisy patches with a glowing edge. */
+    "vec3 s_burn(vec2 f, vec2 size, float P) {\n"
+    "    vec2 a = taspect(size);\n"
+    "    float n = vnoise(f * a * 4.0) * 0.6 + vnoise(f * a * 11.0) * 0.3 + vnoise(f * a * 31.0) * 0.1;\n"
+    "    float d = mix(-0.08, 1.08, P) - n;\n"
+    "    float glow = exp(-abs(d) * 60.0) * step(0.001, P) * (1.0 - step(0.999, P));\n"
+    "    vec3 col = mix(told(f).rgb, tnew(f).rgb, smoothstep(-0.004, 0.004, d));\n"
+    "    return col + vec3(1.0, 0.55, 0.2) * glow * 0.9;\n"
+    "}\n"
+/* Swirl: the old one twists away around the middle, and the new one
+   untwists into place. */
+    "vec3 s_swirl(vec2 f, vec2 size, float P) {\n"
+    "    vec2 a = taspect(size);\n"
+    "    vec2 c = (f - 0.5) * a;\n"
+    "    float e = tease(P), k = 1.0 - smoothstep(0.0, 0.9, length(c));\n"
+    "    vec2 co = trot(c, e * 4.0 * k) / a + 0.5, cn = trot(c, -(1.0 - e) * 4.0 * k) / a + 0.5;\n"
+    "    return mix(told(tmirror(co)).rgb, tnew(tmirror(cn)).rgb, smoothstep(0.3, 0.7, P));\n"
+    "}\n"
+/* Zoom: the old one rushes towards you, blurring, and the new one comes
+   out of the blur. */
+    "vec3 s_zoom(vec2 f, float P) {\n"
+    "    float e = tease(P), m = smoothstep(0.35, 0.65, P);\n"
+    "    float so = 1.0 + 0.5 * e * e, sn = 1.0 + 0.5 * (1.0 - e) * (1.0 - e);\n"
+    "    float b = 0.1 * sin(3.14159265 * P);\n"
+    "    vec3 acc = vec3(0.0);\n"
+    "    for (int i = 0; i < 8; i++) {\n"
+    "        vec2 d = (f - 0.5) * (1.0 - b * float(i) / 7.0);\n"
+    "        acc += mix(told(0.5 + d / so).rgb, tnew(0.5 + d / sn).rgb, m);\n"
+    "    }\n"
+    "    return acc / 8.0;\n"
+    "}\n";
+
+static const char fragment_simple3[] =
+/* Glitch: bands of the picture jump sideways with their colours split,
+   flickering between the two until the new one holds. */
+    "vec3 s_glitch(vec2 f, float P) {\n"
+    "    float k = sin(3.14159265 * P), tick = floor(P * 24.0);\n"
+    "    float band = floor(f.y * 18.0 + hash12(vec2(tick, 3.0)) * 5.0);\n"
+    "    float h = hash12(vec2(band, tick));\n"
+    "    vec2 q = vec2(f.x + (h - 0.5) * 0.12 * k * step(0.55, h), f.y);\n"
+    "    float swap = step(hash12(vec2(band, 7.0)) * 0.4 + 0.3, P);\n"
+    "    vec2 sp = vec2(0.012 * k, 0.0);\n"
+    "    vec3 od = vec3(told(q + sp).r, told(q).g, told(q - sp).b);\n"
+    "    vec3 nw = vec3(tnew(q + sp).r, tnew(q).g, tnew(q - sp).b);\n"
+    "    return mix(od, nw, swap);\n"
+    "}\n"
+/* Tiles: square tiles flip over in no order. */
+    "vec3 s_tiles(vec2 f, vec2 size, float P) {\n"
+    "    vec2 a = taspect(size) * 8.0;\n"
+    "    vec2 g = f * a, id = floor(g), u = fract(g);\n"
+    "    float t = tease((P - hash12(id + 11.0) * 0.6) / 0.4);\n"
+    "    float w = abs(cos(t * 3.14159265));\n"
+    "    float c = (u.x - 0.5) / max(w, 0.001);\n"
+    "    vec2 q = (id + vec2(0.5 + c, u.y)) / a;\n"
+    "    vec3 col = mix(told(q).rgb, tnew(q).rgb, step(0.5, t)) * (0.55 + 0.45 * w);\n"
+    "    return mix(vec3(0.02), col, step(abs(c), 0.5));\n"
+    "}\n"
+/* Ripple: a ring of waves spreads from the middle, the new one behind it. */
+    "vec3 s_ripple(vec2 f, vec2 size, float P) {\n"
+    "    vec2 a = taspect(size);\n"
+    "    vec2 c = (f - 0.5) * a;\n"
+    "    float r = length(c), e = tease(P);\n"
+    "    float front = e * (length(0.5 * a) + 0.3), x = (r - front) / 0.12;\n"
+    "    vec2 off = c / max(r, 1e-4) * sin((r - front) * 60.0) * exp(-x * x) * 0.02 * (1.0 - 0.7 * e) / a;\n"
+    "    float m = 1.0 - smoothstep(front - 0.06, front + 0.06, r);\n"
+    "    return mix(told(f + off).rgb, tnew(f + off).rgb, m);\n"
+    "}\n"
+/* Which simple one: 5 fade to 16 ripple. */
+    "vec3 simple(vec2 f, vec2 size, float P, float kind) {\n"
+    "    if (kind < 5.5) return s_fade(f, P);\n"
+    "    if (kind < 6.5) return s_wipe(f, size, P);\n"
+    "    if (kind < 7.5) return s_iris(f, size, P);\n"
+    "    if (kind < 8.5) return s_blinds(f, P);\n"
+    "    if (kind < 9.5) return s_pixels(f, size, P);\n"
+    "    if (kind < 10.5) return s_shatter(f, size, P);\n"
+    "    if (kind < 11.5) return s_burn(f, size, P);\n"
+    "    if (kind < 12.5) return s_swirl(f, size, P);\n"
+    "    if (kind < 13.5) return s_zoom(f, P);\n"
+    "    if (kind < 14.5) return s_glitch(f, P);\n"
+    "    if (kind < 15.5) return s_tiles(f, size, P);\n"
+    "    return s_ripple(f, size, P);\n"
+    "}\n";
+
 static const char fragment_transition3[] =
 /* Cutout: a thin line traces the subject; it fills with flat colour from
    the top down, then the picture comes down over that; last a dark slab
@@ -555,7 +705,8 @@ static const char fragment_transition3[] =
     "}\n"
     "vec4 transition(vec2 f, vec2 size, float P, float kind, float mapped) {\n"
     "    vec3 c;\n"
-    "    if (kind > 3.5) c = t_cutout(f, size, P, mapped);\n"
+    "    if (kind > 4.5) c = simple(f, size, P, kind);\n"
+    "    else if (kind > 3.5) c = t_cutout(f, size, P, mapped);\n"
     "    else if (kind > 2.5) c = t_pencil(f, size, P, mapped);\n"
     "    else if (kind > 1.5) c = t_sketch(f, size, P, mapped);\n"
     "    else if (kind > 0.5) c = t_dust(f, size, P, mapped);\n"
@@ -659,7 +810,7 @@ static bool gl_ready(void)
     if (gl.ready)
         return true;
     const char *const vertex_parts[] = {vertex_source};
-    const char *const fragment_parts[] = {fragment_source, fragment_noise, fragment_waves, fragment_transition1, fragment_transition2, fragment_transition3, fragment_main, fragment_main2};
+    const char *const fragment_parts[] = {fragment_source, fragment_noise, fragment_waves, fragment_transition1, fragment_transition2, fragment_simple1, fragment_simple2, fragment_simple3, fragment_transition3, fragment_main, fragment_main2};
     GLuint vertex = shader(GL_VERTEX_SHADER, vertex_parts, 1);
     GLuint fragment = shader(GL_FRAGMENT_SHADER, fragment_parts, (int)(sizeof fragment_parts / sizeof *fragment_parts));
     if (!vertex || !fragment)
