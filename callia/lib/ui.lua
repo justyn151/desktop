@@ -35,6 +35,7 @@
 --   ui.toolbar { ...buttons }                        a pill of buttons for a header
 --   ui.pair(row, row)                               two short rows side by side in a ui.section
 --   ui.motion(kind, options, card)                 how a surface opens and closes: panel, modal, transient
+--   ui.only(name)                                    as a surface opens: the others close
 --   ui.from(id), ui.origin(...), ui.grow_from(origin, at, leaving)   a panel growing out of what opened it
 --   ui.sheet { title, side, width, on_close, ...children }   a side panel over a scrim
 --   ui.keys { ["ctrl+q"] = quit, Escape = close }   shortcuts, as an on_key
@@ -1389,6 +1390,17 @@ function ui.motion(kind, options, props)
     props.enter, props.exit = { opacity = 0 }, { opacity = 0 }
   end
   return props
+end
+
+-- One surface open at a time (1.6.2): a panel or a modal surface calls
+-- ui.only(its name) as it opens, and the others close, each back into where
+-- it came from. The polkit dialog and the switcher aren't among them: a
+-- password prompt stays, and the switcher lives only while its key is held.
+local closable = { "dashboard", "mixer", "bluetooth", "wifi", "history", "launcher", "clipboard", "wallpapers" }
+function ui.only(name)
+  for _, other in ipairs(closable) do
+    if other ~= name then callia.send(other, "hide") end
+  end
 end
 
 -- A side sheet: a panel along the side (right, or left) of a full-screen

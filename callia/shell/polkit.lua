@@ -6,6 +6,7 @@
 --   Escape      cancel
 
 local ui = require "ui"
+local modal = ui.motion("modal") -- How it opens and closes.
 
 local icons = { lock = "lock", shield = "shield", account = "account_circle", warning = "warning" }
 
@@ -45,8 +46,7 @@ local function card(r)
     cursor = "default",
     width = 420, padding = { 28, 24, 20, 24 }, gap = 16, radius = style.round(28), align = "stretch",
     background = style.container, shadow = style.shadow_high,
-    enter = { opacity = 0, scale = 0.94 }, exit = { opacity = 0, scale = 0.96 },
-    animate = { opacity = ease { duration = 0.18 }, scale = style.slide, height = style.slide },
+    enter = modal.enter, exit = modal.exit, animate = modal.animate,
 
     -- The shield in a cookie, turning while polkit checks the password; a
     -- wrong one turns it red.

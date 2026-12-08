@@ -38,6 +38,7 @@ local icons = {
 }
 
 local open = state(false)
+callia.on_change(function() return open.value end, function(on) if on then ui.only("wifi") end end) -- One open at a time.
 local origin = state(nil) -- Where it opened from (ui.origin), to grow out of it and back.
 local expanded = state(nil) -- The network whose actions or password field show.
 local message = state(nil)  -- Why the last action was refused.

@@ -153,7 +153,7 @@ local function workspace_dots()
   for _, w in ipairs(compositor.workspaces()) do
     if w.active or w.occupied or w.urgent then last = math.max(last, w.index) end
   end
-  local morph = { width = spring { stiffness = 380, damping = 28 }, height = quick, background = soft,
+  local morph = { width = style.slide, height = quick, background = soft,
                   shape = style.morph, scale = quick }
   for _, w in ipairs(compositor.workspaces()) do
     if w.index <= last then
@@ -245,7 +245,7 @@ local function notifications_chip()
         width = 7, height = 7, radius = style.round(3.5), background = primary,
         translate_x = 6, translate_y = -6,
         enter = { scale = 0 },
-        animate = { scale = spring { stiffness = 500, damping = 22 } },
+        animate = { scale = quick },
       } or nil,
     },
   }
@@ -376,7 +376,7 @@ local function surface_box(t, from_bottom)
   t.border, t.border_color = style.glass and 0 or 1, style.outline
   t.shadow = style.shadow
   t.enter = { translate_y = from_bottom and (h + margin) or -(h + margin), opacity = 0 }
-  t.animate = { translate_y = spring { stiffness = 260, damping = 24 }, opacity = soft }
+  t.animate = { translate_y = style.slide, opacity = soft }
   local frost = style.frost(from_bottom and 18 or height / 2)
   if frost then table.insert(t, 1, frost) end
   return Box(t)
@@ -486,7 +486,7 @@ local function window_button(w)
         or w.urgent and danger
         or w.focused and primary or callia.alpha(on_surface, 0.35),
       translate_y = 4,
-      animate = { width = spring { stiffness = 380, damping = 28 }, background = soft },
+      animate = { width = style.slide, background = soft },
     },
     },
     tip and tip.popup or nil,

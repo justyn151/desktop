@@ -371,7 +371,7 @@ The desktop shell, after Quickshell. Today every surface on the edge of the scre
 | 1.5 | The Material widget library in `lib/ui.lua`, and `callia check` | Done (2026-12-07) |
 | 1.6 | The bar (media in the centre), a dashboard, the launcher's search and the rest rebuilt on 1.2 to 1.5, and the login screen's theme | Done (2026-12-07) |
 | 1.6.1 | Motion and style, refined: selections that travel, panels growing from what opened them, rolling numbers, press feedback everywhere, Settings' Animation page; connected button groups, steppers, split buttons, header toolbars, Settings' rows, notifications grouped by app, sliders with end icons and a value bubble | Built (2026-12-08); the hand checks on the laptop left |
-| 1.6.2 | Consistency: every surface opens from what opened it and closes back into it, menus close animated, the same keys and clicks everywhere | Planned (asked 2026-12-08) |
+| 1.6.2 | Consistency: every surface opens from what opened it and closes back into it, menus close animated, the same keys and clicks everywhere | Built (2026-12-08); the hand checks on the laptop left |
 | 1.7 | Desktop widgets and their editor, on the lock screen too | Planned |
 | 1.7.1 | The bar and the dock apart (floating): the dock for the launcher, pinned and running apps, its showing (always, hidden while covered, auto-hide), its shape (pill or full width) and edge all settings | Planned (asked 2026-12-08) |
 | 1.7.2 | The bar and the dock arranged: the bar's style (floating, island, or latch: against the edge with inward-curving corners), on any edge, modules placed and grouped by dragging in edit mode or in Settings, more styling options | Planned (asked 2026-12-08) |

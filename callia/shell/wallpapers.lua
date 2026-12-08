@@ -9,6 +9,8 @@
 --   Up, Down                   colour        Home, End                    first, last
 --   Escape                     clear the search, then close
 
+local ui = require "ui"
+local modal = ui.motion("modal") -- How it opens and closes.
 local font = style.font
 local card_w, card_h = 760, 428 -- The selected one.
 local strip_w, strip_h = 54, 380
@@ -23,7 +25,7 @@ local on_surface = style.on_surface
 local on_variant = style.on_variant
 local primary = style.primary
 
-local slide = spring { stiffness = 260, damping = 28 }
+local slide = style.slide
 local soft = style.soft
 
 local icons = { search = "search", close = "close", check = "check", image = "image" }
@@ -65,6 +67,7 @@ local function dot_of(w)
 end
 
 local open = state(false)
+callia.on_change(function() return open.value end, function(on) if on then ui.only("wallpapers") end end) -- One open at a time.
 local query = state("")
 local colour = state(nil) -- A dot's name, or nil for all.
 local selected = state(1)
@@ -293,11 +296,11 @@ local function backdrop()
   return Box {
     id = "backdrop", self = "stretch", background = style.scrim,
     enter = { opacity = 0 }, exit = { opacity = 0 },
-    animate = { opacity = ease { duration = 0.25 } },
+    animate = { opacity = style.fade },
     soft_image and Image {
       soft_image, id = "soft:" .. w.path, self = "stretch", fit = "cover", opacity = 0.75,
       enter = { opacity = 0 }, exit = { opacity = 0 },
-      animate = { opacity = ease { duration = 0.35 } },
+      animate = { opacity = style.fade },
     } or nil,
     Box { self = "stretch", background = callia.alpha(style.scrim, 0.5) },
   }
@@ -319,8 +322,7 @@ return Layer {
     self = "stretch", align = "center", justify = "center", gap = 26,
     on_click = close,
     cursor = "default",
-    enter = { opacity = 0, scale = 0.97 }, exit = { opacity = 0, scale = 0.97 },
-    animate = { opacity = ease { duration = 0.22, curve = "out" }, scale = spring { stiffness = 320, damping = 30 } },
+    enter = modal.enter, exit = modal.exit, animate = modal.animate,
     controls,
     accordion,
     caption,

@@ -572,6 +572,23 @@ The plan:
 - **No hand-written springs or eases in the shell:** components use the style's tokens, and `callia check` warns about a literal `spring {}` or `ease {}` in `shell/`.
 - **An audit table here**, one line per surface: what it opens from, what it closes into, Escape, a click outside, its keys. Filled in as each one is brought in line.
 - **Done when:** the audit table has no gaps, every Popup closes animated, and the Animation page's speed and springiness change every surface.
+  - Done (2026-12-08): a popup the compositor dismisses (a click on another client, wlroots unmapping it at once) comes back passive in the same place with its tree and animations, plays its exit, and goes; checked headless with a virtual pointer, the bar's menu fading over the following frames instead of vanishing. `ui.motion(kind, options, card)` with the panel, modal and transient kinds; every surface below on one. The history grows out of the bell (the bar sends its place). `style.fade`, `style.fade_late`, `style.spin`; every hand-written spring and timed ease in `shell/` replaced, and `callia check` warns about new ones. `ui.only(name)`: opening a panel or modal surface closes the others, however it was opened. Checked headless: each surface opening, the history growing out of the bell and back, one at a time.
+
+| Surface | Kind | Opens from, closes into | Escape | A click outside | Keyboard |
+|---|---|---|---|---|---|
+| Dashboard | panel | the chip that opened it (Bluetooth, network, volume, battery, media); the bar's corner from a key | back a page, then closes | closes | on demand |
+| Mixer | panel | the chip or tile that opened it; the bar's corner | closes (an open row first) | closes | on demand |
+| History | panel | the bell; the bar's corner | closes | closes | on demand |
+| Wi-Fi, Bluetooth | panel | the bar's corner (opened from Settings or a key) | closes | closes | on demand |
+| Launcher | modal | rises from the start button (floating), drops from the top (tiling) | closes | closes | exclusive |
+| Clipboard | modal | drops from the top | closes | closes | exclusive |
+| Wallpaper picker | modal | in place | closes | closes | exclusive |
+| Switcher | modal | in place; closes as its key is let go | closes | closes | exclusive |
+| Polkit dialog | modal | in place | cancels | stays (it's asking for a password) | exclusive |
+| Notification cards | transient | the right edge | | | none |
+| OSD | transient | the bottom | | | none |
+| Menus, tooltips | menu | unfold from their button or the pointer, fold back (also when the compositor dismisses them) | closes | closes | the menu's grab |
+| Island | its own | morphs between its compact and open forms in the bar | | | none |
 
 ### 1.7: Desktop widgets and the editor
 

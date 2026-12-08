@@ -28,6 +28,9 @@ local max_height = 470
 -- the launcher opens from its start button: bottom left, just above it.
 local above_taskbar = conf.get("bar", "taskbar_height", 44) + 2 * 6 + 4
 local function from_start() return compositor.mode() == "floating" end
+-- How it opens and closes: the modal kind (ui.motion), rising from the start
+-- button in floating mode, dropping from the top otherwise.
+local modal = ui.motion("modal", { rise = function() return from_start() and 16 or -16 end })
 
 local icons = {
   search = "search", close = "close", console = "terminal", enter = "keyboard_return", calc = "calculate",
@@ -36,6 +39,7 @@ local icons = {
 }
 
 local open = state(false)
+callia.on_change(function() return open.value end, function(on) if on then ui.only("launcher") end end) -- One open at a time.
 local query = state("")
 local selected = state(1)
 local message = state(nil) -- Why the last action failed.
@@ -574,13 +578,7 @@ return Layer {
       -- the start button, out of its bottom-left corner.
       origin_x = function() return from_start() and 0 or 0.5 end,
       origin_y = function() return from_start() and 1 or 0 end,
-      enter = function() return { opacity = 0, scale = 0.92, translate_y = from_start() and 16 or -16 } end,
-      exit = function() return { opacity = 0, scale = 0.95, translate_y = from_start() and 10 or -10 } end,
-      animate = {
-        opacity = ease { duration = 0.2, curve = "out" },
-        scale = style.slide, translate_y = style.slide,
-        height = spring { stiffness = 420, damping = 38 },
-      },
+      enter = modal.enter, exit = modal.exit, animate = modal.animate,
 
       -- The search field: Material 3's search bar.
       Row {

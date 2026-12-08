@@ -51,6 +51,7 @@ local tabs = {
 }
 
 local open = state(false)
+callia.on_change(function() return open.value end, function(on) if on then ui.only("mixer") end end) -- One open at a time.
 local tab = callia.keep("tab", "output")
 local expanded = state(nil) -- The stream or card whose choices are open.
 

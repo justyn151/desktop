@@ -3,6 +3,7 @@
 -- mixer or anything else. It slips away after a moment.
 
 local ui = require "ui"
+local transient = ui.motion("transient", { edge = "bottom", distance = 24 }) -- Up from the bottom, and back down.
 local seconds = 1.5 -- How long it stays after the last change.
 
 local icons = {
@@ -107,13 +108,7 @@ return Layer {
     radius = style.round(height / 2),
     background = style.container,
     shadow = style.shadow_high,
-    enter = { opacity = 0, translate_y = 24, scale = 0.9 },
-    exit = { opacity = 0, translate_y = 16, scale = 0.94 },
-    animate = {
-      opacity = ease { duration = 0.16 },
-      translate_y = style.slide,
-      scale = style.slide,
-    },
+    enter = transient.enter, exit = transient.exit, animate = transient.animate,
     function() return kind.value == "microphone" and mic_row() or level_row() end,
   },
 }

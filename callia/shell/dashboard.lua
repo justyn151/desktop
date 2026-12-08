@@ -55,6 +55,7 @@ local device_icons = {
 }
 
 local open = state(false)
+callia.on_change(function() return open.value end, function(on) if on then ui.only("dashboard") end end) -- One open at a time.
 local page = state("main")  -- main, wifi, bluetooth or sound.
 local message = state(nil)  -- Why the last action was refused.
 

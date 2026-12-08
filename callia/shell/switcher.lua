@@ -9,6 +9,7 @@
 -- them the cards show the app's icon.
 
 local ui = require "ui"
+local modal = ui.motion("modal") -- How it opens and closes.
 local font = style.font
 local surface = style.surface
 local container = style.container
@@ -207,9 +208,7 @@ return Layer {
       padding = 14, gap = 8, radius = style.round(32),
       background = style.container,
       shadow = style.shadow_high,
-      enter = { opacity = 0, scale = 0.96 },
-      exit = { opacity = 0, scale = 0.98 },
-      animate = { opacity = ease { duration = 0.14, curve = "out" }, scale = style.slide },
+      enter = modal.enter, exit = modal.exit, animate = modal.animate,
       rows,
     },
   },

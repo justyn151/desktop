@@ -112,6 +112,17 @@ function ui.split_button(t) end
 ---@return callia.Widget
 function ui.toolbar(t) end
 
+---How a surface opens and closes: fills the card's enter, exit, animate, origin_x and origin_y.
+---@param kind "panel"|"modal"|"transient"
+---@param options? { origin?: table|fun(): table?, bottom?: boolean|fun(): boolean, side?: "right"|"left", inset?: number, rise?: number|fun(): number, edge?: string|fun(): string, distance?: number }
+---@param props? table
+---@return table
+function ui.motion(kind, options, props) end
+
+---One surface open at a time: the others close.
+---@param name string
+function ui.only(name) end
+
 ---A group's selection indicator, built in the chosen item; it travels from the one chosen before.
 ---@param name string
 ---@param radius number|number[]

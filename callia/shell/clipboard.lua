@@ -11,11 +11,13 @@
 -- none runs) from the moment callia starts.
 
 local ui = require "ui"
+local modal = ui.motion("modal", { rise = -14 }) -- How it opens and closes: dropping in from the top.
 
 local rows = 7
 local row_height = 60
 
 local open = state(false)
+callia.on_change(function() return open.value end, function(on) if on then ui.only("clipboard") end end) -- One open at a time.
 local query = state("")
 local selected = state(1)
 local entries = state({})       -- { id, age, kind, preview }
@@ -214,13 +216,7 @@ return Layer {
       width = 600, padding = 12, gap = 8, radius = style.round(28),
       background = style.surface, border = 1, border_color = style.outline, shadow = style.shadow_high,
       clip = true, origin_y = 0,
-      enter = { opacity = 0, scale = 0.94, translate_y = -14 },
-      exit = { opacity = 0, scale = 0.95, translate_y = -10 },
-      animate = {
-        opacity = ease { duration = 0.2, curve = "out" },
-        scale = style.motion.fast_spatial, translate_y = style.motion.fast_spatial,
-        height = style.motion.default_spatial,
-      },
+      enter = modal.enter, exit = modal.exit, animate = modal.animate,
       Row { gap = 10, padding = { 4, 6, 0, 6 }, align = "center",
         Icon { "content_paste", size = 22, fill = 1, color = style.primary },
         ui.text("Clipboard", { size = 18, weight = "semibold", grow = 1 }),

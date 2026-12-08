@@ -56,6 +56,7 @@ local function glyph_for(name)
 end
 
 local open = state(false)
+callia.on_change(function() return open.value end, function(on) if on then ui.only("history") end end) -- One open at a time.
 local origin = state(nil) -- Where it opened from (ui.origin), to grow out of it and back.
 
 local function set_open(on)

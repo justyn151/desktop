@@ -52,6 +52,7 @@ local kinds = {
 local function kind_icon(name) return kinds[name] or icons.bluetooth end
 
 local open = state(false)
+callia.on_change(function() return open.value end, function(on) if on then ui.only("bluetooth") end end) -- One open at a time.
 local origin = state(nil) -- Where it opened from (ui.origin), to grow out of it and back.
 local expanded = state(nil) -- The device opened to its actions.
 local message = state(nil)  -- Why the last action was refused.

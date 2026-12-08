@@ -249,8 +249,12 @@ already has the session, callia says so on stderr and leaves it be;
   `theme.sans`; saving the file rebuilds everything with the new fonts.
 
 `callia check FILE...` warns where a component gets the design wrong by
-hand: a colour written out (`"#d93a3f"`) and the old palette's roles
-(`theme.accent`, `theme.urgent`, …), each with its line. It exits 1 when
+hand: a colour written out (`"#d93a3f"`), the old palette's roles
+(`theme.accent`, `theme.urgent`, …), and a `spring {}` or a timed
+`ease {}` in a component (outside `lib/`; a linear one, a spinner's, is
+fine), where the style's motion (`style.quick`, `style.slide`,
+`style.soft`, `style.fade`, `style.fade_late`, `style.spin`) or
+`ui.motion` follows the Animation page. Each with its line. It exits 1 when
 it found something, so it can run before a commit.
 
 `--snapshot` draws one component offscreen into a PNG, without a compositor
@@ -711,6 +715,8 @@ component and app again. callia ships `ui`, widgets in the shared look:
 | `ui.indicator(name, radius, colour)` | A group's selection pill: put it under the chosen item and it travels there from the last one (`travel = name`); it jumps when `[animation] travel` is off |
 | `ui.roll { "12:45", id, size, weight, ... }` | Text whose changed characters roll, up as the number grows and down as it shrinks; plain text when `[animation] rolling` is off |
 | `ui.fade_text(text, { id, size, raw, ... })` | Text that fades the new over the old when it changes, its width easing between them |
+| `ui.motion(kind, options, card)` | How a surface opens and closes, one of a few kinds, so every surface of a kind moves alike: fills the card's `enter`, `exit`, `animate`, `origin_x` and `origin_y` (keeping what it sets; its own `animate` entries are added). `"panel"`: grows out of what opened it and back into it (`origin`, `bottom`, `side`, `inset`; out of the bar's corner with no origin). `"modal"`: scales and fades in place (`rise`). `"transient"`: in from an edge and back out (`edge`, `distance`). Menus and tooltips are the fourth kind, built in. An option can be a function, read when it opens |
+| `ui.only(name)` | One surface open at a time: called as a panel or modal surface opens, it hides the others (the dashboard, mixer, Bluetooth, Wi-Fi, history, launcher, clipboard and wallpaper picker) |
 | `ui.from(id)`, `ui.origin(...)`, `ui.grow_from(origin, at, leaving)` | The container transform: a panel's `enter` and `exit` growing out of the widget that opened it (`ui.from` its place by id); `{ opacity = 0 }` when `[animation] opening` is off |
 | `ui.row { title, subtitle, info, leading, trailing, selected, on_click, id }` | A list row; `leading` an icon (in a circle) or a widget; `info` a tooltip on an ⓘ after the title; `selected` gives it the secondary container's pill. The title and subtitle wrap at what the row leaves them |
 | `ui.section { "Title", icon, row, row, ... }` | Material 3 Expressive's grouped list: a heading (after `icon`) over rows each in a segment of its own, a little apart, round outside and tight between; `false` for no heading |

@@ -18,6 +18,7 @@ local history = conf.get("notifications", "history", 100)       -- Kept in the h
 notifications.setup { timeout = timeout, max_visible = max_visible, history = history }
 
 local ui = require "ui"
+local transient = ui.motion("transient", { edge = "right" }) -- Cards come in from the side and go back out.
 local font = style.font
 local width = 380       -- A card.
 local margin = 6        -- From the screen's edge, and below the bar.
@@ -134,9 +135,8 @@ local function card(n)
       else notifications.dismiss(n.id) end
     end,
     -- In from the side, out to it; the rest close up.
-    enter = { opacity = 0, translate_x = 90, scale = 0.94 },
-    exit = { opacity = 0, translate_x = 90, scale = 0.94 },
-    animate = { opacity = ease { duration = 0.2, curve = "out" }, translate_x = style.slide, scale = style.slide,
+    enter = transient.enter, exit = transient.exit,
+    animate = { opacity = style.fade, translate_x = style.slide, scale = style.slide,
                 radius = style.quick,
                 background = soft, height = style.slide },
     Row {
