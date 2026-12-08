@@ -899,21 +899,31 @@ static const char fragment_transition3[] =
     "    return mix(col, sub, s * fill);\n"
     "}\n"
 /* Ink: the new one's lines sketched over the old one, staggered by their
-   reveal time; then it spreads in by reveal time, the subject first, with
-   a dark inked rim along the moving edge. */
-    "vec3 t_ink(vec2 f, float P) {\n"
+   reveal time; then it spreads in by reveal time, the subject first, behind
+   a rim of liquid glass: along the moving edge the picture bends outward,
+   its colours split a little, lit on one side, a soft shadow ahead. */
+    "vec3 t_ink(vec2 f, vec2 size, float P) {\n"
     "    vec4 nw = tnew(f), od = told(f), m = tmap(f);\n"
     "    float t = m.g;\n"
     "    float sketch = smoothstep(0.0, 0.22, P - t * 0.3);\n"
     "    float r = (P - 0.28) / 0.72;\n"
     "    float w = 0.012;\n"
     "    float reveal = smoothstep(t - w, t + w, r);\n"
-    "    float rim = exp(-pow((r - t) / (w * 1.6), 2.0)) * (1.0 - smoothstep(0.9, 1.0, P)) * step(0.0, r);\n"
-    "    float dim = 0.3 * smoothstep(0.0, 0.3, P);\n"
-    "    vec3 base = mix(od.rgb * (1.0 - dim), nw.rgb, reveal);\n"
-    "    float line = m.r * sketch * (1.0 - reveal);\n"
-    "    base = mix(base, mix(nw.rgb, vec3(1.0), 0.5), line * 0.9);\n"
-    "    return base * (1.0 - rim * 0.7);\n"
+    "    float live = (1.0 - smoothstep(0.9, 1.0, P)) * step(0.0, r);\n"
+    "    float rim = exp(-pow((r - t) / (w * 2.4), 2.0)) * live;\n"
+    /* The front's way out: where the reveal time grows. */
+    "    vec2 e = 2.0 / size;\n"
+    "    vec2 grad = vec2(tmap(f + vec2(e.x, 0.0)).g - tmap(f - vec2(e.x, 0.0)).g,\n"
+    "                     tmap(f + vec2(0.0, e.y)).g - tmap(f - vec2(0.0, e.y)).g);\n"
+    "    vec2 n = grad / max(length(grad), 1e-4);\n"
+    "    vec2 bend = n * rim * 0.016 * vec2(size.y / max(size.x, 1.0), 1.0);\n"
+    "    vec3 glass = vec3(tnew(f - bend * 1.3).r, tnew(f - bend).g, tnew(f - bend * 0.75).b);\n"
+    "    vec3 under = od.rgb * (1.0 - 0.3 * smoothstep(0.0, 0.3, P));\n"
+    "    under = mix(under, mix(nw.rgb, vec3(1.0), 0.5), m.r * sketch * (1.0 - reveal) * 0.9);\n"
+    "    under *= 1.0 - 0.35 * exp(-pow((r - t + w * 3.0) / (w * 3.0), 2.0)) * live * (1.0 - reveal);\n"
+    "    vec3 col = mix(under, glass, reveal);\n"
+    "    float lit = pow(max(0.0, dot(n, vec2(-0.6, -0.8))), 2.0);\n"
+    "    return col * (1.0 - rim * 0.1) + vec3(lit * rim * reveal * 0.27);\n"
     "}\n"
     "vec4 transition(vec2 f, vec2 size, float P, float kind, float mapped) {\n"
     "    vec3 c;\n"
@@ -923,7 +933,7 @@ static const char fragment_transition3[] =
     "    else if (kind > 2.5) c = t_pencil(f, size, P, mapped);\n"
     "    else if (kind > 1.5) c = t_sketch(f, size, P, mapped);\n"
     "    else if (kind > 0.5) c = t_dust(f, size, P, mapped);\n"
-    "    else c = t_ink(f, P);\n"
+    "    else c = t_ink(f, size, P);\n"
     "    float a = max(tnew(f).a, told(f).a);\n"
     "    return vec4(clamp(c, 0.0, 1.0) * a, a);\n"
     "}\n";

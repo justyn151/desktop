@@ -15,7 +15,7 @@ local transitions = {}
 
 -- { name, label, icon, seconds, what it does }
 transitions.subject = {
-  { "ink", "Ink", "water_drop", 2.6, "its lines sketched, then it spreads in blots" },
+  { "ink", "Ink", "water_drop", 2.6, "its lines sketched, then it floods in behind a rim of glass" },
   { "dust", "Dust", "grain", 2.8, "the subject flashes white, the picture gathers from grains" },
   { "sketch", "Sketch", "draw", 3.2, "the subject outlined, inked and painted, the old one folding away" },
   { "pencil", "Pencil", "edit", 2.8, "a sheet sweeps across: pencil on paper, then paint" },
