@@ -75,6 +75,7 @@ void node_defaults(Node *node, enum node_kind kind)
     node->width = node->height = -1;
     node->base_width = node->base_height = -1;
     node->max_width = node->max_height = -1;
+    node->fit_w = -1;
     node->opacity = 1;
     node->scale = 1;
     node->reveal = 1;
@@ -792,8 +793,74 @@ void tree_measure(Node *root, double scale)
     measure(root, scale);
 }
 
+/* Fitting text into what's left: measuring is bottom-up and knows no
+   limit, so a row with a long wrapping text in it can be wider than its
+   parent, pushing what comes after it out of sight. From the top, each
+   widget is given what its parent can spare; where a row's children are too
+   wide, the excess comes off the ones holding a wrapping Text (a widget
+   without a width of its own), shared by their widths, and those Texts wrap
+   at what they're left. Then measuring again makes them taller. */
+
+static bool mark_shrink(Node *node)
+{
+    bool can = false;
+    if (node->kind == NODE_TEXT)
+        can = node->wrap;
+    for (int i = 0; i < node->child_count; ++i)
+        can |= mark_shrink(node->children[i]);
+    node->fit_w = -1;
+    node->can_shrink = can && node->width < 0;
+    return node->can_shrink;
+}
+
+static bool constrain(Node *node, float avail)
+{
+    if (node->ghost)
+        return false;
+    if (node->width >= 0)
+        avail = node->width;
+    if (node->max_width >= 0 && avail > node->max_width)
+        avail = node->max_width;
+    if (node->kind == NODE_TEXT) {
+        if (node->can_shrink && node->measured_w > avail + 0.5f) {
+            node->fit_w = fmaxf(avail, 16);
+            return true;
+        }
+        return false;
+    }
+    bool changed = false;
+    float inner = avail - node->padding[1] - node->padding[3];
+    if (node->kind == NODE_ROW) {
+        float total = 0, shrinkable = 0;
+        int shown = 0;
+        for (int i = 0; i < node->child_count; ++i) {
+            Node *child = node->children[i];
+            if (child->ghost)
+                continue;
+            total += child->measured_w + (shown++ ? node->gap : 0);
+            if (child->can_shrink)
+                shrinkable += child->measured_w;
+        }
+        float over = total - inner;
+        for (int i = 0; i < node->child_count; ++i) {
+            Node *child = node->children[i];
+            float room = child->measured_w;
+            if (over > 0.5f && child->can_shrink && shrinkable > 0)
+                room = fmaxf(16, room - over * child->measured_w / shrinkable);
+            changed |= constrain(child, room);
+        }
+    } else {
+        for (int i = 0; i < node->child_count; ++i)
+            changed |= constrain(node->children[i], inner);
+    }
+    return changed;
+}
+
 void tree_layout(Node *root, float width, float height, double scale)
 {
+    bool shrinks = mark_shrink(root);
     measure(root, scale);
+    if (shrinks && width > 0 && constrain(root, width))
+        measure(root, scale);
     arrange(root, 0, 0, width > 0 ? width : root->measured_w, height > 0 ? height : root->measured_h);
 }

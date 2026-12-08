@@ -365,11 +365,12 @@ The desktop shell, after Quickshell. Today every surface on the edge of the scre
 | 0.10 | A title bar for callia's apps, drawn by callia and tied to livia: its look from livia's `livia-mode-v1` (version 2), every move, snap and resize done by livia, room in it for the app's own widgets | Planned (asked 2026-12-06) |
 | 1.0 | A week of use, fuzzing, failure checks, README, tag | Planned |
 | 1.1 | Video wallpapers: short loops, GIFs and ordinary videos, muted, decoded on the GPU (FFmpeg and VA-API), paused when covered, on battery or locked; the poster frame for the palette, the transition and the frosted bar | Planned (asked 2026-12-06) |
-| 1.2 | The Material scheme from the wallpaper, light and dark both, the mode (dark, light, auto) in callia and passed on to GTK, Qt and the portal | Planned (decided 2026-12-07) |
-| 1.3 | Variable font axes, Google Sans Flex, Material Symbols, the type scale | Planned |
-| 1.4 | Material shapes and morphing, wavy progress, M3 Expressive motion tokens, panels that grow from what opened them | Planned |
-| 1.5 | The Material widget library in `lib/ui.lua`, and `callia check` | Planned |
-| 1.6 | The bar (media in the centre), a dashboard, the launcher's search and the rest rebuilt on 1.2 to 1.5 | Planned |
+| 1.2 | The Material scheme from the wallpaper, light and dark both, the mode (dark, light, auto) in callia and passed on to GTK, Qt and the portal | Done (2026-12-07) |
+| 1.3 | Variable font axes, Google Sans Flex, Material Symbols, the type scale | Done (2026-12-07) |
+| 1.4 | Material shapes and morphing, wavy progress, M3 Expressive motion tokens, panels that grow from what opened them | Done (2026-12-07) |
+| 1.5 | The Material widget library in `lib/ui.lua`, and `callia check` | Done (2026-12-07) |
+| 1.6 | The bar (media in the centre), a dashboard, the launcher's search and the rest rebuilt on 1.2 to 1.5, and the login screen's theme | Done (2026-12-07) |
+| 1.6.1 | Motion and style, refined: selections that travel, panels growing from what opened them, rolling numbers, press feedback everywhere, Settings' Animation page; connected button groups, steppers, split buttons, header toolbars | In progress: the motion half done (2026-12-08), the buttons done; Settings' rows, notifications grouped by app and the new sliders left |
 | 1.7 | Desktop widgets and their editor, on the lock screen too | Planned |
 | 1.8 | Blur behind callia's surfaces, with livia | Planned |
 | 2.0 | The existing C apps ported to callia's toolkit: the mixer, blue and net as windows, then view, files, page and mark | Decided, after 1.0 |

@@ -97,6 +97,21 @@ function ui.control_colors(kind) end
 ---@return callia.Widget
 function ui.segmented(t) end
 
+---A number between − and + as connected buttons; the number rolls as it changes.
+---@param t { value: number, min?: number, max?: number, step?: number, on_change?: fun(value: number), format?: fun(value: number): string, width?: number, small?: boolean, id?: string|number }
+---@return callia.Widget
+function ui.stepper(t) end
+
+---Expressive's split button: a main action, and a chevron opening a menu of the others.
+---@param t { [1]: string, icon?: string, on_click?: fun(), open: callia.State, items?: table[], kind?: string, height?: number, menu_width?: number, id?: string|number }
+---@return callia.Widget
+function ui.split_button(t) end
+
+---A pill holding a row of buttons, for a page's header.
+---@param t { id?: string|number, background?: callia.Color, [integer]: callia.Widget }
+---@return callia.Widget
+function ui.toolbar(t) end
+
 ---A group's selection indicator, built in the chosen item; it travels from the one chosen before.
 ---@param name string
 ---@param radius number|number[]

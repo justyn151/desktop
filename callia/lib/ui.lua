@@ -30,6 +30,9 @@
 --   ui.nav_bar { items, value, on_change }           the rail as a row, at a narrow window's foot
 --   ui.roll { "12:45", id, font, size, weight, stretch, round, color, direction }   numbers that roll
 --   ui.fade_text(text, { id, raw, ...ui.text's options })   text that cross-fades when it changes
+--   ui.stepper { value, min, max, step, on_change, format, small, id }   − 26 + as connected buttons
+--   ui.split_button { "Label", icon, on_click, open, items, kind, id }   a main action and a menu of the others
+--   ui.toolbar { ...buttons }                        a pill of buttons for a header
 --   ui.from(id), ui.origin(...), ui.grow_from(origin, at, leaving)   a panel growing out of what opened it
 --   ui.sheet { title, side, width, on_close, ...children }   a side panel over a scrim
 --   ui.keys { ["ctrl+q"] = quit, Escape = close }   shortcuts, as an on_key
@@ -492,6 +495,93 @@ function ui.segmented(t)
   return Row { id = t.id, gap = 2, align = "center", items }
 end
 
+-- A number stepper, Expressive's connected buttons: − the value +, the
+-- outer corners round and the inner ones tight; the number rolls as it
+-- changes, and an end stops at min or max. t: value, min, max, step (1),
+-- on_change(value), format(value) for what shows ("26 px"), width of the
+-- middle (56), small (32 high, not 40), id.
+function ui.stepper(t)
+  local id = t.id or "stepper"
+  local h = t.small and 32 or 40
+  local step = t.step or 1
+  local value = t.value or 0
+  local round, tight = style.round(h / 2), style.round(h <= 32 and 6 or 8)
+  local function clamp(v)
+    if t.min and v < t.min then v = t.min end
+    if t.max and v > t.max then v = t.max end
+    return v
+  end
+  local function end_button(which, icon, enabled, radius)
+    return Box {
+      id = id .. ":" .. which, width = h + 4, height = h, radius = radius, justify = "center", align = "center",
+      background = style.container_high, cursor = enabled and "pointer" or nil, opacity = enabled and 1 or 0.38,
+      hovered = enabled and { background = style.hover(style.container_high, style.on_surface) } or nil,
+      pressed = enabled and style.squeeze(h / 2, 0.94) or nil,
+      animate = { background = style.soft, scale = style.quick, radius = style.quick, opacity = style.soft },
+      on_click = enabled and function()
+        local v = clamp(value + (which == "up" and step or -step))
+        if v ~= value and t.on_change then t.on_change(v) end
+      end or nil,
+      Icon { icon, size = h <= 32 and 18 or 20, weight = 600, color = style.on_surface },
+    }
+  end
+  local shown = t.format and t.format(value) or tostring(value)
+  return Row {
+    id = id, gap = 2, align = "center",
+    end_button("down", "remove", not t.min or value > t.min, { round, tight, tight, round }),
+    Box { id = id .. ":value", min_width = t.width or 56, height = h, padding = { 0, 10 }, radius = tight,
+          justify = "center", align = "center", background = style.container_high,
+          ui.roll { shown, id = id .. ":number", size = h <= 32 and 14 or 16, weight = 650, color = style.on_surface } },
+    end_button("up", "add", not t.max or value < t.max, { tight, round, round, tight }),
+  }
+end
+
+-- Expressive's split button: a main action joined to a chevron that opens a
+-- menu of the others, the chevron turning while it's open. t: "Label", icon,
+-- on_click, kind (tonal by default, as ui.button), open (a state, as
+-- ui.menu's), items (ui.menu's entries), id.
+function ui.split_button(t)
+  local kind = control_colors(t.kind or "tonal")
+  local id = t.id or "split"
+  local h = t.height or 40
+  local round, tight = style.round(h / 2), style.round(4)
+  local open = t.open.value
+  local menu = { open = t.open, id = id .. ":menu", place = "below", width = t.menu_width or 200 }
+  for i, item in ipairs(t.items or {}) do menu[i] = item end
+  return Row {
+    id = id, gap = 2, align = "center",
+    Row {
+      id = id .. ":main", height = h, gap = 6, align = "center", padding = { 0, 16, 0, t.icon and 12 or 16 },
+      radius = { round, tight, tight, round }, background = kind.background, cursor = "pointer",
+      hovered = { background = kind.hovered }, pressed = style.squeeze(h / 2, 0.97),
+      animate = { background = style.soft, scale = style.quick, radius = style.quick },
+      on_click = t.on_click,
+      t.icon and Icon { t.icon, size = 18, weight = 600, color = kind.text } or nil,
+      ui.text(t[1], { id = id .. ":label", size = 13, weight = "semibold", color = kind.text }),
+    },
+    Box {
+      id = id .. ":more", width = h - 4, height = h, justify = "center", align = "center", cursor = "pointer",
+      -- Open, it's fully round, as a toggled button is.
+      radius = open and { round, round, round, round } or { tight, round, round, tight },
+      background = kind.background, hovered = { background = kind.hovered }, pressed = { scale = 0.94 },
+      animate = { background = style.soft, scale = style.quick, radius = style.quick },
+      on_click = function() t.open.value = not t.open.value end,
+      Icon { "keyboard_arrow_down", id = id .. ":chevron", size = 20, color = kind.text,
+             rotation = open and 180 or 0, animate = { rotation = style.quick } },
+      ui.menu(menu),
+    },
+  }
+end
+
+-- A toolbar: a row of buttons in a pill, for a page's header. Its children
+-- are the buttons (ui.icon_button, ui.button { kind = "text" }, ...).
+function ui.toolbar(t)
+  local row = { id = t.id, gap = 2, padding = 4, align = "center", radius = style.round(24),
+                background = t.background or style.container }
+  for i = 1, maxn(t) do if t[i] then row[#row + 1] = t[i] end end
+  return Row(row)
+end
+
 -- Material 3's text field: filled (default; a tinted box with a line along
 -- its foot) or outlined, a label over what's typed, a leading and a trailing
 -- icon, and supporting text under it (error = "..." turns it the danger
@@ -834,11 +924,13 @@ function ui.row(t)
     leading or false,
     Column {
       grow = 1, gap = 2, align = "start",
-      ui.text(t.title, { size = 15, weight = "medium",
+      -- Both wrap at what the row leaves them (layout narrows a wrapping
+      -- text to fit), so a long one never pushes the control out of sight;
+      -- subtitle_width: the subtitle wraps there at most.
+      ui.text(t.title, { size = 15, weight = "medium", wrap = true, max_lines = 2,
                          color = on and style.on_secondary_container or style.on_surface }),
-      -- subtitle_width: a long subtitle wraps at that width.
       t.subtitle and ui.text(t.subtitle, { size = 12, color = on and style.on_secondary_container or style.on_variant,
-                                           wrap = t.subtitle_width and true or nil, max_width = t.subtitle_width })
+                                           wrap = true, max_lines = 3, max_width = t.subtitle_width })
         or false,
     },
     t.trailing or false,

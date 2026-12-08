@@ -131,6 +131,19 @@ local function choice_row(t)
   end
 end
 
+-- A row with a number stepper: value() reads it, set(v) writes it.
+local function stepper_row(t)
+  return function()
+    local value = math.floor(tonumber(t.value()) or t.min or 0)
+    return ui.row {
+      id = t.id, title = t.title, leading = t.icon,
+      subtitle = type(t.subtitle) == "function" and t.subtitle(value) or t.subtitle,
+      trailing = ui.stepper { id = t.id .. ":stepper", value = value, min = t.min, max = t.max, step = t.step,
+                              format = t.format, on_change = function(v) t.set(tostring(v)) end },
+    }
+  end
+end
+
 -- A row with a text field, written on Enter.
 local function field_row(t)
   return function()
@@ -435,11 +448,10 @@ local function bar()
                    subtitle = function(on) return on and "Shown in the bar" or "Hidden: the keys still switch them" end,
                    on = function() return get("callia", "bar", "workspaces", true) end,
                    set = function(on) set("callia", "bar", "workspaces", tostring(on)) end },
-      choice_row { id = "workspaces_shown", title = "Workspaces shown", icon = icons.workspaces,
-                   subtitle = "At least this many; ones past it show once something is on them",
-                   options = { { "3", "3" }, { "5", "5" }, { "7", "7" }, { "9", "9" } },
-                   value = function() return get("callia", "bar", "workspaces_shown", 5) end,
-                   set = function(v) set("callia", "bar", "workspaces_shown", v) end },
+      stepper_row { id = "workspaces_shown", title = "Workspaces shown", icon = icons.workspaces, min = 1, max = 10,
+                    subtitle = "At least this many; ones past it show once something is on them",
+                    value = function() return get("callia", "bar", "workspaces_shown", 5) end,
+                    set = function(v) set("callia", "bar", "workspaces_shown", v) end },
       switch_row { id = "numbers", title = "Workspace numbers", icon = icons.numbers,
                    subtitle = function(on) return on and "Each workspace's number in its dot" or "Plain dots" end,
                    on = function() return get("callia", "bar", "workspace_numbers", false) end,
@@ -451,13 +463,11 @@ local function bar()
                    end,
                    on = function() return get("callia", "bar", "titles", true) end,
                    set = function(on) set("callia", "bar", "titles", tostring(on)) end },
-      slider_row { id = "icon_size", title = "Taskbar icons", icon = icons.icon_size, file = "callia",
-                   low = 16, high = 48, step = 1,
-                   value = function() return get("callia", "bar", "icon_size", 26) end,
-                   set = function(v) set("callia", "bar", "icon_size", tostring(math.floor(v + 0.5))) end,
-                   describe = function(v)
-                     return math.floor(v + 0.5) .. " px" .. (math.floor(v + 0.5) == 26 and " (the default)" or "")
-                   end },
+      stepper_row { id = "icon_size", title = "Taskbar icons", icon = icons.icon_size, min = 16, max = 48, step = 2,
+                    subtitle = function(v) return v == 26 and "Their size (the default)" or "Their size" end,
+                    format = function(v) return v .. " px" end,
+                    value = function() return get("callia", "bar", "icon_size", 26) end,
+                    set = function(v) set("callia", "bar", "icon_size", v) end },
       choice_row { id = "height", title = "Height", icon = icons.height,
                    options = { { "30", "Compact" }, { "34", "Normal" }, { "40", "Tall" } },
                    value = function() return get("callia", "bar", "height", 34) end,
@@ -564,6 +574,8 @@ local function selection()
   return { mode = fields[3], path = fields[4] }
 end
 
+local wallpaper_menu = state(false)
+
 local function wallpaper_page()
   return {
     ui.section { "Wallpaper",
@@ -573,8 +585,18 @@ local function wallpaper_page()
         return ui.row {
           id = "choose", title = "Wallpaper", leading = icons.image,
           subtitle = (name and name .. ". " or "") .. "The colours follow it (Super+W)",
-          trailing = ui.button { "Choose", icon = icons.wallpaper,
-                                 on_click = function() exec.run("callia msg wallpapers show") end },
+          -- Choose opens the picker; the chevron, the rest.
+          trailing = ui.split_button {
+            "Choose", id = "choose:split", icon = icons.wallpaper, open = wallpaper_menu,
+            on_click = function() exec.run("callia msg wallpapers show") end,
+            items = {
+              { "Draw it again", icon = icons.reset, on_click = function() exec.run("wall --reload") end },
+              { "Open its folder", icon = icons.folder, disabled = not (current and current.path),
+                on_click = function()
+                  exec.run("xdg-open " .. quote(current.path:match("^(.*)/[^/]*$") or current.path))
+                end },
+            },
+          },
         }
       end,
       function()
@@ -1064,27 +1086,19 @@ end
 -- The menu of a choice with many options, one open at a time.
 local menu = state(nil)
 local function menu_button(id, value, options, on_change)
+  -- One menu open at a time: ui.menu's open state, as this one's id in menu.
+  local open = setmetatable({}, {
+    __index = function(_, key) if key == "value" then return menu.value == id end end,
+    __newindex = function(_, key, v) if key == "value" then menu.value = v and id or nil end end,
+  })
+  local entries = { open = open, id = id .. ":menu", place = "below", width = 200 }
+  for _, option in ipairs(options) do
+    entries[#entries + 1] = { option[2], selected = option[1] == value, on_click = function() on_change(option[1]) end }
+  end
   return Box {
     ui.button { value, icon = icons.pick, id = id .. ":button",
                 on_click = function() menu.value = menu.value ~= id and id or nil end },
-    function()
-      if menu.value ~= id then return nil end
-      local items = { place = "below", id = id .. ":menu", on_close = function() menu.value = nil end,
-                      width = 200, padding = 6, gap = 2, radius = style.round(16), align = "stretch",
-                      background = style.container_high, border = 1, border_color = style.outline,
-                      enter = { opacity = 0, translate_y = -4 }, animate = { opacity = style.quick, translate_y = style.quick } }
-      for _, option in ipairs(options) do
-        local chosen = option[1] == value
-        items[#items + 1] = Row {
-          id = id .. ":" .. option[1], height = 34, padding = { 0, 12 }, radius = style.round(10), cursor = "pointer",
-          background = chosen and callia.alpha(style.primary, 0.14) or style.clear,
-          hovered = { background = callia.alpha(style.on_surface, 0.08) },
-          on_click = function() menu.value = nil on_change(option[1]) end,
-          ui.text(option[2], { size = 13, weight = chosen and "semibold" or nil }),
-        }
-      end
-      return Popup(items)
-    end,
+    ui.menu(entries),
   }
 end
 
@@ -1484,8 +1498,16 @@ return Window {
         background = style.tone(0.03), radius = style.round(24),
         enter = { opacity = 0, translate_y = 8 },
         animate = { opacity = style.soft, translate_y = style.quick },
-        Row { padding = { 26, 28, 14, 28 },
-              ui.text(title_of[id], { size = 24, weight = "bold" }) },
+        -- The header: the page's title, and a toolbar for what's behind it all.
+        Row { padding = { 20, 20, 10, 28 }, align = "center",
+              ui.text(title_of[id], { size = 24, weight = "bold" }),
+              Spacer {},
+              ui.toolbar {
+                ui.button { "Config file", icon = icons.file, kind = "text", size = "small",
+                            on_click = function() exec.run("xdg-open " .. quote(paths.callia)) end },
+                ui.icon_button { icons.folder, id = "header:folder", size = 32,
+                                 on_click = function() exec.run("xdg-open " .. quote(callia.directory)) end },
+              } },
         Scroll { id = "scroll:" .. id, grow = 1, built[id] },
       }
     end,

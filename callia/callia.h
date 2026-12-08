@@ -249,6 +249,10 @@ struct Node {
     Color color;
     bool markup;             /* Text: <b>, <i>, <u>, <a href>, <br>, entities. */
     bool wrap;               /* Text: over lines at its width or max_width. */
+    /* Layout's own: a wrapping Text narrowed to fit what its row leaves it
+       (-1: not), and whether a widget holds such a Text, so it can shrink. */
+    float fit_w;
+    bool can_shrink;
     int max_lines;           /* Text: cut with "…" past this many; 0 none. */
     Color link_color;
 

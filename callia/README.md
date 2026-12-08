@@ -465,7 +465,9 @@ for any other, `{ opsz = 36, GRAD = 50 }` (an axis the font lacks is
 ignored). `weight`, `stretch` and `round` animate, the weight in steps of
 20, so an animation renders each step once and the rest come from the
 cache; over more than one line: `wrap`
-(break at its `width`, or `max_width`), `max_lines` (cut with `…` past
+(break at its `width`, or `max_width`, or narrower if its row has no more
+room: a wrapping `Text` without a `width` gives way so the widgets beside it
+stay in sight; `ui.row`'s title and subtitle wrap this way), `max_lines` (cut with `…` past
 that many) and a newline in the text; `markup` (`<b>`, `<i>`, `<u>`,
 `<a href>` for http, https and mailto, `<br>` and entities; other tags are
 dropped with their text kept), `link_color` (default `theme.primary`), and
@@ -701,7 +703,14 @@ component and app again. callia ships `ui`, widgets in the shared look:
 | `ui.slider { value, on_change, width, step, size, icon, track, handle, id }` | `value` from 0 to 1, dragged, scrolled or Left and Right: a thick track and a thin handle. `size = "large"` makes the track 40 high with `icon` inside, as a quick setting's; `track` and `handle` set the heights for a tighter one (the mixer's: 14 and 30) |
 | `ui.progress { value, ring, size, wavy, playing, speed, width, id }` | Material 3 Expressive's wavy progress, a line or with `ring` a ring; `wavy = false` straight, `playing = false` eases the wave flat, `speed` makes it travel |
 | `ui.control_colors(kind)` | A control's `{ background, hovered, text, border }` for `kind` on the surface being built on |
-| `ui.segmented { options, value, on_change, id }` | `options` as `{ { value, "Label" }, ... }` |
+| `ui.segmented { options, value, on_change, small, id }` | Expressive's connected button group: `options` as `{ { value, "Label", icon }, ... }`, the outer corners round and the inner tight, the chosen one fully round with a pill that travels to it; `small` is 32 high (40 otherwise) |
+| `ui.stepper { value, min, max, step, on_change, format, width, small, id }` | A number between − and + as connected buttons; the number rolls, an end greys out at `min` or `max`; `format(value)` for what shows (`"26 px"`) |
+| `ui.split_button { "Label", icon, on_click, open, items, kind, id }` | A main action joined to a chevron that opens a `ui.menu` of the others (`items`, `open` a state); the chevron turns and goes round while it's open |
+| `ui.toolbar { button, button, ... }` | A pill holding a row of buttons, for a page's header |
+| `ui.indicator(name, radius, colour)` | A group's selection pill: put it under the chosen item and it travels there from the last one (`travel = name`); it jumps when `[animation] travel` is off |
+| `ui.roll { "12:45", id, size, weight, ... }` | Text whose changed characters roll, up as the number grows and down as it shrinks; plain text when `[animation] rolling` is off |
+| `ui.fade_text(text, { id, size, raw, ... })` | Text that fades the new over the old when it changes, its width easing between them |
+| `ui.from(id)`, `ui.origin(...)`, `ui.grow_from(origin, at, leaving)` | The container transform: a panel's `enter` and `exit` growing out of the widget that opened it (`ui.from` its place by id); `{ opacity = 0 }` when `[animation] opening` is off |
 | `ui.row { title, subtitle, leading, trailing, selected, on_click, id }` | A list row; `leading` an icon (in a circle) or a widget; `selected` gives it the secondary container's pill |
 | `ui.section { "Title", row, row, ... }` | Material 3 Expressive's grouped list: a heading over rows each in a segment of its own, a little apart, round outside and tight between; `false` for no heading |
 | `ui.card { kind, on_click, padding, gap, width, ... }` | A card holding its children: `kind` `"filled"` (default), `"elevated"` or `"outlined"`; `on_click` makes the whole card a button |

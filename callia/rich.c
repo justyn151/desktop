@@ -557,8 +557,11 @@ const RichLayout *node_rich(const Node *node, double scale)
         !(node->markup || node->wrap || node->max_lines > 0 || strchr(node->text, '\n')))
         return NULL;
     float width = -1;
-    if (node->wrap)
+    if (node->wrap) {
         width = node->width >= 0 ? node->width : node->max_width;
+        if (node->width < 0 && node->fit_w >= 0 && (width < 0 || node->fit_w < width))
+            width = node->fit_w; /* Narrowed by its row: see tree_layout. */
+    }
     if (width >= 0)
         width = fmaxf(0, width - node->padding[1] - node->padding[3]);
     return rich_layout(node->font, node->size, scale, node->text, node->markup, width, node->max_lines);
