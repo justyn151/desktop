@@ -1271,7 +1271,7 @@ static char *find_rembg(void)
 void gallery_start(void (*full_ready)(const char *, const char *, const char *, const char *, const char *))
 {
     g.full_ready = full_ready;
-    g.rembg = find_rembg();
+    g.rembg = callia_app ? NULL : find_rembg(); /* The shell cuts them out, once. */
     g.cache_dir = cache_dir();
     if (g.cache_dir)
         hues_load();

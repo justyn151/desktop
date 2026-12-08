@@ -741,6 +741,7 @@ void polkit_lua(struct lua_State *L);
 
 /* wallpaper.c: the wallpaper's state, and wall's control socket. */
 void wallpaper_start(void);
+void wallpaper_watch(void); /* An app's: read only. */
 void wallpaper_stop(void);
 void wallpaper_pollfd(struct pollfd *fd);
 double wallpaper_deadline(void);

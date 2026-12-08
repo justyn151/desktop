@@ -375,7 +375,7 @@ The desktop shell, after Quickshell. Today every surface on the edge of the scre
 | 1.7 | Desktop widgets and their editor, on the lock screen too | Built (2026-12-08): five widgets, the editor (the desktop shrunk into a card, tabs, undo) and the desktop's right-click menu; presets, the widgets' restyle and the lock screen's to come; the hand checks on the laptop left |
 | 1.7.1 | The bar and the dock apart (floating): the dock for the launcher, pinned and running apps, its showing (always, hidden while covered, auto-hide), its shape (pill or full width) and edge all settings | Planned (asked 2026-12-08) |
 | 1.7.2 | The bar and the dock arranged: the bar's style (floating, island, or latch: against the edge with inward-curving corners), on any edge, modules placed and grouped by dragging in edit mode or in Settings, more styling options | Planned (asked 2026-12-08) |
-| 1.7.3 | The wallpaper, again, after skwd-wall: a family of short simple transitions beside the subject's, a wall-of-tiles picker style and a depth one (all done 2026-12-09), transition settings, then sand | Started (asked 2026-12-09) |
+| 1.7.3 | The wallpaper, again, after skwd-wall: a family of short simple transitions beside the subject's, a wall-of-tiles picker style, a depth one and the transition's length with a preview in Settings (all done 2026-12-09), then sand | Started (asked 2026-12-09) |
 | 1.8 | Blur behind callia's surfaces, with livia | Planned |
 | 2.0 | The existing C apps ported to callia's toolkit: the mixer, blue and net as windows, then view, files, page and mark | Decided, after 1.0 |
 

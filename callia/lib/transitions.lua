@@ -7,7 +7,8 @@
 --
 -- callia.conf's [wallpaper] transition is one of these names, a family
 -- ("subject" or "simple": another of that family each time) or "random"
--- (another of any each time).
+-- (another of any each time). [wallpaper] length is how long one plays:
+-- "own" (the default: each its own, below) or seconds, the same for all.
 
 local transitions = {}
 
@@ -53,6 +54,19 @@ function transitions.family(value)
   if value == "subject" or value == "simple" then return value end
   local t = transitions.by_name[value]
   return t and t.family or "random"
+end
+
+-- The lengths Settings offers: { value, label }.
+transitions.lengths = { { "own", "Its own" }, { "0.6", "0.6 s" }, { "1", "1 s" }, { "2", "2 s" },
+                        { "3", "3 s" }, { "5", "5 s" } }
+
+-- How long a transition plays for a [wallpaper] length value: its own, or
+-- the seconds given (0.2 to 20).
+function transitions.seconds(name, length)
+  local given = tonumber(length)
+  if given and given >= 0.2 and given <= 20 then return given end
+  local t = transitions.by_name[name]
+  return t and t.seconds or 2.6
 end
 
 -- A name to play for a value, not the same as last when there's a choice.

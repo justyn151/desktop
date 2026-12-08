@@ -83,7 +83,8 @@ static void decoded(const char *path, const char *image, const char *map, const 
     }
     free(w.decoding);
     w.decoding = NULL;
-    share_look(); /* The login screen's copy follows. */
+    if (!callia_app)
+        share_look(); /* The login screen's copy follows. */
     if (w.previous) {
         render_image_drop(w.previous);
         free(w.previous);
@@ -495,6 +496,18 @@ void wallpaper_start(void)
     selection_load();
     take();
     w.retry_at = now_seconds() + RETRY_SECONDS;
+}
+
+/* An app's: the wallpaper as wall last set it, decoded with its subject's
+   map, for a preview (Settings' transition), and the picker's folders. It
+   never takes the wallpaper, and cuts no subjects out: the shell does. */
+void wallpaper_watch(void)
+{
+    snprintf(w.mode, sizeof w.mode, "fill");
+    gallery_start(decoded);
+    config_load(true);
+    selection_load();
+    decode();
 }
 
 void wallpaper_stop(void)

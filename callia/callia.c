@@ -3866,6 +3866,8 @@ static int run(const char *directory, const char *app)
     if (!callia_app && !callia_greeter) { /* One notification server and one wallpaper: the shell's. */
         notifications_start();
         wallpaper_start();
+    } else if (callia_app) {
+        wallpaper_watch();
     }
     if (!callia_greeter) { /* The greeter has none of the session's buses. */
         status_dispatch(now_seconds());

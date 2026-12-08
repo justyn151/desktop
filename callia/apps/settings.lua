@@ -755,6 +755,52 @@ end
 local wallpaper_menu = state(false)
 local transition_menu = state(false)
 
+-- The transition's preview: the chosen one (or another of the family each
+-- time) played over and over while the page shows, from another wallpaper's
+-- thumbnail into the current one's (whose subject map it has), at the
+-- length chosen.
+local wallpaper_showing = function() return false end -- Set once the pages exist.
+local plays = state(0)
+local playing = transitions.pick(get("callia", "wallpaper", "transition", "random"))
+local function play_seconds() return transitions.seconds(playing, get("callia", "wallpaper", "length", "own")) end
+local function play_next()
+  if wallpaper_showing() then
+    playing = transitions.pick(get("callia", "wallpaper", "transition", "random"), playing)
+    plays.value = plays.value + 1
+  end
+  callia.after(play_seconds() + 1.3, play_next) -- Then a moment on the new one.
+end
+callia.after(0.5, play_next)
+
+local function transition_preview()
+  local n = plays.value
+  local width, height = 320, 180
+  local new = wallpaper.path and wallpaper.thumbnail(wallpaper.path)
+  local others = {}
+  for _, w in ipairs(wallpaper.list()) do
+    if w.path ~= wallpaper.path then others[#others + 1] = w end
+  end
+  local before = #others > 0 and wallpaper.thumbnail(others[n % #others + 1].path)
+  local t = transitions.by_name[playing]
+  local picture
+  if new and before then
+    picture = Image { new, id = "transition-preview:" .. n, fit = "cover", self = "stretch",
+                      previous = before, map = wallpaper.map, transition = playing,
+                      enter = { progress = 0 },
+                      animate = { progress = ease { duration = play_seconds(), curve = "linear" } } }
+  else
+    picture = Box { self = "stretch", justify = "center", align = "center",
+                    Icon { icons.image, size = 32, color = style.on_variant } }
+  end
+  return Column {
+    gap = 8, align = "center", padding = { 4, 0, 10, 0 },
+    Box { width = width, height = height, radius = style.round(18), clip = true,
+          background = style.container_high, picture },
+    ui.text(t and (t.label .. string.format(" · %.1f s", play_seconds())) or "",
+            { size = 12, color = style.on_variant }),
+  }
+end
+
 local function wallpaper_page()
   return {
     ui.section { "Wallpaper", icon = "wallpaper",
@@ -816,6 +862,17 @@ local function wallpaper_page()
                                        on_click = function() transition_menu.value = not transition_menu.value end },
         }
       end,
+      choice_row { id = "transition-length", title = "Length", icon = "timer",
+                   info = "How long the change plays. Its own: each as it was made (the subject's about three seconds, the simple ones about one). A number: every one that long, faster or slower but the same steps.",
+                   subtitle = "How long the change takes",
+                   options = transitions.lengths,
+                   value = function()
+                     local v = tostring(get("callia", "wallpaper", "length", "own"))
+                     for _, o in ipairs(transitions.lengths) do if tonumber(o[1]) and tonumber(o[1]) == tonumber(v) then return o[1] end end
+                     return v
+                   end,
+                   set = function(v) set("callia", "wallpaper", "length", v) end },
+      transition_preview,
       field_row { id = "background", title = "Background", icon = icons.colour, width = 120,
                   subtitle = "Around a fitted or centred one, as #353535",
                   value = function() return get("wall", "wallpaper", "background", "#353535") end,
@@ -1670,6 +1727,7 @@ end
 
 local current = callia.keep("page", "appearance")
 animation_showing = function() return current.value == "animation" end
+wallpaper_showing = function() return current.value == "wallpaper" end
 
 local function sidebar()
   local entries = { width = 220, padding = { 20, 12 }, gap = 2, align = "stretch" }

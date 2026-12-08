@@ -10,8 +10,9 @@
 -- lib/transitions.lua's (the subject's: ink, dust, sketch, pencil, cutout;
 -- the simple ones: fade, wipe, iris, blinds, pixels, shatter, burn, swirl,
 -- zoom, glitch, tiles, ripple), a family (subject or simple: another of it
--- each time) or random (the default: another of any each time). Between
--- modes that don't both fill the screen it fades.
+-- each time) or random (the default: another of any each time); [wallpaper]
+-- length how long it plays (own, or seconds). Between modes that don't both
+-- fill the screen it fades.
 
 local conf = require "conf"
 local transitions = require "transitions"
@@ -19,7 +20,7 @@ local transitions = require "transitions"
 local wallshow = {}
 
 local fade = 0.45
-local function seconds(kind) local t = transitions.by_name[kind] return t and t.seconds or 2.6 end
+local function seconds(kind) return transitions.seconds(kind, conf.get("wallpaper", "length", "own")) end
 
 local function chosen(last)
   return transitions.pick(conf.get("wallpaper", "transition", "random"), last)
