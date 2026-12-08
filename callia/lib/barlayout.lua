@@ -107,13 +107,119 @@ function barlayout.sections(get)
   get = get or conf.get
   local lines, any = {}, false
   for _, name in ipairs(barlayout.section_names) do
-    lines[name] = get("bar", name, "")
-    any = any or lines[name] ~= ""
+    lines[name] = get("bar", name, nil) -- An empty line is a section left empty.
+    any = any or lines[name] ~= nil
   end
   if not any then return old_default(get) end
   local sections = {}
   for _, name in ipairs(barlayout.section_names) do sections[name] = barlayout.parse(lines[name]) end
   return sections
+end
+
+-- Sections as callia.conf's lines, in order, for conf.set's table form.
+function barlayout.lines(sections)
+  local t = {}
+  for _, name in ipairs(barlayout.section_names) do t[#t + 1] = { name, barlayout.format(sections[name] or {}) } end
+  return t
+end
+
+-- A copy to change.
+function barlayout.copy(sections)
+  local t = {}
+  for _, name in ipairs(barlayout.section_names) do
+    t[name] = {}
+    for i, c in ipairs(sections[name] or {}) do t[name][i] = { table.unpack(c) } end
+  end
+  return t
+end
+
+-- Where a module is: its section, its capsule's place, its place in it.
+function barlayout.find(sections, module)
+  for _, name in ipairs(barlayout.section_names) do
+    for i, c in ipairs(sections[name]) do
+      for j, m in ipairs(c) do
+        if m == module then return name, i, j end
+      end
+    end
+  end
+end
+
+-- The changes the list in Settings and the bar's edit mode make, each on a
+-- copy, returned. A capsule moves as a whole; a module leaves its capsule.
+local order = barlayout.section_names
+local function section_index(name) for i, n in ipairs(order) do if n == name then return i end end end
+
+-- The capsule at section, i one place along (by -1 or 1), into the next
+-- section past either end.
+function barlayout.move(sections, section, i, by)
+  local s = barlayout.copy(sections)
+  local list = s[section]
+  local c = table.remove(list, i)
+  if not c then return s end
+  local j = i + by
+  if j >= 1 and j <= #list + 1 then
+    table.insert(list, j, c)
+  else
+    local k = section_index(section) + by
+    if k < 1 or k > #order then table.insert(list, i, c) return s end
+    local other = s[order[k]]
+    table.insert(other, by > 0 and 1 or #other + 1, c)
+  end
+  return s
+end
+
+-- The capsule at section, i joined with the next one (by 1) or the one
+-- before (-1).
+function barlayout.join(sections, section, i, by)
+  local s = barlayout.copy(sections)
+  local list = s[section]
+  local a, b = math.min(i, i + by), math.max(i, i + by)
+  if a < 1 or b > #list then return s end
+  for _, m in ipairs(list[b]) do table.insert(list[a], m) end
+  table.remove(list, b)
+  return s
+end
+
+-- The capsule at section, i split, each module a capsule of its own.
+function barlayout.split(sections, section, i)
+  local s = barlayout.copy(sections)
+  local list = s[section]
+  local c = table.remove(list, i)
+  if not c then return s end
+  for j = #c, 1, -1 do table.insert(list, i, { c[j] }) end
+  return s
+end
+
+-- A module taken out of the bar.
+function barlayout.remove(sections, module)
+  local s = barlayout.copy(sections)
+  local name, i, j = barlayout.find(s, module)
+  if not name then return s end
+  table.remove(s[name][i], j)
+  if #s[name][i] == 0 then table.remove(s[name], i) end
+  return s
+end
+
+-- A module put in a section at place i (the end when nil), as a capsule of
+-- its own, or into the capsule at i with into; taken from where it was.
+function barlayout.place(sections, module, section, i, into)
+  local s = barlayout.remove(sections, module)
+  local list = s[section]
+  if into and list[i] then
+    table.insert(list[i], module)
+  else
+    table.insert(list, math.min(i or #list + 1, #list + 1), { module })
+  end
+  return s
+end
+
+-- The modules not in the bar.
+function barlayout.missing(sections)
+  local list = {}
+  for _, m in ipairs(barlayout.modules) do
+    if not barlayout.find(sections, m[1]) then list[#list + 1] = m end
+  end
+  return list
 end
 
 -- Where a panel opening from the bar goes, as bindings for its Column on a

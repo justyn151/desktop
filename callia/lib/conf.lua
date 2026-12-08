@@ -68,15 +68,12 @@ end
 -- The key's line replaced, or the key added at the end of its section (the
 -- section made when missing). The file is written whole and renamed into
 -- place, so what watches it never reads half of it.
--- value nil takes the key out.
-function conf.set(path, section, key, value)
-  local lines = {}
-  for line in ((read_text(path) or ""):gsub("\n$", "") .. "\n"):gmatch("([^\n]*)\n") do
-    lines[#lines + 1] = line
-  end
-  if #lines == 1 and lines[1] == "" then lines = {} end
+-- value nil takes the key out. key a table sets several at once, in one
+-- write: { start = "clock", centre = "" }, or { { "start", "clock" }, ... }
+-- in that order (false takes one out).
+local function edit(lines, section, key, value)
   local entry = value ~= nil and key .. " = " .. tostring(value) or nil
-  local current, last, done = "", nil, false
+  local current, last = "", nil
   for i, line in ipairs(lines) do
     local name = line:match("^%s*%[(.*)%]%s*$")
     if name then
@@ -85,22 +82,45 @@ function conf.set(path, section, key, value)
     elseif current == section then
       if trim(line:match("^([^=]*)=") or "") == key and not line:match("^%s*[#;]") then
         if entry then lines[i] = entry else table.remove(lines, i) end
-        done = true
-        break
+        return
       end
       if line:match("%S") then last = i end
     end
   end
-  if not done and entry then
-    if last then
-      table.insert(lines, last + 1, entry)
-    elseif section == "" then
-      table.insert(lines, 1, entry) -- Outside any section: before the first.
-    else
-      if #lines > 0 and lines[#lines]:match("%S") then lines[#lines + 1] = "" end
-      lines[#lines + 1] = "[" .. section .. "]"
-      lines[#lines + 1] = entry
+  if not entry then return end
+  if last then
+    table.insert(lines, last + 1, entry)
+  elseif section == "" then
+    table.insert(lines, 1, entry) -- Outside any section: before the first.
+  else
+    if #lines > 0 and lines[#lines]:match("%S") then lines[#lines + 1] = "" end
+    lines[#lines + 1] = "[" .. section .. "]"
+    lines[#lines + 1] = entry
+  end
+end
+
+function conf.set(path, section, key, value)
+  local lines = {}
+  for line in ((read_text(path) or ""):gsub("\n$", "") .. "\n"):gmatch("([^\n]*)\n") do
+    lines[#lines + 1] = line
+  end
+  if #lines == 1 and lines[1] == "" then lines = {} end
+  if type(key) == "table" then
+    -- In order when given as { { key, value }, ... }; sorted otherwise, so
+    -- the same change makes the same file.
+    local pairs_list = key
+    if not key[1] then
+      pairs_list = {}
+      for k, v in pairs(key) do pairs_list[#pairs_list + 1] = { k, v } end
+      table.sort(pairs_list, function(a, b) return a[1] < b[1] end)
     end
+    for _, kv in ipairs(pairs_list) do
+      local v = kv[2]
+      if v == false then v = nil end
+      edit(lines, section, kv[1], v)
+    end
+  else
+    edit(lines, section, key, value)
   end
   local directory = path:match("^(.*)/[^/]*$")
   if directory then os.execute("mkdir -p '" .. directory:gsub("'", "'\\''") .. "'") end

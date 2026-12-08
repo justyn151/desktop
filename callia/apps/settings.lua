@@ -56,7 +56,7 @@ local icons = {
   reduced = "motion_photos_off", opening = "open_in_full", travel = "swipe_right", morph = "category",
   waves = "graphic_eq", rolling = "pin",
   dock = "dock_to_bottom", edge = "border_bottom", align = "align_horizontal_center", running = "more_horiz",
-  pin = "keep",
+  pin = "keep", edit = "edit",
   shape = "interests", numbers = "123", height = "height", titles = "title", icon_size = "photo_size_select_large", clock = "schedule", seconds = "timer",
   dnd = "do_not_disturb_on", timer = "timer", stack = "stacks", history = "history",
   image = "image", fit = "fit_screen", transition = "transition_fade", colour = "format_color_fill", folder = "folder", subfolders = "folder_open",
@@ -438,24 +438,159 @@ local function animation_page()
   }
 end
 
--- Bar: callia.conf's [bar], which bar.lua reads.
+-- Bar: callia.conf's [bar], which bar.lua reads, through lib/barlayout.lua.
+
+local barlayout = require "barlayout"
+local function bar_get(section, key, default) return get("callia", section, key, default) end
+local function bar_look() return barlayout.look(bar_get) end
+local function bar_sections() return barlayout.sections(bar_get) end
+local function bar_save(sections) set("callia", "bar", barlayout.lines(sections)) end
+local section_titles = { start = "Start", centre = "Centre", ["end"] = "End" }
+
+-- One section of the bar as rows, a capsule each: its modules, and
+-- buttons to move it, join it with the next, split it, or take it out.
+local function bar_section_rows(name)
+  local sections = bar_sections()
+  local list = sections[name]
+  local side = (function() local e = bar_look().edge return e == "left" or e == "right" end)()
+  local rows = {
+    Row { padding = { 8, 12, 2, 12 }, gap = 8, align = "center",
+          ui.text(section_titles[name], { size = 13, weight = "semibold", color = style.on_variant }),
+          #list == 0 and ui.text("Empty", { size = 12, color = style.on_variant }) or false },
+  }
+  for i, capsule in ipairs(list) do
+    local labels, first = {}, barlayout.module(capsule[1])
+    for _, m in ipairs(capsule) do
+      local known = barlayout.module(m)
+      labels[#labels + 1] = known and known[2] or m
+    end
+    local key = name .. ":" .. table.concat(capsule, "+")
+    local function button(icon, tip, f, enabled)
+      if enabled == false then return Box { width = 36, height = 36 } end
+      return ui.tooltip { tip, id = key .. ":" .. icon .. ":tip",
+                          ui.icon_button { icon, id = key .. ":" .. icon, on_click = function() bar_save(f()) end } }
+    end
+    local at_start = name == "start" and i == 1
+    local at_end = name == "end" and i == #list
+    rows[#rows + 1] = ui.row {
+      id = "bar_capsule:" .. key, title = table.concat(labels, ", "),
+      leading = first and first[3] or "widgets",
+      subtitle = #capsule > 1 and "One capsule" or nil,
+      trailing = Row {
+        gap = 0, align = "center",
+        button(side and "arrow_upward" or "arrow_back", "Earlier", function() return barlayout.move(sections, name, i, -1) end, not at_start),
+        button(side and "arrow_downward" or "arrow_forward", "Later", function() return barlayout.move(sections, name, i, 1) end, not at_end),
+        button("link", "Into one capsule with the next", function() return barlayout.join(sections, name, i, 1) end, i < #list),
+        button("link_off", "Each its own capsule", function() return barlayout.split(sections, name, i) end, #capsule > 1),
+        button("close", "Take out of the bar", function()
+          local s = sections
+          for _, m in ipairs(capsule) do s = barlayout.remove(s, m) end
+          return s
+        end),
+      },
+    }
+  end
+  return Column { align = "stretch", gap = 0, rows }
+end
+
+-- The modules not in the bar, each with where to add it.
+local function bar_missing_rows()
+  local sections = bar_sections()
+  local missing = barlayout.missing(sections)
+  if #missing == 0 then return nil end
+  local rows = {
+    Row { padding = { 8, 12, 2, 12 },
+          ui.text("Not in the bar", { size = 13, weight = "semibold", color = style.on_variant }) },
+  }
+  for _, m in ipairs(missing) do
+    local function add(section)
+      return ui.button { section_titles[section], id = "bar_add:" .. m[1] .. ":" .. section, size = "small",
+                         icon = "add", on_click = function() bar_save(barlayout.place(sections, m[1], section)) end }
+    end
+    rows[#rows + 1] = ui.row {
+      id = "bar_missing:" .. m[1], title = m[2], leading = m[3],
+      trailing = Row { gap = 6, add("start"), add("centre"), add("end") },
+    }
+  end
+  return Column { align = "stretch", gap = 0, rows }
+end
 
 local function bar()
   return {
-    ui.section { "Layout", icon = "space_dashboard",
-      choice_row { id = "shape", title = "Shape", icon = icons.shape,
+    ui.section { "Style", icon = "space_dashboard",
+      choice_row { id = "bar_style", title = "Style", icon = icons.shape,
                    subtitle = function()
-                     return get("callia", "bar", "layout", "island") == "capsules"
-                       and "The workspaces, the clock and the status apart, the wallpaper between them"
-                       or "One island across the top"
+                     local v = bar_look().style
+                     return v == "island" and "Each capsule apart, the wallpaper between them"
+                       or v == "latch" and "Against the edge, its inner corners curving into the screen's sides"
+                       or "One bar along the edge, a gap from it"
                    end,
-                   options = { { "island", "Island" }, { "capsules", "Capsules" } },
-                   value = function() return get("callia", "bar", "layout", "island") end,
-                   set = function(v) set("callia", "bar", "layout", v) end },
-      switch_row { id = "workspaces", title = "Workspaces", icon = icons.workspaces,
-                   subtitle = function(on) return on and "Shown in the bar" or "Hidden: the keys still switch them" end,
-                   on = function() return get("callia", "bar", "workspaces", true) end,
-                   set = function(on) set("callia", "bar", "workspaces", tostring(on)) end },
+                   options = { { "floating", "Floating" }, { "island", "Island" }, { "latch", "Latch" } },
+                   value = function() return bar_look().style end,
+                   set = function(v) set("callia", "bar", "style", v) end },
+      choice_row { id = "bar_edge", title = "Edge", icon = icons.edge,
+                   info = "In floating mode; tiling keeps the bar at the top.",
+                   subtitle = function()
+                     local e = bar_look().edge
+                     return (e == "left" or e == "right") and "A column: the clock's hours over its minutes, the status as icons"
+                       or "A row along the screen"
+                   end,
+                   options = { { "top", "Top" }, { "bottom", "Bottom" }, { "left", "Left" }, { "right", "Right" } },
+                   value = function() return bar_look().edge end,
+                   set = function(v) set("callia", "bar", "edge", v) end },
+      choice_row { id = "bar_background", title = "Background", icon = icons.glass,
+                   subtitle = function()
+                     local b = bar_look().background
+                     return b == "glass" and "Frosted over the wallpaper" or b == "none" and "Only the capsules"
+                       or "Solid; a latched bar always is"
+                   end,
+                   options = { { "solid", "Solid" }, { "glass", "Glass" }, { "none", "None" } },
+                   value = function() return bar_look().background end,
+                   set = function(v) set("callia", "bar", "background", v) end },
+      stepper_row { id = "bar_fillet", title = "Inward corners", icon = icons.corners, min = 4, max = 48, step = 2,
+                        subtitle = "Latch",
+                        format = function(v) return v .. " px" end,
+                        value = function() return bar_look().fillet end,
+                        set = function(v) set("callia", "bar", "fillet", v) end },
+      switch_row { id = "bar_corners", title = "Screen corners", icon = icons.corners,
+                       subtitle = function(on) return on and "Latch: all four rounded, the desktop framed" or "Latch: only along the bar" end,
+                       on = function() return bar_look().corners end,
+                       set = function(on) set("callia", "bar", "corners", tostring(on)) end },
+    },
+    ui.section { "Sizes", icon = "straighten",
+      stepper_row { id = "bar_thickness", title = "Thickness", icon = icons.height, min = 24, max = 64, step = 2,
+                      format = function(v) return v .. " px" end,
+                      value = function() return bar_look().thickness end,
+                      set = function(v) set("callia", "bar", { thickness = v, height = false }) end },
+      stepper_row { id = "bar_icon_size", title = "Icon size", icon = icons.icon_size, min = 12, max = 28, step = 2,
+                      format = function(v) return v .. " px" end,
+                      value = function() return bar_look().icon_size end,
+                      set = function(v) set("callia", "bar", "icon_size", v) end },
+      stepper_row { id = "bar_gap", title = "Gap from the edge", icon = icons.gaps, min = 0, max = 32, step = 2,
+                      subtitle = "Floating and island",
+                      format = function(v) return v .. " px" end,
+                      value = function() return bar_look().gap end,
+                      set = function(v) set("callia", "bar", "gap", v) end },
+      stepper_row { id = "bar_radius", title = "Corner radius", icon = icons.corners, min = 0, max = 32, step = 1,
+                      subtitle = "Floating and island",
+                      format = function(v) return v .. " px" end,
+                      value = function() return math.floor(bar_look().radius) end,
+                      set = function(v) set("callia", "bar", "radius", v) end },
+      stepper_row { id = "bar_spacing", title = "Space between capsules", icon = icons.gaps, min = 0, max = 32, step = 2,
+                    format = function(v) return v .. " px" end,
+                    value = function() return bar_look().spacing end,
+                    set = function(v) set("callia", "bar", "spacing", v) end },
+    },
+    ui.section { "Modules", icon = "widgets",
+      function() return bar_section_rows("start") end,
+      function() return bar_section_rows("centre") end,
+      function() return bar_section_rows("end") end,
+      bar_missing_rows,
+      link_row { id = "bar_edit", title = "Arrange on the bar", icon = icons.edit,
+                 subtitle = "Drag the modules between the sections and into capsules, right on the bar",
+                 on_click = function() exec.run("callia msg bar edit") end },
+    },
+    ui.section { "Workspaces", icon = "space_dashboard",
       stepper_row { id = "workspaces_shown", title = "Workspaces shown", info = "Workspaces past this number appear in the bar only while a window is on them.", icon = icons.workspaces, min = 1, max = 10,
                     subtitle = "At least this many; ones past it show once something is on them",
                     value = function() return get("callia", "bar", "workspaces_shown", 5) end,
@@ -464,10 +599,6 @@ local function bar()
                    subtitle = function(on) return on and "Each workspace's number in its dot" or "Plain dots" end,
                    on = function() return get("callia", "bar", "workspace_numbers", false) end,
                    set = function(on) set("callia", "bar", "workspace_numbers", tostring(on)) end },
-      choice_row { id = "height", title = "Height", icon = icons.height,
-                   options = { { "30", "Compact" }, { "34", "Normal" }, { "40", "Tall" } },
-                   value = function() return get("callia", "bar", "height", 34) end,
-                   set = function(v) set("callia", "bar", "height", v) end },
     },
     ui.section { "Dock", icon = "dock_to_bottom",
       choice_row { id = "dock_show", title = "Show the dock", icon = icons.dock,
@@ -561,18 +692,6 @@ local function bar()
                    set = function(v) set("callia", "bar", "media", v) end },
     },
     ui.section { "Status", icon = "toggle_on",
-      switch_row { id = "show_notifications", title = "Notifications", icon = icons.bell,
-                   subtitle = "The bell, with a dot for what's unread",
-                   on = function() return get("callia", "bar", "notifications", true) end,
-                   set = function(on) set("callia", "bar", "notifications", tostring(on)) end },
-      ui.pair(
-        switch_row { id = "show_bluetooth", title = "Bluetooth", icon = icons.bluetooth,
-                     on = function() return get("callia", "bar", "bluetooth", true) end,
-                     set = function(on) set("callia", "bar", "bluetooth", tostring(on)) end },
-        switch_row { id = "show_network", title = "Network", icon = icons.wifi,
-                     on = function() return get("callia", "bar", "network", true) end,
-                     set = function(on) set("callia", "bar", "network", tostring(on)) end }
-      ),
       ui.pair(
         switch_row { id = "volume_percent", title = "Volume percentage", icon = icons.sound,
                      subtitle = function(on) return on and "The level beside the speaker" or "The speaker alone" end,
