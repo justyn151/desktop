@@ -576,9 +576,9 @@ local function wall_row(pair) -- At the top: the same function each build.
 end
 
 -- How the next wallpaper comes in: the family (any, the subject's, the
--- simple ones), then a chip for each of the family's, in rows of three. A
+-- simple ones, sand), then a chip for each of the family's, in rows of three. A
 -- chip picks that one; clicked again, it's back to any of the family.
-local FAMILIES = { { "random", "Any" }, { "subject", "Subject" }, { "simple", "Simple" } }
+local FAMILIES = { { "random", "Any" }, { "subject", "Subject" }, { "simple", "Simple" }, { "sand", "Sand" } }
 local function transition_chips()
   local value = conf.get("wallpaper", "transition", "random")
   local family = transitions.family(value)

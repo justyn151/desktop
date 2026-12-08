@@ -9,7 +9,8 @@
 -- How a change plays is callia.conf's [wallpaper] transition: one of
 -- lib/transitions.lua's (the subject's: ink, dust, sketch, pencil, cutout;
 -- the simple ones: fade, wipe, iris, blinds, pixels, shatter, burn, swirl,
--- zoom, glitch, tiles, ripple), a family (subject or simple: another of it
+-- zoom, glitch, tiles, ripple; sand: vortex, globe, galaxy, tornado, bloom,
+-- drift), a family (subject, simple or sand: another of it
 -- each time) or random (the default: another of any each time); [wallpaper]
 -- length how long it plays (own, or seconds). Between modes that don't both
 -- fill the screen it fades.

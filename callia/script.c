@@ -3245,9 +3245,11 @@ static Node *read_node(Script *script, int t, uint64_t parent_key, int index)
         /* As render.c's shader numbers them: the subject's, then the simple ones. */
         static const char *const transition_names[] = {"ink",    "dust",    "sketch", "pencil", "cutout", "fade",
                                                        "wipe",   "iris",    "blinds", "pixels", "shatter", "burn",
-                                                       "swirl",  "zoom",    "glitch", "tiles",  "ripple"};
-        static const int transition_values[] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
-        node->transition = choice_field(script, t, "transition", transition_names, transition_values, 17, 0);
+                                                       "swirl",  "zoom",    "glitch", "tiles",  "ripple",
+                                                       "vortex", "globe",   "galaxy", "tornado", "bloom", "drift"};
+        static const int transition_values[] = {0,  1,  2,  3,  4,  5,  6,  7,  8,  9,  10,
+                                                11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22};
+        node->transition = choice_field(script, t, "transition", transition_names, transition_values, 23, 0);
     } else if (kind == NODE_INPUT) {
         read_input(script, t, node);
     } else if (kind == NODE_ARC) {

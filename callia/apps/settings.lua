@@ -837,9 +837,9 @@ local function wallpaper_page()
         }
       end,
       choice_row { id = "transition", title = "Changing it", icon = icons.transition,
-                   info = "How one wallpaper becomes the next when both fill the screen. The ones from the subject start from the new wallpaper's subject (cut out by rembg when it's installed, or the middle) and play in phases over about three seconds. The simple ones use the two pictures alone and take about a second. Any, or a family, takes another each time; the next row picks one.",
+                   info = "How one wallpaper becomes the next when both fill the screen. The ones from the subject start from the new wallpaper's subject (cut out by rembg when it's installed, or the middle) and play in phases over about three seconds. The simple ones use the two pictures alone and take about a second. Sand turns the picture into grains that fly into a shape and land as the new one, over about three seconds. Any, or a family, takes another each time; the next row picks one.",
                    subtitle = "How the next one comes in",
-                   options = { { "random", "Any" }, { "subject", "From the subject" }, { "simple", "Simple" } },
+                   options = { { "random", "Any" }, { "subject", "Subject" }, { "simple", "Simple" }, { "sand", "Sand" } },
                    value = function() return transitions.family(get("callia", "wallpaper", "transition", "random")) end,
                    set = function(v) set("callia", "wallpaper", "transition", v) end },
       function()

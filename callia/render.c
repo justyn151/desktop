@@ -71,7 +71,14 @@ static struct {
     GLint a_corner;
     GLint u_box, u_view, u_uv, u_rect, u_radius, u_fill, u_fill2, u_dir, u_gradient, u_border, u_border_color,
         u_mode, u_dash, u_wave, u_shape0, u_shape1, u_turn, u_morph, u_texture, u_opacity, u_mx, u_my, u_mw, u_clips, u_view_f, u_old, u_map, u_new_uv, u_old_uv, u_kind,
-        u_progress;
+        u_progress, u_grid;
+    /* Sand's grains: their program (built when first used; failed: no
+       grains), its numbers, and where its uniforms are. */
+    GLuint sand, sand_ids;
+    bool sand_tried;
+    GLint s_id, s_grid, s_count, s_rect, s_view, s_mx, s_my, s_mw, s_progress, s_kind, s_grain, s_new_uv, s_old_uv,
+        s_radius, s_opacity;
+    float matrix[9]; /* The transform in use, for the grains. */
     GLint u_clip_inv[2], u_clip_rect[2], u_clip_radius[2], u_clip_circle[2];
     int view_width, view_height;
 
@@ -243,8 +250,9 @@ static const char fragment_source[] =
     "uniform vec4 u_old_uv;\n"
     "uniform float u_progress;\n"
     /* Which transition: 0 ink, 1 dust, 2 sketch, 3 pencil, 4 cutout (from
-       the subject), 5 to 16 the simple ones (fade to ripple); negative when
-       there's no map (its subject isn't known). */
+       the subject), 5 to 16 the simple ones (fade to ripple), 17 to 22
+       sand (vortex to drift); negative when there's no map (its subject
+       isn't known). */
     "uniform float u_kind;\n"
     "float rounded(vec2 at, vec4 rect, vec4 radius) {\n"
     "    vec2 hs = rect.zw * 0.5;\n"
@@ -664,6 +672,210 @@ static const char fragment_simple3[] =
     "    return s_ripple(f, size, P);\n"
     "}\n";
 
+/* Sand: the picture as grains, one for each cell of a grid over it (u_grid
+   cells across and down). The same timing in the grains' program and in
+   the transition's base, which shows each cell's old colour until its grain
+   leaves and its new one once it has landed. 17 vortex, 18 globe, 19
+   galaxy, 20 tornado: each grain lifts off with the old colour, flies into
+   the shape, turns the new colour there and lands. 21 bloom, 22 drift: the
+   old picture's grains fly away and the new one's fly in. */
+static const char sand_common[] =
+    "float sand_rim(vec2 uv) {\n"
+    "    vec2 dc = uv - 0.5;\n"
+    "    float box = clamp(max(abs(dc.x), abs(dc.y)) * 2.0, 0.0, 1.0);\n"
+    "    float round_ = clamp(length(dc) * 1.4142136, 0.0, 1.0);\n"
+    "    return pow(mix(box, round_, 0.25), 1.5);\n"
+    "}\n"
+    /* A shape's grain: where it is in its flight, <= 0 home, >= 1 landed;
+       the middle first. */
+    "float sand_local(vec2 uv, float h, float P) {\n"
+    "    return (P - (sand_rim(uv) * 0.8 + h * 0.2) * 0.6) / 0.4;\n"
+    "}\n"
+    /* Bloom's and drift's: the old grain's flight (role 0), the edges
+       first, and the new one's (role 1), the middle first; drift's from
+       the left. */
+    "float sand_flight(vec2 uv, float h, float P, float kind, float role) {\n"
+    "    float rim = sand_rim(uv);\n"
+    "    float dep = kind > 21.5 ? uv.x : role > 0.5 ? rim : 1.0 - rim;\n"
+    "    if (role > 0.5) return clamp(((P - 0.08) / 0.66 - 0.04) * 2.3 - dep * 0.65 - h * 0.2, 0.0, 1.0);\n"
+    "    return clamp(P / 0.55 * 1.9 - dep * 0.65 - h * 0.2, 0.0, 1.0);\n"
+    "}\n"
+    "float sand_hash(vec2 cell, float role) { return hash12(cell + (role > 0.5 ? 19.0 : 7.0)); }\n";
+
+/* The base under the grains. */
+static const char fragment_sand[] =
+    "uniform vec2 u_grid;\n"
+    "vec3 t_sand(vec2 f, float P, float kind) {\n"
+    "    vec2 cell = floor(clamp(f, 0.0, 0.9999) * u_grid);\n"
+    "    vec2 uv = (cell + 0.5) / u_grid;\n"
+    "    vec3 od = told(f).rgb, nw = tnew(f).rgb;\n"
+    "    vec3 ghost = mix(od, nw, smoothstep(0.3, 0.8, P)) * 0.08;\n"
+    "    if (kind < 20.5) {\n"
+    "        float l = sand_local(uv, sand_hash(cell, 0.0), P);\n"
+    "        return l <= 0.0 ? od : l >= 1.0 ? nw : ghost;\n"
+    "    }\n"
+    "    if (sand_flight(uv, sand_hash(cell, 0.0), P, kind, 0.0) <= 0.0) return od;\n"
+    "    if (sand_flight(uv, sand_hash(cell, 1.0), P, kind, 1.0) >= 1.0) return nw;\n"
+    "    return ghost;\n"
+    "}\n";
+
+/* The grains' program: a point each, a_id its number (those from u_count
+   on are bloom's and drift's new ones). */
+static const char sand_vertex_head[] =
+    "attribute float a_id;\n"
+    "uniform vec2 u_grid;\n"
+    "uniform float u_count;\n"
+    "uniform vec4 u_rect;\n"   /* The picture, in buffer pixels before the transform. */
+    "uniform vec2 u_view;\n"
+    "uniform vec3 u_mx;\n"
+    "uniform vec3 u_my;\n"
+    "uniform vec3 u_mw;\n"
+    "uniform float u_progress;\n"
+    "uniform float u_kind;\n"
+    "uniform float u_grain;\n" /* A cell's size in buffer pixels. */
+    "uniform vec4 u_new_uv;\n"
+    "uniform vec4 u_old_uv;\n"
+    "varying vec2 v_new;\n"
+    "varying vec2 v_old;\n"
+    "varying vec2 v_pos;\n"
+    "varying float v_mix;\n"
+    "varying float v_alpha;\n"
+    "varying float v_bright;\n";
+
+/* Where a shape's grain flies to. */
+static const char sand_vertex_shapes[] =
+    "vec2 sand_shape(vec2 uv, vec2 C, vec2 S, float h2, float h3, float l, out float depth) {\n"
+    "    float TAU = 6.2831853, s = min(S.x, S.y), P = u_progress;\n"
+    "    vec2 dc = uv - 0.5;\n"
+    "    float spin = P * TAU * 1.3;\n"
+    "    if (u_kind < 17.5) {\n" /* Vortex: a tilted ring, turning. */
+    "        float a = atan(dc.y, dc.x) + spin * 1.2;\n"
+    "        float rr = s * (0.3 + h3 * 0.12);\n"
+    "        depth = sin(a) * 0.5 + 0.5;\n"
+    "        return C + vec2(cos(a) * rr, sin(a) * rr * 0.42 + (h2 - 0.5) * s * 0.07);\n"
+    "    }\n"
+    "    if (u_kind < 18.5) {\n" /* Globe: the picture wrapped round a sphere, turning. */
+    "        float lon = uv.x * TAU + spin, lat = (uv.y - 0.5) * 3.14159265;\n"
+    "        float shell = s * 0.42 * (1.0 + (h2 - 0.5) * 0.15);\n"
+    "        depth = cos(lat) * cos(lon) * 0.5 + 0.5;\n"
+    "        return C + vec2(cos(lat) * sin(lon), sin(lat)) * shell;\n"
+    "    }\n"
+    "    if (u_kind < 19.5) {\n" /* Galaxy: a flat disc, faster near the middle. */
+    "        float rad = clamp(length(dc) * 2.0, 0.0, 1.0);\n"
+    "        float a = atan(dc.y, dc.x) + P * TAU * (0.4 + 1.3 * (1.0 - rad));\n"
+    "        float R = s * 0.55;\n"
+    "        depth = 0.65 + 0.35 * (sin(a) * 0.5 + 0.5);\n"
+    "        return C + vec2(cos(a) * rad * R * 1.3, sin(a) * rad * R * 0.4 + (h2 - 0.5) * s * 0.07);\n"
+    "    }\n"
+    /* Tornado: a funnel, wide at the top, turning faster low down. */
+    "    float t = 1.0 - uv.y;\n"
+    "    float rr = s * 0.44 * mix(0.12, 1.0, t) * (1.0 + (h2 - 0.5) * 0.2);\n"
+    "    float a = uv.x * TAU + P * TAU * (1.4 + (1.0 - t) * 2.2) + h3 * 0.3;\n"
+    "    float sway = sin(t * 3.14159265 * 1.2 + l * TAU * 0.6) * S.x * 0.05;\n"
+    "    depth = sin(a) * 0.5 + 0.5;\n"
+    "    return vec2(C.x + rr * cos(a) + sway, C.y - (t - 0.5) * S.y * 0.86 + sin(a) * rr * 0.12);\n"
+    "}\n";
+
+static const char sand_vertex_main[] =
+    "void hide() { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); gl_PointSize = 1.0; v_alpha = 0.0; }\n"
+    "void main() {\n"
+    "    float TAU = 6.2831853, PI = 3.14159265, P = u_progress;\n"
+    "    float role = a_id >= u_count ? 1.0 : 0.0;\n"
+    "    float g = a_id - role * u_count;\n"
+    "    vec2 cell = vec2(mod(g, u_grid.x), floor(g / u_grid.x));\n"
+    "    vec2 uv = (cell + 0.5) / u_grid;\n"
+    "    float h = sand_hash(cell, role), h2 = hash12(cell + 31.0), h3 = hash12(cell + 53.0);\n"
+    "    vec2 S = u_rect.zw, C = u_rect.xy + S * 0.5, H = u_rect.xy + uv * S;\n"
+    "    vec2 dc = uv - 0.5;\n"
+    "    vec2 p;\n"
+    "    float mixed, alpha = 1.0, bright;\n"
+    "    if (u_kind < 20.5) {\n"
+    "        float l = sand_local(uv, h, P);\n"
+    "        if (l <= 0.0 || l >= 1.0) { hide(); return; }\n"
+    "        float form = l < 0.3 ? smoothstep(0.0, 0.3, l) : l < 0.62 ? 1.0 : 1.0 - smoothstep(0.62, 1.0, l);\n"
+    "        float depth;\n"
+    "        vec2 sp = sand_shape(uv, C, S, h2, h3, l, depth);\n"
+    "        float mid = sin(PI * form);\n"
+    "        vec2 rel = mix(H, sp, form) - C;\n"
+    "        float sw = mid * (0.5 + h2 * 1.1), cs = cos(sw), sn = sin(sw);\n"
+    "        p = C + vec2(rel.x * cs - rel.y * sn, rel.x * sn + rel.y * cs);\n"
+    "        p += vec2(sin(l * 7.0 + h * TAU), cos(l * 6.0 + h2 * TAU)) * S.y * (0.02 + h3 * 0.025) * mid;\n"
+    "        float orb = l * TAU * (1.5 + h2 * 1.5) + h * TAU;\n"
+    "        p += vec2(cos(orb), sin(orb)) * (2.0 + h3 * 6.0) * u_grain / 3.0 * mid;\n"
+    "        mixed = smoothstep(0.34, 0.58, l + (h - 0.5) * 0.05);\n"
+    "        bright = mix(1.0, mix(0.45, 1.25, depth), form) + mid * 0.12;\n"
+    "    } else {\n"
+    "        float tt = sand_flight(uv, h, P, u_kind, role);\n"
+    "        alpha = role > 0.5 ? smoothstep(0.02, 0.15, tt) : 1.0 - smoothstep(0.8, 0.99, tt);\n"
+    "        if (tt <= 0.0 || tt >= 1.0 || alpha < 0.004) { hide(); return; }\n"
+    "        float e = tt * tt * (3.0 - 2.0 * tt), mid = sin(PI * e);\n"
+    "        vec2 p0, p2, w;\n"
+    "        if (u_kind < 21.5) {\n" /* Bloom: curved strands out of and into the middle. */
+    "            float strand = floor(fract(atan(dc.y, dc.x) / TAU + 1.0 + (h - 0.5) * 0.02) * 24.0);\n"
+    "            float pa = (strand + 0.5) / 24.0 * TAU, far = length(S) * 0.8;\n"
+    "            float turn = role > 0.5 ? -1.0 : 1.0;\n"
+    "            vec2 out_ = C + vec2(cos(pa + 2.2 * turn), sin(pa + 2.2 * turn) * 0.9) * far;\n"
+    "            p0 = role > 0.5 ? out_ : H;\n"
+    "            p2 = role > 0.5 ? H : out_;\n"
+    "            w = C + vec2(cos(pa + 1.1 * turn), sin(pa + 1.1 * turn) * 0.9) * S.y * 0.5;\n"
+    "        } else {\n" /* Drift: in bands, off to the right and in from the left. */
+    "            float strand = floor(clamp(uv.y + (h - 0.5) * 0.05, 0.0, 0.999) * 24.0);\n"
+    "            float sh = hash12(vec2(strand, 3.0)), sh2 = hash12(vec2(strand, 5.0)), m = S.y * 0.4;\n"
+    "            p0 = role > 0.5 ? vec2(u_rect.x - m, C.y + (sh2 - 0.5) * S.y * 1.2) : H;\n"
+    "            p2 = role > 0.5 ? H : vec2(u_rect.x + S.x + m, C.y + (sh - 0.5) * S.y * 1.2);\n"
+    "            w = vec2(mix(p0.x, p2.x, 0.25 + sh2 * 0.5), C.y + (sh - 0.5) * S.y * 0.5);\n"
+    "        }\n"
+    "        p = mix(mix(p0, w, e), mix(w, p2, e), e);\n"
+    "        p += vec2(sin(e * (4.0 + h3 * 5.0) * PI + h * TAU), cos(e * (3.0 + h3 * 4.0) * PI + h2 * TAU))\n"
+    "             * S.y * (0.05 + h3 * 0.07) * mid;\n"
+    "        mixed = role;\n"
+    "        bright = 1.0 + mid * 0.35;\n"
+    "    }\n"
+    "    v_new = mix(u_new_uv.xy, u_new_uv.zw, uv);\n"
+    "    v_old = mix(u_old_uv.xy, u_old_uv.zw, uv);\n"
+    "    v_pos = p;\n"
+    "    v_mix = mixed;\n"
+    "    v_alpha = alpha;\n"
+    "    v_bright = bright;\n"
+    "    vec3 p1 = vec3(p, 1.0);\n"
+    "    float w = dot(u_mw, p1);\n"
+    "    vec2 ndc = vec2(dot(u_mx, p1), dot(u_my, p1)) / u_view * 2.0 - w;\n"
+    "    gl_Position = vec4(ndc.x, -ndc.y, 0.0, w);\n"
+    "    gl_PointSize = u_grain * 1.25;\n"
+    "}\n";
+
+static const char sand_fragment[] =
+    "#ifdef GL_FRAGMENT_PRECISION_HIGH\n"
+    "precision highp float;\n"
+    "#else\n"
+    "precision mediump float;\n"
+    "#endif\n"
+    "uniform sampler2D u_texture;\n"
+    "uniform sampler2D u_old;\n"
+    "uniform vec4 u_rect;\n"
+    "uniform vec4 u_radius;\n"
+    "uniform float u_opacity;\n"
+    "varying vec2 v_new;\n"
+    "varying vec2 v_old;\n"
+    "varying vec2 v_pos;\n"
+    "varying float v_mix;\n"
+    "varying float v_alpha;\n"
+    "varying float v_bright;\n"
+    "void main() {\n"
+    "    if (v_alpha < 0.004) discard;\n"
+    /* Kept inside the picture's rounded corners. */
+    "    vec2 hs = u_rect.zw * 0.5;\n"
+    "    vec2 p = v_pos - (u_rect.xy + hs);\n"
+    "    vec2 rr = p.x > 0.0 ? u_radius.yz : u_radius.xw;\n"
+    "    float r = min(p.y > 0.0 ? rr.y : rr.x, min(hs.x, hs.y));\n"
+    "    vec2 q = abs(p) - hs + r;\n"
+    "    float d = min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;\n"
+    "    if (d > 0.0) discard;\n"
+    "    vec3 c = mix(texture2D(u_old, v_old).rgb, texture2D(u_texture, v_new).rgb, clamp(v_mix, 0.0, 1.0));\n"
+    "    float a = v_alpha * u_opacity;\n"
+    "    gl_FragColor = vec4(clamp(c * v_bright, 0.0, 1.0) * a, a);\n"
+    "}\n";
+
 static const char fragment_transition3[] =
 /* Cutout: a thin line traces the subject; it fills with flat colour from
    the top down, then the picture comes down over that; last a dark slab
@@ -705,7 +917,8 @@ static const char fragment_transition3[] =
     "}\n"
     "vec4 transition(vec2 f, vec2 size, float P, float kind, float mapped) {\n"
     "    vec3 c;\n"
-    "    if (kind > 4.5) c = simple(f, size, P, kind);\n"
+    "    if (kind > 16.5) c = t_sand(f, P, kind);\n"
+    "    else if (kind > 4.5) c = simple(f, size, P, kind);\n"
     "    else if (kind > 3.5) c = t_cutout(f, size, P, mapped);\n"
     "    else if (kind > 2.5) c = t_pencil(f, size, P, mapped);\n"
     "    else if (kind > 1.5) c = t_sketch(f, size, P, mapped);\n"
@@ -810,7 +1023,7 @@ static bool gl_ready(void)
     if (gl.ready)
         return true;
     const char *const vertex_parts[] = {vertex_source};
-    const char *const fragment_parts[] = {fragment_source, fragment_noise, fragment_waves, fragment_transition1, fragment_transition2, fragment_simple1, fragment_simple2, fragment_simple3, fragment_transition3, fragment_main, fragment_main2};
+    const char *const fragment_parts[] = {fragment_source, fragment_noise, fragment_waves, fragment_transition1, fragment_transition2, fragment_simple1, fragment_simple2, fragment_simple3, sand_common, fragment_sand, fragment_transition3, fragment_main, fragment_main2};
     GLuint vertex = shader(GL_VERTEX_SHADER, vertex_parts, 1);
     GLuint fragment = shader(GL_FRAGMENT_SHADER, fragment_parts, (int)(sizeof fragment_parts / sizeof *fragment_parts));
     if (!vertex || !fragment)
@@ -854,6 +1067,7 @@ static bool gl_ready(void)
     UNIFORM(u_old_uv);
     UNIFORM(u_progress);
     UNIFORM(u_kind);
+    UNIFORM(u_grid);
     UNIFORM(u_opacity);
     UNIFORM(u_mx);
     UNIFORM(u_my);
@@ -1396,6 +1610,7 @@ static Matrix inverse(Matrix a)
 
 static void set_matrix(const Matrix *matrix)
 {
+    memcpy(gl.matrix, matrix->m, sizeof gl.matrix);
     glUniform3f(gl.u_mx, matrix->m[0], matrix->m[1], matrix->m[2]);
     glUniform3f(gl.u_my, matrix->m[3], matrix->m[4], matrix->m[5]);
     glUniform3f(gl.u_mw, matrix->m[6], matrix->m[7], matrix->m[8]);
@@ -1736,6 +1951,127 @@ static void fit_uv(enum fit fit, float iw, float ih, Rect r, double scale, Rect 
     }
 }
 
+/* Sand's grains, at most: about a 640 by 400 grid, twice for bloom's and
+   drift's two pictures. */
+#define SAND_CELLS 262144
+
+static bool sand_ready(void)
+{
+    if (gl.sand || gl.sand_tried)
+        return gl.sand != 0;
+    gl.sand_tried = true;
+    const char *const vertex_parts[] = {sand_vertex_head, fragment_noise, sand_common, sand_vertex_shapes, sand_vertex_main};
+    const char *const fragment_parts[] = {sand_fragment};
+    GLuint vertex = shader(GL_VERTEX_SHADER, vertex_parts, (int)(sizeof vertex_parts / sizeof *vertex_parts));
+    GLuint fragment = shader(GL_FRAGMENT_SHADER, fragment_parts, 1);
+    if (!vertex || !fragment) {
+        if (vertex)
+            glDeleteShader(vertex);
+        if (fragment)
+            glDeleteShader(fragment);
+        return false;
+    }
+    GLuint program = glCreateProgram();
+    glAttachShader(program, vertex);
+    glAttachShader(program, fragment);
+    glLinkProgram(program);
+    glDeleteShader(vertex);
+    glDeleteShader(fragment);
+    GLint ok = 0;
+    glGetProgramiv(program, GL_LINK_STATUS, &ok);
+    if (!ok) {
+        fprintf(stderr, "callia: the sand program won't link: sand plays without grains\n");
+        glDeleteProgram(program);
+        return false;
+    }
+    gl.sand = program;
+    gl.s_id = glGetAttribLocation(program, "a_id");
+#define UNIFORM(field, name) gl.field = glGetUniformLocation(program, name)
+    UNIFORM(s_grid, "u_grid");
+    UNIFORM(s_count, "u_count");
+    UNIFORM(s_rect, "u_rect");
+    UNIFORM(s_view, "u_view");
+    UNIFORM(s_mx, "u_mx");
+    UNIFORM(s_my, "u_my");
+    UNIFORM(s_mw, "u_mw");
+    UNIFORM(s_progress, "u_progress");
+    UNIFORM(s_kind, "u_kind");
+    UNIFORM(s_grain, "u_grain");
+    UNIFORM(s_new_uv, "u_new_uv");
+    UNIFORM(s_old_uv, "u_old_uv");
+    UNIFORM(s_radius, "u_radius");
+    UNIFORM(s_opacity, "u_opacity");
+#undef UNIFORM
+    glUseProgram(program);
+    glUniform1i(glGetUniformLocation(program, "u_texture"), 0);
+    glUniform1i(glGetUniformLocation(program, "u_old"), 1);
+    float *ids = malloc(sizeof *ids * SAND_CELLS * 2);
+    if (ids) {
+        for (int i = 0; i < SAND_CELLS * 2; ++i)
+            ids[i] = (float)i;
+        glGenBuffers(1, &gl.sand_ids);
+        glBindBuffer(GL_ARRAY_BUFFER, gl.sand_ids);
+        glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(sizeof *ids * SAND_CELLS * 2), ids, GL_STATIC_DRAW);
+        free(ids);
+    }
+    glUseProgram(gl.program);
+    glBindBuffer(GL_ARRAY_BUFFER, gl.quad);
+    if (!ids) {
+        glDeleteProgram(program);
+        gl.sand = 0;
+        return false;
+    }
+    return true;
+}
+
+/* The grid of sand's cells over r: cells about 3 pixels at 1080 lines,
+   fewer when there'd be too many. */
+static void sand_grid(Rect r, float *grain, float *gw, float *gh)
+{
+    float size = fmaxf(2, roundf(r.h / 360));
+    while (ceilf(r.w / size) * ceilf(r.h / size) > SAND_CELLS)
+        size += 1;
+    *grain = size, *gw = ceilf(r.w / size), *gh = ceilf(r.h / size);
+}
+
+/* The grains, over the base just drawn; then the main program again. */
+static void draw_sand(const Node *node, Rect r, const float uv[4], const float old_uv[4], double scale,
+                      float opacity, float grain, float gw, float gh)
+{
+    if (!sand_ready())
+        return;
+    float count = gw * gh;
+    bool both = node->transition >= 21; /* Bloom and drift: the new picture's grains too. */
+    glUseProgram(gl.sand);
+    glUniform2f(gl.s_grid, gw, gh);
+    glUniform1f(gl.s_count, count);
+    glUniform4f(gl.s_rect, r.x, r.y, r.w, r.h);
+    glUniform2f(gl.s_view, (float)gl.view_width, (float)gl.view_height);
+    glUniform3f(gl.s_mx, gl.matrix[0], gl.matrix[1], gl.matrix[2]);
+    glUniform3f(gl.s_my, gl.matrix[3], gl.matrix[4], gl.matrix[5]);
+    glUniform3f(gl.s_mw, gl.matrix[6], gl.matrix[7], gl.matrix[8]);
+    glUniform1f(gl.s_progress, node->progress);
+    glUniform1f(gl.s_kind, (float)node->transition);
+    glUniform1f(gl.s_grain, grain);
+    glUniform4f(gl.s_new_uv, uv[0], uv[1], uv[2], uv[3]);
+    glUniform4f(gl.s_old_uv, old_uv[0], old_uv[1], old_uv[2], old_uv[3]);
+    glUniform4f(gl.s_radius, (float)(node->radius[0] * scale), (float)(node->radius[1] * scale),
+                (float)(node->radius[2] * scale), (float)(node->radius[3] * scale));
+    glUniform1f(gl.s_opacity, opacity);
+    glBindBuffer(GL_ARRAY_BUFFER, gl.sand_ids);
+    if (gl.s_id != gl.a_corner)
+        glDisableVertexAttribArray((GLuint)gl.a_corner);
+    glEnableVertexAttribArray((GLuint)gl.s_id);
+    glVertexAttribPointer((GLuint)gl.s_id, 1, GL_FLOAT, GL_FALSE, 0, NULL);
+    glDrawArrays(GL_POINTS, 0, (GLsizei)(both ? count * 2 : count));
+    if (gl.s_id != gl.a_corner)
+        glDisableVertexAttribArray((GLuint)gl.s_id);
+    glUseProgram(gl.program);
+    glBindBuffer(GL_ARRAY_BUFFER, gl.quad);
+    glEnableVertexAttribArray((GLuint)gl.a_corner);
+    glVertexAttribPointer((GLuint)gl.a_corner, 2, GL_FLOAT, GL_FALSE, 0, NULL);
+}
+
 /* The transition, for images that fill r (cover or fill). False when it
    can't be drawn: the plain image is drawn instead. */
 static bool draw_transition(const Node *node, struct image_entry *entry, GLuint texture, Rect r, double scale,
@@ -1771,7 +2107,13 @@ static bool draw_transition(const Node *node, struct image_entry *entry, GLuint 
     glUniform4f(gl.u_radius, (float)(node->radius[0] * scale), (float)(node->radius[1] * scale),
                 (float)(node->radius[2] * scale), (float)(node->radius[3] * scale));
     glUniform1f(gl.u_opacity, opacity);
+    float grain = 0, gw = 1, gh = 1;
+    if (node->transition >= 17)
+        sand_grid(r, &grain, &gw, &gh);
+    glUniform2f(gl.u_grid, gw, gh);
     quad(r, r, uv);
+    if (node->transition >= 17)
+        draw_sand(node, r, uv, old_uv, scale, opacity, grain, gw, gh);
     return true;
 }
 
