@@ -1269,10 +1269,14 @@ static void surface_update_size(struct surface *surface)
                 script_touch(any->script, WATCH_SCREEN);
         }
     }
+    /* surface_request laid it out at its content's size: back to the
+       surface's own before the input region is taken from it, or a shaped
+       region would be the content's for any commit in between (the
+       keyboard's), and the pointer would fall out of it. */
+    surface_layout(surface);
     surface_set_input(surface, tree->layer.input);
     surface_keyboard(surface, false);
     surface_cover(surface, tree->layer.cover);
-    surface_layout(surface); /* surface_request laid it out at its content's size. */
     desk_window_redraw(&surface->window);
 }
 

@@ -308,19 +308,20 @@ local function menu()
   return ui.menu(list)()
 end
 
--- Away from the screen while hidden, past its shadow.
+-- Away from the screen while hidden, past its shadow. Shown, it stands
+-- off the edge by its gap (the gap is in the translation, not the layout,
+-- so the dock's place never moves while it slides).
 local away = thickness + margin + shadow_room + 4
-local function hidden_offset()
-  if shown() then return 0, 0 end
-  if edge == "bottom" then return 0, away end
-  return edge == "left" and -away or away, 0
+local function offset()
+  local d = shown() and -margin or away
+  if edge == "bottom" then return 0, d end
+  return edge == "left" and -d or d, 0
 end
 
 local frost = style.frost(full and 0 or thickness / 2)
 
 local function dock()
-  local live = shown()
-  local dx, dy = hidden_offset()
+  local dx, dy = offset()
   local Line = side and Column or Row
   return Line {
     id = "dock",
@@ -335,9 +336,7 @@ local function dock()
       or { translate_x = edge == "left" and -away or away, opacity = 0 },
     animate = { translate_x = style.slide, translate_y = style.slide, opacity = soft, width = style.slide,
                 height = style.slide },
-    -- Hidden, it has no handlers: the input region is only the edge.
-    on_hover = live and on_hover or nil,
-    on_click = live and function(b) if b == "right" then menu_for.value, menu_open.value = nil, true end end or nil,
+    on_click = function(b) if b == "right" then menu_for.value, menu_open.value = nil, true end end,
     cursor = "default",
     frost or nil,
     items,
@@ -345,9 +344,29 @@ local function dock()
   }
 end
 
--- Where the pill sits along the edge, and the strip at the edge that brings
--- a hidden dock back.
 local along = align == "start" and "start" or align == "end" and "end" or "center"
+local reach = thickness + margin -- The dock and the gap between it and the edge.
+local trigger = 3                -- Hidden: the band at the edge that brings it back.
+
+-- What holds the pointer: it never moves, so neither the dock sliding under
+-- a still pointer nor the pointer crossing from the gap onto the icons counts
+-- as leaving. Hidden, it's a thin band along the whole edge; shown, it's the
+-- dock and the gap under it, and it's all the input the surface takes.
+local hiding = showing ~= "always"
+local function open() return not hiding or shown() end
+local holder = (side and Column or Row) {
+  id = "holder",
+  grow = function() return (full or not open()) and 1 or 0 end,
+  justify = along,
+  align = edge == "left" and "start" or "end",
+  width = side and function() return open() and reach or trigger end or nil,
+  height = not side and function() return open() and reach or trigger end or nil,
+  on_hover = hiding and function(inside_now)
+    if inside_now then peek.value = true end
+    on_hover(inside_now)
+  end or nil,
+  dock,
+}
 
 return Layer {
   layer = "top",
@@ -356,27 +375,16 @@ return Layer {
   visible = floating,
   input = "shape",
   cover = showing == "covered",
-  exclusive = showing == "always" and (thickness + margin) or 0,
+  exclusive = showing == "always" and reach or 0,
 
+  -- One size whether shown or not, so sliding away is never cut off.
   (side and Column or Row) {
     self = "stretch",
-    padding = edge == "bottom" and { shadow_room, margin, margin, margin }
-      or edge == "left" and { margin, shadow_room, margin, margin }
-      or { margin, margin, margin, shadow_room },
+    width = side and (reach + shadow_room) or nil,
+    height = not side and (reach + shadow_room) or nil,
+    padding = side and { margin, 0 } or { 0, margin },
     justify = full and "start" or along,
-    align = edge == "bottom" and "end" or edge == "left" and "start" or "end",
-    dock,
+    align = edge == "left" and "start" or "end",
+    holder,
   },
-  -- Touching the edge brings it back; shown, the gap under it keeps it
-  -- there, so the pointer resting at the edge doesn't send it away.
-  showing ~= "always" and (side and Row or Column) {
-    self = "stretch", align = "stretch",
-    justify = edge == "left" and "start" or "end",
-    Box {
-      id = "edge", background = style.clear,
-      width = side and function() return shown() and (margin + 2) or 2 end or nil,
-      height = not side and function() return shown() and (margin + 2) or 2 end or nil,
-      on_hover = function(now_inside) if now_inside then peek.value = true end on_hover(now_inside) end,
-    },
-  } or nil,
 }
