@@ -488,6 +488,20 @@ static void config_line(void *data, const char *section, const char *key, const 
     } else if (strcmp(section, "animation") == 0 && strcmp(key, "enabled") == 0) {
         if (!desk_parse_bool(value, &config->enabled))
             fprintf(stderr, "callia: callia.conf:%d: enabled is true or false\n", line);
+    } else if (strcmp(section, "animation") == 0 && strcmp(key, "springs") == 0) {
+        /* Read by style.lua; hashed, so a change builds everything again. */
+        if (strcmp(value, "expressive") != 0 && strcmp(value, "standard") != 0)
+            fprintf(stderr, "callia: callia.conf:%d: springs is expressive or standard\n", line);
+        hash_text(&config->sections, key);
+        hash_text(&config->sections, value);
+    } else if (strcmp(section, "animation") == 0 &&
+               (strcmp(key, "opening") == 0 || strcmp(key, "travel") == 0 || strcmp(key, "morph") == 0 ||
+                strcmp(key, "waves") == 0 || strcmp(key, "rolling") == 0)) {
+        bool on;
+        if (!desk_parse_bool(value, &on))
+            fprintf(stderr, "callia: callia.conf:%d: %s is true or false\n", line, key);
+        hash_text(&config->sections, key);
+        hash_text(&config->sections, value);
     } else if (strcmp(section, "font") == 0 && (strcmp(key, "sans") == 0 || strcmp(key, "mono") == 0)) {
         char *field = strcmp(key, "sans") == 0 ? config->fonts.sans : config->fonts.mono;
         if (!*value || strlen(value) >= sizeof config->fonts.sans || strchr(value, ':'))

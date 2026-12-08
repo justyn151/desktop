@@ -69,6 +69,25 @@ style = {
 -- little bounce) and for colour and opacity (effects, none), each fast,
 -- default and slow. Its damping ratios, as callia's damping: 2 ζ √stiffness.
 -- With [style] reduced_motion, movement takes the effects' springs too.
+-- callia.conf's [animation], beyond speed and enabled (which callia applies
+-- itself): springs (expressive, bouncy; standard, calmer) and each kind of
+-- motion on or off: opening (panels growing out of what opened them),
+-- travel (selections sliding), morph (shapes), waves (wavy lines and the
+-- dancing bars), rolling (numbers). Components read style.animation.
+local ok_conf, conf = pcall(require, "conf")
+local function animation_key(key, default)
+  if not ok_conf or not conf.path then return default end
+  return conf.get("animation", key, default)
+end
+style.animation = {
+  springs = animation_key("springs", "expressive"),
+  opening = animation_key("opening", true) and not theme.reduced_motion,
+  travel = animation_key("travel", true),
+  morph = animation_key("morph", true) and not theme.reduced_motion,
+  waves = animation_key("waves", true),
+  rolling = animation_key("rolling", true),
+}
+
 local function material(stiffness, ratio, delay)
   return spring { stiffness = stiffness, damping = 2 * ratio * math.sqrt(stiffness), delay = delay }
 end
@@ -79,6 +98,11 @@ if theme.reduced_motion then
   style.motion.fast_spatial = material(1400, 1)
   style.motion.default_spatial = material(700, 1)
   style.motion.slow_spatial = material(300, 1)
+elseif style.animation.springs == "standard" then
+  -- Material 3's standard motion: the same pace, barely any bounce.
+  style.motion.fast_spatial = material(1000, 0.9)
+  style.motion.default_spatial = material(500, 0.95)
+  style.motion.slow_spatial = material(250, 0.95)
 else
   style.motion.fast_spatial = material(800, 0.6)
   style.motion.default_spatial = material(380, 0.8)
@@ -88,7 +112,7 @@ end
 style.quick = style.motion.fast_spatial    -- Presses, small moves.
 style.slide = style.motion.default_spatial -- Surfaces coming and going.
 style.soft = style.motion.default_effects  -- Colours.
-style.morph = theme.reduced_motion and false or style.motion.default_spatial -- Shapes: they jump when motion is reduced.
+style.morph = style.animation.morph and style.motion.default_spatial or false -- Shapes: they jump when it's off.
 
 -- A list's or grid's items coming in one after another: give the i-th
 -- enter = style.stagger_from and animate = style.stagger(i), or

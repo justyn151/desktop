@@ -25,7 +25,8 @@ local users = {}
 local sampling = false
 function player.showing(who, on)
   users[who] = on or nil
-  sampling = next(users) ~= nil
+  -- [animation] waves = false: the bars and the wave stand still, so no sampling.
+  sampling = next(users) ~= nil and style.animation.waves
 end
 
 local meter_id
@@ -110,8 +111,8 @@ local function timeline(width, c)
       Row { width = width, height = 30, gap = gap, align = "center", bars },
       Wave {
         width = width, height = 16, progress = done, thickness = 4,
-        amplitude = playing and (1.6 + recent() * 3.2) or 0,
-        wavelength = 28, speed = playing and 0.5 or 0, color = c.accent, track = callia.alpha(c.track, 0.8),
+        amplitude = (playing and style.animation.waves) and (1.6 + recent() * 3.2) or 0,
+        wavelength = 28, speed = (playing and style.animation.waves) and 0.5 or 0, color = c.accent, track = callia.alpha(c.track, 0.8),
         animate = { progress = style.quick, amplitude = style.slide },
       },
       -- Where it is: a thin upright handle, as the slider's.

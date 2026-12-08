@@ -52,7 +52,9 @@ local icons = {
   mode = "contrast", appearance = "palette", bar = "toolbar", notifications = "notifications", wallpaper = "wallpaper",
   windows = "select_window", screenshots = "screenshot_region", devices = "devices", about = "info",
   glass = "blur_on", blur = "blur_medium", tint = "format_color_fill", opacity = "opacity", corners = "rounded_corner",
-  font = "match_case", mono = "code", motion = "animation", speed = "speed",
+  font = "match_case", mono = "code", motion = "animation", speed = "speed", springs = "airwave",
+  reduced = "motion_photos_off", opening = "open_in_full", travel = "swipe_right", morph = "category",
+  waves = "graphic_eq", rolling = "pin",
   shape = "interests", numbers = "123", height = "height", titles = "title", icon_size = "photo_size_select_large", clock = "schedule", seconds = "timer",
   dnd = "do_not_disturb_on", timer = "timer", stack = "stacks", history = "history",
   image = "image", fit = "fit_screen", colour = "format_color_fill", folder = "folder", subfolders = "folder_open",
@@ -315,16 +317,102 @@ local function appearance()
       font_row { key = "mono", title = "Monospace", icon = icons.mono, default = "JetBrains Mono,monospace",
                  subtitle = "For code, and numbers that line up" },
     },
+  }
+end
+
+-- Animation: callia.conf's [animation] (and [style] reduced_motion). A
+-- preview plays each kind of motion over and over while the page shows, so
+-- a change shows at once.
+
+local demo = state(0)
+local animation_showing = function() return false end -- Set once the pages exist.
+callia.every(1.4, function() if animation_showing() then demo.value = demo.value + 1 end end)
+
+local function preview_item(label, widget)
+  return Column { gap = 10, align = "center", grow = 1,
+                  Box { height = 56, justify = "center", align = "center", widget },
+                  ui.text(label, { size = 12, color = style.on_variant }) }
+end
+
+local function preview()
+  return function()
+    local n = demo.value
+    local shapes = { "circle", "cookie9", "square", "flower", "cookie4", "pentagon" }
+    local open = n % 2 == 0
+    return ui.card {
+      id = "preview", padding = { 18, 12 },
+      Row { gap = 4, align = "center",
+        preview_item("Opening", Box { width = 64, height = 48, justify = "center", align = "center",
+          open and Box { id = "demo:surface", width = 60, height = 44, radius = style.round(14),
+                         background = style.secondary_container, origin_x = 0, origin_y = 0,
+                         enter = ui.grow_from({ x = 0, y = 0, width = 16, height = 16, right = 0, bottom = 0 },
+                                              { left = 0, top = 0 }) or { opacity = 0 },
+                         exit = ui.grow_from({ x = 0, y = 0, width = 16, height = 16, right = 0, bottom = 0 },
+                                             { left = 0, top = 0 }, true) or { opacity = 0 },
+                         animate = { width = style.slide, height = style.slide, radius = style.slide,
+                                     opacity = style.soft, translate_x = style.slide, translate_y = style.slide } }
+            or nil }),
+        preview_item("Selection", ui.segmented { id = "demo:travel", small = true, value = n % 3,
+                                                 options = { { 0, "A" }, { 1, "B" }, { 2, "C" } } }),
+        preview_item("Shapes", Box { id = "demo:shape", width = 44, height = 44, shape = shapes[n % #shapes + 1],
+                                     background = style.primary, animate = { shape = style.morph } }),
+        preview_item("Waves", ui.progress { id = "demo:wave", value = 0.65, width = 110, speed = 0.6 }),
+        preview_item("Numbers", ui.roll { tostring(10 + (n * 7) % 90), id = "demo:roll", size = 30, weight = 650,
+                                          stretch = 70, round = 100 }),
+      },
+    }
+  end
+end
+
+local function animation_key(key)
+  return function() return get("callia", "animation", key, true) end
+end
+local function animation_set(key)
+  return function(on) set("callia", "animation", key, tostring(on)) end
+end
+
+local function animation_page()
+  return {
+    preview(),
     ui.section { "Motion",
       switch_row { id = "animations", title = "Animations", icon = icons.motion,
                    subtitle = function(on) return on and "Things slide, grow and fade"
                                                     or "Everything jumps straight to its place" end,
-                   on = function() return get("callia", "animation", "enabled", true) end,
-                   set = function(on) set("callia", "animation", "enabled", tostring(on)) end },
+                   on = animation_key("enabled"), set = animation_set("enabled") },
       choice_row { id = "speed", title = "Speed", icon = icons.speed,
                    options = { { "0.5", "Slow" }, { "1", "Normal" }, { "1.5", "Fast" }, { "2", "Faster" } },
                    value = function() return format(get("callia", "animation", "speed", 1)) end,
                    set = function(v) set("callia", "animation", "speed", v) end },
+      choice_row { id = "springs", title = "Springiness", icon = icons.springs,
+                   subtitle = function()
+                     return get("callia", "animation", "springs", "expressive") == "standard"
+                       and "Calm: things settle without overshooting"
+                       or "Expressive: a little bounce as things land"
+                   end,
+                   options = { { "expressive", "Expressive" }, { "standard", "Calm" } },
+                   value = function() return get("callia", "animation", "springs", "expressive") end,
+                   set = function(v) set("callia", "animation", "springs", v) end },
+      switch_row { id = "reduced", title = "Reduced motion", icon = icons.reduced,
+                   subtitle = "No bounce; panels and shapes fade instead of growing and morphing",
+                   on = function() return get("callia", "style", "reduced_motion", false) end,
+                   set = function(on) set("callia", "style", "reduced_motion", tostring(on)) end },
+    },
+    ui.section { "What moves",
+      switch_row { id = "opening", title = "Panels opening", icon = icons.opening,
+                   subtitle = "The dashboard and menus grow out of what opened them",
+                   on = animation_key("opening"), set = animation_set("opening") },
+      switch_row { id = "travel", title = "Selections travelling", icon = icons.travel,
+                   subtitle = "The highlight slides to what's chosen, stretching on the way",
+                   on = animation_key("travel"), set = animation_set("travel") },
+      switch_row { id = "morph", title = "Shapes morphing", icon = icons.morph,
+                   subtitle = "Workspaces, buttons and badges change shape smoothly",
+                   on = animation_key("morph"), set = animation_set("morph") },
+      switch_row { id = "waves", title = "Waves and visualiser", icon = icons.waves,
+                   subtitle = "Wavy progress, and bars dancing to the sound",
+                   on = animation_key("waves"), set = animation_set("waves") },
+      switch_row { id = "rolling", title = "Numbers rolling", icon = icons.rolling,
+                   subtitle = "The clock's digits and levels roll as they change",
+                   on = animation_key("rolling"), set = animation_set("rolling") },
     },
   }
 end
@@ -1334,6 +1422,7 @@ end
 
 local pages = {
   { "appearance", "Appearance", icons.appearance, appearance },
+  { "animation", "Animation", icons.motion, animation_page },
   { "bar", "Bar", icons.bar, bar },
   { "notifications", "Notifications", icons.notifications, notifications_page },
   { "wallpaper", "Wallpaper", icons.wallpaper, wallpaper_page },
@@ -1353,6 +1442,7 @@ for _, page in ipairs(pages) do
 end
 
 local current = callia.keep("page", "appearance")
+animation_showing = function() return current.value == "animation" end
 
 local function sidebar()
   local entries = { width = 220, padding = { 20, 12 }, gap = 2, align = "stretch" }

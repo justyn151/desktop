@@ -130,7 +130,8 @@ end
 -- in a Box, so what's in the item draws over it, and give what comes after
 -- it ids: it comes and goes before them.
 local function indicator(name, radius, color)
-  return Box { travel = name, self = "stretch", radius = radius, background = color }
+  -- [animation] travel = false: it's simply where the choice is.
+  return Box { travel = style.animation.travel and name or nil, self = "stretch", radius = radius, background = color }
 end
 ui.indicator = indicator
 
@@ -423,7 +424,8 @@ end
 -- makes it travel.
 function ui.progress(t)
   local value = math.max(0, math.min(1, t.value or 0))
-  local amplitude = (t.wavy == false or t.playing == false) and 0 or (t.amplitude or (t.ring and 1.5 or 3))
+  local amplitude = (t.wavy == false or t.playing == false or not style.animation.waves) and 0
+                    or (t.amplitude or (t.ring and 1.5 or 3))
   if t.ring then
     local size = t.size or 48
     return Arc { id = t.id, width = size, height = size, from = 0, to = value, thickness = t.thickness or 4,
@@ -658,7 +660,9 @@ function ui.menu(t)
       on_close = function() open.value = false end,
       min_width = t.width or 200, padding = 6, gap = 2, radius = style.round(16),
       background = style.container, shadow = style.shadow,
-      enter = { opacity = 0, scale = 0.86, translate_y = place == "above" and 6 or place == "below" and -6 or 0 },
+      enter = style.animation.opening
+                and { opacity = 0, scale = 0.86, translate_y = place == "above" and 6 or place == "below" and -6 or 0 }
+                or { opacity = 0 },
       exit = { opacity = 0, scale = 0.94 },
       animate = { opacity = ease { duration = 0.14, curve = "out" }, scale = style.quick, translate_y = style.quick },
       rows,
@@ -1039,6 +1043,10 @@ function ui.roll(t)
   end
   rolled[id] = text
   local size = t.size or 14
+  if not style.animation.rolling then -- [animation] rolling = false: plain text.
+    return Text { text, id = id, font = t.font or style.font, size = size, weight = t.weight, stretch = t.stretch,
+                  round = t.round, color = t.color or ui.colors().content, self = t.self }
+  end
   local travel = math.ceil(size * 1.1) * direction
   local still = style.reduced_motion
   local slots, count = {}, utf8.len(text) or #text
@@ -1113,7 +1121,7 @@ function ui.origin(x, y, w, h, right, bottom)
 end
 
 function ui.grow_from(o, at, leaving)
-  if style.reduced_motion then return { opacity = 0 } end
+  if not style.animation.opening then return { opacity = 0 } end
   if not o then return nil end
   return {
     width = o.width, height = o.height, radius = o.height / 2, opacity = leaving and 0 or nil,
@@ -1133,7 +1141,8 @@ function ui.sheet(t)
     width = width, self = "stretch", gap = 12, padding = { 16, 20, 20, 24 }, align = "stretch",
     background = style.container_low, shadow = style.shadow_high,
     radius = right and { style.round(28), 0, 0, style.round(28) } or { 0, style.round(28), style.round(28), 0 },
-    enter = { translate_x = right and width or -width }, exit = { translate_x = right and width or -width },
+    enter = style.animation.opening and { translate_x = right and width or -width } or { opacity = 0 },
+    exit = style.animation.opening and { translate_x = right and width or -width } or { opacity = 0 },
     animate = { translate_x = style.motion.default_spatial },
     on_click = function() end,
     Row { gap = 8, align = "center", height = 48,

@@ -143,6 +143,17 @@ already has the session, callia says so on stderr and leaves it be;
   speed = 1
   # false: everything jumps straight to its value.
   enabled = true
+  # expressive: a little bounce as things land; standard: they settle calmly.
+  springs = expressive
+  # Each kind of motion, off by itself (Settings, Animation): panels growing
+  # out of what opened them, selections travelling, shapes morphing, wavy
+  # lines and the dancing bars, numbers rolling. Components read them as
+  # style.animation.opening and so on.
+  opening = true
+  travel = true
+  morph = true
+  waves = true
+  rolling = true
 
   [font]
   # theme.sans and theme.font.
