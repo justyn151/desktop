@@ -104,6 +104,7 @@ struct surface {
     bool passive;           /* A popup only shown (a tooltip): no grab, no keyboard, no input. */
     DeskPopupPlace place;   /* Where it was put. */
     bool leaving;           /* A popup playing its exit. */
+    bool stand_in;          /* Reopened passive to play its exit: see popup_stand_in. */
     bool focus_shown;       /* Tab moved the focus: it looks hovered until the pointer moves. */
 };
 
@@ -938,11 +939,41 @@ static void popup_leave(struct surface *popup)
     surface_keyboard(popup->parent, false);
 }
 
+static void pointer_surface_gone(struct surface *surface);
+
+/* The compositor dismissed it (a click on another client): it's unmapped
+   already, so its exit can't play on it. It comes back passive in the same
+   place (no grab, no input), its tree and animations as they were, and plays
+   its exit there; then it goes as any leaving popup does. False when it has
+   no exit to play, or can't be reopened. */
+static bool popup_stand_in(struct surface *popup)
+{
+    if (popup->stand_in || !popup->parent || !popup->parent->window.configured)
+        return false;
+    double now = now_seconds();
+    if (!anim_exiting(popup->anims) && !anim_exit(popup->anims, now))
+        return false;
+    pointer_surface_gone(popup);
+    render_target_close(popup->target);
+    popup->target = NULL;
+    desk_window_close(&popup->window);
+    memset(&popup->window, 0, sizeof popup->window);
+    if (!desk_popup_open_at(&popup->window, &callia.globals, &popup->parent->window, &popup->place, NULL, 0,
+                            &popup_listener, popup))
+        return false;
+    popup->stand_in = popup->passive = popup->leaving = true;
+    popup->closed = false;
+    surface_set_input(popup, INPUT_NONE);
+    surface_keyboard(popup->parent, false);
+    desk_window_redraw(&popup->window);
+    return true;
+}
+
 /* After the parent's build: its Popup shown, changed or gone. */
 static void popup_sync(struct surface *surface, const Node *node, const Node *anchor)
 {
     struct surface *popup = surface->popup;
-    if (popup && (popup->closed || popup->closing))
+    if (popup && (popup->closed || popup->closing || popup->stand_in))
         return; /* Going: the loop closes it, and a later build opens it again. */
     if (!node) {
         if (popup && !popup->leaving)
@@ -3438,7 +3469,9 @@ static void component_surfaces_update(struct component *component)
     struct surface *surface, *following;
     wl_list_for_each_safe(surface, following, &component->surfaces, link) {
         struct surface *popup = surface->popup;
-        if (popup && (popup->closed || popup->closing)) {
+        if (popup && popup->closed && !popup->leaving && popup_stand_in(popup)) {
+            /* Dismissed by the compositor: its exit plays on a stand-in. */
+        } else if (popup && (popup->closed || popup->closing)) {
             surface_destroy(popup);
         } else if (popup) {
             if (popup->rows_wanted) {
