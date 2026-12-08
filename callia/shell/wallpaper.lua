@@ -7,6 +7,13 @@
 -- it, on the background), stretch, center (at its own size), solid (only
 -- the background). A change draws the new one's lines over the old one,
 -- then its subject, then spreads it outward in ink blots.
+--
+-- A right-click on it opens the desktop's menu (lib/deskmenu.lua):
+-- wallpapers, colours, the editor, a new widget, Settings.
+
+local layout = require "layout"
+local deskmenu = require "deskmenu"
+local menu = deskmenu.new() -- A right-click on the desktop.
 
 local fits = { fill = "cover", fit = "contain", stretch = "fill", center = "center" }
 local fade = 0.45     -- Seconds, between modes the transition can't draw.
@@ -47,12 +54,14 @@ return Layer {
   anchor = "fill",
   exclusive = -1, -- Under the bar too.
   output = "all",
-  input = false,
+  input = true, -- For the menu; a left click does nothing.
   namespace = "callia-wallpaper",
   visible = function() return wallpaper.owned end,
 
   Box {
     background = function() return wallpaper.background end,
+    on_click = menu.show,
+    function() return menu.popup { output = screen.name, g = layout.grid(screen.width, screen.height) }() end,
     function()
       local list = {}
       local old = under.value

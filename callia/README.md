@@ -27,11 +27,21 @@ lead on to their full panels. What's playing rises as an island at the top
 ([shell/desktop.lua](shell/desktop.lua), the kinds in
 [lib/widgets.lua](lib/widgets.lua)): a clock, the date or the month, what's
 playing, the processor and memory, a photo from a folder, on a grid of cells
-per output, kept in `desktop.conf`. Super+Shift+E (or the dashboard's
-widgets button, or `callia msg desktop edit`) is edit mode: drag one to move
-it, its corner to resize it to the sizes it comes in, click one for its
-options; the panel adds new ones. Escape or Done ends it, Delete removes the
-chosen one.
+per output, kept in `desktop.conf` ([lib/layout.lua](lib/layout.lua)).
+The editor ([shell/editor.lua](shell/editor.lua): Super+Shift+E, the
+dashboard's widgets button, Edit desktop in the desktop's menu, or `callia
+msg editor toggle`) shrinks the desktop into a card over its blurred
+wallpaper, a toolbar above: the screen, the Widgets, Wallpaper and Style
+tabs (each a panel at the right, the card making room), the grid, undo and
+redo, Done. In the card the widgets are themselves, scaled: drag one to move
+it, its corner to resize it, its ⋯ or a click for its size and options.
+Undo (Ctrl+Z, Ctrl+Shift+Z) takes back the layout, the wallpaper and the
+style alike; Escape lets go, closes the panel, then the editor; Delete
+removes the chosen widget; G shows or hides the grid. Done grows the card
+back over the desktop. A right-click on the wallpaper or a widget opens the
+desktop's menu ([lib/deskmenu.lua](lib/deskmenu.lua)): a strip of
+wallpapers, Colours & themes (the mode, frosted glass), Edit desktop, New
+widget, Settings.
 
 ## Build and install
 

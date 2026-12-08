@@ -1,0 +1,718 @@
+-- The desktop's editor (1.7): Super + Shift + E, `callia msg editor
+-- toggle` (or `desktop edit`), the dashboard's widgets button, or Edit
+-- desktop in the desktop's menu. The desktop shrinks into a card in the
+-- middle, the wallpaper blurred around it, a toolbar over it:
+--
+--   the screen it's on   Widgets  Wallpaper  Style   (Bar, Dock: to come)
+--   the grid  undo  redo   Done
+--
+-- In the card the widgets are themselves, at their size, only scaled: drag
+-- one to move it, its corner to resize it to the sizes it comes in, its ⋯
+-- (or a click) for its options. A tab opens its panel at the right and the
+-- card makes room. Undo and redo (Ctrl+Z, Ctrl+Shift+Z) take back the
+-- layout, the wallpaper and the style alike, back to when it opened.
+-- Escape lets go of the chosen widget, then closes the panel, then the
+-- editor; Delete removes the chosen one.
+
+local ui = require "ui"
+local conf = require "conf"
+local widgets = require "widgets"
+local layout = require "layout"
+
+-- Kept when the components run again, as a new wallpaper's colours or a
+-- style change make them do, so the editor stays as it was.
+local open = callia.keep("open", false)
+-- "opening" while the desktop shrinks into the card, "open", then
+-- "closing" while it grows back over the desktop's own widgets; the
+-- surface goes only once it's exactly over them, so nothing jumps.
+local phase = callia.keep("phase", "open")
+local timer
+local tab = callia.keep("tab", nil)           -- "widgets", "wallpaper", "style", or nil.
+local selected = callia.keep("selected", nil) -- "output\tid"
+local drag = state(nil)                       -- The widget being moved or resized.
+local show_grid = callia.keep("grid", true)
+local kept_history = callia.keep("history", "")
+local live = state({})                        -- A style slider's value while it's dragged.
+
+-- Undo's steps, kept as Lua source in a string.
+local function serialize(v)
+  if type(v) == "table" then
+    local out = {}
+    for k, x in pairs(v) do out[#out + 1] = "[" .. serialize(k) .. "]=" .. serialize(x) end
+    return "{" .. table.concat(out, ",") .. "}"
+  end
+  return string.format("%q", v)
+end
+local function deserialize(text)
+  local f = text ~= "" and load("return " .. text, "history", "t", {})
+  local ok, v = pcall(f or function() end)
+  return ok and type(v) == "table" and v or { back = {}, forward = {} }
+end
+local history = state(deserialize(kept_history.value))
+callia.on_change(function() return history.value end, function(h) kept_history.value = serialize(h) end)
+
+-- Run again in the middle of opening or closing: where it was going.
+if phase.value == "closing" then open.value = false end
+phase.value = "open"
+
+local TOP = 84       -- The toolbar's band.
+local MARGIN = 28
+local PANEL = 360
+local HANDLE = 26    -- A handle's side as it looks, whatever the card's scale.
+
+local tabs = { widgets = true, wallpaper = true, style = true }
+
+-- Undo: the layout, the wallpaper and the style keys the editor changes,
+-- as they were before each change. Changes to one thing in quick
+-- succession (a slider dragged) are one step.
+
+local STYLE_KEYS = { "mode", "glass", "tint", "blur", "opacity", "roundness" }
+
+local function snapshot()
+  local parsed = {}
+  local s = { desktop = layout.file.value, wallpaper = wallpaper.path, mode = wallpaper.mode, style = {} }
+  local f = io.open(conf.path)
+  if f then parsed = conf.parse(f:read("a")) f:close() end
+  for _, key in ipairs(STYLE_KEYS) do s.style[key] = parsed.style and parsed.style[key] or nil end
+  return s
+end
+
+local function restore(s)
+  if s.desktop ~= layout.file.value then
+    if s.desktop then layout.write(s.desktop) else os.remove(layout.path) end
+  end
+  if s.wallpaper and (s.wallpaper ~= wallpaper.path or s.mode ~= wallpaper.mode) then
+    wallpaper.set(s.wallpaper, s.mode)
+  end
+  local now = snapshot().style
+  for _, key in ipairs(STYLE_KEYS) do
+    if now[key] ~= s.style[key] then conf.set(conf.path, "style", key, s.style[key]) end
+  end
+end
+
+local last_what, last_at = nil, 0
+local function record(what)
+  local now = os.time()
+  local h = history.value
+  if what == last_what and now - last_at <= 2 then
+    last_at = now
+    return
+  end
+  last_what, last_at = what, now
+  local back = { table.unpack(h.back) }
+  back[#back + 1] = snapshot()
+  if #back > 50 then table.remove(back, 1) end
+  history.value = { back = back, forward = {} }
+end
+
+local function step(from, to)
+  local h = history.value
+  local list = h[from]
+  if #list == 0 then return end
+  local a, b = { table.unpack(h[from]) }, { table.unpack(h[to]) }
+  local s = table.remove(a)
+  b[#b + 1] = snapshot()
+  last_what = nil
+  history.value = { [from] = a, [to] = b }
+  restore(s)
+end
+local function undo() step("back", "forward") end
+local function redo() step("forward", "back") end
+
+local function edit_layout(f) record("layout") f() end
+local function set_style(key, value)
+  record("style:" .. key)
+  conf.set(conf.path, "style", key, value)
+end
+local function set_wallpaper(path, mode)
+  record("wallpaper")
+  wallpaper.set(path, mode)
+end
+
+-- Opening and closing
+
+local function later(seconds, f)
+  if timer then timer:stop() end
+  timer = callia.after(seconds, function() timer = nil f() end)
+end
+
+local function show(which)
+  if not open.value then
+    history.value = { back = {}, forward = {} }
+    last_what = nil
+    phase.value = "opening"
+    later(0.35, function() phase.value = "open" end)
+  elseif phase.value == "closing" then
+    phase.value = "open"
+    if timer then timer:stop() timer = nil end
+  end
+  if tabs[which] then tab.value = which end
+  open.value = true
+end
+
+local function close()
+  if not open.value or phase.value == "closing" then return end
+  selected.value, drag.value, tab.value = nil, nil, nil
+  phase.value = "closing"
+  later(0.5, function()
+    open.value = false
+    phase.value = "open"
+  end)
+end
+
+callia.on_message(function(what, which)
+  if what == "toggle" then
+    if open.value and phase.value ~= "closing" then close() else show(which) end
+  elseif what == "show" then show(which)
+  elseif what == "hide" then close() end
+end)
+
+callia.on_change(function() return open.value end, function(on)
+  if on then ui.only("editor") end
+  layout.uses(on) -- The widgets in the card are this component's own.
+end)
+if open.value then layout.uses(true) end
+
+local function chosen_id(output)
+  local s = selected.value
+  if not s then return nil end
+  local o, id = s:match("^(.-)\t(.*)$")
+  return o == output and id or nil
+end
+
+-- Where a drag would put its widget: { col, row, w, h, ok }.
+local function target(g, items, d)
+  local item
+  for _, i in ipairs(items) do if i.id == d.id then item = i end end
+  if not item then return nil end
+  local t = { id = item.id, col = item.col, row = item.row, w = item.w, h = item.h }
+  local x, y, w, h = layout.rect(g, item)
+  if d.mode == "move" then
+    t.col = math.max(1, math.min(g.cols - item.w + 1, math.floor((x + d.px - d.sx) / g.cw + 0.5) + 1))
+    t.row = math.max(1, math.min(g.rows - item.h + 1, math.floor((y + d.py - d.sy) / g.ch + 0.5) + 1))
+  else
+    local want_w = (w + d.px - d.sx + 2 * layout.GAP) / g.cw
+    local want_h = (h + d.py - d.sy + 2 * layout.GAP) / g.ch
+    local best, distance
+    for _, size in ipairs(widgets.kinds[item.kind].sizes) do
+      local sw, sh = layout.size_of(size)
+      local dd = (sw - want_w) ^ 2 + (sh - want_h) ^ 2
+      if not distance or dd < distance then best, distance = { sw, sh }, dd end
+    end
+    t.w, t.h = best[1], best[2]
+  end
+  t.ok = layout.fits(g, items, t)
+  return t
+end
+
+-- The card: the desktop as it is, scaled
+
+local function cells(g)
+  local rows = { id = "grid", self = "stretch", gap = 0, enter = { opacity = 0 }, exit = { opacity = 0 },
+                 animate = { opacity = style.fade } }
+  for _ = 1, g.rows do
+    local row = { gap = 0, height = g.ch, self = "stretch" }
+    for _ = 1, g.cols do
+      row[#row + 1] = Box { width = 0, grow = 1, height = g.ch, padding = layout.GAP,
+                            Box { self = "stretch", radius = style.round(22),
+                                  background = callia.alpha(style.on_surface, 0.06),
+                                  border = 1, border_color = callia.alpha(style.on_surface, 0.1) } }
+    end
+    rows[#rows + 1] = Row(row)
+  end
+  return Column(rows)
+end
+
+local function handle(icon, at, size, color, on)
+  return Box {
+    self = at, width = size, height = size, radius = style.round(size / 2), justify = "center", align = "center",
+    background = color, translate_x = at == "end" and -size * 0.3 or 0, translate_y = -size * 0.3,
+    enter = { opacity = 0, scale = 0.5 }, animate = { opacity = style.fade, scale = style.quick },
+    Icon { icon, size = math.floor(size * 0.55), color = on },
+  }
+end
+
+local function piece(g, item, s, d, t, chosen, plain)
+  local x, y, w, h = layout.rect(g, item)
+  local moving = d and d.id == item.id
+  if moving and d.mode == "move" then
+    x, y = x + d.px - d.sx, y + d.py - d.sy
+  elseif moving and t then
+    w, h = t.w * g.cw - 2 * layout.GAP, t.h * g.ch - 2 * layout.GAP
+  end
+  local size = math.floor(HANDLE / s)
+  local more = Box {
+    self = "start", width = size, height = size, translate_x = w - size * 1.25, translate_y = size * 0.25,
+    radius = style.round(size / 2), justify = "center", align = "center",
+    background = callia.alpha(style.surface, 0.85),
+    Icon { "more_horiz", size = math.floor(size * 0.6), color = style.on_surface },
+  }
+  local corner = Box {
+    self = "start", width = size, height = size, translate_x = w - size * 0.85, translate_y = h - size * 0.85,
+    radius = style.round(size / 2), justify = "center", align = "center", background = style.primary,
+    shadow = style.shadow,
+    Icon { "south_east", size = math.floor(size * 0.55), color = style.on_primary },
+  }
+  return Box {
+    self = "stretch", padding = { y, 0, 0, x },
+    layout.card { g = g, item = item, w = w, h = h, framed = not plain, border = chosen or moving,
+                  lifted = moving and d.mode == "move", cells = moving and t and d.mode == "resize" and t or nil,
+                  still = phase.value ~= "open", extra = not plain and { more, corner } or nil },
+  }
+end
+
+local function card(g, output, geometry)
+  local items = layout.on_output(layout.items(), output)
+  local d = drag.value
+  d = d and d.output == output and d or nil
+  local t = d and target(g, items, d)
+  local s = geometry.s
+  local chosen = chosen_id(output)
+  -- Plain as it closes: as the desktop draws them, no handles, no grid.
+  local plain = phase.value == "closing"
+  local layers = {
+    id = "card", self = "start", width = g.W, height = g.H, radius = plain and 0 or style.round(30) / s, clip = true,
+    background = wallpaper.background,
+    scale = s, translate_x = geometry.tx, translate_y = geometry.ty,
+    shadow = not plain and { y = 12 / s, blur = 48 / s, color = callia.alpha(style.scrim, 0.4) } or nil,
+    enter = { scale = 1, translate_x = 0, translate_y = 0, radius = 0 },
+    animate = { scale = style.slide, translate_x = style.slide, translate_y = style.slide, radius = style.slide },
+    wallpaper.image and Image { wallpaper.image, id = "wall:" .. tostring(wallpaper.path), fit = "screen",
+                                self = "stretch", enter = { opacity = 0 }, animate = { opacity = style.soft } }
+      or false,
+    show_grid.value and phase.value == "open" and cells(g) or false,
+  }
+  if t then
+    local x, y, w, h = layout.rect(g, t)
+    layers[#layers + 1] = Box { self = "stretch", padding = { y, 0, 0, x },
+      Box { id = "landing", self = "start", width = w, height = h, radius = style.round(26),
+            border = math.ceil(2 / s), border_color = t.ok and style.primary or style.danger,
+            background = callia.alpha(t.ok and style.primary or style.danger, 0.14),
+            animate = { width = style.quick, height = style.quick } } }
+  end
+  -- Handles, the grid and the frameless ones' cards come once it has opened.
+  local quiet = phase.value ~= "open"
+  for _, item in ipairs(items) do
+    if not (d and d.id == item.id) then layers[#layers + 1] = piece(g, item, s, d, t, chosen == item.id, quiet) end
+  end
+  for _, item in ipairs(items) do -- The one dragged, over the others.
+    if d and d.id == item.id then layers[#layers + 1] = piece(g, item, s, d, t, true) end
+  end
+  -- Over it all, what takes the presses: the widgets are only looked at
+  -- here, their own buttons left alone. A press on a widget's corner
+  -- resizes it, on its ⋯ opens its options, elsewhere on it moves it; a
+  -- click without a move chooses it.
+  local size = HANDLE / s
+  layers[#layers + 1] = not plain and Box {
+    id = "grab", self = "stretch", cursor = d and "grab" or "default",
+    on_drag = function(fx, fy, phase)
+      local px, py = fx * g.W, fy * g.H
+      if phase == "start" then
+        local hit
+        for _, item in ipairs(items) do
+          local x, y, w, h = layout.rect(g, item)
+          if px >= x and px <= x + w and py >= y and py <= y + h then hit = { item = item, x = x, y = y, w = w, h = h } end
+        end
+        if not hit then
+          selected.value = nil
+          return
+        end
+        local x1, y1 = hit.x + hit.w, hit.y + hit.h
+        local corner = px >= x1 - size * 1.2 and py >= y1 - size * 1.2
+        local dots = px >= x1 - size * 1.5 and py <= hit.y + size * 1.5
+        drag.value = { output = output, id = hit.item.id, mode = corner and "resize" or "move", dots = dots,
+                       sx = px, sy = py, px = px, py = py, moved = false }
+      elseif drag.value then
+        local now = drag.value
+        local moved = now.moved or math.abs(px - now.sx) + math.abs(py - now.sy) > 6 / s
+        local next = { output = now.output, id = now.id, mode = now.mode, dots = now.dots, sx = now.sx, sy = now.sy,
+                       px = px, py = py, moved = moved }
+        if phase == "end" then
+          drag.value = nil
+          selected.value = output .. "\t" .. now.id
+          if moved then
+            local land = target(g, items, next)
+            if land and land.ok then
+              edit_layout(function()
+                layout.update(output, now.id, function(i) i.col, i.row, i.w, i.h = land.col, land.row, land.w, land.h end)
+              end)
+            end
+          elseif now.dots or not tab.value then
+            tab.value = "widgets"
+          end
+        else
+          drag.value = next
+        end
+      end
+    end,
+  } or nil
+  return Box(layers)
+end
+
+-- The toolbar
+
+local function divider()
+  return Box { width = 13, height = 24, justify = "center", Box { width = 1, height = 24, background = style.outline } }
+end
+
+local function tab_button(name, icon, label)
+  local on = tab.value == name
+  return Row {
+    id = "tab:" .. name, height = 40, gap = 8, padding = { 0, 14, 0, 12 }, align = "center", cursor = "pointer",
+    radius = style.round(20), background = on and style.secondary_container or style.clear,
+    hovered = { background = style.hover(on and style.secondary_container or style.container, style.on_surface) },
+    pressed = { scale = 0.95 },
+    animate = { background = style.soft, scale = style.quick },
+    on_click = function() tab.value = not on and name or nil end,
+    Icon { icon, size = 20, fill = on and 1 or 0, animate = { fill = style.soft },
+           color = on and style.on_secondary_container or style.on_variant },
+    ui.text(label, { size = 14, weight = on and "semibold" or "medium",
+                     color = on and style.on_secondary_container or style.on_surface }),
+  }
+end
+
+local function later_tab(name, icon, label, when)
+  return ui.tooltip { when, id = "later:" .. name,
+    Row { height = 40, gap = 8, padding = { 0, 14, 0, 12 }, align = "center", opacity = 0.38,
+      Icon { icon, size = 20, color = style.on_variant },
+      ui.text(label, { size = 14, weight = "medium" }) } }
+end
+
+local function small_button(icon, id, on_click, enabled, selected_now)
+  return Box {
+    id = id, width = 40, height = 40, radius = style.round(20), justify = "center", align = "center",
+    cursor = enabled and "pointer" or nil, opacity = enabled and 1 or 0.38,
+    background = selected_now and style.secondary_container or style.clear,
+    hovered = enabled and { background = style.hover(selected_now and style.secondary_container or style.container,
+                                                     style.on_surface) } or nil,
+    pressed = enabled and { scale = 0.9 } or nil,
+    animate = { background = style.soft, scale = style.quick, opacity = style.soft },
+    on_click = enabled and on_click or nil,
+    Icon { icon, size = 20, fill = selected_now and 1 or 0,
+           color = selected_now and style.on_secondary_container or style.on_variant },
+  }
+end
+
+local function toolbar(output)
+  local h = history.value
+  return Row {
+    id = "toolbar", height = 56, gap = 2, padding = { 0, 8 }, align = "center", radius = style.round(28),
+    background = style.container, shadow = style.shadow_high, on_click = function() end,
+    enter = { opacity = 0, translate_y = -24 }, exit = { opacity = 0, translate_y = -24 },
+    animate = { opacity = style.fade, translate_y = style.slide },
+    Box { width = 40, height = 40, radius = style.round(20), justify = "center", align = "center",
+          background = style.primary, shape = "cookie9",
+          Icon { "edit", size = 20, fill = 1, color = style.on_primary } },
+    Row { height = 40, gap = 8, padding = { 0, 14, 0, 10 }, align = "center",
+      Icon { "desktop_windows", size = 20, color = style.on_variant },
+      ui.text(output ~= "" and output or "Desktop", { size = 14, weight = "medium" }) },
+    divider(),
+    tab_button("widgets", "widgets", "Widgets"),
+    tab_button("wallpaper", "wallpaper", "Wallpaper"),
+    tab_button("style", "palette", "Style"),
+    later_tab("bar", "toolbar", "Bar", "The bar's place and style come in 1.7.2"),
+    later_tab("dock", "dock_to_bottom", "Dock", "The dock comes in 1.7.1"),
+    divider(),
+    ui.tooltip { "The grid", id = "tip:grid",
+                 small_button(show_grid.value and "grid_on" or "grid_off", "grid",
+                              function() show_grid.value = not show_grid.value end, true, show_grid.value) },
+    ui.tooltip { "Undo (Ctrl+Z)", id = "tip:undo", small_button("undo", "undo", undo, #h.back > 0) },
+    ui.tooltip { "Redo (Ctrl+Shift+Z)", id = "tip:redo", small_button("redo", "redo", redo, #h.forward > 0) },
+    Box { width = 6 },
+    ui.button { "Done", icon = "check", kind = "filled", on_click = close },
+  }
+end
+
+-- The panels
+
+local function option_row(output, item, def)
+  local value = widgets.value(def, item.options[def.key])
+  local function set(v)
+    edit_layout(function() layout.update(output, item.id, function(i) i.options[def.key] = tostring(v) end) end)
+  end
+  local control
+  if def.kind == "switch" then
+    control = ui.switch { id = "opt:" .. def.key, on = value, on_change = set }
+  elseif def.kind == "choice" then
+    control = ui.segmented { id = "opt:" .. def.key, small = true, value = tostring(value), options = def.choices,
+                             on_change = set }
+  else
+    control = ui.field { id = "opt:" .. def.key, width = 170, value = tostring(value), on_submit = set }
+  end
+  return ui.row { id = "row:" .. def.key, title = def.title, trailing = control }
+end
+
+local function add_tiles(g, output)
+  local rows, row = { gap = 8, align = "stretch" }, nil
+  for i, name in ipairs(widgets.order) do
+    local k = widgets.kinds[name]
+    if i % 2 == 1 then
+      row = { gap = 8 }
+      rows[#rows + 1] = row
+    end
+    row[#row + 1] = Column {
+      id = "add:" .. name, width = 0, grow = 1, height = 96, gap = 6, padding = 12, radius = style.round(20),
+      cursor = "pointer", background = style.container,
+      hovered = { background = style.hover(style.container, style.on_surface) }, pressed = { scale = 0.96 },
+      animate = { background = style.soft, scale = style.quick },
+      on_click = function()
+        local id
+        edit_layout(function() id = layout.add(output, g, name) end)
+        if id then selected.value = output .. "\t" .. id end
+      end,
+      Row { align = "center",
+        Box { width = 36, height = 36, radius = style.round(18), justify = "center", align = "center",
+              background = style.secondary_container,
+              Icon { k.icon, size = 20, color = style.on_secondary_container } },
+        Box { grow = 1 },
+        Icon { "add", size = 20, color = style.on_variant } },
+      ui.text(k.title, { size = 14, weight = "semibold" }),
+      ui.text(table.concat(k.sizes, " · "):gsub("x", "×"), { size = 11, color = style.on_variant }),
+    }
+  end
+  for _, r in ipairs(rows) do
+    if #r == 1 then r[2] = Box { width = 0, grow = 1 } end
+  end
+  for i, r in ipairs(rows) do rows[i] = Row(r) end
+  return Column(rows)
+end
+
+local function widgets_panel(g, output)
+  local items = layout.on_output(layout.items(), output)
+  local id = chosen_id(output)
+  local chosen
+  for _, item in ipairs(items) do if item.id == id then chosen = item end end
+  local list = { gap = 16, align = "stretch" }
+  if chosen then
+    local k = widgets.kinds[chosen.kind]
+    local sizes = {}
+    for _, sz in ipairs(k.sizes) do sizes[#sizes + 1] = { sz, (sz:gsub("x", " × ")) } end
+    local about = { id = "about:" .. chosen.id, gap = 12, align = "stretch",
+      enter = { opacity = 0, translate_y = -6 }, animate = { opacity = style.fade, translate_y = style.quick },
+      Row { gap = 12, align = "center",
+        Box { width = 44, height = 44, justify = "center", align = "center", shape = "cookie7",
+              background = style.primary_container,
+              Icon { k.icon, size = 22, color = style.on_primary_container } },
+        Column { grow = 1, gap = 0,
+          ui.text(k.title, { size = 17, weight = "bold" }),
+          ui.text("Column " .. chosen.col .. ", row " .. chosen.row, { size = 12, color = style.on_variant }) },
+        ui.icon_button { "delete", id = "remove", kind = "danger",
+                         on_click = function()
+                           edit_layout(function() layout.remove(output, chosen.id) end)
+                           selected.value = nil
+                         end } },
+      ui.section { "Size",
+        ui.row { id = "row:size", title = "Cells", trailing = ui.segmented {
+          id = "opt:size", small = true, value = chosen.w .. "x" .. chosen.h, options = sizes,
+          on_change = function(sz)
+            local w, h = layout.size_of(sz)
+            local t = { id = chosen.id, col = chosen.col, row = chosen.row, w = w, h = h }
+            if layout.fits(g, items, t) then
+              edit_layout(function() layout.update(output, chosen.id, function(i) i.w, i.h = w, h end) end)
+            end
+          end } } },
+    }
+    if #k.options > 0 then
+      local opts = { "Options" }
+      for _, def in ipairs(k.options) do opts[#opts + 1] = option_row(output, chosen, def) end
+      about[#about + 1] = ui.section(opts)
+    end
+    list[#list + 1] = Column(about)
+  end
+  list[#list + 1] = Column { gap = 8, align = "stretch",
+    ui.text("Add a widget", { size = 13, weight = "semibold", color = style.primary }),
+    add_tiles(g, output) }
+  return list
+end
+
+local MODES = { { "fill", "Fill" }, { "fit", "Fit" }, { "center", "Center" }, { "stretch", "Stretch" } }
+
+local function wall_tile(w)
+  local current = w.path == wallpaper.path
+  local thumb = wallpaper.thumbnail(w.path)
+  return Box {
+    id = "wt:" .. w.path, width = 0, grow = 1, height = 96, radius = style.round(16), clip = true,
+    cursor = "pointer", background = style.container,
+    border = current and 3 or 0, border_color = style.primary,
+    hovered = { scale = 1.03 }, pressed = { scale = 0.97 }, animate = { scale = style.quick, border = style.soft },
+    on_click = function() if not current then set_wallpaper(w.path, wallpaper.mode) end end,
+    thumb and Image { thumb, self = "stretch", fit = "cover", enter = { opacity = 0 },
+                      animate = { opacity = style.soft } } or false,
+    current and Box { self = "end", width = 24, height = 24, radius = style.round(12), translate_x = -6,
+                      translate_y = -6, background = style.primary, justify = "center", align = "center",
+                      Icon { "check", size = 16, color = style.on_primary } } or false,
+  }
+end
+
+local function wall_row(pair) -- At the top: the same function each build.
+  return Row { gap = 8, height = 96, wall_tile(pair[1]), pair[2] and wall_tile(pair[2]) or Box { width = 0, grow = 1 } }
+end
+
+local function wallpaper_panel()
+  local pairs_ = {}
+  local list = wallpaper.list()
+  for i = 1, #list, 2 do pairs_[#pairs_ + 1] = { list[i], list[i + 1], key = list[i].path } end
+  local mode = wallpaper.mode
+  return {
+    Column { gap = 8, align = "stretch",
+      ui.text("How it covers the screen", { size = 13, weight = "semibold", color = style.primary }),
+      ui.segmented { id = "fit", value = mode, options = MODES, grow = 1,
+        on_change = function(m) if wallpaper.path then set_wallpaper(wallpaper.path, m) end end } },
+    Row { gap = 8, align = "center",
+      ui.text(#list .. " wallpapers", { size = 13, weight = "semibold", color = style.primary, grow = 1 }),
+      ui.button { "Browse", icon = "photo_library", size = "small",
+                  on_click = function() close() callia.send("wallpapers", "show") end } },
+    #list > 0 and Scroll { id = "walls", grow = 1, gap = 8, items = pairs_, row = wall_row, row_height = 96,
+                           key = function(p) return p.key end }
+      or ui.text("No wallpapers in wall.conf's folders", { size = 13, color = style.on_variant }),
+  }
+end
+
+local function percent(v) return math.floor(v * 100 + 0.5) .. "%" end
+
+-- A style slider: written a moment after it stops moving, shown as it moves.
+local pending = {}
+local function style_slider(key, title, icon, low, high, describe)
+  local value = live.value[key] or theme[key] or low
+  local span = high - low
+  return ui.row {
+    id = "style:" .. key, title = title, leading = icon, subtitle = describe(value),
+    trailing = ui.slider {
+      id = "style:" .. key .. ":slider", width = 116, value = (value - low) / span,
+      bubble = function(f) return percent(low + f * span) end,
+      on_change = function(f)
+        local v = low + f * span
+        local copy = {}
+        for k, x in pairs(live.value) do copy[k] = x end
+        copy[key] = v
+        live.value = copy
+        if pending[key] then pending[key]:stop() end
+        pending[key] = callia.after(0.25, function()
+          pending[key] = nil
+          set_style(key, string.format("%.2f", v))
+        end)
+      end,
+    },
+  }
+end
+
+local function style_panel()
+  local mode = conf.get("style", "mode", "dark")
+  return {
+    ui.section { "Look", icon = "palette",
+      ui.row { id = "style:mode", title = "Mode", leading = "contrast", trailing = ui.segmented {
+        id = "mode", small = true, value = mode,
+        options = { { "dark", "Dark" }, { "light", "Light" }, { "auto", "Auto" } },
+        on_change = function(v) set_style("mode", v) end } },
+      ui.row { id = "style:glass", title = "Frosted glass", subtitle = "Behind the bar",
+               leading = "blur_on", trailing = ui.switch { id = "glass", on = theme.glass,
+               on_change = function(on) set_style("glass", tostring(on)) end } },
+      style_slider("tint", "Glass tint", "format_color_fill", 0, 1, percent),
+      style_slider("blur", "Glass blur", "blur_medium", 0, 1, percent),
+      style_slider("opacity", "Panel opacity", "opacity", 0.5, 1, percent),
+      style_slider("roundness", "Corners", "rounded_corner", 0, 2, function(v)
+        return v < 0.05 and "Square" or v < 0.75 and "Slightly rounded" or v < 1.25 and "Rounded" or "Extra round" end),
+    },
+    ui.row { id = "style:more", title = "Everything else", subtitle = "Fonts, motion, the bar, in Settings",
+             leading = "settings", on_click = function() close() apps.run("callia app settings") end,
+             trailing = Icon { "open_in_new", size = 18, color = style.on_variant } },
+  }
+end
+
+-- The style a slider changed is in theme now: what it showed while moving goes.
+callia.on_change(function() return table.concat({ theme.tint, theme.blur, theme.opacity, theme.roundness }, " ") end,
+                 function() live.value = {} end)
+
+local titles = {
+  widgets = { "Widgets", "widgets", "Drag to move, the corner to resize, ⋯ for options." },
+  wallpaper = { "Wallpaper", "wallpaper", "The picture under everything, and how it fits." },
+  style = { "Style", "palette", "Light or dark, the glass and the corners. Undo takes them back." },
+}
+
+local function panel(g, output)
+  local which = tab.value
+  local head = titles[which]
+  local body = which == "widgets" and widgets_panel(g, output) or which == "wallpaper" and wallpaper_panel()
+               or style_panel()
+  local scrolls = which ~= "wallpaper"
+  local content = { id = "panel:" .. which, grow = 1, gap = 16, align = "stretch",
+                    enter = { opacity = 0, translate_y = 8 }, animate = { opacity = style.fade, translate_y = style.quick } }
+  for _, child in ipairs(body) do content[#content + 1] = child end
+  return Column {
+    id = "panel", width = PANEL, self = "stretch", padding = 18, gap = 14, align = "stretch",
+    radius = style.round(30), background = style.container_low, shadow = style.shadow_high, clip = true,
+    enter = { opacity = 0, translate_x = PANEL / 2 }, exit = { opacity = 0, translate_x = PANEL / 2 },
+    animate = { opacity = style.fade, translate_x = style.slide },
+    on_click = function() end,
+    Row { gap = 10, align = "center",
+      Icon { head[2], size = 24, color = style.primary },
+      ui.text(head[1], { size = 22, weight = "bold", grow = 1 }),
+      ui.icon_button { "close", id = "panel:close", size = 36, on_click = function() tab.value = nil end } },
+    ui.text(head[3], { size = 13, color = style.on_variant, wrap = true }),
+    scrolls and Scroll { grow = 1, self = "stretch", Column(content) } or Column(content),
+  }
+end
+
+-- The whole
+
+local function view()
+  local W, H = screen.width, screen.height
+  local g = layout.grid(W, H)
+  if not g then return nil end
+  local output = screen.name or ""
+  local plain = phase.value == "closing"
+  local side = tab.value and PANEL + MARGIN or 0
+  local aw, ah = W - 2 * MARGIN - side, H - TOP - MARGIN
+  local s = math.min(aw / W, ah / H)
+  local geometry = plain and { s = 1, tx = 0, ty = 0 } or { s = s, tx = MARGIN + aw / 2 - W / 2, ty = TOP + ah / 2 - H / 2 }
+  local soft = wallpaper.path and wallpaper.thumbnail(wallpaper.path, true)
+  return Box {
+    self = "stretch",
+    -- Behind: the wallpaper, blurred and dimmed.
+    not plain and Box { self = "stretch", background = callia.alpha(style.surface, 1), enter = { opacity = 0 }, exit = { opacity = 0 },
+          animate = { opacity = style.fade },
+          soft and Image { soft, self = "stretch", fit = "cover", opacity = 0.8 } or false,
+          Box { self = "stretch", background = callia.alpha(style.surface, 0.45) } } or false,
+    -- The toolbar and the panel.
+    not plain and Column {
+      self = "stretch", gap = 0, align = "stretch",
+      Row { height = TOP, justify = "center", align = "center", toolbar(output) },
+      Row { grow = 1, gap = 0, padding = { 0, MARGIN, MARGIN, 0 }, justify = "end",
+            tab.value and panel(g, output) or false },
+    } or false,
+    -- Last, so it's over them where it is (and only there: it's hit where it's drawn).
+    card(g, output, geometry),
+  }
+end
+
+local keys = ui.keys {
+  Escape = function()
+    if selected.value then selected.value = nil
+    elseif tab.value then tab.value = nil
+    else close() end
+  end,
+  Delete = function()
+    local s = selected.value
+    if not s then return false end
+    local output, id = s:match("^(.-)\t(.*)$")
+    edit_layout(function() layout.remove(output, id) end)
+    selected.value = nil
+  end,
+  ["ctrl+z"] = undo,
+  ["ctrl+shift+z"] = redo,
+  ["ctrl+y"] = redo,
+  g = function() show_grid.value = not show_grid.value end,
+}
+
+return Layer {
+  layer = "top",
+  anchor = "fill",
+  output = "all",
+  exclusive = 0, -- The bars stay; the card is what they leave.
+  namespace = "callia-editor",
+  visible = function() return open.value end,
+  keyboard = function() return compositor.focused() and "exclusive" or "none" end,
+  on_key = keys,
+
+  view,
+}

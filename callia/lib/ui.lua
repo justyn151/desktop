@@ -1396,7 +1396,7 @@ end
 -- ui.only(its name) as it opens, and the others close, each back into where
 -- it came from. The polkit dialog and the switcher aren't among them: a
 -- password prompt stays, and the switcher lives only while its key is held.
-local closable = { "dashboard", "mixer", "bluetooth", "wifi", "history", "launcher", "clipboard", "wallpapers" }
+local closable = { "dashboard", "mixer", "bluetooth", "wifi", "history", "launcher", "clipboard", "wallpapers", "editor" }
 function ui.only(name)
   for _, other in ipairs(closable) do
     if other ~= name then callia.send(other, "hide") end
