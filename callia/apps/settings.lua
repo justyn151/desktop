@@ -109,6 +109,8 @@ local function slider_row(t)
       trailing = ui.slider {
         id = t.id .. ":slider", width = 220, step = (t.step or 0.01) / span,
         value = (value - t.low) / span,
+        -- While dragged, the bubble shows the setting's own value.
+        bubble = function(fraction) return (t.bubble or format)(t.low + fraction * span) end,
         on_change = function(fraction)
           local v = t.low + fraction * span
           live.value = v
@@ -308,17 +310,17 @@ local function appearance()
                    subtitle = "The bar shows the wallpaper behind it, blurred",
                    on = function() return theme.glass end,
                    set = function(on) set("callia", "style", "glass", tostring(on)) end },
-      style_slider { id = "tint", title = "Glass tint", icon = icons.tint, low = 0, high = 1,
+      style_slider { id = "tint", bubble = percent, title = "Glass tint", icon = icons.tint, low = 0, high = 1,
                      describe = function(v)
                        if not theme.glass then return percent(v) .. ", used when frosted glass is on" end
                        return percent(v) .. (v < 0.2 and ", very clear" or v > 0.7 and ", nearly solid" or "")
                      end },
-      style_slider { id = "blur", title = "Glass blur", icon = icons.blur, low = 0, high = 1,
+      style_slider { id = "blur", bubble = percent, title = "Glass blur", icon = icons.blur, low = 0, high = 1,
                      describe = function(v)
                        if not theme.glass then return percent(v) .. ", used when frosted glass is on" end
                        return percent(v) .. (v < 0.1 and ", nearly sharp" or v > 0.75 and ", only colour shows" or "")
                      end },
-      style_slider { id = "opacity", title = "Panel opacity", icon = icons.opacity, low = 0.5, high = 1,
+      style_slider { id = "opacity", bubble = percent, title = "Panel opacity", icon = icons.opacity, low = 0.5, high = 1,
                      describe = function(v) return percent(v) .. " for panels, cards, the launcher and the OSD" end },
       style_slider { id = "roundness", title = "Corners", icon = icons.corners, low = 0, high = 2, step = 0.05,
                      describe = function(v) return v < 0.05 and "Square" or v < 0.75 and "Slightly rounded"

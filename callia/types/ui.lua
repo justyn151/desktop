@@ -78,7 +78,7 @@ function ui.checkbox(t) end
 function ui.radio(t) end
 
 ---value from 0 to 1, dragged, scrolled or Left and Right; size "large" is a 40 px track with icon inside.
----@param t { value: number, on_change: fun(value: number), width?: number, step?: number, size?: "medium"|"large", icon?: string, track?: number, handle?: number, id?: string|number }
+---@param t { value: number, on_change: fun(value: number), width?: number, step?: number, size?: "medium"|"large", icon?: string, from?: string, to?: string, on_from?: fun(), on_to?: fun(), bubble?: false|fun(value: number): string, track?: number, handle?: number, id?: string|number }
 ---@return callia.Widget
 function ui.slider(t) end
 

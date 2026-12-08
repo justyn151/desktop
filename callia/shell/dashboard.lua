@@ -256,12 +256,14 @@ local function sliders()
     id = "sliders", gap = 6, self = "stretch",
     out.present and ui.slider {
       id = "volume", size = "large", width = inner, value = math.min(1, out.volume),
-      icon = out.muted and icons.volume_off or icons.volume,
+      -- The low end mutes (and shows it), the high end steps up.
+      from = out.muted and "volume_off" or "volume_mute", to = "volume_up",
+      on_from = function() audio.toggle_muted() end,
       on_change = function(v) audio.set_volume(v) end,
     } or false,
     brightness.present and ui.slider {
       id = "brightness", size = "large", width = inner, value = brightness.percent / 100,
-      icon = icons.brightness,
+      from = "brightness_low", to = "brightness_high",
       on_change = function(v) brightness.set(math.max(1, math.floor(v * 100 + 0.5))) end,
     } or false,
   }

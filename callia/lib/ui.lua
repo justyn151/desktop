@@ -8,7 +8,7 @@
 --   ui.switch { on, on_change, icon, id }            on_change(new_value)
 --   ui.checkbox { checked, on_change, id }
 --   ui.radio { selected, on_change, id }
---   ui.slider { value, on_change, width, step, size, icon, id }   value 0 to 1; size "large" with icon
+--   ui.slider { value, on_change, width, step, size, icon, from, to, bubble, id }   value 0 to 1; size "large" with icon
 --   ui.progress { value, ring, wavy, playing, speed, width, size, id }
 --   ui.segmented { options, value, on_change, small, id }   a connected button group; options: { { value, "Label", icon }, ... }
 --   ui.field { value, label, placeholder, kind, icon, trailing, supporting, error, secret, on_submit, on_change, width, focus, id }
@@ -371,7 +371,39 @@ end
 -- dragged, scrolled, or Left and Right. size: "medium" (a 16 px track, the
 -- default) or "large" (40, with icon inside the filled end, as a quick
 -- setting's volume). track and handle set the heights for a tighter one.
+local dragging = state(nil) -- The slider being dragged, by id: its value bubble shows.
+
 function ui.slider(t)
+  -- from and to: an icon at each end (brightness low and high), outside
+  -- the track, the whole as wide as width; a click on one steps a tenth
+  -- (or calls on_from and on_to: the volume's low end mutes).
+  if t.from or t.to then
+    local icon_size = t.size == "large" and 22 or 20
+    local inner = {}
+    for k, v in pairs(t) do inner[k] = v end
+    inner.from, inner.to = nil, nil
+    inner.width = (t.width or 220) - (t.from and icon_size + 10 or 0) - (t.to and icon_size + 10 or 0)
+    local function end_icon(which, icon, delta, handler)
+      return Box {
+        id = (t.id or "slider") .. ":" .. which, width = icon_size + 8, height = icon_size + 8,
+        radius = style.round((icon_size + 8) / 2), justify = "center", align = "center", cursor = "pointer",
+        hovered = { background = style.hover(style.clear, style.on_surface) }, pressed = { scale = 0.88 },
+        animate = { background = style.soft, scale = style.quick },
+        on_click = function()
+          if handler then return handler() end
+          local v = math.max(0, math.min(1, (t.value or 0) + delta))
+          if t.on_change then t.on_change(v) end
+        end,
+        Icon { icon, size = icon_size, color = style.on_variant },
+      }
+    end
+    return Row {
+      gap = 2, align = "center",
+      t.from and end_icon("from", t.from, -0.1, t.on_from) or nil,
+      ui.slider(inner),
+      t.to and end_icon("to", t.to, 0.1, t.on_to) or nil,
+    }
+  end
   local width = t.width or 220
   local step = t.step or 0.01
   local value = math.max(0, math.min(1, t.value or 0))
@@ -387,9 +419,28 @@ function ui.slider(t)
   local used = math.max(0, width * value - gap - handle_w / 2)
   local left = math.max(0, width * (1 - value) - gap - handle_w / 2)
   local icon_inside = t.icon and used >= track + 8
+  local id = t.id or "slider"
+  -- The value bubble: over the handle while it's dragged, in the inverse
+  -- colours; bubble(value) says what (a percentage by default), false for none.
+  local bubble
+  if t.bubble ~= false and dragging.value == id then
+    local text = t.bubble and t.bubble(value) or (math.floor(value * 100 + 0.5) .. "%")
+    local bw, bh = 52, 30
+    bubble = Box {
+      id = id .. ":bubble", self = "start", width = bw, height = bh, radius = style.round(bh / 2),
+      justify = "center", align = "center", background = style.inverse,
+      translate_x = width * value - bw / 2, translate_y = -bh - 4, origin_x = 0.5, origin_y = 1,
+      enter = { opacity = 0, scale = 0.5, translate_y = -bh / 2 }, exit = { opacity = 0, scale = 0.5 },
+      animate = { translate_x = style.quick, translate_y = style.quick, opacity = style.soft, scale = style.quick },
+      ui.text(text, { size = 13, weight = "semibold", color = style.on_inverse }),
+    }
+  end
   return Box {
     id = t.id, width = width, height = handle_h, cursor = "pointer", radius = style.round(handle_h / 2),
-    on_drag = function(x) set(x) end,
+    on_drag = function(x, _, phase)
+      if phase == "start" then dragging.value = id elseif phase == "end" then dragging.value = nil end
+      set(x)
+    end,
     on_scroll = function(down) set(value - down * step * 5) end,
     -- Tab stops at it (it has on_drag): Left and Right move it a twentieth, Home and End to the ends.
     on_key = function(key)
@@ -419,6 +470,7 @@ function ui.slider(t)
                                                color = style.on_secondary_container } or nil,
       },
     },
+    bubble,
   }
 end
 
