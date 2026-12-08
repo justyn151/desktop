@@ -434,6 +434,15 @@ end
 
 -- The panels
 
+-- A row whose control is too wide to sit beside its title: the title over it.
+local function stacked(id, title, control)
+  return Column {
+    id = id, padding = { 12, 16 }, gap = 10, self = "stretch", align = "start",
+    ui.text(title, { size = 15, weight = "medium", color = style.on_surface }),
+    control,
+  }
+end
+
 local function option_row(output, item, def)
   local value = widgets.value(def, item.options[def.key])
   local function set(v)
@@ -443,10 +452,12 @@ local function option_row(output, item, def)
   if def.kind == "switch" then
     control = ui.switch { id = "opt:" .. def.key, on = value, on_change = set }
   elseif def.kind == "choice" then
-    control = ui.segmented { id = "opt:" .. def.key, small = true, value = tostring(value), options = def.choices,
-                             on_change = set }
+    return stacked("row:" .. def.key, def.title,
+                   ui.segmented { id = "opt:" .. def.key, small = true, value = tostring(value), options = def.choices,
+                                  on_change = set })
   else
-    control = ui.field { id = "opt:" .. def.key, width = 170, value = tostring(value), on_submit = set }
+    return stacked("row:" .. def.key, def.title,
+                   ui.field { id = "opt:" .. def.key, width = PANEL - 2 * 18 - 2 * 16 - 16, value = tostring(value), on_submit = set })
   end
   return ui.row { id = "row:" .. def.key, title = def.title, trailing = control }
 end
@@ -529,7 +540,7 @@ local function widgets_panel(g, output)
                            selected.value = nil
                          end } },
       ui.section { "Size",
-        ui.row { id = "row:size", title = "Cells", trailing = ui.segmented {
+        stacked("row:size", "Cells", ui.segmented {
           id = "opt:size", small = true, value = chosen.w .. "x" .. chosen.h, options = sizes,
           on_change = function(sz)
             local w, h = layout.size_of(sz)
@@ -537,7 +548,7 @@ local function widgets_panel(g, output)
             if layout.fits(g, items, t) then
               edit_layout(function() layout.update(output, chosen.id, function(i) i.w, i.h = w, h end) end)
             end
-          end } } },
+          end }) },
     }
     if #k.options > 0 then
       local opts = { "Options" }

@@ -79,7 +79,7 @@ kind("clock", {
                           digits(clock.format("%S"), "s", c.muted, 0.42) } or false,
     }
     return Column {
-      self = "stretch", grow = 1, justify = "center", align = "start", gap = 6,
+      self = "stretch", grow = 1, justify = "center", align = "center", gap = 6,
       padding = { pad_y, pad_x }, radius = style.round(28),
       background = busy and callia.alpha(c.card, 0.6) or nil, animate = { background = style.soft },
       time,
@@ -160,13 +160,17 @@ kind("media", {
   title = "Now playing", icon = "music_note", sizes = { "4x2", "2x1" },
   options = {},
   uses = function(on) player.showing("desktop", on) end,
+  -- The player's card is the widget's card: to its edges, no frame around it.
+  bleed = true,
   build = function(t)
     if not media.present or not media.title then
       return Row { self = "stretch", grow = 1, gap = 10, justify = "center", align = "center",
                    Icon { "music_off", size = 22, color = t.c.muted },
                    ui.text("Nothing playing", { size = 14, color = t.c.muted }) }
     end
-    if t.h >= 2 then return player.card { id = t.id .. ":card", width = t.width + 16, padding = 8, radius = 22 } end
+    if t.h >= 2 then
+      return player.card { id = t.id .. ":card", width = t.width, height = t.height, padding = 16, radius = 26 }
+    end
     return Box { self = "stretch", grow = 1, justify = "center", align = "center",
                  player.compact { id = t.id .. ":compact", height = math.min(48, t.height), width = t.width } }
   end,

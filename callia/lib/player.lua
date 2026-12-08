@@ -174,20 +174,20 @@ function player.card(t)
     self = "stretch", clip = true, radius = radius,
     -- A fixed size under the card's own, so the picture never sizes the
     -- card (its natural size is the cover's pixels); stretching fills the rest.
-    Image { media.art, id = "wash:" .. media.art, width = width, height = 160, self = "stretch", fit = "cover",
+    Image { media.art, id = "wash:" .. media.art, width = width, height = t.height or 160, self = "stretch", fit = "cover",
             scale = 1.8, opacity = 0.35,
             enter = { opacity = 0 }, exit = { opacity = 0 }, animate = { opacity = style.soft } },
     Box { self = "stretch",
           gradient = { callia.alpha(c.background, 0.55), callia.alpha(c.background, 0.95), angle = 90 } },
   } or false
   return Box {
-    id = t.id or "player", width = width, radius = radius, clip = true,
+    id = t.id or "player", width = width, height = t.height, radius = radius, clip = true,
     background = c.background,
     enter = t.enter or { opacity = 0, scale = 0.96 }, exit = t.exit or { opacity = 0 },
     animate = { background = style.soft, opacity = style.soft, scale = style.quick },
     wash,
    Column {
-    width = width, padding = pad, gap = 8,
+    width = width, height = t.height, padding = pad, gap = 8, justify = t.height and "between" or nil,
     Row {
       gap = 14, align = "center",
       media.art and Image { media.art, width = cover, height = cover, radius = style.round(18), fit = "cover" }
