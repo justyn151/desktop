@@ -69,14 +69,25 @@ local function unpin(id)
   if i then table.remove(pinned, i) save_pins() end
 end
 
+local reorder
+-- While the bar is being arranged (its edit mode), so is the dock: its
+-- pinned apps drag into another order, which is saved when one is let go.
+local arranging = callia.keep("arranging", false)
+local order = state(0)        -- Changes as a drag reorders the pins.
+local pin_drag = state(nil)   -- { key, offset_x, offset_y }
+
 -- `callia msg dock pin firefox`, and the launcher when an app is dropped here.
 callia.on_message(function(what, id)
-  if what == "pin" then pin(id) elseif what == "unpin" then unpin(id) end
+  if what == "pin" then pin(id) elseif what == "unpin" then unpin(id)
+  elseif what == "edit" then arranging.value = true
+  elseif what == "done" then arranging.value, pin_drag.value = false, nil
+  end
 end)
 
 -- The apps: each pinned one, then the running ones that aren't, each with
 -- its windows in the order they opened.
 local function groups()
+  local _ = order.value -- A reorder builds it again.
   local list, by_key = {}, {}
   for _, id in ipairs(pinned) do
     local app = apps.app(id)
@@ -130,7 +141,7 @@ local menu_for = state(nil)   -- The app the menu is for; nil for the dock's own
 local leave_timer
 
 local function shown()
-  if showing == "always" or menu_open.value or inside.value or peek.value then return true end
+  if showing == "always" or menu_open.value or inside.value or peek.value or arranging.value then return true end
   if showing == "covered" then return not screen.covered end
   return false
 end
@@ -183,6 +194,39 @@ end
 
 -- An app's button: its icon in a rounded square that rounds further on
 -- hover; the focused app's container travels from button to button.
+-- A pinned app dragged along the dock: it takes the place of the one the
+-- pointer passes, live; let go, the order is saved.
+reorder = function(key, fx, fy, phase, sx, sy)
+  if phase == "start" then
+    local b = callia.bounds("app:" .. key)
+    if not b then return end
+    pin_drag.value = { key = key, offset_x = b.x + fx * b.width - sx, offset_y = b.y + fy * b.height - sy }
+    return
+  end
+  local d = pin_drag.value
+  if not d or d.key ~= key then return end
+  if phase == "end" then
+    pin_drag.value = nil
+    save_pins()
+    return
+  end
+  local p = side and (sy + d.offset_y) or (sx + d.offset_x)
+  local from = pin_index(key)
+  if not from then return end
+  local to = 1
+  for i, id in ipairs(pinned) do
+    local b = callia.bounds("app:" .. id:lower())
+    if b and i ~= from then
+      local mid = side and (b.y + b.height / 2) or (b.x + b.width / 2)
+      if p > mid then to = to + 1 end
+    end
+  end
+  if to ~= from then
+    table.insert(pinned, to, table.remove(pinned, from))
+    order.value = order.value + 1
+  end
+end
+
 local function app_button(g)
   local focused, urgent, all_minimized = false, false, #g.windows > 0
   for _, w in ipairs(g.windows) do
@@ -204,20 +248,26 @@ local function app_button(g)
     mark_place[1] = m
     marks_box = (side and Row or Column)(mark_place)
   end
+  local moving = g.pinned and arranging.value
+  local dragged = moving and pin_drag.value and pin_drag.value.key == g.key
   return Box {
     id = "app:" .. g.key,
     on_hover = tip.on_hover,
+    on_drag = moving and function(fx, fy, phase, sx, sy) reorder(g.key, fx, fy, phase, sx, sy) end or nil,
+    scale = dragged and 1.12 or nil, opacity = moving and not dragged and 0.85 or nil,
     height = button, width = not title and button or nil,
     radius = radius,
-    background = urgent and style.danger_container or style.clear,
-    hovered = not focused and not urgent and { background = layer_hover, radius = style.round(button / 2) } or nil,
+    background = moving and callia.alpha(style.primary, dragged and 0.3 or 0.12)
+      or urgent and style.danger_container or style.clear,
+    hovered = not moving and not focused and not urgent and { background = layer_hover, radius = style.round(button / 2) } or nil,
     pressed = style.squeeze(button * 0.32, 0.92),
     enter = { opacity = 0, scale = 0.6 },
     exit = { opacity = 0, scale = 0.6 },
     animate = { radius = quick, background = soft, scale = quick, opacity = soft, width = quick, position = style.slide },
-    cursor = "pointer",
+    cursor = moving and "grab" or "pointer",
     on_click = function(b)
       tip.hide()
+      if moving then return end
       if b == "middle" then launch(g)
       elseif b == "right" then menu_for.value, menu_open.value = g, true
       else activate(g) end

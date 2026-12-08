@@ -292,6 +292,15 @@ already has the session, callia says so on stderr and leaves it be;
   notifications.lua), which read it with `conf.get` (below). Saving one
   runs the components again.
 
+  The bar can be arranged on itself: Super + E's Bar, "Arrange the bar" in
+  its menu, or `callia msg bar edit`. Each module shows a handle: drag it
+  along the bar (a mark shows where it goes), onto another module's capsule
+  to share it, or off the bar to take it out; click it for its options in
+  the side sheet (barsheet.lua), which also adds modules and sets the style
+  and edge. The grip at its start drags the whole bar to another edge. The
+  dock's pinned apps drag into another order meanwhile. Done (or Escape in
+  the sheet) ends it; each change is saved to `[bar]` as it's made.
+
   `[style]` is the look every shipped component shares, through `style`
   (below); saving it redraws them all.
 

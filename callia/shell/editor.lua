@@ -360,11 +360,18 @@ local function tab_button(name, icon, label)
   }
 end
 
-local function later_tab(name, icon, label, when)
-  return ui.tooltip { when, id = "later:" .. name,
-    Row { height = 40, gap = 8, padding = { 0, 14, 0, 12 }, align = "center", opacity = 0.38,
-      Icon { icon, size = 20, color = style.on_variant },
-      ui.text(label, { size = 14, weight = "medium" }) } }
+-- A tab that leaves the editor for somewhere else: the bar's own edit mode,
+-- Settings.
+local function link_tab(name, icon, label, go)
+  return Row {
+    id = "tab:" .. name, height = 40, gap = 8, padding = { 0, 14, 0, 12 }, align = "center",
+    radius = style.round(20), cursor = "pointer", background = style.clear,
+    hovered = { background = style.hover(style.container, style.on_surface) },
+    pressed = { scale = 0.96 }, animate = { background = style.soft, scale = style.quick },
+    on_click = go,
+    Icon { icon, size = 20, color = style.on_variant },
+    ui.text(label, { size = 14, weight = "medium" }),
+  }
 end
 
 local function small_button(icon, id, on_click, enabled, selected_now)
@@ -399,8 +406,9 @@ local function toolbar(output)
     tab_button("widgets", "widgets", "Widgets"),
     tab_button("wallpaper", "wallpaper", "Wallpaper"),
     tab_button("style", "palette", "Style"),
-    later_tab("bar", "toolbar", "Bar", "The bar's place and style come in 1.7.2"),
-    later_tab("dock", "dock_to_bottom", "Dock", "The dock comes in 1.7.1"),
+    link_tab("bar", "toolbar", "Bar", function() close() callia.send("bar", "edit") end),
+    link_tab("dock", "dock_to_bottom", "Dock",
+             function() close() apps.run("env CALLIA_SETTINGS_PAGE=bar callia app settings") end),
     divider(),
     ui.tooltip { "The grid", id = "tip:grid",
                  small_button(show_grid.value and "grid_on" or "grid_off", "grid",

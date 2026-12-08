@@ -77,7 +77,8 @@ local icons = {
   charging = "battery_charging_full",
   bell = "notifications", bell_off = "notifications_off",
   play = "play_arrow", pause = "pause",
-  wallpaper = "wallpaper", settings = "settings", edit = "edit",
+  wallpaper = "wallpaper", settings = "settings", edit = "edit", check = "check",
+  grip = "drag_indicator", remove = "delete",
 }
 
 local quick = style.quick
@@ -404,6 +405,189 @@ end
 -- Modules that draw their own pill when they're alone.
 local bare = { media = true }
 
+-- Edit mode (Super+E's Bar, the bar's menu, `callia msg bar edit`): each
+-- module shows a handle; dragged, it follows the pointer, a mark shows where
+-- it would go, a capsule it would join lights up, and off the bar it would
+-- go. A click picks it for the side sheet (barsheet.lua), which adds modules
+-- and holds the picked one's options. The grip at the start drags the
+-- whole bar to another edge. Kept across the runs callia.conf's changes start.
+local editing = callia.keep("editing", false)
+local picked = callia.keep("picked", "")
+local dragging = state(nil) -- { module, offset_x, offset_y, start_x, start_y, x, y }: x, y on the output.
+local drop = state(nil)     -- { section, index, into } or { remove = true } or { edge = ... }.
+local editing_at = "top"    -- The edge the bar was last built on.
+
+local function set_editing(on)
+  editing.value = on
+  dragging.value, drop.value = nil, nil
+  if on then
+    hide_panels()
+    callia.send("barsheet", "show", picked.value)
+    callia.send("dock", "edit")
+  else
+    picked.value = ""
+    callia.send("barsheet", "hide")
+    callia.send("dock", "done")
+  end
+end
+
+callia.on_message(function(what, arg)
+  if what == "edit" then set_editing(true)
+  elseif what == "done" then set_editing(false)
+  elseif what == "toggle" then set_editing(not editing.value)
+  elseif what == "pick" then picked.value = arg or ""
+  end
+end)
+
+local function save(new_sections)
+  conf.set(conf.path, "bar", layout.lines(new_sections))
+end
+
+-- Where along the bar a point is, and how far from its edge.
+local function along(at, x, y) return (at == "left" or at == "right") and y or x end
+local function away(at, x, y, b)
+  if not b then return 0 end
+  if at == "top" then return y elseif at == "bottom" then return b.output_height - y
+  elseif at == "left" then return x else return b.output_width - x end
+end
+
+local function capsule_id(names) return "capsule:" .. table.concat(names, "+") end
+local function middle(b, at)
+  if at == "left" or at == "right" then return b.y + b.height / 2, b.y, b.y + b.height end
+  return b.x + b.width / 2, b.x, b.x + b.width
+end
+
+-- Where the dragged module would go, from the pointer on the output.
+local function drop_at(module, at, x, y)
+  local own_section, own = layout.find(sections, module)
+  local sole = own_section and #sections[own_section][own] == 1
+  local start_b = callia.bounds("section:start")
+  if away(at, x, y, start_b) > thickness + look.gap + 48 then return { remove = true } end
+  local p = along(at, x, y)
+  -- Onto a capsule's middle: into it.
+  for _, name in ipairs(layout.section_names) do
+    for i, names in ipairs(sections[name]) do
+      if not (name == own_section and i == own) then
+        local b = callia.bounds(capsule_id(names))
+        if b then
+          local mid, lo, hi = middle(b, at)
+          local reach = (hi - lo) * 0.3
+          if p >= mid - reach and p <= mid + reach then
+            local index = i - ((sole and name == own_section and own < i) and 1 or 0)
+            return { section = name, index = index, into = true, rendered = i }
+          end
+        end
+      end
+    end
+  end
+  -- Between capsules: the section by the centre's span, the place by the
+  -- capsules' middles.
+  local c = callia.bounds("section:centre")
+  local target = "centre"
+  if c then
+    local mid, lo, hi = middle(c, at)
+    lo, hi = math.min(lo, mid - 40) - 24, math.max(hi, mid + 40) + 24
+    target = p < lo and "start" or p > hi and "end" or "centre"
+  end
+  local rendered, index = 1, 1
+  for i, names in ipairs(sections[target]) do
+    local b = callia.bounds(capsule_id(names))
+    if b and p > (middle(b, at)) then
+      rendered = i + 1
+      if not (sole and target == own_section and i == own) then index = index + 1 end
+    end
+  end
+  return { section = target, index = index, rendered = rendered }
+end
+
+-- The nearest edge to a point on the output.
+local function nearest_edge(x, y)
+  local b = callia.bounds("section:start")
+  if not b then return nil end
+  local w, h = b.output_width, b.output_height
+  local d = { top = y, bottom = h - y, left = x, right = w - x }
+  local best
+  for _, e in ipairs(layout.edges) do if not best or d[e] < d[best] then best = e end end
+  return best
+end
+
+local function drag_module(name, at)
+  return function(fx, fy, phase, sx, sy)
+    if phase == "start" then
+      local b = callia.bounds("edit:" .. name)
+      if not b then return end
+      local x, y = b.x + fx * b.width, b.y + fy * b.height
+      dragging.value = { module = name, offset_x = x - sx, offset_y = y - sy, start_x = x, start_y = y, x = x, y = y }
+      return
+    end
+    local d = dragging.value
+    if not d or d.module ~= name then return end
+    local x, y = sx + d.offset_x, sy + d.offset_y
+    local moved = math.abs(x - d.start_x) + math.abs(y - d.start_y) > 4
+    if phase == "move" then
+      dragging.value = { module = name, offset_x = d.offset_x, offset_y = d.offset_y,
+                         start_x = d.start_x, start_y = d.start_y, x = x, y = y, moved = d.moved or moved }
+      drop.value = (d.moved or moved) and drop_at(name, at, x, y) or nil
+      return
+    end
+    -- The end: a click picks it; a drag puts it where the mark is.
+    local target = drop.value
+    dragging.value, drop.value = nil, nil
+    if not (d.moved or moved) then
+      picked.value = picked.value == name and "" or name
+      callia.send("barsheet", "pick", picked.value)
+    elseif target and target.remove then
+      save(layout.remove(sections, name))
+    elseif target and target.section then
+      save(layout.place(sections, name, target.section, target.index, target.into))
+    end
+  end
+end
+
+-- The grip: the whole bar to the nearest edge.
+local function drag_bar(fx, fy, phase, sx, sy)
+  if phase == "start" then
+    local b = callia.bounds("edit:grip")
+    if not b then return end
+    local x, y = b.x + fx * b.width, b.y + fy * b.height
+    dragging.value = { module = "", offset_x = x - sx, offset_y = y - sy, start_x = x, start_y = y, x = x, y = y }
+    return
+  end
+  local d = dragging.value
+  if not d or d.module ~= "" then return end
+  local x, y = sx + d.offset_x, sy + d.offset_y
+  if phase == "move" then
+    drop.value = { edge = nearest_edge(x, y) }
+    return
+  end
+  local target = drop.value
+  dragging.value, drop.value = nil, nil
+  if target and target.edge and target.edge ~= look.edge then conf.set(conf.path, "bar", "edge", target.edge) end
+end
+
+-- A module in edit mode: tinted, under a handle that takes the pointer.
+local function editable(name, widget, side)
+  local d = dragging.value
+  local me = d and d.module == name
+  local gone = me and drop.value and drop.value.remove
+  return Box {
+    id = "edit:" .. name, radius = style.round(13),
+    background = callia.alpha(primary, (me or picked.value == name) and 0.35 or 0.14),
+    translate_x = me and (d.x - d.start_x) or 0, translate_y = me and (d.y - d.start_y) or 0,
+    opacity = gone and 0.4 or 1, scale = me and 1.08 or 1,
+    animate = not me and { translate_x = style.slide, translate_y = style.slide, scale = quick, background = soft }
+      or { scale = quick, opacity = soft },
+    widget,
+    Box { self = "stretch", cursor = "grab", on_drag = drag_module(name, editing_at) },
+  }
+end
+
+-- Where the mark goes in a section: a short bar across, in the primary colour.
+local function mark(side)
+  return Box { id = "edit:mark", width = side and 22 or 4, height = side and 4 or 22, radius = 2, background = primary,
+               enter = { opacity = 0, scale = 0.5 }, animate = { opacity = soft, scale = quick } }
+end
+
 -- The bar's menu: a right-click where there's no chip opens it at the pointer.
 local menu_open = state(false)
 
@@ -419,6 +603,8 @@ local function bar_menu()
                           on_click = function() notifications.toggle_dnd() end }
   end
   items[#items + 1] = "-"
+  items[#items + 1] = { editing.value and "Done arranging" or "Arrange the bar", icon = editing.value and icons.check or icons.edit,
+                        on_click = function() set_editing(not editing.value) end }
   items[#items + 1] = { "Settings", icon = icons.settings, on_click = function() apps.run("env CALLIA_SETTINGS_PAGE=bar callia app settings") end }
   return ui.menu(items)()
 end
@@ -452,12 +638,20 @@ end
 
 -- A capsule: its modules side by side, as a pill on the bar (floating,
 -- latch) or as a surface of its own (island).
-local function capsule(names, side, at, index)
-  local id = "capsule:" .. table.concat(names, "+")
+local function capsule(names, side, at, index, section_of)
+  local id = capsule_id(names)
   local children = {}
   for _, name in ipairs(names) do
     local make = modules[name]
-    if make then children[#children + 1] = make(side) end
+    if make then
+      local widget = make(side)
+      if editing.value then
+        -- A module with nothing to show still gets its handle while editing.
+        widget = editable(name, Box { min_width = 22, min_height = 22, justify = "center", align = "center", widget },
+                          side)
+      end
+      children[#children + 1] = widget
+    end
   end
   if #children == 0 then return nil end
   local alone_bare = #names == 1 and bare[names[1]]
@@ -471,11 +665,15 @@ local function capsule(names, side, at, index)
     }, at)
   end
   if alone_bare then return Line { id = id, table.unpack(children) } end
+  local joining = drop.value and drop.value.into and drop.value.section == section_of
+    and drop.value.rendered == index
   return Line {
     id = id, align = "center",
     width = side and 30 or nil, height = not side and 30 or nil,
     radius = style.round(15), padding = side and { 2, 0 } or { 0, 2 }, gap = 0,
-    background = look.background == "none" and callia.alpha(container, 0.85) or container,
+    background = joining and callia.alpha(primary, 0.4)
+      or look.background == "none" and callia.alpha(container, 0.85) or container,
+    animate = { background = soft },
     on_hover = leave_capsule,
     table.unpack(children),
   }
@@ -483,10 +681,15 @@ end
 
 local function section(name, side, at)
   local list = {}
+  local d = drop.value
   for i, names in ipairs(sections[name]) do
-    local c = capsule(names, side, at, i)
+    if d and d.section == name and not d.into and d.rendered == i then list[#list + 1] = mark(side) end
+    local c = capsule(names, side, at, i, name)
     if c then list[#list + 1] = c end
   end
+  if d and d.section == name and not d.into and d.rendered > #sections[name] then list[#list + 1] = mark(side) end
+  -- An empty section, while editing, still has room to drop into.
+  if editing.value and #list == 0 then list[1] = Box { width = side and 22 or 40, height = side and 40 or 22 } end
   return list
 end
 
@@ -502,10 +705,29 @@ local function bar(at)
     for _, c in ipairs(section(name, side, at)) do t[#t + 1] = c end
     return Line(t)
   end
+  editing_at = at
   local rows = {
     self = "stretch", gap = gap, align = "center",
     part("start"), Spacer {}, part("end"),
   }
+  if editing.value then
+    local target = drop.value and drop.value.edge
+    table.insert(rows, 1, Box {
+      id = "edit:grip", radius = style.round(13), background = style.primary_container,
+      padding = side and { 6, 0 } or { 0, 8 }, height = not side and 26 or nil, width = side and 26 or nil,
+      justify = "center", align = "center", cursor = "grab", on_drag = drag_bar,
+      (side and Column or Row) { gap = 4, align = "center",
+        Icon { icons.grip, size = icon_size, color = style.on_primary_container },
+        not side and target and target ~= at and label(target:sub(1, 1):upper() .. target:sub(2),
+                                                        { color = style.on_primary_container }) or nil },
+    })
+    rows[#rows + 1] = chip({
+      id = "edit:done", background = primary, hovered = { background = style.hover(primary, on_primary) },
+      on_click = function() set_editing(false) end,
+      Icon { icons.check, size = icon_size, color = on_primary },
+      not side and label("Done", { color = on_primary }) or nil,
+    }, side)
+  end
   local centre = part("centre", { self = "center" })
   if look.style == "island" then
     -- Capsules with the wallpaper between them.
