@@ -9,7 +9,8 @@ Quickshell. The plan, 0.1 to 1.0, is in
 This is 0.6: callia is the notification server, and draws the
 notifications as cards ([shell/notifications.lua](shell/notifications.lua))
 with a history panel ([shell/history.lua](shell/history.lua)) from the bar's
-bell; notify keeps only its command line. The bar
+bell, an app's notifications grouped under its name and a count, opened
+with the chevron; notify keeps only its command line. The bar
 ([shell/bar.lua](shell/bar.lua)) came in 0.3, the launcher and the OSD in
 0.4, the sound, Bluetooth and Wi-Fi panels in 0.5. 0.7 is under way: callia
 draws the wallpaper ([shell/wallpaper.lua](shell/wallpaper.lua)) and serves
@@ -1039,6 +1040,9 @@ checks above cover each of them in the headless session.
 - [ ] The bell opens the history: unread dots, then read; an entry's
       click runs its default action; the cross and a right click remove
       it; the wheel scrolls; Escape after a click closes it
+- [ ] Three from one app (`notify-send -a Test` three times) group: the
+      newest with two edges under it; the header or an edge opens the
+      group, the chevron turns; the group's clear removes all three
 - [ ] Do not disturb from the panel, the bell's right click and `notify
       dnd`: the bell crosses out, cards stop, critical ones still come; it
       survives a restart of callia

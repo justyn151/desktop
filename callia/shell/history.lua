@@ -1,6 +1,6 @@
 -- The notification history: drops from the bar's bell (or `callia msg
--- history toggle`, or `notify history`). Newest first; what came while it
--- was closed is marked unread until it opens.
+-- history toggle`, or `notify history`). Newest first, an app's together;
+-- what came while it was closed is marked unread until it opens.
 --
 -- A click on an entry runs its default action and removes it; the cross,
 -- or a middle or right click, removes it; its buttons run their actions
@@ -191,6 +191,80 @@ local function entry(n)
   }
 end
 
+-- Grouped by app: an app with more than one notification gets a header (its
+-- name, a count, a chevron), its newest shown with the rest peeking under it
+-- until it's expanded. The groups go by their newest notification.
+
+local expanded = state({}) -- The apps whose groups are open.
+
+local function app_of(n) return n.app ~= "" and n.app or "Notification" end
+
+local function toggle_group(app)
+  local now = {}
+  for k, v in pairs(expanded.value) do now[k] = v end
+  now[app] = not now[app] or nil
+  expanded.value = now
+end
+
+local function group(app, items)
+  local key = app:gsub("[^%w]", "_")
+  local open_group = expanded.value[app]
+  local unread = false
+  for _, n in ipairs(items) do unread = unread or n.unread end
+  local head = Row {
+    id = "gh" .. key, height = 32, gap = 8, align = "center", padding = { 0, 4, 0, 8 }, radius = style.round(16),
+    cursor = "pointer", hovered = { background = layer_hover }, pressed = style.squeeze(16, 0.98),
+    animate = { background = soft, scale = quick, radius = quick },
+    on_click = function() toggle_group(app) end,
+    unread and Box { width = 7, height = 7, radius = style.round(3.5), background = primary } or false,
+    label(app, 13, on_surface, "semibold"),
+    -- The count, in a badge.
+    Box { height = 20, min_width = 20, padding = { 0, 7 }, radius = style.round(10), justify = "center",
+          align = "center", background = style.secondary_container,
+          label(tostring(#items), 11, style.on_secondary_container, "bold") },
+    Spacer {},
+    Box {
+      id = "gx" .. key, width = 28, height = 28, radius = style.round(14), justify = "center", align = "center",
+      hovered = { background = layer_hover }, pressed = style.squeeze(14, 0.9),
+      animate = { radius = quick, background = soft, scale = quick },
+      on_click = function() for _, n in ipairs(items) do notifications.dismiss(n.id) end end,
+      Icon { icons.clear, size = 16, color = on_variant },
+    },
+    Box {
+      width = 28, height = 28, radius = style.round(14), justify = "center", align = "center",
+      background = open_group and style.secondary_container or style.clear, animate = { background = soft },
+      Icon { "keyboard_arrow_down", id = "gc" .. key, size = 20,
+             color = open_group and style.on_secondary_container or on_variant,
+             rotation = open_group and 180 or 0, animate = { rotation = quick } },
+    },
+  }
+  local shown
+  if open_group then
+    local list = {}
+    for _, n in ipairs(items) do list[#list + 1] = entry(n) end
+    shown = List { id = "gl" .. key, gap = 4, list }
+  else
+    -- The newest, and the edges of two more under it.
+    local function edge(i, inset)
+      return items[i] and Box {
+        id = "ge" .. key .. i, height = 6, width = inner - 2 * inset, self = "center",
+        radius = { 0, 0, style.round(10), style.round(10) },
+        background = callia.mix(container, on_surface, 0.03 * i), cursor = "pointer",
+        on_click = function() toggle_group(app) end,
+        enter = { opacity = 0, translate_y = -6 }, exit = { opacity = 0 },
+        animate = { opacity = soft, translate_y = quick },
+      } or false
+    end
+    shown = Column { id = "gs" .. key, gap = 0, align = "stretch", entry(items[1]), edge(2, 12), edge(3, 26) }
+  end
+  return Column {
+    id = "g" .. key, gap = 4, align = "stretch",
+    enter = { opacity = 0, translate_y = -8 }, exit = { opacity = 0, translate_x = 60 },
+    animate = { opacity = soft, translate_y = quick, translate_x = quick },
+    head, shown,
+  }
+end
+
 local function header()
   local count = #notifications.history()
   return Row {
@@ -210,7 +284,16 @@ end
 
 local function body()
   local list = {}
-  for _, n in ipairs(notifications.history()) do list[#list + 1] = entry(n) end
+  local groups, order = {}, {}
+  for _, n in ipairs(notifications.history()) do
+    local app = app_of(n)
+    if not groups[app] then groups[app] = {} order[#order + 1] = app end
+    table.insert(groups[app], n)
+  end
+  for _, app in ipairs(order) do
+    local items = groups[app]
+    list[#list + 1] = #items == 1 and entry(items[1]) or group(app, items)
+  end
   if #list == 0 then
     return Column {
       id = "empty", padding = { 28, 0 }, gap = 8, align = "center",
