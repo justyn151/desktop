@@ -1296,10 +1296,61 @@ static int gallery_rescan(lua_State *L)
     return 0;
 }
 
+/* sample(x, y, width, height, output_width, output_height): the shown
+   wallpaper under that box of an output it fills (cropped to cover it), as
+   { color = "#rrggbb", luma = 0 to 1, busy = 0 to 1 (how much its lightness
+   varies) }, from the small backdrop kept for the glass; nil before one. */
+static int gallery_sample(lua_State *L)
+{
+    double x = luaL_checknumber(L, 1), y = luaL_checknumber(L, 2);
+    double bw = luaL_checknumber(L, 3), bh = luaL_checknumber(L, 4);
+    double ow = luaL_checknumber(L, 5), oh = luaL_checknumber(L, 6);
+    script_reads(L, WATCH_WALLPAPER);
+    const struct soft *soft = &softs[0];
+    if (!soft->pixels || ow <= 0 || oh <= 0 || bw <= 0 || bh <= 0)
+        return 0;
+    /* The output's box in the backdrop's pixels: scaled to cover, centred. */
+    double scale = fmax(ow / soft->width, oh / soft->height);
+    double left = (soft->width - ow / scale) / 2, top = (soft->height - oh / scale) / 2;
+    int x0 = (int)floor(left + x / scale), y0 = (int)floor(top + y / scale);
+    int x1 = (int)ceil(left + (x + bw) / scale), y1 = (int)ceil(top + (y + bh) / scale);
+    x0 = x0 < 0 ? 0 : x0 >= soft->width ? soft->width - 1 : x0;
+    y0 = y0 < 0 ? 0 : y0 >= soft->height ? soft->height - 1 : y0;
+    x1 = x1 <= x0 ? x0 + 1 : x1 > soft->width ? soft->width : x1;
+    y1 = y1 <= y0 ? y0 + 1 : y1 > soft->height ? soft->height : y1;
+    double r = 0, gr = 0, b = 0, l = 0, l2 = 0;
+    int n = 0;
+    for (int py = y0; py < y1; ++py) {
+        for (int px = x0; px < x1; ++px) {
+            const unsigned char *p = soft->pixels + ((size_t)py * soft->width + px) * 4;
+            double luma = (0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2]) / 255;
+            r += p[0];
+            gr += p[1];
+            b += p[2];
+            l += luma;
+            l2 += luma * luma;
+            ++n;
+        }
+    }
+    r /= n, gr /= n, b /= n, l /= n;
+    double variance = l2 / n - l * l;
+    char color[8];
+    snprintf(color, sizeof color, "#%02x%02x%02x", (int)lround(r), (int)lround(gr), (int)lround(b));
+    lua_createtable(L, 0, 3);
+    lua_pushstring(L, color);
+    lua_setfield(L, -2, "color");
+    lua_pushnumber(L, l);
+    lua_setfield(L, -2, "luma");
+    lua_pushnumber(L, fmin(1, sqrt(variance > 0 ? variance : 0) * 4));
+    lua_setfield(L, -2, "busy");
+    return 1;
+}
+
 void gallery_lua(lua_State *L)
 {
     static const luaL_Reg functions[] = {
-        {"list", gallery_list}, {"thumbnail", gallery_thumbnail}, {"rescan", gallery_rescan}, {NULL, NULL},
+        {"list", gallery_list}, {"thumbnail", gallery_thumbnail}, {"rescan", gallery_rescan},
+        {"sample", gallery_sample}, {NULL, NULL},
     };
     luaL_setfuncs(L, functions, 0);
 }

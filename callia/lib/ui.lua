@@ -487,7 +487,7 @@ function ui.progress(t)
   if t.ring then
     local size = t.size or 48
     return Arc { id = t.id, width = size, height = size, from = 0, to = value, thickness = t.thickness or 4,
-                 color = style.primary, track = style.secondary_container, amplitude = amplitude,
+                 color = t.color or style.primary, track = t.track or style.secondary_container, amplitude = amplitude,
                  waves = t.waves or math.max(5, math.floor(size / 7)), speed = t.speed or 0,
                  animate = { to = style.quick, amplitude = style.slide } }
   end

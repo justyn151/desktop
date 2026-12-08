@@ -228,8 +228,35 @@ function layout.uses(on)
   end
 end
 
+-- The colours for a widget at x, y, w by h in the area (layout.rect's), from
+-- the wallpaper under it: a scheme seeded with that part's colour, dark
+-- where the wallpaper is dark there, so its ink always stands out. With no
+-- wallpaper, the theme's. busy: how much the wallpaper varies there, 0 to 1.
+local schemes, scheme_count = {}, 0
+function layout.colors(x, y, w, h)
+  local s = screen.output_width and wallpaper.sample((screen.x or 0) + x, (screen.y or 0) + y, w, h,
+                                                     screen.output_width, screen.output_height)
+  if not s then
+    return { ink = style.on_surface, muted = style.on_variant, accent = style.primary, on_accent = style.on_primary,
+             container = style.primary_container, on_container = style.on_primary_container,
+             card = style.container_low, track = style.secondary_container, busy = 0, dark = theme.mode == "dark" }
+  end
+  local dark = s.luma < 0.55
+  local key = s.color .. (dark and ":dark" or ":light")
+  local scheme = schemes[key]
+  if not scheme then
+    if scheme_count > 64 then schemes, scheme_count = {}, 0 end
+    scheme = callia.scheme(s.color, dark)
+    schemes[key], scheme_count = scheme, scheme_count + 1
+  end
+  return { ink = scheme.on_surface, muted = scheme.on_surface_variant, accent = scheme.primary,
+           on_accent = scheme.on_primary, container = scheme.primary_container,
+           on_container = scheme.on_primary_container, card = scheme.surface_container,
+           track = scheme.secondary_container, busy = s.busy, dark = dark }
+end
+
 -- A widget drawn: its card (or none, for those drawn straight on the
--- wallpaper) and its content. t: g, item, w, h (its size in pixels now),
+-- wallpaper) and its content, in the colours of the wallpaper under it. t: g, item, w, h (its size in pixels now),
 -- cells ({ w, h } it's built for), framed (a card even for those without
 -- one), border, lifted (being dragged), extra (more children: handles),
 -- still (no enter or exit: the editor, as it opens and closes, draws them
@@ -239,9 +266,10 @@ function layout.card(t)
   local framed = k.frame ~= false or t.framed
   local pad = (k.bleed or not framed) and 0 or 14
   local cells = t.cells or item
+  local c = layout.colors(layout.rect(t.g, item))
   local card = {
     id = "w:" .. item.id, self = "start", width = t.w, height = t.h, radius = style.round(26), clip = true,
-    background = framed and callia.alpha(style.container_low, k.frame == false and 0.5 or 0.86) or nil,
+    background = framed and callia.alpha(c.card, k.frame == false and 0.5 or 0.86) or nil,
     border = t.border and 2 or 0, border_color = style.primary,
     shadow = t.lifted and style.shadow_high or nil,
     scale = t.lifted and 1.03 or 1, opacity = t.lifted and 0.94 or 1,
@@ -254,7 +282,7 @@ function layout.card(t)
       self = "stretch", padding = pad, align = "stretch",
       function()
         return k.build { w = cells.w, h = cells.h, width = t.w - 2 * pad, height = t.h - 2 * pad,
-                         options = layout.options_of(item), id = "w:" .. item.id }
+                         options = layout.options_of(item), id = "w:" .. item.id, c = c }
       end,
     },
   }

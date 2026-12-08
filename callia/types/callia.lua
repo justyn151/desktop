@@ -829,6 +829,9 @@ function wallpaper.list() end
 ---@return string?
 function wallpaper.thumbnail(path, soft) end
 function wallpaper.rescan() end
+---The shown wallpaper under a box of an output it fills (cropped to cover it).
+---@return { color: string, luma: number, busy: number }?
+function wallpaper.sample(x, y, w, h, output_w, output_h) end
 ---@param path string
 ---@param mode? string
 ---@return boolean ok, string? why
