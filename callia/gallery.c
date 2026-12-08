@@ -20,6 +20,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <signal.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -77,7 +79,16 @@ static struct {
     unsigned full_serial;
     void (*full_ready)(const char *path, const char *image, const char *map, const char *soft, const char *error);
     char *rembg; /* The background remover, when installed. */
-} g = {.lock = PTHREAD_MUTEX_INITIALIZER, .wake = PTHREAD_COND_INITIALIZER, .pipe = {-1, -1}};
+    /* Its own thread, a run at a time and niced, so a change never waits for it. */
+    pthread_t cutter;
+    bool cutting;
+    pthread_cond_t cut_wake;
+    struct job *cuts;
+    pid_t cut_pid;
+} g = {.lock = PTHREAD_MUTEX_INITIALIZER, .wake = PTHREAD_COND_INITIALIZER, .cut_wake = PTHREAD_COND_INITIALIZER,
+       .pipe = {-1, -1}};
+
+static void cut_queue(const char *path, uint64_t key, bool first);
 
 /* Paths and keys */
 
@@ -364,6 +375,9 @@ static void scan(void)
     }
     pthread_cond_signal(&g.wake);
     pthread_mutex_unlock(&g.lock);
+    /* Every wallpaper's subject, ahead of its first change. */
+    for (size_t i = 0; i < g.count; ++i)
+        cut_queue(g.entries[i].path, g.entries[i].key, false);
 }
 
 /* The worker's pixel work */
@@ -570,11 +584,12 @@ static void distance(float *d, int w, int h)
 
 static void mask_path(char *out, size_t size, uint64_t key)
 {
-    snprintf(out, size, "%s/%016llx.mask.png", g.cache_dir ? g.cache_dir : "/nonexistent", (unsigned long long)key);
+    snprintf(out, size, "%s/%016llx.mask.jpg", g.cache_dir ? g.cache_dir : "/nonexistent", (unsigned long long)key);
 }
 
 /* RGBA: r the edges, g when each pixel is revealed (0 to 0.95; the subject
-   first, then outward in noisy blots), b the subject. */
+   first, then outward in noisy blots), b the subject (or without one, the
+   blot revealed first). */
 static void make_map(struct job *job, const DeskImage *image)
 {
     int w = MAP_W < (int)image->width ? MAP_W : (int)image->width;
@@ -596,7 +611,7 @@ static void make_map(struct job *job, const DeskImage *image)
         unsigned char *scaled = shrink(cut.pixels, (int)cut.width, (int)cut.height, w, h);
         double covered = 0;
         for (size_t i = 0; scaled && i < (size_t)w * h; ++i) {
-            mask[i] = scaled[i * 4 + 3] / 255.0f;
+            mask[i] = scaled[i * 4] / 255.0f; /* Grey: the cut-out's shape. */
             covered += mask[i];
         }
         /* A cut-out of everything or nothing isn't a subject. */
@@ -669,6 +684,12 @@ static void make_map(struct job *job, const DeskImage *image)
         float t = mask[i] > 0.5f ? 0.02f + 0.08f * hash2((int)(i % (size_t)w) / 24, (int)(i / (size_t)w) / 24, seed)
                                  : 0.12f + 0.83f * (hi > lo ? (dist[i] - lo) / (hi - lo) : 0.5f);
         map[i * 4 + 1] = (unsigned char)(fmaxf(0, fminf(0.95f, t)) * 255);
+        /* No cut-out: what's revealed first, a blot in the middle, stands in
+           for the subject that the transitions start from. */
+        if (!subject && hi > lo) {
+            float v = 1 - fmaxf(0, fminf(1, ((dist[i] - lo) / (hi - lo) - 0.12f) / 0.06f));
+            map[i * 4 + 2] = (unsigned char)(v * v * (3 - 2 * v) * 255);
+        }
     }
     job->map = map;
     job->map_w = w;
@@ -689,19 +710,118 @@ static void make_mask(struct job *job)
     mask_path(path, sizeof path, job->key);
     if (!g.rembg || access(path, F_OK) == 0 || !g.cache_dir || desk_mkdirs(g.cache_dir, 0700) != 0)
         return;
+    /* isnet-anime suits drawn wallpapers best; CALLIA_REMBG_MODEL chooses another. */
+    const char *model = getenv("CALLIA_REMBG_MODEL");
+    if (!model || !model[0])
+        model = "isnet-anime";
+    char temporary[PATH_MAX + 16];
+    snprintf(temporary, sizeof temporary, "%s.%d.png", path, (int)getpid());
     pid_t pid = fork();
     if (pid == 0) {
+        if (setpriority(PRIO_PROCESS, 0, 15) != 0) {
+            /* Not niced: it still runs. */
+        }
         int null = open("/dev/null", O_RDWR | O_CLOEXEC);
         if (null >= 0) {
             dup2(null, STDIN_FILENO);
             dup2(null, STDOUT_FILENO);
             dup2(null, STDERR_FILENO);
         }
-        execl(g.rembg, "rembg", "i", job->path, path, (char *)NULL);
+        execl(g.rembg, "rembg", "i", "-m", model, job->path, temporary, (char *)NULL);
         _exit(127);
     }
-    if (pid > 0)
-        waitpid(pid, NULL, 0);
+    if (pid <= 0)
+        return;
+    pthread_mutex_lock(&g.lock);
+    g.cut_pid = pid;
+    pthread_mutex_unlock(&g.lock);
+    int status = 0;
+    while (waitpid(pid, &status, 0) < 0 && errno == EINTR)
+        ;
+    pthread_mutex_lock(&g.lock);
+    g.cut_pid = 0;
+    pthread_mutex_unlock(&g.lock);
+    /* Only a whole cut-out is kept: a stopped run leaves nothing behind. */
+    /* Only a whole cut-out is kept, and only its shape, small: grey, white
+       where the subject is. */
+    DeskImage cut = {0};
+    char error[160];
+    if (WIFEXITED(status) && WEXITSTATUS(status) == 0 && load(temporary, &cut, FULL_BYTES, error, sizeof error)) {
+        int w = MAP_W < (int)cut.width ? MAP_W : (int)cut.width;
+        int h = (int)fmax(1, round((double)w * cut.height / cut.width));
+        unsigned char *small = shrink(cut.pixels, (int)cut.width, (int)cut.height, w, h);
+        for (size_t i = 0; small && i < (size_t)w * h; ++i)
+            small[i * 4] = small[i * 4 + 1] = small[i * 4 + 2] = small[i * 4 + 3];
+        if (small)
+            jpeg_write(path, small, w, h);
+        free(small);
+        free(cut.pixels);
+    }
+    unlink(temporary);
+}
+
+static void *cutter(void *unused)
+{
+    (void)unused;
+    /* What a run that was stopped left behind. */
+    DIR *dir = g.cache_dir ? opendir(g.cache_dir) : NULL;
+    for (struct dirent *d; dir && (d = readdir(dir));) {
+        const char *at = strstr(d->d_name, ".mask.jpg.");
+        if (at && strcmp(d->d_name + strlen(d->d_name) - 4, ".png") == 0 && at[10] >= '0' && at[10] <= '9') {
+            char stale[PATH_MAX];
+            snprintf(stale, sizeof stale, "%s/%s", g.cache_dir, d->d_name);
+            unlink(stale);
+        }
+    }
+    if (dir)
+        closedir(dir);
+    pthread_mutex_lock(&g.lock);
+    for (;;) {
+        while (!g.quit && !g.cuts)
+            pthread_cond_wait(&g.cut_wake, &g.lock);
+        if (g.quit)
+            break;
+        struct job *job = g.cuts;
+        g.cuts = job->next;
+        pthread_mutex_unlock(&g.lock);
+        make_mask(job);
+        free(job->path);
+        free(job);
+        pthread_mutex_lock(&g.lock);
+    }
+    pthread_mutex_unlock(&g.lock);
+    return NULL;
+}
+
+/* A cut-out to make, when there's a remover and none yet; first puts it
+   ahead of the rest (the wallpaper just shown). */
+static void cut_queue(const char *path, uint64_t key, bool first)
+{
+    char mask[PATH_MAX];
+    mask_path(mask, sizeof mask, key);
+    if (!g.rembg || !g.cache_dir || access(mask, F_OK) == 0)
+        return;
+    struct job *job = job_new(JOB_MASK, path, key);
+    if (!job)
+        return;
+    pthread_mutex_lock(&g.lock);
+    if (!g.cutting) {
+        if (pthread_create(&g.cutter, NULL, cutter, NULL) != 0) {
+            pthread_mutex_unlock(&g.lock);
+            free(job->path);
+            free(job);
+            return;
+        }
+        g.cutting = true;
+    }
+    if (first) {
+        job->next = g.cuts;
+        g.cuts = job;
+    } else {
+        queue_push(&g.cuts, job);
+    }
+    pthread_cond_signal(&g.cut_wake);
+    pthread_mutex_unlock(&g.lock);
 }
 
 static void work(struct job *job)
@@ -977,17 +1097,8 @@ void gallery_dispatch(bool readable)
                 g.full_ready(job->path, name[0] ? name : NULL, map[0] ? map : NULL, soft[0] ? soft : NULL,
                              name[0] ? NULL : job->error[0] ? job->error : "out of memory");
             /* The subject, for next time, when a background remover is installed. */
-            char mask[PATH_MAX];
-            mask_path(mask, sizeof mask, job->key);
-            if (name[0] && g.rembg && access(mask, F_OK) != 0) {
-                struct job *cut = job_new(JOB_MASK, job->path, job->key);
-                if (cut) {
-                    pthread_mutex_lock(&g.lock);
-                    queue_push(&g.index, cut);
-                    pthread_cond_signal(&g.wake);
-                    pthread_mutex_unlock(&g.lock);
-                }
-            }
+            if (name[0])
+                cut_queue(job->path, job->key, true);
             continue;
         }
         struct entry *entry = find_key(job->key);
@@ -1071,6 +1182,19 @@ void gallery_stop(void)
         close(g.pipe[1]);
         g.started = false;
     }
+    if (g.cutting) {
+        pthread_mutex_lock(&g.lock);
+        g.quit = true;
+        if (g.cut_pid > 0)
+            kill(g.cut_pid, SIGTERM);
+        pthread_cond_signal(&g.cut_wake);
+        pthread_mutex_unlock(&g.lock);
+        pthread_join(g.cutter, NULL);
+        g.cutting = false;
+    }
+    jobs_free(g.cuts);
+    g.cuts = NULL;
+    g.quit = false;
     for (size_t i = 0; i < sizeof softs / sizeof *softs; ++i) {
         free(softs[i].pixels);
         softs[i] = (struct soft){0};

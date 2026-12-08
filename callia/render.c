@@ -398,7 +398,173 @@ static const char fragment_waves[] =
     "    return color;\n"
     "}\n";
 
-/* The rest, apart for C's string length limit. */
+/* The wallpaper transitions, apart for C's string length limit. */
+static const char fragment_transition1[] =
+    "vec4 tnew(vec2 q) { return texture2D(u_texture, mix(u_new_uv.xy, u_new_uv.zw, q)); }\n"
+    "vec4 told(vec2 q) { return texture2D(u_old, mix(u_old_uv.xy, u_old_uv.zw, q)); }\n"
+    "vec4 tmap(vec2 q) { return texture2D(u_map, mix(u_new_uv.xy, u_new_uv.zw, q)); }\n"
+    "float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }\n"
+/* The subject: the map's, or without a map a blot in the middle. */
+    "float tsubj(vec2 q, float mapped, vec2 size) {\n"
+    "    if (mapped > 0.5) return tmap(q).b;\n"
+    "    vec2 d = (q - 0.5) * vec2(size.x / max(size.y, 1.0), 1.0);\n"
+    "    return 1.0 - smoothstep(0.18, 0.22, length(d) + (vnoise(q * 6.0) - 0.5) * 0.1);\n"
+    "}\n"
+/* 1 along the subject's edge, about w pixels wide. */
+    "float toutline(vec2 q, vec2 size, float mapped, float w) {\n"
+    "    vec2 dx = vec2(w / size.x, 0.0), dy = vec2(0.0, w / size.y);\n"
+    "    float gx = tsubj(q + dx, mapped, size) - tsubj(q - dx, mapped, size);\n"
+    "    float gy = tsubj(q + dy, mapped, size) - tsubj(q - dy, mapped, size);\n"
+    "    return clamp(length(vec2(gx, gy)) * 1.6, 0.0, 1.0);\n"
+    "}\n"
+/* The new picture's lines: the map's edges, or found here. */
+    "float tlines(vec2 q, vec2 size, float mapped) {\n"
+    "    if (mapped > 0.5) return tmap(q).r;\n"
+    "    vec2 dx = vec2(1.5 / size.x, 0.0), dy = vec2(0.0, 1.5 / size.y);\n"
+    "    float gx = luma(tnew(q + dx).rgb - tnew(q - dx).rgb);\n"
+    "    float gy = luma(tnew(q + dy).rgb - tnew(q - dy).rgb);\n"
+    "    return smoothstep(0.06, 0.2, length(vec2(gx, gy)));\n"
+    "}\n"
+/* A first coat: the picture a little blurred, in a few flat tones. */
+    "vec3 tcoat(vec2 q, vec2 size) {\n"
+    "    vec2 o = 5.0 / size;\n"
+    "    vec3 c = (tnew(q + vec2(o.x, o.y)).rgb + tnew(q - vec2(o.x, o.y)).rgb + tnew(q + vec2(o.x, -o.y)).rgb +\n"
+    "              tnew(q - vec2(o.x, -o.y)).rgb) * 0.25;\n"
+    "    float l = luma(c), lq = (floor(l * 4.0) + 0.5) / 4.0;\n"
+    "    return clamp(c * (lq / max(l, 0.02)), 0.0, 1.0);\n"
+    "}\n"
+/* Dust: the new one's subject flashes white over the old, which goes dark;
+   grains gather from the subject outward, white, then its colours, and
+   settle into the picture. */
+    "vec3 t_dust(vec2 f, vec2 size, float P, float mapped) {\n"
+    "    vec3 od = told(f).rgb, nw = tnew(f).rgb;\n"
+    "    float s = tsubj(f, mapped, size);\n"
+    "    float g = mapped > 0.5 ? tmap(f).g : clamp(length(f - 0.5) * 1.3, 0.0, 1.0);\n"
+    "    float flash = s * smoothstep(0.0, 0.07, P) * (1.0 - smoothstep(0.14, 0.3, P));\n"
+    "    vec3 col = od * (1.0 - 0.93 * smoothstep(0.04, 0.3, P));\n"
+    "    col = mix(col, vec3(0.96), flash * 0.9);\n"
+    "    float lt = clamp((P - 0.16 - g * 0.5) / 0.4, 0.0, 1.0);\n"
+    "    vec2 flow = (vec2(vnoise(f * 3.0 + 7.0), vnoise(f * 3.0 + 3.0)) - 0.5) * 2.0 + vec2(0.7, -0.3);\n"
+    "    float far = (1.0 - lt) * (1.0 - lt);\n"
+    "    vec2 sn = f + flow * far * 0.14;\n"
+    "    float h = hash12(floor(sn * size / 2.0));\n"
+    "    float on = step(h, lt * lt * 1.1) * step(0.001, lt);\n"
+    "    vec3 grain = mix(vec3(0.85), tnew(sn).rgb * 1.2, smoothstep(0.12, 0.5, lt));\n"
+    "    col = mix(col, grain, on);\n"
+    "    return mix(col, nw, smoothstep(0.72, 1.0, lt));\n"
+    "}\n";
+
+static const char fragment_transition2[] =
+/* Sketch: the subject's outline drawn in strokes over the old one; it
+   fills black with its lineart in white, then is painted in patches, flat
+   tones first; last the old one folds away into the distance behind it
+   and the new background comes up. */
+    "vec3 t_sketch(vec2 f, vec2 size, float P, float mapped) {\n"
+    "    vec3 nw = tnew(f).rgb;\n"
+    "    float s = tsubj(f, mapped, size);\n"
+    "    float n = vnoise(f * 5.0);\n"
+    "    float ol = toutline(f, size, mapped, 2.0);\n"
+    "    float drawn = step(n, smoothstep(0.0, 0.2, P) * 1.15);\n"
+    "    float inked = smoothstep(0.12, 0.26, P - n * 0.06);\n"
+    "    float pn = vnoise(f * 9.0) * 0.6 + vnoise(f * 23.0) * 0.4;\n"
+    "    float coat = smoothstep(0.0, 0.07, P - 0.3 - pn * 0.16);\n"
+    "    float paint = smoothstep(0.0, 0.07, P - 0.44 - pn * 0.16);\n"
+    "    float e = smoothstep(0.58, 1.0, P);\n"
+    "    e = e * e;\n"
+    "    vec2 aspect = vec2(size.x / max(size.y, 1.0), 1.0);\n"
+    "    vec2 c = (f - 0.5) * aspect;\n"
+    "    float a = 0.18 * e, ca = cos(a), sa = sin(a);\n"
+    "    c = vec2(ca * c.x + sa * c.y, -sa * c.x + ca * c.y);\n"
+    "    float sc = 1.0 - 0.9 * e, tilt = 0.9 * e;\n"
+    "    float den = sc + tilt * c.y;\n"
+    "    float sy = c.y / max(den, 1e-3);\n"
+    "    float sx = c.x * (1.0 - tilt * sy) / sc;\n"
+    "    vec2 sheet = vec2(sx, sy) / aspect + 0.5;\n"
+    "    float inside = step(0.0, sheet.x) * step(sheet.x, 1.0) * step(0.0, sheet.y) * step(sheet.y, 1.0) * step(1e-3, den);\n"
+    "    float up = smoothstep(0.0, 0.05, P - 0.6 - pn * 0.14);\n"
+    "    vec3 col = mix(nw * mix(0.2, 1.0, up), told(sheet).rgb * (1.0 - 0.35 * e), inside);\n"
+    "    vec3 sub = mix(vec3(0.02), vec3(0.95), tlines(f, size, mapped));\n"
+    "    sub = mix(sub, tcoat(f, size), coat);\n"
+    "    sub = mix(sub, nw, paint);\n"
+    "    col = mix(col, sub, s * inked);\n"
+    "    return mix(col, vec3(1.0), ol * drawn * (1.0 - paint));\n"
+    "}\n"
+/* Pencil: the subject's construction lines in blue over the old one; then
+   a slanted sheet sweeps across from the right, pencil lines on paper at
+   its front, flat paint behind, then the picture. */
+    "vec3 t_pencil(vec2 f, vec2 size, float P, float mapped) {\n"
+    "    vec3 od = told(f).rgb, nw = tnew(f).rgb;\n"
+    "    float s = tsubj(f, mapped, size);\n"
+    "    float ln = tlines(f, size, mapped);\n"
+    "    float F = mix(1.06, -1.12, smoothstep(0.12, 0.97, P));\n"
+    "    float dist = f.x - (1.0 - f.y) * 0.32 - F + (vnoise(f * vec2(3.0, 40.0)) - 0.5) * 0.03;\n"
+    "    vec3 blue = vec3(0.36, 0.58, 0.95);\n"
+    "    float pre = step(vnoise(f * 7.0 + 4.0), smoothstep(0.0, 0.2, P) * 1.2);\n"
+    "    vec3 col = mix(od, blue, ln * s * pre * 0.9);\n"
+    "    col *= 1.0 - 0.3 * exp(min(dist, 0.0) * 40.0) * step(dist, 0.0) * step(0.001, P);\n"
+    "    vec3 paper = vec3(0.97, 0.955, 0.92);\n"
+    "    vec3 sheet = mix(paper, mix(blue, vec3(0.16), s), ln * 0.95);\n"
+    "    sheet *= 1.0 - 0.05 * step(dist, 0.035);\n"
+    "    float pn = vnoise(f * 10.0) * 0.6 + vnoise(f * 26.0) * 0.4;\n"
+    "    float lead = dist + s * 0.1;\n"
+    "    float coat = smoothstep(0.0, 0.03, lead - 0.16 - pn * 0.14);\n"
+    "    float paint = smoothstep(0.0, 0.03, lead - 0.36 - pn * 0.16);\n"
+    "    vec3 painted = mix(sheet, mix(tcoat(f, size), vec3(0.15), ln * 0.35), coat);\n"
+    "    painted = mix(painted, nw, paint);\n"
+    "    return mix(col, painted, smoothstep(-0.002, 0.002, dist));\n"
+    "}\n";
+
+static const char fragment_transition3[] =
+/* Cutout: a thin line traces the subject; it fills with flat colour from
+   the top down, then the picture comes down over that; last a dark slab
+   sweeps across and the new background is behind it. */
+    "vec3 t_cutout(vec2 f, vec2 size, float P, float mapped) {\n"
+    "    vec3 od = told(f).rgb, nw = tnew(f).rgb;\n"
+    "    float s = tsubj(f, mapped, size);\n"
+    "    vec3 accent = vec3(0.89, 0.38, 0.18);\n"
+    "    float n = vnoise(f * vec2(3.0, 16.0));\n"
+    "    float ol = toutline(f, size, mapped, 1.2);\n"
+    "    float traced = step(vnoise(f * 4.0 + 2.0), smoothstep(0.0, 0.2, P) * 1.15);\n"
+    "    float fill = step(f.y + (n - 0.5) * 0.14, mix(-0.1, 1.15, smoothstep(0.14, 0.42, P)));\n"
+    "    float pic = step(f.y + (n - 0.5) * 0.05, mix(-0.1, 1.12, smoothstep(0.34, 0.66, P)));\n"
+    "    vec3 sub = mix(accent, nw, pic);\n"
+    "    float x = mix(-0.3, 1.35, smoothstep(0.62, 0.98, P)) + (1.0 - f.y) * 0.08;\n"
+    "    float past = step(f.x, x - 0.2);\n"
+    "    vec3 col = od * (1.0 - 0.15 * smoothstep(0.05, 0.3, P));\n"
+    "    col = mix(col, vec3(0.035), step(f.x, x) * (1.0 - past));\n"
+    "    col = mix(col, nw, past);\n"
+    "    col = mix(col, accent, ol * traced * (1.0 - fill * s) * (1.0 - past));\n"
+    "    return mix(col, sub, s * fill);\n"
+    "}\n"
+/* Ink: the new one's lines sketched over the old one, staggered by their
+   reveal time; then it spreads in by reveal time, the subject first, with
+   a dark inked rim along the moving edge. */
+    "vec3 t_ink(vec2 f, float P) {\n"
+    "    vec4 nw = tnew(f), od = told(f), m = tmap(f);\n"
+    "    float t = m.g;\n"
+    "    float sketch = smoothstep(0.0, 0.22, P - t * 0.3);\n"
+    "    float r = (P - 0.28) / 0.72;\n"
+    "    float w = 0.012;\n"
+    "    float reveal = smoothstep(t - w, t + w, r);\n"
+    "    float rim = exp(-pow((r - t) / (w * 1.6), 2.0)) * (1.0 - smoothstep(0.9, 1.0, P)) * step(0.0, r);\n"
+    "    float dim = 0.3 * smoothstep(0.0, 0.3, P);\n"
+    "    vec3 base = mix(od.rgb * (1.0 - dim), nw.rgb, reveal);\n"
+    "    float line = m.r * sketch * (1.0 - reveal);\n"
+    "    base = mix(base, mix(nw.rgb, vec3(1.0), 0.5), line * 0.9);\n"
+    "    return base * (1.0 - rim * 0.7);\n"
+    "}\n"
+    "vec4 transition(vec2 f, vec2 size, float P, float kind, float mapped) {\n"
+    "    vec3 c;\n"
+    "    if (kind > 3.5) c = t_cutout(f, size, P, mapped);\n"
+    "    else if (kind > 2.5) c = t_pencil(f, size, P, mapped);\n"
+    "    else if (kind > 1.5) c = t_sketch(f, size, P, mapped);\n"
+    "    else if (kind > 0.5) c = t_dust(f, size, P, mapped);\n"
+    "    else c = t_ink(f, P);\n"
+    "    float a = max(tnew(f).a, told(f).a);\n"
+    "    return vec4(clamp(c, 0.0, 1.0) * a, a);\n"
+    "}\n";
+
+/* The rest of it, main. */
 static const char fragment_main[] =
     "void main() {\n"
     "    vec2 hs = u_rect.zw * 0.5;\n"
@@ -428,104 +594,12 @@ static const char fragment_main[] =
     "    } else if (u_mode > 5.5) {\n"
     "        color = wave_line(p, hs);\n"
     "    } else if (u_mode > 4.5) {\n"
-    /* Three phases over one progress: the new image's lines sketched over
-       the old one, staggered by their reveal time; then the new image
-       spreads in by reveal time, the subject first, with a dark inked rim
-       along the moving edge. */
     "        vec2 f = (v_uv - u_new_uv.xy) / max(u_new_uv.zw - u_new_uv.xy, vec2(1e-6));\n"
-    "        vec4 nw = texture2D(u_texture, v_uv);\n"
-    "        vec4 od = texture2D(u_old, mix(u_old_uv.xy, u_old_uv.zw, f));\n"
-    "        vec4 m = texture2D(u_map, v_uv);\n"
-    "        float P = u_progress, t = m.g;\n"
-    "        float kind = abs(u_kind), mapped = step(0.0, u_kind);\n"
-    "        vec2 size = u_rect.zw;\n"
-    "        vec2 px = f * size;\n"
-    "        if (kind > 2.5) {\n"
-    /* Static: the old one turns to snow, rows tearing, and the new one
-       comes out of it, grain by grain. */
-    "            float amt = sin(3.14159 * P);\n"
-    "            float frame = floor(P * 32.0);\n"
-    "            vec2 g = floor(px / 2.0);\n"
-    "            float band = step(0.72, hash12(vec2(floor(px.y / 28.0), frame + 3.0)));\n"
-    "            float tear = (hash12(vec2(floor(px.y / 5.0), frame)) - 0.5) * 0.05 * amt * band;\n"
-    "            vec2 ft = vec2(f.x + tear, f.y);\n"
-    "            vec4 n2 = texture2D(u_texture, mix(u_new_uv.xy, u_new_uv.zw, ft));\n"
-    "            vec4 o2 = texture2D(u_old, mix(u_old_uv.xy, u_old_uv.zw, ft));\n"
-    "            float rev = step(hash12(g * 1.37 + 3.1), smoothstep(0.3, 0.7, P));\n"
-    "            vec4 base = mix(o2, n2, rev);\n"
-    "            float n = hash12(g + frame * 17.0);\n"
-    "            vec3 snow = vec3(n) * mix(vec3(1.0), mix(o2.rgb, n2.rgb, P) * 1.6, 0.35);\n"
-    "            base.rgb = mix(base.rgb, snow * base.a, amt * 0.8);\n"
-    "            color = base * cover;\n"
+    "        color = transition(f, u_rect.zw, u_progress, abs(u_kind), step(0.0, u_kind)) * cover;\n"
     ;
 
-/* main, continued: the rest of the transitions and the arcs. */
+/* main, continued: the arcs and the shadows. */
 static const char fragment_main2[] =
-    "        } else if (kind > 1.5) {\n"
-    /* Shards: the new one's subject shows through first; then the old one
-       breaks into pieces from the middle out, each sliding away, falling
-       and shrinking from its edges, a light rim along them. */
-    "            vec2 A = vec2(size.x / max(size.y, 1.0), 1.0) * 4.5;\n"
-    "            vec2 x = f * A;\n"
-    "            vec3 c = cells(x);\n"
-    "            vec2 mid = 0.5 * A;\n"
-    "            vec2 dir = c.xy - mid;\n"
-    "            float dist = length(dir) / length(mid);\n"
-    "            float lt = clamp((P - 0.3) * 2.2 - dist * 0.55 - hash12(c.xy) * 0.2, 0.0, 1.0);\n"
-    "            float e = lt * lt;\n"
-    "            vec2 back = x - dir * e * 0.5 - vec2(0.0, e * e * 1.2);\n"
-    "            vec3 c2 = cells(back);\n"
-    "            float same = 1.0 - step(0.001, length(c2.xy - c.xy));\n"
-    "            float inset = e * 0.45;\n"
-    "            float keep = same * smoothstep(inset, inset + 0.015, c2.z) * (1.0 - step(0.999, lt));\n"
-    "            vec2 src = back / A;\n"
-    "            vec4 shard = texture2D(u_old, mix(u_old_uv.xy, u_old_uv.zw, src));\n"
-    "            float subject = mapped * texture2D(u_map, mix(u_new_uv.xy, u_new_uv.zw, src)).b;\n"
-    "            vec4 nw2 = texture2D(u_texture, mix(u_new_uv.xy, u_new_uv.zw, src));\n"
-    "            shard = mix(shard, nw2, subject * smoothstep(0.0, 0.3, P));\n"
-    "            shard.rgb *= 1.0 - 0.3 * e;\n"
-    "            shard.rgb += (1.0 - smoothstep(0.0, 0.05, c2.z - inset)) * 0.4 * step(0.001, lt) * shard.a;\n"
-    "            vec4 under = nw * (0.55 + 0.45 * smoothstep(0.3, 0.9, P));\n"
-    "            under.a = nw.a;\n"
-    "            color = mix(under, shard, keep) * cover;\n"
-    ;
-
-/* main, continued: dust, ink, and the arcs. */
-static const char fragment_main3[] =
-    "        } else if (kind > 0.5) {\n"
-    /* Dust: the old one blows away as grains, across from the left (its
-       subject last), leaving the dark; the new one's grains drift in after
-       and settle into it. */
-    "            vec2 g = floor(px / 2.5);\n"
-    "            float s = clamp(f.x * 0.55 + vnoise(f * 4.0) * 0.3 + mapped * m.b * 0.15, 0.0, 1.0);\n"
-    "            float out_t = smoothstep(s * 0.4, s * 0.4 + 0.35, P);\n"
-    "            float in_t = smoothstep(0.45 + s * 0.35, 0.65 + s * 0.35, P);\n"
-    "            vec2 flow = vec2(1.0, -0.35) + (vec2(vnoise(f * 3.0 + 7.0), vnoise(f * 3.0 + 3.0)) - 0.5) * 1.4;\n"
-    "            vec2 so = f - flow * out_t * 0.22;\n"
-    "            vec4 op = texture2D(u_old, mix(u_old_uv.xy, u_old_uv.zw, so));\n"
-    "            float om = out_t < 0.001 ? 1.0 : step(out_t * 1.05, hash12(floor(so * size / 2.5)));\n"
-    "            vec2 sn = f + flow * (1.0 - in_t) * 0.22;\n"
-    "            vec4 np = texture2D(u_texture, mix(u_new_uv.xy, u_new_uv.zw, sn));\n"
-    "            float nm = in_t > 0.999 ? 1.0 : step(1.0 - in_t, hash12(floor(sn * size / 2.5) + 5.3));\n"
-    "            vec4 dark = mix(od, nw, P) * 0.1;\n"
-    "            dark.a = 1.0;\n"
-    "            vec4 base = mix(dark, op * (1.0 + out_t * 0.6), om * (1.0 - step(0.999, out_t)));\n"
-    "            base = mix(base, np * (1.0 + (1.0 - in_t) * 0.6), nm * step(0.001, in_t));\n"
-    "            base.a = max(od.a, nw.a);\n"
-    "            color = base * cover;\n"
-    "        } else {\n"
-    "        float sketch = smoothstep(0.0, 0.22, P - t * 0.3);\n"
-    "        float r = (P - 0.28) / 0.72;\n"
-    "        float w = 0.012;\n"
-    "        float reveal = smoothstep(t - w, t + w, r);\n"
-    "        float rim = exp(-pow((r - t) / (w * 1.6), 2.0)) * (1.0 - smoothstep(0.9, 1.0, P)) * step(0.0, r);\n"
-    "        float dim = 0.3 * smoothstep(0.0, 0.3, P);\n"
-    "        vec4 base = mix(od * (1.0 - dim), nw, reveal);\n"
-    "        float line = m.r * sketch * (1.0 - reveal);\n"
-    "        base.rgb = mix(base.rgb, mix(nw.rgb, vec3(base.a), 0.5), line * 0.9);\n"
-    "        base.rgb *= 1.0 - rim * 0.7;\n"
-    "        color = base * cover;\n"
-    "        }\n"
     "    } else if (u_mode > 3.5) {\n"
     /* An arc: u_radius is from and to (turns from the top, clockwise) and
        the thickness; round caps. */
@@ -585,9 +659,9 @@ static bool gl_ready(void)
     if (gl.ready)
         return true;
     const char *const vertex_parts[] = {vertex_source};
-    const char *const fragment_parts[] = {fragment_source, fragment_noise, fragment_waves, fragment_main, fragment_main2, fragment_main3};
+    const char *const fragment_parts[] = {fragment_source, fragment_noise, fragment_waves, fragment_transition1, fragment_transition2, fragment_transition3, fragment_main, fragment_main2};
     GLuint vertex = shader(GL_VERTEX_SHADER, vertex_parts, 1);
-    GLuint fragment = shader(GL_FRAGMENT_SHADER, fragment_parts, 6);
+    GLuint fragment = shader(GL_FRAGMENT_SHADER, fragment_parts, (int)(sizeof fragment_parts / sizeof *fragment_parts));
     if (!vertex || !fragment)
         return false;
     gl.program = glCreateProgram();

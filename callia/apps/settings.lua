@@ -624,10 +624,10 @@ local function wallpaper_page()
         }
       end,
       choice_row { id = "transition", title = "Changing it", icon = icons.transition,
-                   info = "How one wallpaper becomes the next when both fill the screen: ink sketches the new one's lines, then its subject, then spreads it in blots; dust blows the old one away and lets the new one settle; shards breaks the old one apart from the middle; static turns it to snow. Random takes another each time.",
+                   info = "How one wallpaper becomes the next when both fill the screen, each starting from the new one's subject (cut out by rembg when it's installed, or the middle): ink sketches its lines, then spreads it in blots; dust flashes the subject white and gathers the picture from grains; sketch outlines the subject, inks and paints it, then folds the old one away; pencil sweeps a sheet across, pencil on paper, then paint; cutout traces the subject, fills it flat, then a dark slab brings in the background. Random takes another each time.",
                    subtitle = "How the next one comes in",
-                   options = { { "random", "Random" }, { "ink", "Ink" }, { "dust", "Dust" }, { "shards", "Shards" },
-                               { "static", "Static" } },
+                   options = { { "random", "Random" }, { "ink", "Ink" }, { "dust", "Dust" }, { "sketch", "Sketch" },
+                               { "pencil", "Pencil" }, { "cutout", "Cutout" } },
                    value = function() return get("callia", "wallpaper", "transition", "random") end,
                    set = function(v) set("callia", "wallpaper", "transition", v) end },
       field_row { id = "background", title = "Background", icon = icons.colour, width = 120,

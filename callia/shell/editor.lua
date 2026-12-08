@@ -575,6 +575,25 @@ local function wall_row(pair) -- At the top: the same function each build.
   return Row { gap = 8, height = 96, wall_tile(pair[1]), pair[2] and wall_tile(pair[2]) or Box { width = 0, grow = 1 } }
 end
 
+-- How the next wallpaper comes in: a chip each, in two rows of three.
+local TRANSITIONS = { { "random", "Any", "shuffle" }, { "ink", "Ink", "water_drop" }, { "dust", "Dust", "grain" },
+                      { "sketch", "Sketch", "draw" }, { "pencil", "Pencil", "edit" }, { "cutout", "Cutout", "content_cut" } }
+local function transition_chips()
+  local value = conf.get("wallpaper", "transition", "random")
+  local rows = {}
+  for i = 1, #TRANSITIONS, 3 do
+    local row = { gap = 6 }
+    for j = i, i + 2 do
+      local t = TRANSITIONS[j]
+      row[#row + 1] = ui.chip { id = "tr:" .. t[1], t[2], icon = value ~= t[1] and t[3] or nil,
+                                selected = value == t[1],
+                                on_click = function() conf.set(conf.path, "wallpaper", "transition", t[1]) end }
+    end
+    rows[#rows + 1] = Row(row)
+  end
+  return Column { gap = 6, table.unpack(rows) }
+end
+
 local function wallpaper_panel()
   local pairs_ = {}
   local list = wallpaper.list()
@@ -587,11 +606,7 @@ local function wallpaper_panel()
         on_change = function(m) if wallpaper.path then set_wallpaper(wallpaper.path, m) end end } },
     Column { gap = 8, align = "stretch",
       ui.text("How the next one comes in", { size = 13, weight = "semibold", color = style.primary }),
-      ui.segmented { id = "transition", small = true, grow = 1,
-        value = conf.get("wallpaper", "transition", "random"),
-        options = { { "random", "Any" }, { "ink", "Ink" }, { "dust", "Dust" }, { "shards", "Shards" },
-                    { "static", "Static" } },
-        on_change = function(v) conf.set(conf.path, "wallpaper", "transition", v) end } },
+      transition_chips() },
     Row { gap = 8, align = "center",
       ui.text(#list .. " wallpapers", { size = 13, weight = "semibold", color = style.primary, grow = 1 }),
       ui.button { "Browse", icon = "photo_library", size = "small",

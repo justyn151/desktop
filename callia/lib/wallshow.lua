@@ -6,19 +6,22 @@
 --                                        a change plays (fit: the mode's
 --                                        own unless given)
 --
--- How a change plays is callia.conf's [wallpaper] transition: ink (the
--- new one's lines sketched, its subject, then blots), dust (the old one
--- blown away as grains, the new one's drifting in), shards (the subject
--- first, then the old one breaking apart from the middle), static (snow,
--- the new one coming out of it), or random (the default: another each
--- time). Between modes that don't both fill the screen it fades.
+-- How a change plays is callia.conf's [wallpaper] transition, each from
+-- the new one's subject (rembg's cut-out, or the middle without it): ink
+-- (its lines sketched, its subject, then blots), dust (the subject flashes
+-- white, grains gather from it and settle), sketch (the subject outlined,
+-- inked, painted; then the old one folds away), pencil (a sheet sweeps
+-- across: pencil on paper, flat paint, the picture), cutout (the subject
+-- traced, filled flat, then pictured; a dark slab brings the background),
+-- or random (the default: another each time). Between modes that don't
+-- both fill the screen it fades.
 
 local conf = require "conf"
 
 local wallshow = {}
 
-wallshow.kinds = { "ink", "dust", "shards", "static" }
-local seconds = { ink = 2.6, dust = 2.8, shards = 2.4, static = 1.4 }
+wallshow.kinds = { "ink", "dust", "sketch", "pencil", "cutout" }
+local seconds = { ink = 2.6, dust = 2.8, sketch = 3.2, pencil = 2.8, cutout = 2.6 }
 local fade = 0.45
 
 local function chosen(last)
@@ -73,7 +76,7 @@ local function picture(shown, old, fit)
     map = plays and wallpaper.map or nil,
     transition = plays and kind or nil,
     enter = old and (plays and { progress = 0 } or { opacity = 0 }) or nil,
-    animate = plays and { progress = ease { duration = seconds[kind], curve = kind == "static" and "linear" or "in-out" } }
+    animate = plays and { progress = ease { duration = seconds[kind], curve = "linear" } } -- Each paces its own phases.
       or { opacity = ease { duration = fade, curve = "out" } },
   }
 end
