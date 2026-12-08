@@ -11,6 +11,7 @@
 -- closed. A click outside closes the panel; once it has been clicked it
 -- takes keys, and Escape closes it.
 
+local place = require("barlayout").panel()
 local ui = require "ui"
 local font = style.font
 local width = 380       -- The card.
@@ -386,10 +387,9 @@ return Layer {
 
   -- Anywhere but the card closes it.
   Column {
-    self = "stretch", align = "end",
-    -- Under the bar, at the top in both modes.
-    justify = "start",
-    padding = { 6, 6, 0, 0 },
+    self = "stretch",
+    -- Beside the bar, on its edge (lib/barlayout.lua).
+    align = place.align, justify = place.justify, padding = place.padding,
     on_click = close,
     cursor = "default",
     Column(ui.motion("panel", {

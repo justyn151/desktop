@@ -213,29 +213,50 @@ already has the session, callia says so on stderr and leaves it be;
   share = true
 
   [bar]
-  # island (one across the top) or capsules (the workspaces, the clock and
-  # the status apart, the wallpaper between them).
-  layout = island
+  # floating (one bar along the edge, a gap from it), island (each capsule
+  # apart, the wallpaper between them) or latch (against the edge, the full
+  # width, its inner corners curving into the screen's sides). Before 1.7.2
+  # this was layout = island (now floating) or capsules (now island); an
+  # old layout is still read while there's no style.
+  style = floating
+  # top, bottom, left or right: in livia's floating mode; tiling keeps the
+  # top. On a side the bar is a column.
+  edge = top
+  # What's where, one line per section, a capsule in brackets: the modules
+  # are workspaces, clock, media, bell, bluetooth, network, volume and
+  # battery. A module on its own is a capsule of its own. Left out, the
+  # sections follow the on and off keys below.
+  start = workspaces
+  centre = clock
+  end = media (bell bluetooth network volume battery)
+  # Its thickness (24 to 64), gap from the edge and corner radius
+  # (floating, island), latch's inward corners, and whether a latched bar
+  # rounds the screen's other corners too, so the desktop looks framed.
+  thickness = 34
+  gap = 6
+  radius = 17
+  fillet = 14
+  corners = false
+  # solid, glass (frosted over the wallpaper; [style] glass sets the
+  # default) or none; a latched bar is solid. The space between capsules,
+  # the status icons' size.
+  background = solid
+  spacing = 8
+  icon_size = 16
   # Each workspace's number in its dot.
   workspace_numbers = false
-  # The bar's height: 30, 34 or 40 in Settings.
-  height = 34
   # 24 or 12, and whether the clock shows seconds.
   hours = 24
   seconds = false
   # The date always beside the time, not only on a click.
   date = false
-  # The workspaces in the bar, and at least how many (ones past it show
-  # once something is on them).
-  workspaces = true
+  # At least how many workspaces (ones past it show once something is on
+  # them).
   workspaces_shown = 5
   # What's playing: island (a pill at the top that grows into the player),
   # bar (a chip in the bar) or off (only in the dashboard).
   media = island
-  # The status chips, and the numbers beside the speaker and the battery.
-  notifications = true
-  bluetooth = true
-  network = true
+  # The numbers beside the speaker and the battery (not on a side).
   volume_percent = true
   battery_percent = true
 
@@ -321,8 +342,10 @@ callia ships one app so far, **Settings** (`callia app settings`, or
 
 - **Appearance:** frosted glass, its tint and blur, panel opacity, corners,
   the fonts, animations and their speed (`callia.conf`).
-- **Bar:** an island or capsules, workspace numbers, the height, the clock's
-  hours and seconds (`callia.conf`'s `[bar]`).
+- **Bar and dock:** the bar's style (floating, island, latch), its edge,
+  what's in each section and which modules share a capsule, its sizes and
+  background, workspace numbers, the clock's hours and seconds; the dock
+  (`callia.conf`'s `[bar]` and `[dock]`).
 - **Notifications:** do not disturb, how long cards stay, how many show at
   once, how much the history keeps (`[notifications]`).
 - **Wallpaper:** the picker, how the wallpaper meets the screen, the

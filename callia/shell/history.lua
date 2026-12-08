@@ -9,6 +9,7 @@
 -- clears the lot. A click outside or Escape closes it; once clicked it
 -- takes keys: Escape closes, D toggles do not disturb, Delete clears.
 
+local place = require("barlayout").panel()
 local ui = require "ui"
 local font = style.font
 local width = 400       -- The card.
@@ -327,10 +328,9 @@ return Layer {
   end,
 
   Column {
-    self = "stretch", align = "end",
-    -- Under the bar, at the top in both modes.
-    justify = "start",
-    padding = { 6, 6, 0, 0 },
+    self = "stretch",
+    -- Beside the bar, on its edge (lib/barlayout.lua).
+    align = place.align, justify = place.justify, padding = place.padding,
     on_click = function() set_open(false) end,
     cursor = "default",
     Column(ui.motion("panel", {

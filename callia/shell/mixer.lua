@@ -29,6 +29,7 @@ local on_surface = style.on_surface
 local on_variant = style.on_variant
 local primary = style.primary
 local on_primary = style.on_primary
+local place = require("barlayout").panel()
 local ui = require "ui"
 local layer_hover = style.hover(style.surface, style.on_surface)
 local clear = style.clear
@@ -396,10 +397,9 @@ return Layer {
 
   -- Anywhere but the card closes it; nothing is dimmed.
   Column {
-    self = "stretch", align = "end",
-    -- Under the bar, at the top in both modes.
-    justify = "start",
-    padding = { 6, 6, 0, 0 },
+    self = "stretch",
+    -- Beside the bar, on its edge (lib/barlayout.lua).
+    align = place.align, justify = place.justify, padding = place.padding,
     on_click = close,
     cursor = "default",
     Column(ui.motion("panel", {

@@ -198,6 +198,30 @@ function style.frost(radius)
   }
 end
 
+-- A concave corner, r square, in colour: where a latched bar's inner edge
+-- meets the screen's side (or at the screen's corners), so the bar seems to
+-- grow out of the edge. edge is the bar's ("top", "bottom", "left",
+-- "right"), at "start" (left or top) or "end". The fill is a ring's inside:
+-- a ring from r to 2r round the far corner, clipped to the square.
+function style.fillet(edge, at, r, color, extra)
+  local side = edge == "left" or edge == "right"
+  local far_x, far_y -- The ring's centre, the corner away from the screen's.
+  if side then
+    far_x = edge == "left" and r or 0
+    far_y = at == "start" and r or 0
+  else
+    far_x = at == "start" and r or 0
+    far_y = edge == "top" and r or 0
+  end
+  local t = {
+    width = r, height = r, clip = true, justify = "start", align = "start",
+    Box { width = 4 * r, height = 4 * r, radius = 2 * r, border = r, border_color = color,
+          translate_x = far_x - 2 * r, translate_y = far_y - 2 * r },
+  }
+  for k, v in pairs(extra or {}) do t[k] = v end
+  return Box(t)
+end
+
 -- Material 3's type scale, each a size and a weight; the "emphasized" ones
 -- are Expressive's heavier versions. digits and digits_bold are for the
 -- big numbers (a clock, a percentage): narrow and round, which a variable

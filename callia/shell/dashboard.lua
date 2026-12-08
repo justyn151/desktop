@@ -16,6 +16,7 @@
 -- the arrow goes back; the full panels (and the mixer's apps) are a click
 -- away at the sheet's foot. A click outside closes it.
 
+local place = require("barlayout").panel()
 local ui = require "ui"
 local conf = require "conf"
 local player = require "player"
@@ -455,10 +456,9 @@ return Layer {
   end,
 
   Column {
-    self = "stretch", align = "end",
-    -- Under the bar, at the top in both modes.
-    justify = "start",
-    padding = { 6, 6, 0, 0 },
+    self = "stretch",
+    -- Beside the bar, on its edge (lib/barlayout.lua).
+    align = place.align, justify = place.justify, padding = place.padding,
     on_click = close,
     cursor = "default",
     Column(ui.motion("panel", {
