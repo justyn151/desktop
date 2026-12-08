@@ -155,7 +155,7 @@ function Wave(t) end
 ---@field on_change? fun(text: string) After each edit by the user
 ---@field on_submit? fun(text: string) Enter
 --- Scroll
----@field follow? string|fun(): string? Keep the widget with this id in view
+---@field follow? string|integer|fun(): string|integer? Keep the widget with this id in view; with items, row i
 ---@field scrollbar? callia.Color|false|fun(): (callia.Color|false)
 ---@field items? any[]|fun(): any[] A Scroll of items: only the rows near what shows are built
 ---@field row? fun(item: any, i: integer): callia.Widget
@@ -824,10 +824,10 @@ function polkit.cancel() end
 ---@field background callia.Color
 ---@field owned boolean Whether callia draws it
 wallpaper = {}
----@return { path: string, name: string, hue?: number, neutral?: boolean }[]
+---@return { path: string, name: string, hue?: number, neutral?: boolean, width?: integer, height?: integer }[]
 function wallpaper.list() end
 ---@param path string
----@param soft? boolean
+---@param soft? boolean|"tile" true: the blurred backdrop; "tile": a small one, for a wall of many
 ---@return string?
 function wallpaper.thumbnail(path, soft) end
 function wallpaper.rescan() end

@@ -30,11 +30,14 @@
 #define THUMB_H 800
 #define SOFT_W 48         /* The blurred backdrop's width before the GPU stretches it. */
 #define RESIDENT 40       /* Thumbnails kept as images; the least used go first. */
+#define TILE_W 480        /* Tiles, for the picker's wall: small enough that a screenful */
+#define TILE_H 300        /* and its neighbours stay in memory. */
+#define RESIDENT_TILES 200
 #define ENTRIES_MAX 20000
 #define DEPTH_MAX 12
 #define FULL_BYTES (256u << 20)
 
-enum job_kind { JOB_THUMB, JOB_INDEX, JOB_FULL, JOB_MASK };
+enum job_kind { JOB_THUMB, JOB_INDEX, JOB_FULL, JOB_MASK, JOB_TILE };
 
 struct job {
     struct job *next;
@@ -45,6 +48,7 @@ struct job {
     unsigned char *pixels, *soft, *map;
     int width, height, soft_w, soft_h, map_w, map_h;
     int hue; /* HUE_* or degrees. */
+    int size_w, size_h; /* Its shape: the thumbnail's size, which keeps it. */
     char error[160];
 };
 
@@ -55,8 +59,11 @@ struct entry {
     const char *name; /* In path. */
     uint64_t key;
     int hue;
+    int w, h; /* Its shape (the thumbnail's size), 0 until known. */
     bool queued, ready;
     double used;
+    bool tile_queued, tile_ready; /* The tile, as the thumbnail. */
+    double tile_used;
 };
 
 static struct {
@@ -65,7 +72,7 @@ static struct {
     bool scanned;
     char *cache_dir;
     /* key -> hue, from the hues file, sorted by key. */
-    struct hue_record { uint64_t key; int hue; } *hues;
+    struct hue_record { uint64_t key; int hue, w, h; } *hues;
     size_t hue_count, hue_capacity;
     /* The worker */
     pthread_t thread;
@@ -129,7 +136,15 @@ static void thumb_path(char *out, size_t size, uint64_t key)
     snprintf(out, size, "%s/%016llx.jpg", g.cache_dir ? g.cache_dir : "/nonexistent", (unsigned long long)key);
 }
 
-/* The hues file: "<key> <hue>" lines, hue in degrees or -2 for neutral. */
+static void tile_path(char *out, size_t size, uint64_t key)
+{
+    snprintf(out, size, "%s/%016llx-tile.jpg", g.cache_dir ? g.cache_dir : "/nonexistent", (unsigned long long)key);
+}
+
+/* The hues file: "<key> <hue> <w> <h>" lines, hue in degrees or -2 for
+   neutral, w and h the thumbnail's size (its shape). An older line without
+   the size is read too; its wallpaper is indexed again for it, and the new
+   line, later in the file, wins. */
 
 static int hue_compare(const void *a, const void *b)
 {
@@ -137,7 +152,7 @@ static int hue_compare(const void *a, const void *b)
     return x < y ? -1 : x > y;
 }
 
-static void hues_add(uint64_t key, int hue)
+static void hues_add(uint64_t key, int hue, int w, int h)
 {
     if (g.hue_count == g.hue_capacity) {
         size_t capacity = g.hue_capacity ? g.hue_capacity * 2 : 256;
@@ -147,7 +162,7 @@ static void hues_add(uint64_t key, int hue)
         g.hues = grown;
         g.hue_capacity = capacity;
     }
-    g.hues[g.hue_count++] = (struct hue_record){key, hue};
+    g.hues[g.hue_count++] = (struct hue_record){key, hue, w, h};
 }
 
 static void hues_load(void)
@@ -155,31 +170,48 @@ static void hues_load(void)
     char path[PATH_MAX];
     snprintf(path, sizeof path, "%s/hues", g.cache_dir);
     FILE *file = fopen(path, "r");
-    unsigned long long key;
-    int hue;
-    while (file && fscanf(file, "%llx %d", &key, &hue) == 2)
-        if (hue == HUE_NEUTRAL || (hue >= 0 && hue < 360))
-            hues_add(key, hue);
+    char line[128];
+    while (file && fgets(line, sizeof line, file)) {
+        unsigned long long key;
+        int hue, w = 0, h = 0;
+        int got = sscanf(line, "%llx %d %d %d", &key, &hue, &w, &h);
+        if (got < 2 || !(hue == HUE_NEUTRAL || (hue >= 0 && hue < 360)))
+            continue;
+        if (got < 4 || w <= 0 || h <= 0 || w > 65535 || h > 65535)
+            w = h = 0;
+        hues_add(key, hue, w, h);
+    }
     if (file)
         fclose(file);
-    if (g.hue_count) /* None yet (a new cache): g.hues is NULL, which qsort mustn't get. */
-        qsort(g.hues, g.hue_count, sizeof *g.hues, hue_compare);
+    if (!g.hue_count) /* None yet (a new cache): g.hues is NULL, which qsort mustn't get. */
+        return;
+    qsort(g.hues, g.hue_count, sizeof *g.hues, hue_compare);
+    /* A key twice (a line from before sizes, then one with): one record, with the size. */
+    size_t kept = 0;
+    for (size_t i = 0; i < g.hue_count; ++i) {
+        if (kept && g.hues[kept - 1].key == g.hues[i].key) {
+            if (!g.hues[kept - 1].w)
+                g.hues[kept - 1] = g.hues[i];
+            continue;
+        }
+        g.hues[kept++] = g.hues[i];
+    }
+    g.hue_count = kept;
 }
 
-static int hue_find(uint64_t key)
+static const struct hue_record *hue_find(uint64_t key)
 {
-    struct hue_record probe = {key, 0};
-    struct hue_record *found = g.hue_count ? bsearch(&probe, g.hues, g.hue_count, sizeof *g.hues, hue_compare) : NULL;
-    return found ? found->hue : HUE_UNKNOWN;
+    struct hue_record probe = {key, 0, 0, 0};
+    return g.hue_count ? bsearch(&probe, g.hues, g.hue_count, sizeof *g.hues, hue_compare) : NULL;
 }
 
-static void hues_append(uint64_t key, int hue)
+static void hues_append(uint64_t key, int hue, int w, int h)
 {
     char path[PATH_MAX];
     snprintf(path, sizeof path, "%s/hues", g.cache_dir);
     FILE *file = fopen(path, "a");
     if (file) {
-        fprintf(file, "%016llx %d\n", (unsigned long long)key, hue);
+        fprintf(file, "%016llx %d %d %d\n", (unsigned long long)key, hue, w, h);
         fclose(file);
     }
 }
@@ -208,8 +240,10 @@ static void add_entry(const char *path, const struct stat *st, size_t *capacity)
     if (!copy)
         return;
     uint64_t key = file_key(path, st);
+    const struct hue_record *known = hue_find(key);
     g.entries[g.count++] = (struct entry){
-        .path = copy, .name = strrchr(copy, '/') + 1, .key = key, .hue = hue_find(key),
+        .path = copy, .name = strrchr(copy, '/') + 1, .key = key, .hue = known ? known->hue : HUE_UNKNOWN,
+        .w = known ? known->w : 0, .h = known ? known->h : 0,
     };
 }
 
@@ -275,6 +309,11 @@ static void entries_free(void)
             snprintf(name, sizeof name, "memory:wallpapers/%016llx", (unsigned long long)g.entries[i].key);
             render_image_drop(name);
             snprintf(name, sizeof name, "memory:wallpapers/%016llx/soft", (unsigned long long)g.entries[i].key);
+            render_image_drop(name);
+        }
+        if (g.entries[i].tile_ready) {
+            char name[64];
+            snprintf(name, sizeof name, "memory:wallpapers/%016llx/tile", (unsigned long long)g.entries[i].key);
             render_image_drop(name);
         }
         free(g.entries[i].path);
@@ -363,11 +402,11 @@ static void scan(void)
     g.count = kept;
     g.scanned = true;
 
-    /* What has no hue yet gets indexed in the background. */
+    /* What has no hue or shape yet gets indexed in the background. */
     worker_start();
     pthread_mutex_lock(&g.lock);
     for (size_t i = 0; i < g.count; ++i) {
-        if (g.entries[i].hue != HUE_UNKNOWN)
+        if (g.entries[i].hue != HUE_UNKNOWN && g.entries[i].w > 0)
             continue;
         struct job *job = job_new(JOB_INDEX, g.entries[i].path, g.entries[i].key);
         if (job)
@@ -848,6 +887,17 @@ static void work(struct job *job)
         }
         return;
     }
+    if (job->kind == JOB_TILE) {
+        char tile[PATH_MAX], ignored[160];
+        tile_path(tile, sizeof tile, job->key);
+        if (load(tile, &image, FULL_BYTES, ignored, sizeof ignored)) {
+            job->pixels = image.pixels;
+            job->width = (int)image.width;
+            job->height = (int)image.height;
+            return;
+        }
+        /* None yet: the thumbnail, made as for one, shrunk to a tile. */
+    }
     char cached[PATH_MAX];
     thumb_path(cached, sizeof cached, job->key);
     char ignored[160];
@@ -872,6 +922,8 @@ static void work(struct job *job)
             jpeg_write(cached, image.pixels, w, h);
     }
     job->hue = dominant_hue(image.pixels, (int)image.width, (int)image.height);
+    job->size_w = (int)image.width;
+    job->size_h = (int)image.height;
     if (job->kind == JOB_THUMB) {
         job->soft_w = SOFT_W;
         job->soft_h = (int)fmax(1, round((double)SOFT_W * image.height / image.width));
@@ -881,6 +933,22 @@ static void work(struct job *job)
         job->pixels = image.pixels;
         job->width = (int)image.width;
         job->height = (int)image.height;
+    } else if (job->kind == JOB_TILE) {
+        double fit = fmin(1.0, fmin((double)TILE_W / image.width, (double)TILE_H / image.height));
+        int w = (int)fmax(1, round(image.width * fit)), h = (int)fmax(1, round(image.height * fit));
+        unsigned char *small = shrink(image.pixels, (int)image.width, (int)image.height, w, h);
+        free(image.pixels);
+        if (!small) {
+            snprintf(job->error, sizeof job->error, "out of memory");
+            return;
+        }
+        char tile[PATH_MAX];
+        tile_path(tile, sizeof tile, job->key);
+        if (g.cache_dir && desk_mkdirs(g.cache_dir, 0700) == 0)
+            jpeg_write(tile, small, w, h);
+        job->pixels = small;
+        job->width = w;
+        job->height = h;
     } else {
         free(image.pixels);
     }
@@ -970,6 +1038,22 @@ static void evict(void)
         oldest->ready = false;
         --ready;
     }
+    size_t tiles = 0;
+    for (size_t i = 0; i < g.count; ++i)
+        tiles += g.entries[i].tile_ready;
+    while (tiles > RESIDENT_TILES) {
+        struct entry *oldest = NULL;
+        for (size_t i = 0; i < g.count; ++i)
+            if (g.entries[i].tile_ready && (!oldest || g.entries[i].tile_used < oldest->tile_used))
+                oldest = &g.entries[i];
+        if (!oldest)
+            break;
+        char name[64];
+        snprintf(name, sizeof name, "memory:wallpapers/%016llx/tile", (unsigned long long)oldest->key);
+        render_image_drop(name);
+        oldest->tile_ready = false;
+        --tiles;
+    }
 }
 
 /* Thumbnails not drawn or asked for in a minute go (the picker's closed):
@@ -983,6 +1067,16 @@ void gallery_trim(void)
     bool dropped = false;
     for (size_t i = 0; i < g.count; ++i) {
         struct entry *e = &g.entries[i];
+        if (e->tile_ready) {
+            char tile[64];
+            snprintf(tile, sizeof tile, "memory:wallpapers/%016llx/tile", (unsigned long long)e->key);
+            double drawn = render_image_drawn(tile), last = drawn > e->tile_used ? drawn : e->tile_used;
+            if (now - last >= THUMB_SECONDS) {
+                render_image_drop(tile);
+                e->tile_ready = false;
+                dropped = true;
+            }
+        }
         if (!e->ready)
             continue;
         char name[64], soft[64];
@@ -1104,10 +1198,12 @@ void gallery_dispatch(bool readable)
         struct entry *entry = find_key(job->key);
         if (!entry)
             continue;
-        if (job->hue != HUE_UNKNOWN && entry->hue != job->hue) {
-            if (entry->hue == HUE_UNKNOWN && g.cache_dir)
-                hues_append(job->key, job->hue);
+        if (job->hue != HUE_UNKNOWN && (entry->hue != job->hue || (!entry->w && job->size_w > 0))) {
+            if ((entry->hue == HUE_UNKNOWN || !entry->w) && g.cache_dir)
+                hues_append(job->key, job->hue, job->size_w, job->size_h);
             entry->hue = job->hue;
+            if (job->size_w > 0 && job->size_h > 0)
+                entry->w = job->size_w, entry->h = job->size_h;
             changed = true;
         }
         if (job->kind == JOB_THUMB) {
@@ -1120,6 +1216,18 @@ void gallery_dispatch(bool readable)
                     render_image_put(soft, job->soft, job->soft_w, job->soft_h);
                 entry->ready = true;
                 entry->used = now_seconds();
+                changed = true;
+            } else if (job->error[0]) {
+                fprintf(stderr, "callia: %s\n", job->error);
+            }
+        } else if (job->kind == JOB_TILE) {
+            entry->tile_queued = false;
+            if (job->pixels) {
+                char name[64];
+                snprintf(name, sizeof name, "memory:wallpapers/%016llx/tile", (unsigned long long)job->key);
+                render_image_put(name, job->pixels, job->width, job->height);
+                entry->tile_ready = true;
+                entry->tile_used = now_seconds();
                 changed = true;
             } else if (job->error[0]) {
                 fprintf(stderr, "callia: %s\n", job->error);
@@ -1250,33 +1358,52 @@ static int gallery_list(lua_State *L)
             lua_pushboolean(L, 1);
             lua_setfield(L, -2, "neutral");
         }
+        if (e->w > 0 && e->h > 0) {
+            lua_pushinteger(L, e->w);
+            lua_setfield(L, -2, "width");
+            lua_pushinteger(L, e->h);
+            lua_setfield(L, -2, "height");
+        }
         lua_rawseti(L, -2, (lua_Integer)i + 1);
     }
     return 1;
 }
 
-/* thumbnail(path [, soft]): its image's name, or nil while it's made. */
+/* thumbnail(path [, soft]): its image's name, or nil while it's made;
+   thumbnail(path, "tile"): a small one, for a wall of them. */
 static int gallery_thumbnail(lua_State *L)
 {
     const char *path = luaL_checkstring(L, 1);
-    bool soft = lua_toboolean(L, 2);
+    bool tile = lua_type(L, 2) == LUA_TSTRING && strcmp(lua_tostring(L, 2), "tile") == 0;
+    bool soft = !tile && lua_toboolean(L, 2);
     script_reads(L, WATCH_GALLERY);
     if (!g.scanned)
         scan();
     struct entry *entry = find_path(path);
     if (!entry)
         return 0;
-    entry->used = now_seconds();
-    if (entry->ready) {
+    double now = now_seconds();
+    if (tile ? entry->tile_ready : entry->ready) {
         char name[64], soft_name[64];
         image_names(entry->key, name, soft_name, sizeof name);
+        if (tile) {
+            entry->tile_used = now;
+            snprintf(name, sizeof name, "memory:wallpapers/%016llx/tile", (unsigned long long)entry->key);
+        } else {
+            entry->used = now;
+        }
         lua_pushstring(L, soft ? soft_name : name);
         return 1;
     }
-    if (!entry->queued) {
-        struct job *job = job_new(JOB_THUMB, entry->path, entry->key);
+    bool *queued = tile ? &entry->tile_queued : &entry->queued;
+    if (tile)
+        entry->tile_used = now;
+    else
+        entry->used = now;
+    if (!*queued) {
+        struct job *job = job_new(tile ? JOB_TILE : JOB_THUMB, entry->path, entry->key);
         if (job) {
-            entry->queued = true;
+            *queued = true;
             pthread_mutex_lock(&g.lock);
             /* The newest asked first: it's what's on screen. */
             job->next = g.thumbs;

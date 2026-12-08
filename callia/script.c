@@ -3282,7 +3282,9 @@ static Node *read_node(Script *script, int t, uint64_t parent_key, int index)
         }
         if (kind == NODE_SCROLL) {
             int type = field(script, t, "follow");
-            if (type == LUA_TSTRING || type == LUA_TNUMBER)
+            if (node->virtual_rows && type == LUA_TNUMBER) /* A Scroll of items: a row's number. */
+                node->follow_row = (int)lua_tointeger(L, -1) - 1;
+            else if (type == LUA_TSTRING || type == LUA_TNUMBER)
                 node->follow = tree_strdup(script->tree, lua_tostring(L, -1));
             else if (type != LUA_TNIL)
                 fail(script, "follow", "expected the id of a widget inside, got %s", lua_typename(L, type));

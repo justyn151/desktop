@@ -444,7 +444,18 @@ static bool settle_scroll(Widgets *widgets, Node *node)
     float view = node->h - node->padding[0] - node->padding[2];
     scroll->view = view;
     float most = fmaxf(0, node->content_h - node->h);
-    if (node->follow) {
+    if (node->virtual_rows && node->follow_row >= 0 && node->follow_row < node->virtual_rows) {
+        /* A row of a Scroll of items, built or not: its place is known. */
+        float pitch = node->row_height + node->gap, top = (float)node->follow_row * pitch;
+        uint64_t hash = follow_hash("\x01row", top);
+        if (hash != scroll->follow) {
+            scroll->follow = hash;
+            if (top < scroll->target)
+                scroll->target = top;
+            else if (top + node->row_height > scroll->target + view)
+                scroll->target = top + node->row_height - view;
+        }
+    } else if (node->follow) {
         Node *item = find_id(node, node->follow);
         if (item && item != node) {
             float top = item->y - (node->y + node->padding[0]) + node->scroll_y;

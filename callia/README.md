@@ -15,7 +15,9 @@ with the chevron; notify keeps only its command line. The bar
 0.4, the sound, Bluetooth and Wi-Fi panels in 0.5. 0.7 is under way: callia
 draws the wallpaper ([shell/wallpaper.lua](shell/wallpaper.lua)) and serves
 wall's control socket, so `wall --set` changes it, and Super+W opens its
-picker ([shell/wallpapers.lua](shell/wallpapers.lua)). Super+V opens
+picker ([shell/wallpapers.lua](shell/wallpapers.lua)), as an accordion of
+strips or a wall of tiles (`[wallpapers] style = accordion | wall` in
+callia.conf, or the buttons at the end of its header). Super+V opens
 the clipboard's history ([shell/clipboard.lua](shell/clipboard.lua)),
 which clip keeps; the component keeps clip's daemon running
 (`clip follow`). The dashboard ([shell/dashboard.lua](shell/dashboard.lua))
@@ -359,8 +361,9 @@ callia ships one app so far, **Settings** (`callia app settings`, or
   once, how much the history keeps (`[notifications]`).
 - **Wallpaper:** the picker, how the wallpaper meets the screen, how the
   next one comes in (any transition, the subject's or the simple ones,
-  and which one), the background around it, the picker's folders (wall's
-  selection and `wall.conf`; the transition in `callia.conf`).
+  and which one), the background around it, the picker's style
+  (accordion or wall) and folders (wall's selection and `wall.conf`; the
+  transition and the style in `callia.conf`).
 - **Windows:** gaps, smart gaps, border width and whether borders take the
   wallpaper's colours (`dwl.conf`, which dwl reads again on save).
 - **Login screen:** the installed themes with their previews, the chosen
@@ -497,7 +500,10 @@ Each row is a scope: it's built again when the item, `row` or something it
 read changes, so keep an item's table the same while it doesn't change.
 `start = i` opens it at item `i` (two rows above it show), as the font
 picker opens at the font in use; it applies when the Scroll first shows.
-A Scroll with `items` takes no other children, and `follow` doesn't apply.
+`follow = i` keeps row `i` in view, built or not: when it changes, the
+Scroll scrolls just far enough to show it (the wallpaper picker's wall
+follows the chosen tile's row). A Scroll with `items` takes no other
+children.
 
 ### Properties
 
@@ -606,7 +612,9 @@ is a `Column` whose children animate by default: `animate.position`
 
 A component with `output = "all"` is built once per output: `screen.name`
 is the output it's being built for (`nil` for `focused`, and outside
-bindings), `screen.width` and `screen.height` what callia's bars leave of
+bindings; a `focused` Layer anchored to every edge has `width`, `height`,
+`output_width` and `output_height` all its own size once the compositor
+has given it one), `screen.width` and `screen.height` what callia's bars leave of
 it and `screen.x` and `screen.y` where that starts, `screen.output_width`
 and `screen.output_height` the whole output, all in logical pixels, and
 `screen.covered` whether a window is over this surface, for a `Layer` with
@@ -732,8 +740,8 @@ Read in a binding, these build the component again when they change.
 | `wallpaper.soft` | The wallpaper small and blurred as `[style] blur` says, for frosted glass: `Image { wallpaper.soft, fit = "screen" }` under a translucent tint, as the bar does (`frost` at the top of bar.lua) |
 | `wallpaper.map` | For `Image`'s transition into `wallpaper.image`: the new wallpaper's edges, when each pixel is revealed (its subject first, then outward in blots shaped by noise) and its subject. The subject comes from `rembg` (or `CALLIA_REMBG`) when it's installed, with its `isnet-anime` model (`CALLIA_REMBG_MODEL` for another): every wallpaper in the picker's folders is cut out ahead, one at a time on a thread of its own at a low priority, and kept beside the thumbnails as a small grey image; until a wallpaper's is ready, or without rembg, a blot in the middle stands in for it |
 | `wallpaper.image` | The wallpaper decoded (on a worker thread, so a change never holds the surfaces), for `Image`; `nil` until it's ready and in `solid` mode |
-| `wallpaper.list()` | The wallpapers in wall.conf's `[browser] directories` (recursive unless `recursive = false`), by name: `{ path, name, hue, neutral }`. `hue` (degrees, in 30° steps) is the colour most of the picture shares, `neutral` when it has little colour; both come as the worker gets to each one, once, then from the cache |
-| `wallpaper.thumbnail(path [, soft])` | Its thumbnail (up to 1280×800), or with `soft` a tiny blurred one to stretch as a backdrop; `nil` while the worker makes it. Kept in `~/.cache/callia/wallpapers`; the 40 used last stay in memory. `wallpaper.rescan()` looks again |
+| `wallpaper.list()` | The wallpapers in wall.conf's `[browser] directories` (recursive unless `recursive = false`), by name: `{ path, name, hue, neutral, width, height }`. `hue` (degrees, in 30° steps) is the colour most of the picture shares, `neutral` when it has little colour; `width` and `height` its thumbnail's size, which has its shape; all come as the worker gets to each one, once, then from the cache |
+| `wallpaper.thumbnail(path [, soft])` | Its thumbnail (up to 1280×800), or with `soft` a tiny blurred one to stretch as a backdrop, or with `"tile"` a small one (up to 480×300) for a wall of many; `nil` while the worker makes it. Kept in `~/.cache/callia/wallpapers`; the 40 thumbnails and 200 tiles used last stay in memory, and those not drawn for a minute go. `wallpaper.rescan()` looks again |
 | `wallpaper.sample(x, y, w, h, output_w, output_h)` | The shown wallpaper under a box of an output it fills: `{ color = "#rrggbb", luma, busy }`, luma and busy (how much its lightness varies) from 0 to 1; `nil` before one is shown. The desktop's widgets take their colours from it |
 | `wallpaper.path`, `.mode`, `.background`, `.owned` | The wallpaper (`nil` in `solid` mode or with none), its mode as wall.conf names it (`fill`, `fit`, `stretch`, `center`, `solid`), the background color from wall.conf, and whether callia draws it (it holds wall's lock) |
 | `wallpaper.set(path [, mode])` | Change it, as `wall --set` does: saved for the next start, and the palette regenerated when wall.conf's `[colors]` is on. Returns true, or false and why |

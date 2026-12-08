@@ -109,6 +109,7 @@ struct surface {
     bool focus_shown;       /* Tab moved the focus: it looks hovered until the pointer moves. */
     struct livia_cover_v1 *cover; /* A Layer with cover: whether windows are over it. */
     int covered;            /* screen.covered: 1, 0, or -1 not known. */
+    int built_w, built_h;   /* On no output and filling it: the size screen gave its last build. */
 };
 
 struct component {
@@ -645,6 +646,16 @@ static AnimStore *surface_anims(struct surface *surface)
 
 static void set_error(struct component *component, const char *message, bool runtime);
 
+/* On no output of its own (focused), anchored to every edge and configured:
+   its size is the output's. */
+static bool surface_fills(const struct surface *surface)
+{
+    uint32_t all = ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM |
+                   ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT | ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT;
+    return !surface->output && !surface->parent && surface->window.configured && surface->window.width > 0 &&
+           surface->window.height > 0 && (surface_tree((struct surface *)surface)->layer.anchor & all) == all;
+}
+
 /* Lay the tree out where the next frame will draw it, now rather than at
    that frame: pointer events that come first (a wheel sends steps faster
    than frames) are tested against it. */
@@ -660,6 +671,13 @@ static bool surface_layout(struct surface *surface)
     if (surface->widgets)
         moving |= widgets_before_layout(surface->widgets, root, anims, now);
     float width = (float)surface->window.width, height = (float)surface->window.height;
+    /* Sized by the compositor since it last built, on no output of its own:
+       screen changed for it. */
+    if (surface_fills(surface) && (surface->window.width != surface->built_w ||
+                                   surface->window.height != surface->built_h) && surface->component->script) {
+        surface->built_w = surface->window.width, surface->built_h = surface->window.height;
+        script_touch(surface->component->script, WATCH_SCREEN);
+    }
     tree_layout(root, width, height, scale);
     /* Before the compositor has given the surface its size, the layout is a
        stand-in (at the content's size, or none): where widgets are in it
@@ -1060,18 +1078,26 @@ static bool surface_build(struct surface *surface)
         return true;
     /* screen.width and .height: what callia's bars leave of the output. */
     int area[4] = {0};
+    int whole[2] = {surface->output ? surface->output->logical_width : 0,
+                    surface->output ? surface->output->logical_height : 0};
     if (surface->output && surface->output->logical_width > 0) {
         int zone[4] = {0};
         output_zones(surface->output, surface, zone);
         area[0] = zone[3], area[1] = zone[0];
         area[2] = surface->output->logical_width - zone[1] - zone[3];
         area[3] = surface->output->logical_height - zone[0] - zone[2];
+    } else if (surface_fills(surface)) {
+        /* On the compositor's choice of output and covering it: the size it
+           was given is the output's (the picker's wall is laid out by it). */
+        area[2] = whole[0] = surface->window.width;
+        area[3] = whole[1] = surface->window.height;
     }
+    surface->built_w = area[2], surface->built_h = area[3];
     BuildContext context = {
         .screen = surface->output ? surface->output->name : NULL,
         .screen_x = area[0], .screen_y = area[1],
-        .output_width = surface->output ? surface->output->logical_width : 0,
-        .output_height = surface->output ? surface->output->logical_height : 0,
+        .output_width = whole[0],
+        .output_height = whole[1],
         .screen_width = area[2], .screen_height = area[3],
         .slot = surface,
         .hovered = surface->hovered,

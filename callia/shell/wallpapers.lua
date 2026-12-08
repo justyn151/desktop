@@ -1,15 +1,27 @@
--- The wallpaper picker: Super+W (`callia msg wallpapers toggle`). Every
--- wallpaper in wall.conf's [browser] directories is a thin strip leaning
--- away; the selected one opens into a card in the middle, and the strips
--- slide along as the selection moves. The screen behind takes the selected
--- one's colours, blurred and darkened. The dots above keep the wallpapers
--- of one colour; typing searches their names (BackSpace erases).
+-- The wallpaper picker: Super+W (`callia msg wallpapers toggle`), in one
+-- of two styles, callia.conf's [wallpapers] style (the buttons at the end
+-- of its header switch it):
 --
---   Left, Right, the wheel     move          Enter, a click on the card   apply
---   Up, Down                   colour        Home, End                    first, last
+--   accordion  every wallpaper in wall.conf's [browser] directories a thin
+--              strip leaning away; the selected one opens into a card in
+--              the middle, and the strips slide along as it moves
+--   wall       all of them as a wall of tiles in rows of one height, each
+--              at its own shape, scrolling down; for folders too big to
+--              go through a dozen at a time
+--
+-- The screen behind takes the selected one's colours, blurred and
+-- darkened. The dots above keep the wallpapers of one colour; typing
+-- searches their names (BackSpace erases).
+--
+--   Left, Right                move          Enter, a click on the chosen one   apply
+--   Up, Down                   accordion: colour; wall: the row above, below
+--   Tab, Shift+Tab             colour        Home, End                          first, last
+--   the wheel                  accordion: move; wall: scroll
+--   Page Up, Page Down         wall: a screenful of rows
 --   Escape                     clear the search, then close
 
 local ui = require "ui"
+local conf = require "conf"
 local modal = ui.motion("modal") -- How it opens and closes.
 local font = style.font
 local card_w, card_h = 760, 428 -- The selected one.
@@ -28,7 +40,13 @@ local primary = style.primary
 local slide = style.slide
 local soft = style.soft
 
-local icons = { search = "search", close = "close", check = "check", image = "image" }
+local icons = { search = "search", close = "close", check = "check", image = "image",
+                accordion = "view_carousel", wall = "grid_view" }
+
+-- The style, accordion or wall.
+local function picker_style()
+  return conf.get("wallpapers", "style", "accordion") == "wall" and "wall" or "accordion"
+end
 
 -- The colour dots: a wallpaper belongs to the one nearest its hue. Each
 -- dot is the primary of the Material scheme grown from its hue; grey is
@@ -66,11 +84,13 @@ local function dot_of(w)
   return best
 end
 
-local open = state(false)
+-- Kept across runs: writing callia.conf (the header's style buttons do)
+-- runs the component again, and the picker stays as it was.
+local open = callia.keep("open", false)
 callia.on_change(function() return open.value end, function(on) if on then ui.only("wallpapers") end end) -- One open at a time.
-local query = state("")
-local colour = state(nil) -- A dot's name, or nil for all.
-local selected = state(1)
+local query = callia.keep("query", "")
+local colour = callia.keep("colour", nil) -- A dot's name, or nil for all.
+local selected = callia.keep("selected", 1)
 local want = nil          -- A path to select once the list is built.
 
 local function close() open.value = false end
@@ -94,10 +114,17 @@ local function index_of(list, path)
   return nil
 end
 
+-- The wall's, defined below.
+local wall_size, wall_layout
+local opened_row = 1 -- The chosen one's row when the picker opened: the rows stagger in from it.
+
 local function show()
   query.value, colour.value = "", nil
   local list = matches()
   selected.value = index_of(list, wallpaper.path) or 1
+  if picker_style() == "wall" then
+    opened_row = wall_layout(list, (wall_size())).where[selected.value] or 1
+  end
   open.value = true
 end
 
@@ -140,6 +167,101 @@ local function cycle_colour(by)
   refilter(function() colour.value = at > 0 and dots[at][1] or nil end)
 end
 
+-- The wall: rows of one height (a Scroll of items needs that), each as
+-- many wallpapers as fit at their own shapes, then widened or narrowed a
+-- little to fill the row exactly (the picture covers its tile, so that's a
+-- small crop, not a stretch). The last row keeps its widths.
+local wall_gap = 10
+local wall_height = 200 -- Each row.
+
+-- From the screen when building; from the last build's when a key or a
+-- message asks (screen is only there while building).
+local seen_w, seen_h = 1920, 1080
+function wall_size()
+  if screen and screen.width then seen_w, seen_h = screen.width, screen.height end
+  return math.floor(math.min(seen_w - 120, 1720)), math.floor(math.min(seen_h - 290, 880))
+end
+
+local function wall_page() return math.max(1, math.floor(select(2, wall_size()) / (wall_height + wall_gap))) end
+
+-- Width over height: its own once the worker has seen it, 16:9 until then.
+local function shape(w)
+  local a = w.width and w.height and w.height > 0 and w.width / w.height or 16 / 9
+  return math.max(0.5, math.min(3.2, a))
+end
+
+-- { rows = { { first, last, items, widths }, ... }, where = { [index] = row } },
+-- kept while the list and the width are the same, so each row's table is too
+-- (the Scroll builds a row again only when its table changes).
+local memo = {}
+function wall_layout(list, width)
+  local known = 0
+  for _, w in ipairs(list) do if w.width then known = known + 1 end end
+  local sig = table.concat({ query.value, tostring(colour.value), width, #list, known,
+                             list[1] and list[1].path or "", list[#list] and list[#list].path or "" }, "\0")
+  if memo.sig == sig then return memo end
+  local rows, where = {}, {}
+  local i, n = 1, #list
+  while i <= n do
+    local sum, j = shape(list[i]), i + 1
+    while j <= n do
+      local a = shape(list[j])
+      local with = (sum + a) * wall_height + (j - i) * wall_gap
+      if with > width then
+        -- Take it when that's nearer the row's height than leaving it out.
+        local without = sum * wall_height + (j - i - 1) * wall_gap
+        if with - width < width - without then sum, j = sum + a, j + 1 end
+        break
+      end
+      sum, j = sum + a, j + 1
+    end
+    local last = j - 1
+    local gaps = (last - i) * wall_gap
+    local scale = (width - gaps) / (sum * wall_height)
+    if last == n then scale = math.min(scale, 1) end
+    local row = { first = i, last = last, items = {}, widths = {} }
+    local used = 0
+    for k = i, last do
+      local wd = math.floor(shape(list[k]) * wall_height * scale)
+      row.items[#row.items + 1], row.widths[#row.widths + 1] = list[k], wd
+      used = used + wd
+      where[k] = #rows + 1
+    end
+    if scale ~= 1 or last ~= n then row.widths[#row.widths] = row.widths[#row.widths] + (width - gaps - used) end
+    rows[#rows + 1] = row
+    i = last + 1
+  end
+  memo = { sig = sig, rows = rows, where = where }
+  return memo
+end
+
+-- Up or down by rows: to the one nearest straight above or below.
+local function move_rows(by)
+  local list = matches()
+  if #list == 0 then return end
+  local layout = wall_layout(list, (wall_size()))
+  local at = math.max(1, math.min(#list, selected.value))
+  local r = layout.where[at]
+  local row = layout.rows[r]
+  local x = 0
+  for k = 1, at - row.first do x = x + row.widths[k] + wall_gap end
+  x = x + row.widths[at - row.first + 1] / 2
+  local to = math.max(1, math.min(#layout.rows, r + by))
+  if to == r then -- Past the first or last row: its first or last.
+    selected.value = by < 0 and 1 or #list
+    return
+  end
+  local target, left = layout.rows[to], 0
+  selected.value = target.last
+  for k, wd in ipairs(target.widths) do
+    if x < left + wd + wall_gap then
+      selected.value = target.first + k - 1
+      break
+    end
+    left = left + wd + wall_gap
+  end
+end
+
 local function on_key(key, mods, text)
   if key == "BackSpace" then
     if query.value ~= "" then
@@ -154,8 +276,12 @@ local function on_key(key, mods, text)
   elseif key == "Right" then move(1)
   elseif key == "Home" then move(-math.huge)
   elseif key == "End" then move(math.huge)
-  elseif key == "Up" then cycle_colour(-1)
-  elseif key == "Down" then cycle_colour(1)
+  elseif key == "Tab" then cycle_colour(1)
+  elseif key == "ISO_Left_Tab" then cycle_colour(-1)
+  elseif key == "Up" then if picker_style() == "wall" then move_rows(-1) else cycle_colour(-1) end
+  elseif key == "Down" then if picker_style() == "wall" then move_rows(1) else cycle_colour(1) end
+  elseif key == "Page_Up" and picker_style() == "wall" then move_rows(-wall_page())
+  elseif key == "Page_Down" and picker_style() == "wall" then move_rows(wall_page())
   elseif key == "Return" then apply(matches()[selected.value])
   elseif mods.ctrl and key == "u" then refilter(function() query.value = "" end)
   else return false
@@ -211,18 +337,20 @@ local function item(w, offset, index)
   }
 end
 
+local function none(height)
+  return Column {
+    id = "none", height = height, gap = 8, align = "center", justify = "center",
+    enter = { opacity = 0 },
+    Text { wallpaper.list()[1] and "No wallpapers match" or "No wallpapers found",
+           font = font .. ":semibold", size = 18, color = on_surface },
+    Text { wallpaper.list()[1] and "Escape clears the search" or "wall.conf's [browser] directories has none",
+           font = font, size = 13, color = on_variant },
+  }
+end
+
 local function accordion()
   local list = matches()
-  if #list == 0 then
-    return Column {
-      id = "none", height = card_h, gap = 8, align = "center",
-      enter = { opacity = 0 },
-      Text { wallpaper.list()[1] and "No wallpapers match" or "No wallpapers found",
-             font = font .. ":semibold", size = 18, color = on_surface },
-      Text { wallpaper.list()[1] and "Escape clears the search" or "wall.conf's [browser] directories has none",
-             font = font, size = 13, color = on_variant },
-    }
-  end
+  if #list == 0 then return none(card_h) end
   local at = math.max(1, math.min(#list, selected.value))
   local items = {}
   for offset = -side, side do
@@ -240,6 +368,63 @@ local function accordion()
   }
 end
 
+-- One wallpaper on the wall: its tile (a small thumbnail), a check on the
+-- one that's on now, and on the chosen one a ring that travels from the
+-- last chosen.
+local tile_radius = style.round(14)
+local function tile(w, index, width, chosen)
+  local thumb = wallpaper.thumbnail(w.path, "tile")
+  return Box {
+    id = "tile:" .. w.path, width = width, height = wall_height, cursor = "pointer",
+    hovered = { scale = 1.03 }, pressed = { scale = 0.97 },
+    animate = { scale = style.quick },
+    on_click = function()
+      if chosen then apply(w) else selected.value = index end
+    end,
+    Box {
+      self = "stretch", radius = tile_radius, clip = true, background = container,
+      justify = "center", align = "center",
+      thumb and Image { thumb, self = "stretch", fit = "cover", enter = { opacity = 0 }, animate = { opacity = soft } }
+        or Icon { icons.image, size = 22, color = on_variant },
+      w.path == wallpaper.path and Column {
+        self = "stretch", padding = 8, align = "start", justify = "start",
+        Box { width = 26, height = 26, shape = "circle", background = style.inverse, justify = "center", align = "center",
+              Icon { icons.check, size = 16, weight = 600, color = style.on_inverse } },
+      } or nil,
+    },
+    chosen and Box { travel = "wallpapers:ring", self = "stretch", radius = tile_radius, border = 3,
+                     border_color = primary } or nil,
+  }
+end
+
+-- A row of the wall, as the Scroll asks for it (the same function each build).
+local function wall_row(row, r)
+  local chosen = selected.value
+  local t = { gap = wall_gap, height = wall_height,
+              enter = style.stagger_from,
+              animate = style.stagger(math.max(1, math.min(8, math.abs(r - opened_row) + 1)), {}) }
+  for k, w in ipairs(row.items) do
+    local index = row.first + k - 1
+    t[#t + 1] = tile(w, index, row.widths[k], index == chosen)
+  end
+  return Row(t)
+end
+local function wall_key(row) return row.items[1].path end
+
+local function wall()
+  local list = matches()
+  local width, height = wall_size()
+  if #list == 0 then return Box { width = width, height = height, none(height) } end
+  local layout = wall_layout(list, width)
+  local r = layout.where[math.max(1, math.min(#list, selected.value))] or 1
+  return Scroll {
+    id = "wall", width = width, height = height, gap = wall_gap,
+    items = layout.rows, row = wall_row, row_height = wall_height, key = wall_key,
+    start = r, follow = r,
+    on_click = function() end, -- A click between tiles doesn't close the picker.
+  }
+end
+
 -- A colour dot: a circle, or a cookie ringed when it's the filter.
 local function dot(d)
   local on = colour.value == d[1]
@@ -252,6 +437,22 @@ local function dot(d)
     on_click = function() refilter(function() colour.value = (not on) and d[1] or nil end) end,
     Box { width = on and 20 or 18, height = on and 20 or 18, shape = on and "cookie9" or "circle",
           background = dot_colour(d), animate = { shape = style.morph, width = slide, height = slide } },
+  }
+end
+
+-- The header's style buttons: the one in use filled.
+local function style_button(name, label)
+  local on = picker_style() == name
+  return Box {
+    id = "style:" .. name, width = 36, height = 36, radius = style.round(on and 12 or 18),
+    justify = "center", align = "center", cursor = "pointer",
+    background = on and style.secondary_container or style.clear,
+    hovered = { background = on and style.secondary_container or callia.alpha(on_surface, 0.08) },
+    pressed = { scale = 0.92 },
+    animate = { background = soft, radius = style.quick, scale = style.quick },
+    on_click = function() if not on then conf.set(conf.path, "wallpapers", "style", name) end end,
+    ui.tooltip { label, Icon { icons[name], size = 20, fill = on and 1 or 0,
+                               color = on and style.on_secondary_container or on_variant } },
   }
 end
 
@@ -272,6 +473,8 @@ local function controls()
     },
     Box { width = 1, height = 22, background = callia.alpha(on_surface, 0.12) },
     Row { gap = 4, row },
+    Box { width = 1, height = 22, background = callia.alpha(on_surface, 0.12) },
+    Row { gap = 2, style_button("accordion", "Accordion"), style_button("wall", "Wall") },
   }
 end
 
@@ -327,7 +530,7 @@ return Layer {
       align = "center", gap = 26,
       enter = modal.enter, exit = modal.exit, animate = modal.animate,
       controls,
-      accordion,
+      function() return picker_style() == "wall" and wall() or accordion() end,
       caption,
     },
   },

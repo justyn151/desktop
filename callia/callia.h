@@ -282,6 +282,7 @@ struct Node {
     float row_height;        /* ... each this high, gap between. */
     int row_index;           /* A row of one: its place among them all. */
     int start_row;           /* A Scroll of items: the row it opens at (start), -1 for the top. */
+    int follow_row;          /* A Scroll of items: the row to keep in view (follow), -1 for none. */
     bool popup;              /* A Popup: a column shown in a popup surface of its own, next to its parent. */
     int popup_place;         /* ... POPUP_* */
     float popup_offset;      /* ... this far from it. */
