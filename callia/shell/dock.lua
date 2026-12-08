@@ -384,6 +384,9 @@ local function dock()
     translate_x = dx, translate_y = dy,
     enter = edge == "bottom" and { translate_y = away, opacity = 0 }
       or { translate_x = edge == "left" and -away or away, opacity = 0 },
+    -- Leaving (tiling mode): back off the edge the way it came.
+    exit = edge == "bottom" and { translate_y = away, opacity = 0 }
+      or { translate_x = edge == "left" and -away or away, opacity = 0 },
     animate = { translate_x = style.slide, translate_y = style.slide, opacity = soft, width = style.slide,
                 height = style.slide },
     on_click = function(b) if b == "right" then menu_for.value, menu_open.value = nil, true end end,
