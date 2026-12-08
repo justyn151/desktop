@@ -402,7 +402,7 @@ Done in livia (2026-12-06):
 
 ## Later, not scheduled
 
-- **Let the NVIDIA GPU sleep** (found 2026-12-07, left for later the same day: the laptop runs plugged in). livia holds it open (`/dev/nvidia0`, `renderD129`, card0 for its DP-2 port), so it never powers down. Open it only while an output on it is connected, or render on the Intel GPU and hand that output's frames across.
+- **Let the NVIDIA GPU sleep** (found 2026-12-07, left for later the same day: the laptop runs plugged in). livia holds it open (`/dev/nvidia0`, `renderD129`, card0 for its DP-2 port), so it never powers down. Open it only while an output on it is connected, or render on the Intel GPU and hand that output's frames across. A setting to leave the NVIDIA GPU out altogether (`WLR_DRM_DEVICES` on card1 alone, about 105 MB less) was offered on 2026-12-08 and declined: it would lose the DP-2 port.
 
 Extensions and effects. None of these count toward the 5,000 lines; each goes in its own files, or in callia.
 
