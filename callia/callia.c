@@ -661,7 +661,11 @@ static bool surface_layout(struct surface *surface)
         moving |= widgets_before_layout(surface->widgets, root, anims, now);
     float width = (float)surface->window.width, height = (float)surface->window.height;
     tree_layout(root, width, height, scale);
-    if (surface->widgets) {
+    /* Before the compositor has given the surface its size, the layout is a
+       stand-in (at the content's size, or none): where widgets are in it
+       isn't where they were, so slides and travels don't start from it (the
+       switcher's indicator flew in from the corner). */
+    if (surface->widgets && surface->window.configured && width > 0 && height > 0) {
         int result = widgets_after_layout(surface->widgets, root, now, scale);
         if (result & WIDGETS_RELAYOUT) {
             tree_layout(root, width, height, scale);

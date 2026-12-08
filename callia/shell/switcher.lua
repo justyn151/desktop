@@ -65,9 +65,14 @@ local function commit()
   if w then compositor.focus(w.id) end
 end
 
+-- Just opened: the indicator pops up inside its card; after the first
+-- move it travels from card to card.
+local fresh = state(true)
+
 local function move(by)
   local count = #listed()
   if count == 0 then return end
+  fresh.value = false
   selected.value = (chosen_index(count) - 1 + by) % count + 1
 end
 
@@ -80,6 +85,7 @@ local function start(by)
   order.value = ids
   -- Next: the window before this one (or this, alone); previous: the last.
   selected.value = by > 0 and math.min(2, #ids) or #ids
+  fresh.value = true
   open.value = true
   capture_all()
 end
@@ -125,8 +131,9 @@ local function card(w, i, count)
   local chosen = i == chosen_index(count)
   -- The chosen one: on the secondary container, a little larger, its
   -- corners tighter (Material 3 Expressive's selected shape).
-  -- The secondary container is one indicator that travels from card to
-  -- card (ui.indicator), across rows too.
+  -- The secondary container is one indicator that pops up inside the
+  -- card when the switcher opens, then travels from card to card, across
+  -- rows too.
   return Box {
     id = "w" .. w.id,
     width = card_width, radius = style.round(chosen and 18 or 26),
@@ -136,8 +143,13 @@ local function card(w, i, count)
     pressed = { radius = style.round(12), scale = 0.97 },
     cursor = "pointer",
     animate = { background = style.soft, scale = style.slide, radius = style.slide },
-    on_click = function() selected.value = i commit() end,
-    chosen and ui.indicator("switcher:indicator", style.round(18), style.secondary_container) or nil,
+    on_click = function() fresh.value = false selected.value = i commit() end,
+    chosen and Box {
+      travel = style.animation.travel and "switcher:indicator" or nil,
+      self = "stretch", radius = style.round(18), background = style.secondary_container,
+      enter = fresh.value and { scale = 0.8, opacity = 0 } or nil,
+      animate = { scale = style.slide, opacity = style.soft },
+    } or nil,
     Column {
     id = "w" .. w.id .. ":content", self = "stretch", padding = 8, gap = 8,
     Row {
