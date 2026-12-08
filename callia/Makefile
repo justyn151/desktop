@@ -31,10 +31,11 @@ FOREIGN_TOPLEVEL_XML = $(WLR_PROTOCOLS_DIR)/unstable/wlr-foreign-toplevel-manage
 TOPLEVEL_LIST_XML = $(P)/staging/ext-foreign-toplevel-list/ext-foreign-toplevel-list-v1.xml
 CAPTURE_SOURCE_XML = $(P)/staging/ext-image-capture-source/ext-image-capture-source-v1.xml
 COPY_CAPTURE_XML = $(P)/staging/ext-image-copy-capture/ext-image-copy-capture-v1.xml
+DMABUF_XML = $(P)/stable/linux-dmabuf/linux-dmabuf-v1.xml
 
 NAMES = xdg-shell xdg-decoration-unstable-v1 viewporter fractional-scale-v1 wlr-layer-shell-unstable-v1 cursor-shape-v1 tablet-v2 \
 	dwl-ipc-unstable-v2 xdg-output-unstable-v1 livia-mode-v1 xdg-activation-v1 wlr-foreign-toplevel-management-unstable-v1 \
-	ext-foreign-toplevel-list-v1 ext-image-capture-source-v1 ext-image-copy-capture-v1
+	ext-foreign-toplevel-list-v1 ext-image-capture-source-v1 ext-image-copy-capture-v1 linux-dmabuf-v1
 HEADERS = $(NAMES:%=$(BUILD)/%-client-protocol.h)
 PROTOCOLS = $(NAMES:%=$(BUILD)/%-protocol.c)
 SOURCES = callia.c tree.c script.c anim.c render.c rich.c compositor.c capture.c audio.c battery.c status.c apps.c widgets.c ipc.c notifications.c media.c polkit.c wallpaper.c gallery.c greetd.c share.c
@@ -125,6 +126,7 @@ $(BUILD)/wlr-foreign-toplevel-management-unstable-v1-protocol.c: $(FOREIGN_TOPLE
 $(BUILD)/ext-foreign-toplevel-list-v1-client-protocol.h $(BUILD)/ext-foreign-toplevel-list-v1-protocol.c: $(TOPLEVEL_LIST_XML)
 $(BUILD)/ext-image-capture-source-v1-client-protocol.h $(BUILD)/ext-image-capture-source-v1-protocol.c: $(CAPTURE_SOURCE_XML)
 $(BUILD)/ext-image-copy-capture-v1-client-protocol.h $(BUILD)/ext-image-copy-capture-v1-protocol.c: $(COPY_CAPTURE_XML)
+$(BUILD)/linux-dmabuf-v1-client-protocol.h $(BUILD)/linux-dmabuf-v1-protocol.c: $(DMABUF_XML)
 
 $(HEADERS): | $(BUILD)
 	$(WAYLAND_SCANNER) client-header $< $@

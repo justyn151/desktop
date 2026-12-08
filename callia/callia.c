@@ -18,6 +18,7 @@
 #include <sys/mman.h>
 #include <sys/signalfd.h>
 #include <sys/stat.h>
+#include <sys/sysmacros.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -27,6 +28,7 @@
 
 #include "cursor-shape-v1-client-protocol.h"
 #include "desk.h"
+#include "linux-dmabuf-v1-client-protocol.h"
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
 #include "xdg-activation-v1-client-protocol.h"
 #include "xdg-output-unstable-v1-client-protocol.h"
@@ -2935,6 +2937,88 @@ char *activation_token(void)
     return text;
 }
 
+/* Which GPU vendor's EGL to load. glvnd loads every vendor it knows (here
+   NVIDIA's and Mesa's) and asks each in turn, and NVIDIA's costs about
+   100 MB resident even when it declines. The compositor says which device
+   it draws with (linux-dmabuf's default feedback, its main device): when
+   that isn't NVIDIA's, only Mesa's is loaded. */
+static struct zwp_linux_dmabuf_v1 *dmabuf;
+static char **callia_argv; /* For starting again. */
+static dev_t main_device;
+static bool main_device_known;
+
+static void feedback_done(void *data, struct zwp_linux_dmabuf_feedback_v1 *f) { (void)data, (void)f; }
+static void feedback_format_table(void *data, struct zwp_linux_dmabuf_feedback_v1 *f, int32_t fd, uint32_t size)
+{
+    (void)data, (void)f, (void)size;
+    close(fd);
+}
+static void feedback_main_device(void *data, struct zwp_linux_dmabuf_feedback_v1 *f, struct wl_array *device)
+{
+    (void)data, (void)f;
+    if (device->size == sizeof main_device) {
+        memcpy(&main_device, device->data, sizeof main_device);
+        main_device_known = true;
+    }
+}
+static void feedback_tranche_done(void *data, struct zwp_linux_dmabuf_feedback_v1 *f) { (void)data, (void)f; }
+static void feedback_tranche_target_device(void *data, struct zwp_linux_dmabuf_feedback_v1 *f, struct wl_array *d)
+{
+    (void)data, (void)f, (void)d;
+}
+static void feedback_tranche_formats(void *data, struct zwp_linux_dmabuf_feedback_v1 *f, struct wl_array *i)
+{
+    (void)data, (void)f, (void)i;
+}
+static void feedback_tranche_flags(void *data, struct zwp_linux_dmabuf_feedback_v1 *f, uint32_t flags)
+{
+    (void)data, (void)f, (void)flags;
+}
+static const struct zwp_linux_dmabuf_feedback_v1_listener feedback_listener = {
+    .done = feedback_done,
+    .format_table = feedback_format_table,
+    .main_device = feedback_main_device,
+    .tranche_done = feedback_tranche_done,
+    .tranche_target_device = feedback_tranche_target_device,
+    .tranche_formats = feedback_tranche_formats,
+    .tranche_flags = feedback_tranche_flags,
+};
+
+/* Mesa's vendor file, when the compositor's device is someone else's than
+   NVIDIA's and the user hasn't chosen; NULL to leave glvnd to it. */
+static const char *egl_vendor_for_compositor(struct wl_display *display)
+{
+    if (getenv("__EGL_VENDOR_LIBRARY_FILENAMES") || getenv("__EGL_VENDOR_LIBRARY_DIRS") || !dmabuf ||
+        getenv("CALLIA_EGL_ALL"))
+        return NULL;
+    struct zwp_linux_dmabuf_feedback_v1 *feedback = zwp_linux_dmabuf_v1_get_default_feedback(dmabuf);
+    zwp_linux_dmabuf_feedback_v1_add_listener(feedback, &feedback_listener, NULL);
+    wl_display_roundtrip(display);
+    zwp_linux_dmabuf_feedback_v1_destroy(feedback);
+    zwp_linux_dmabuf_v1_destroy(dmabuf);
+    dmabuf = NULL;
+    if (!main_device_known)
+        return NULL;
+    char link[PATH_MAX], driver[PATH_MAX];
+    snprintf(link, sizeof link, "/sys/dev/char/%u:%u/device/driver", major(main_device), minor(main_device));
+    ssize_t n = readlink(link, driver, sizeof driver - 1);
+    if (n <= 0)
+        return NULL;
+    driver[n] = '\0';
+    const char *name = strrchr(driver, '/');
+    name = name ? name + 1 : driver;
+    if (strncmp(name, "nvidia", 6) == 0)
+        return NULL;
+    static const char *const mesa[] = {"/usr/share/glvnd/egl_vendor.d/50_mesa.json",
+                                       "/etc/glvnd/egl_vendor.d/50_mesa.json",
+                                       "/usr/local/share/glvnd/egl_vendor.d/50_mesa.json"};
+    for (size_t i = 0; i < sizeof mesa / sizeof *mesa; ++i) {
+        if (access(mesa[i], R_OK) == 0)
+            return mesa[i];
+    }
+    return NULL;
+}
+
 static void registry_global(void *data, struct wl_registry *registry, uint32_t name, const char *interface,
                             uint32_t version)
 {
@@ -2949,6 +3033,8 @@ static void registry_global(void *data, struct wl_registry *registry, uint32_t n
         callia.seat = wl_registry_bind(registry, name, &wl_seat_interface, version < 8 ? version : 8);
         callia.seat_global = name;
         wl_seat_add_listener(callia.seat, &seat_listener, NULL);
+    } else if (strcmp(interface, zwp_linux_dmabuf_v1_interface.name) == 0 && version >= 4 && !dmabuf) {
+        dmabuf = wl_registry_bind(registry, name, &zwp_linux_dmabuf_v1_interface, 4);
     } else if (strcmp(interface, wp_cursor_shape_manager_v1_interface.name) == 0 && !callia.cursor_manager) {
         callia.cursor_manager = wl_registry_bind(registry, name, &wp_cursor_shape_manager_v1_interface, 1);
     } else if (strcmp(interface, xdg_activation_v1_interface.name) == 0 && !activation) {
@@ -3571,7 +3657,21 @@ static int run(const char *directory, const char *app)
         return 1;
     }
     char error[256];
-    if (!render_init(callia.display, error, sizeof error)) {
+    /* Only for loading EGL: what callia starts keeps glvnd's own choice. */
+    const char *vendor = egl_vendor_for_compositor(callia.display);
+    if (vendor)
+        setenv("__EGL_VENDOR_LIBRARY_FILENAMES", vendor, 1);
+    bool rendering = render_init(callia.display, error, sizeof error);
+    if (vendor)
+        unsetenv("__EGL_VENDOR_LIBRARY_FILENAMES");
+    if (!rendering && vendor) {
+        /* Mesa's alone couldn't: again with every vendor (glvnd loads them once a process). */
+        fprintf(stderr, "callia: %s with Mesa's EGL alone; starting again with every vendor's\n", error);
+        setenv("CALLIA_EGL_ALL", "1", 1);
+        execv("/proc/self/exe", callia_argv);
+    }
+    unsetenv("CALLIA_EGL_ALL");
+    if (!rendering) {
         fprintf(stderr, "callia: %s\n", error);
         return 1;
     }
@@ -3777,8 +3877,10 @@ static int run(const char *directory, const char *app)
             errors_update();
         if (callia.errors_until > 0 && now_seconds() >= callia.errors_until)
             errors_hide();
-        else if (ready == 0)
+        else if (ready == 0) {
+            gallery_trim();
             render_trim();
+        }
     }
 
     struct component *component, *next;
@@ -4204,6 +4306,7 @@ static int check_files(int count, char **paths)
 
 int main(int argc, char **argv)
 {
+    callia_argv = argv;
     if (getenv("CALLIA_TIMING"))
         timing_from = now_seconds();
     if (argc >= 2 && strcmp(argv[1], "check") == 0) {

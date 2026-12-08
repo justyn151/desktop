@@ -852,6 +852,36 @@ static void evict(void)
     }
 }
 
+/* Thumbnails not drawn or asked for in a minute go (the picker's closed):
+   about 4 MB each on the GPU, and the JPEG in the cache makes them again
+   quickly when it opens. */
+#define THUMB_SECONDS 60
+
+void gallery_trim(void)
+{
+    double now = now_seconds();
+    bool dropped = false;
+    for (size_t i = 0; i < g.count; ++i) {
+        struct entry *e = &g.entries[i];
+        if (!e->ready)
+            continue;
+        char name[64], soft[64];
+        image_names(e->key, name, soft, sizeof name);
+        double last = e->used;
+        double drawn = render_image_drawn(name), soft_drawn = render_image_drawn(soft);
+        last = drawn > last ? drawn : last;
+        last = soft_drawn > last ? soft_drawn : last;
+        if (now - last < THUMB_SECONDS)
+            continue;
+        render_image_drop(name);
+        render_image_drop(soft);
+        e->ready = false;
+        dropped = true;
+    }
+    if (dropped)
+        services_changed(WATCH_GALLERY); /* What showed them builds again, asking anew. */
+}
+
 /* The frosted glass's backdrops before their blur: the newest two, the
    wallpaper and the one it fades from, so a new [style] blur redoes them. */
 static struct soft {

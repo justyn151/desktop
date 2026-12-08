@@ -747,6 +747,7 @@ void gallery_decode(const char *path);
    already shown was blurred again (its image changed under its name). */
 bool gallery_blur(float amount);
 void gallery_lua(struct lua_State *L);
+void gallery_trim(void); /* Drop thumbnails not drawn for a minute. */
 
 /* anim.c */
 
@@ -842,6 +843,7 @@ void render_image_drop(const char *name);
 
 /* Drop textures that haven't been drawn for a while. */
 void render_trim(void);
+double render_image_drawn(const char *name); /* When last drawn, 0 if not. */
 /* A font at a size in pixels, kept open (NULL when it won't open). */
 struct DeskFont *render_font(const char *pattern, double pixel_size);
 

@@ -840,7 +840,7 @@ static bool image_decode(const char *path, DeskImage *image, char *error, size_t
     if (strncmp(path, "memory:", 7) == 0) {
         const struct memory_image *m = memory_find(path);
         size_t bytes = m ? (size_t)m->width * (size_t)m->height * 4 : 0;
-        if (!m || !(image->pixels = malloc(bytes))) {
+        if (!m || !m->pixels || !(image->pixels = malloc(bytes))) {
             snprintf(error, error_size, "no such image");
             return false;
         }
@@ -939,7 +939,56 @@ static GLuint image_texture(struct image_entry *entry)
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     free(entry->pixels);
     entry->pixels = NULL;
+    /* A memory: image's pixels live in one place: on the GPU now. render_trim
+       reads them back before it lets the texture go. */
+    if (strncmp(entry->path, "memory:", 7) == 0) {
+        struct memory_image *m = memory_find(entry->path);
+        if (m) {
+            free(m->pixels);
+            m->pixels = NULL;
+        }
+    }
     return entry->texture;
+}
+
+/* A memory: image's texture back into its pixels, before the texture goes. */
+static void memory_read_back(struct image_entry *entry)
+{
+    struct memory_image *m = memory_find(entry->path);
+    if (!m || m->pixels)
+        return;
+    size_t bytes = (size_t)entry->width * (size_t)entry->height * 4;
+    unsigned char *pixels = malloc(bytes);
+    if (!pixels)
+        return;
+    GLint previous = 0;
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &previous);
+    GLuint framebuffer;
+    glGenFramebuffers(1, &framebuffer);
+    glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, entry->texture, 0);
+    bool ok = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+    if (ok) {
+        glPixelStorei(GL_PACK_ALIGNMENT, 4);
+        glReadPixels(0, 0, entry->width, entry->height, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)previous);
+    glDeleteFramebuffers(1, &framebuffer);
+    if (!ok) {
+        free(pixels);
+        return;
+    }
+    m->pixels = pixels;
+}
+
+/* When the image was last drawn; 0 when it hasn't been, or isn't known. */
+double render_image_drawn(const char *name)
+{
+    for (size_t i = 0; i < gl.image_count; ++i) {
+        if (strcmp(gl.images[i].path, name) == 0)
+            return gl.images[i].texture ? gl.images[i].used : 0;
+    }
+    return 0;
 }
 
 void render_trim(void)
@@ -957,6 +1006,8 @@ void render_trim(void)
     for (size_t i = 0; i < gl.image_count; ++i) {
         struct image_entry *entry = &gl.images[i];
         if (now - entry->used > IMAGE_SECONDS && entry->texture) {
+            if (strncmp(entry->path, "memory:", 7) == 0)
+                memory_read_back(entry);
             glDeleteTextures(1, &entry->texture);
             entry->texture = 0;
         }
