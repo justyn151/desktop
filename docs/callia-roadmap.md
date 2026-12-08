@@ -678,7 +678,16 @@ In this order:
    - *Watercolour* (subject): the new one bleeds in from the subject like wet paint, pooled darker edges, the paper's grain.
    - *Origami* (simple): the old one folds in half twice and flies off.
    - *Shards* (sand): the old one breaks into glass pieces that tumble and fall in perspective; triangles, not points.
-   - More from the subject to come; the user wants that family to grow most.
+   - From the subject, the family the user wants to grow most (asked the same day), all nine:
+     - *Focus pull*: the old picture goes soft, the new subject comes into focus while its background stays blurred (bokeh in its highlights), then the background sharpens.
+     - *Spotlight*: the stage goes dark, a spotlight sweeps across and settles on the new subject, lit first in the beam; then the lights come up.
+     - *Silhouette*: the subject black over the old picture, backlit, light glowing round its outline; colour fills it from inside, then the background dawns.
+     - *Neon*: the subject's outline flickers on as a glowing tube over the darkened old picture, buzzes once, then the subject fills and the rest lights up.
+     - *Gather* (sand): grains swirl in and pile into the subject first, then the background. The grains read the map in the vertex shader: GLES 3; on GLES 2 it plays middle-out.
+     - *Hologram*: the subject materialises as a blue, scan-lined, flickering projection, then turns solid.
+     - *Halftone*: the subject printed in big comic CMYK dots with an ink outline; the dots shrink into the picture, the background follows.
+     - *Stained glass*: the subject assembled from coloured glass cells with lead lines, light through them, then the picture through the glass.
+     - *Shadow first*: the subject's shadow falls across the old picture before the subject arrives.
 
 Not planned from it: browsing Steam Workshop or Wallhaven, schedules and playlists, search by description, wallpapers per workspace.
 
