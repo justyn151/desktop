@@ -18,6 +18,15 @@ ext-foreign-toplevel-list identifier in `livia-mode-v1` version 3, most
 recently focused first, so callia's switcher shows live thumbnails in the
 order they were used.
 
+For callia's dock (1.7.1), `livia-mode-v1` version 5 says whether windows
+cover a layer surface: a client asks for one of its own surfaces
+(`get_cover`) and hears `covered 1` or `0` as windows come over it or
+leave, without being told where any window is. A window counts when it's
+shown (mapped, not minimized, on the workspace in view), by its frame where
+it's going. Exclusive zones are laid out bars first: a surface along the
+whole top or bottom before one along a side, so a dock on the left starts
+below the bar whichever started first.
+
 For login, livia has a greeter mode: `livia --greeter CMD` runs CMD alone,
 as greetd's greeter (login's wrapper runs `callia greeter` in it). It reads
 no `livia.conf` and writes nothing into the greeter user's home, so it has

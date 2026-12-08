@@ -391,6 +391,21 @@ bool window_surface_visible(struct wlr_surface *surface)
     return window ? window_visible(window) : surface->mapped;
 }
 
+/* Whether a window shown overlaps box (layout coordinates): its frame,
+   where it's going. */
+bool window_covers(const struct wlr_box *box)
+{
+    struct window *window;
+    wl_list_for_each(window, &livia.windows, link) {
+        if (!window_visible(window))
+            continue;
+        struct wlr_box target = window_target(window), overlap;
+        if (wlr_box_intersection(&overlap, &target, box))
+            return true;
+    }
+    return false;
+}
+
 /* Brought forward when it asks (xdg-activation): restored, its tag shown,
    focused. */
 void window_activate(struct window *window)

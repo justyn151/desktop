@@ -1,17 +1,31 @@
 /* livia-mode-v1: the desktop's mode, floating or tiling, for callia to show
    and switch, since version 2 the windows asking for attention, and since
    version 3 each window's ext-foreign-toplevel-list identifier, for
-   capturing it, and since version 4 the greeter's keyboard
-   (protocols/livia-mode-v1.xml). */
+   capturing it, since version 4 the greeter's keyboard, and since
+   version 5 whether windows cover a layer surface (callia's dock hiding
+   while one is over it) (protocols/livia-mode-v1.xml). */
 #include "livia.h"
 
+#include <stdlib.h>
 #include <wayland-server-core.h>
+#include <wlr/types/wlr_compositor.h>
+#include <wlr/types/wlr_layer_shell_v1.h>
 #include <wlr/types/wlr_ext_foreign_toplevel_list_v1.h>
 #include <wlr/types/wlr_foreign_toplevel_management_v1.h>
 
 #include "livia-mode-v1-protocol.h"
 
 static struct wl_list resources = {&resources, &resources};
+
+/* livia_cover_v1: a layer surface followed for windows over it. */
+struct cover {
+    struct wl_list link; /* covers */
+    struct wl_resource *resource;
+    struct wlr_surface *surface; /* NULL once it's gone. */
+    struct wl_listener surface_destroy;
+    int sent; /* The last covered sent; -1 for none yet. */
+};
+static struct wl_list covers = {&covers, &covers};
 
 static void destroy(struct wl_client *client, struct wl_resource *resource)
 {
@@ -44,9 +58,83 @@ static void set_numlock(struct wl_client *client, struct wl_resource *resource, 
         input_set_numlock(on != 0);
 }
 
+static void cover_destroy(struct wl_client *client, struct wl_resource *resource)
+{
+    wl_resource_destroy(resource);
+}
+
+static const struct livia_cover_v1_interface cover_implementation = {.destroy = cover_destroy};
+
+static void cover_forget_surface(struct cover *cover)
+{
+    if (!cover->surface)
+        return;
+    wl_list_remove(&cover->surface_destroy.link);
+    cover->surface = NULL;
+}
+
+static void cover_surface_gone(struct wl_listener *listener, void *data)
+{
+    struct cover *cover = wl_container_of(listener, cover, surface_destroy);
+    cover_forget_surface(cover);
+}
+
+static void cover_unbind(struct wl_resource *resource)
+{
+    struct cover *cover = wl_resource_get_user_data(resource);
+    cover_forget_surface(cover);
+    wl_list_remove(&cover->link);
+    free(cover);
+}
+
+/* Only the client's own layer surface is followed; another surface gets a
+   cover that never says anything. */
+static void get_cover(struct wl_client *client, struct wl_resource *resource, uint32_t id,
+                      struct wl_resource *surface_resource)
+{
+    struct cover *cover = calloc(1, sizeof *cover);
+    if (!cover) {
+        wl_client_post_no_memory(client);
+        return;
+    }
+    cover->resource = wl_resource_create(client, &livia_cover_v1_interface, wl_resource_get_version(resource), id);
+    if (!cover->resource) {
+        free(cover);
+        wl_client_post_no_memory(client);
+        return;
+    }
+    wl_resource_set_implementation(cover->resource, &cover_implementation, cover, cover_unbind);
+    wl_list_insert(&covers, &cover->link);
+    cover->sent = -1;
+    struct wlr_surface *surface = wlr_surface_from_resource(surface_resource);
+    if (wlr_layer_surface_v1_try_from_wlr_surface(surface)) {
+        cover->surface = surface;
+        cover->surface_destroy.notify = cover_surface_gone;
+        wl_signal_add(&surface->events.destroy, &cover->surface_destroy);
+    }
+    mode_covers();
+}
+
+/* Each cover told when what's over its surface changed: called on every
+   frame, a few rectangles each. */
+void mode_covers(void)
+{
+    struct cover *cover;
+    wl_list_for_each(cover, &covers, link) {
+        struct wlr_box box;
+        if (!cover->surface || !layer_box(cover->surface, &box))
+            continue;
+        int covered = window_covers(&box);
+        if (covered != cover->sent) {
+            cover->sent = covered;
+            livia_cover_v1_send_covered(cover->resource, (uint32_t)covered);
+        }
+    }
+}
+
 static const struct livia_mode_manager_v1_interface implementation = {
     .destroy = destroy, .set_mode = set_mode, .set_keyboard = set_keyboard, .set_layout = set_layout,
-    .set_numlock = set_numlock};
+    .set_numlock = set_numlock, .get_cover = get_cover};
 
 static void unbind(struct wl_resource *resource)
 {
@@ -130,5 +218,5 @@ void mode_changed(void)
 
 bool mode_setup(void)
 {
-    return wl_global_create(livia.display, &livia_mode_manager_v1_interface, 4, NULL, bind) != NULL;
+    return wl_global_create(livia.display, &livia_mode_manager_v1_interface, 5, NULL, bind) != NULL;
 }

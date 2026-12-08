@@ -4,7 +4,7 @@
     Part of livia, the desktop's compositor. Free to use, copy and change.
   </copyright>
 
-  <interface name="livia_mode_manager_v1" version="4">
+  <interface name="livia_mode_manager_v1" version="5">
     <description summary="the desktop's mode: floating or tiling">
       livia lays the whole desktop out one of two ways: windows floating,
       or tiled as Hyprland's dwindle. A client binds this global to follow the
@@ -22,6 +22,10 @@
       one is in use, and Num Lock. livia honours these only as the greeter
       (livia --greeter); in a session, livia.conf's [input] has the keyboard
       and they're ignored.
+
+      Since version 5 a client can ask whether windows cover one of its
+      layer surfaces (a dock that hides while a window is over it), without
+      being told where the windows are.
     </description>
 
     <enum name="mode">
@@ -92,5 +96,33 @@
       </description>
       <arg name="on" type="uint" summary="1 on, 0 off"/>
     </request>
+
+    <request name="get_cover" since="5">
+      <description summary="follow whether windows cover a layer surface">
+        A livia_cover_v1 that says whether a window overlaps the surface,
+        which must be the client's own layer surface. A window counts when
+        it's mapped, not minimized, on the workspace shown, and on the
+        surface's output; its frame (the title bar too) against the
+        surface's whole rectangle, whatever its input region.
+      </description>
+      <arg name="id" type="new_id" interface="livia_cover_v1"/>
+      <arg name="surface" type="object" interface="wl_surface"/>
+    </request>
+  </interface>
+
+  <interface name="livia_cover_v1" version="5">
+    <description summary="whether windows cover a layer surface">
+      Sends covered once the surface is placed, and again whenever it
+      changes. When the surface goes, it stops: nothing more is sent.
+    </description>
+
+    <request name="destroy" type="destructor">
+      <description summary="stop following"/>
+    </request>
+
+    <event name="covered">
+      <description summary="whether a window overlaps the surface"/>
+      <arg name="covered" type="uint" summary="1 covered, 0 not"/>
+    </event>
   </interface>
 </protocol>

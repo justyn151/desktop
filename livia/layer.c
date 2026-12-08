@@ -111,17 +111,31 @@ void layer_click(struct wlr_surface *surface)
 
 /* Arranging */
 
+/* Along the top or bottom, the whole width: a bar. */
+static bool spans_width(const struct wlr_layer_surface_v1_state *state)
+{
+    const uint32_t sides = ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT | ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT;
+    return (state->anchor & sides) == sides;
+}
+
+/* Exclusive zones go bars first: a surface along the whole top or bottom
+   before one along a side, so a dock on the left starts below the bar,
+   whichever came first. */
 static void arrange_pass(struct output *output, const struct wlr_box *full, struct wlr_box *usable, bool exclusive)
 {
-    for (int level = ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY; level >= ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND; --level) {
-        struct layer_surface *layer;
-        wl_list_for_each(layer, &output->layers, link) {
-            const struct wlr_layer_surface_v1_state *state = &layer->surface->current;
-            if ((int)state->layer != level || !counts(layer) || exclusive != (state->exclusive_zone > 0))
-                continue;
-            wlr_scene_layer_surface_v1_configure(layer->scene, full, usable);
-            wlr_scene_node_set_position(&layer->popups->node, layer->scene->tree->node.x,
-                                        layer->scene->tree->node.y);
+    for (int bars = exclusive ? 1 : 0; bars >= 0; --bars) {
+        for (int level = ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY; level >= ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND; --level) {
+            struct layer_surface *layer;
+            wl_list_for_each(layer, &output->layers, link) {
+                const struct wlr_layer_surface_v1_state *state = &layer->surface->current;
+                if ((int)state->layer != level || !counts(layer) || exclusive != (state->exclusive_zone > 0))
+                    continue;
+                if (exclusive && spans_width(state) != (bars == 1))
+                    continue;
+                wlr_scene_layer_surface_v1_configure(layer->scene, full, usable);
+                wlr_scene_node_set_position(&layer->popups->node, layer->scene->tree->node.x,
+                                            layer->scene->tree->node.y);
+            }
         }
     }
 }
@@ -156,6 +170,18 @@ bool layer_popup_box(struct wlr_surface *parent, struct wlr_box *box)
     box->x -= layer->scene->tree->node.x;
     box->y -= layer->scene->tree->node.y;
     return true;
+}
+
+/* A mapped layer surface's rectangle, in layout coordinates. */
+bool layer_box(struct wlr_surface *surface, struct wlr_box *box)
+{
+    struct wlr_layer_surface_v1 *layer_surface = wlr_layer_surface_v1_try_from_wlr_surface(surface);
+    struct layer_surface *layer = layer_surface ? layer_surface->data : NULL;
+    if (!layer || !layer->mapped || !layer->output)
+        return false;
+    *box = (struct wlr_box){layer->scene->tree->node.x, layer->scene->tree->node.y,
+                            (int)layer_surface->current.actual_width, (int)layer_surface->current.actual_height};
+    return box->width > 0 && box->height > 0;
 }
 
 struct wlr_scene_tree *layer_popup_parent(struct wlr_surface *parent)

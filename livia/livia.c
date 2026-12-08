@@ -158,6 +158,7 @@ static void output_frame(struct wl_listener *listener, void *data)
     struct timespec now;
     clock_gettime(CLOCK_MONOTONIC, &now);
     wlr_scene_output_send_frame_done(output->scene_output, &now);
+    mode_covers(); /* Windows moved, came or went: the dock's cover. */
 }
 
 /* Nested, the outer compositor resizing livia's window. */

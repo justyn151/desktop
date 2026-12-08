@@ -329,6 +329,7 @@ bool mode_setup(void);
 void mode_changed(void);
 void mode_urgent(struct window *window);
 void mode_window_added(struct window *window);
+void mode_covers(void);
 
 bool toplevels_setup(void);
 void toplevels_finish(void);
@@ -351,6 +352,7 @@ bool xwayland_setup(void);
 void xwayland_finish(void);
 void window_arrange_all(void);
 bool window_surface_visible(struct wlr_surface *surface);
+bool window_covers(const struct wlr_box *box);
 void window_activate(struct window *window);
 struct wlr_box output_usable(struct wlr_output *output);
 int window_title_height(const struct window *window);
@@ -431,6 +433,7 @@ void layers_close(struct output *output);
 void layer_refocus(void);
 void layer_click(struct wlr_surface *surface);
 bool layer_popup_box(struct wlr_surface *parent, struct wlr_box *box);
+bool layer_box(struct wlr_surface *surface, struct wlr_box *box);
 struct wlr_scene_tree *layer_popup_parent(struct wlr_surface *parent);
 
 /* decoration.c: title bars, through xdg-decoration. */
