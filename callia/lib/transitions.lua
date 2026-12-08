@@ -20,6 +20,16 @@ transitions.subject = {
   { "sketch", "Sketch", "draw", 3.2, "the subject outlined, inked and painted, the old one folding away" },
   { "pencil", "Pencil", "edit", 2.8, "a sheet sweeps across: pencil on paper, then paint" },
   { "cutout", "Cutout", "content_cut", 2.6, "the subject traced and filled flat, a dark slab brings the rest" },
+  { "lift", "Lift", "flip_to_front", 3.0, "the subject rises out first with its shadow, the rest grows in behind" },
+  { "watercolour", "Watercolour", "brush", 3.2, "the old one washes to paper, the new one bleeds in from the subject" },
+  { "focus", "Focus pull", "lens_blur", 2.8, "all goes soft; the subject comes into focus first, then the rest" },
+  { "spotlight", "Spotlight", "highlight", 3.4, "the lights go down, a beam finds the subject, then the lights come up" },
+  { "silhouette", "Silhouette", "wb_twilight", 3.0, "the subject black and backlit, colour fills it, the background dawns" },
+  { "neon", "Neon", "emoji_objects", 3.2, "the subject's outline flickers on as neon, then everything lights up" },
+  { "hologram", "Hologram", "view_in_ar", 3.0, "the subject projected in blue scan lines, then solid, then the rest" },
+  { "halftone", "Halftone", "blur_on", 3.0, "printed in big comic dots, the subject first, the dots shrinking away" },
+  { "glass", "Stained glass", "auto_awesome_mosaic", 3.2, "set in glass panes and lead, the subject's first, then light through" },
+  { "shadow", "Shadow first", "dark_mode", 3.0, "the subject's shadow falls across first, then the subject, then the rest" },
 }
 transitions.simple = {
   { "fade", "Fade", "gradient", 0.8, "one into the other, drifting in a little" },
@@ -34,6 +44,8 @@ transitions.simple = {
   { "glitch", "Glitch", "blur_on", 0.8, "bands jump with split colours until the new one holds" },
   { "tiles", "Tiles", "apps", 1.2, "square tiles flip over in no order" },
   { "ripple", "Ripple", "waves", 1.3, "a ring of waves spreads from the middle" },
+  { "peel", "Peel", "flip", 1.6, "the old one peels off from a corner like a sticker" },
+  { "origami", "Origami", "category", 2.0, "the old one folds in half, in half again, and flies off" },
 }
 
 transitions.sand = {
@@ -43,6 +55,9 @@ transitions.sand = {
   { "tornado", "Tornado", "tornado", 3.4, "a funnel, wide at the top, whirling faster low down" },
   { "bloom", "Bloom", "local_florist", 2.4, "the old one streams out in curved strands, the new one streams in" },
   { "drift", "Drift", "air", 2.4, "the old one blows away to the right, the new one in from the left" },
+  { "hourglass", "Hourglass", "hourglass_top", 3.4, "the old one crumbles and pours down, the new one piles up from the bottom" },
+  { "gather", "Gather", "scatter_plot", 3.2, "the old one blows away, grains spiral in and settle, the subject first" },
+  { "shards", "Shards", "broken_image", 2.4, "the old one cracks from the subject and breaks away in tumbling glass" },
 }
 
 transitions.families = {
