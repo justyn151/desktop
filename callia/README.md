@@ -503,7 +503,7 @@ box 1.2 times larger, as Material draws a 20 px symbol in 24), `color`,
 `fill` (0 outlined to 1 filled, for the active state; animates),
 `weight` (its stroke, 100 to 700; animates); the optical size follows
 `size`. `Image`: `path` (or the first entry),
-`fit`: `contain` (default), `cover`, `fill`, `center` (the image's own pixels, one to one with the output's, centered), or `screen` (the image covers the whole output, and the widget shows the part of it that's behind it: frosted glass with `wallpaper.soft`; it has no size of its own, so give it one or `self = "stretch"`). `previous`, `map` and `progress` (0 to 1, animatable) draw a transition from `previous` to it while `progress` is below 1, for `cover` and `fill`: `map` is `wallpaper.map`'s kind of image, its edges sketched first, then the image spreading in by the reveal times. `Arc`: `from` and `to`
+`fit`: `contain` (default), `cover`, `fill`, `center` (the image's own pixels, one to one with the output's, centered), or `screen` (the image covers the whole output, and the widget shows the part of it that's behind it: frosted glass with `wallpaper.soft`; it has no size of its own, so give it one or `self = "stretch"`). `previous`, `map` and `progress` (0 to 1, animatable) draw a transition from `previous` to it while `progress` is below 1, for `cover`, `fill` and `screen`. `transition` says which: `ink` (the default; it needs `map`, `wallpaper.map`'s kind of image: its edges sketched first, then the image spreading in by the reveal times), `dust` (the old one blown away as grains, the new one's drifting in and settling), `shards` (the new one's subject first, then the old one breaking apart from the middle, its pieces sliding away and shrinking), or `static` (snow, rows tearing, the new one coming out of it grain by grain); the last three use `map`'s subject when it's given. `lib/wallshow.lua` draws the wallpaper with them, as `[wallpaper] transition` in callia.conf chooses (`random`, the default, takes another each time). `Arc`: `from` and `to`
 (fractions of the turn, so `to = 0.25` is a quarter), `thickness` (4),
 `color` (`theme.primary`), `track` (a color drawn under the whole ring, or
 nil), and Material 3 Expressive's wave: `amplitude` (pixels, 0 a plain
@@ -553,10 +553,13 @@ is a `Column` whose children animate by default: `animate.position`
 A component with `output = "all"` is built once per output: `screen.name`
 is the output it's being built for (`nil` for `focused`, and outside
 bindings), `screen.width` and `screen.height` what callia's bars leave of
-it, in logical pixels (a binding reading them builds again when that
-changes), and the `compositor` functions answer for that output. The
-`Layer`'s own `visible` is decided once for every output, where `screen` is
-`nil`; its other settings, such as `width` and `margin`, for each.
+it and `screen.x` and `screen.y` where that starts, `screen.output_width`
+and `screen.output_height` the whole output, all in logical pixels (a
+binding reading them builds again when that changes), and the
+`compositor` functions answer for that output. The `Layer`'s own `visible`
+is decided once for every output, where `screen` is `nil`; its other
+settings, such as `width` and `margin`, for each (each surface takes its
+own margin).
 
 A desktop widget kind is a table in `lib/widgets.lua`'s `widgets.kinds`:
 `title`, `icon`, `sizes` (`"2x1"`, `"2x2"`, … in cells, the first the

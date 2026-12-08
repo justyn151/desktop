@@ -18,6 +18,7 @@ local ui = require "ui"
 local conf = require "conf"
 local widgets = require "widgets"
 local layout = require "layout"
+local wallshow = require "wallshow"
 
 -- Kept when the components run again, as a new wallpaper's colours or a
 -- style change make them do, so the editor stays as it was.
@@ -154,10 +155,9 @@ local function close()
   if not open.value or phase.value == "closing" then return end
   selected.value, drag.value, tab.value = nil, nil, nil
   phase.value = "closing"
-  later(0.5, function()
-    open.value = false
-    phase.value = "open"
-  end)
+  -- It stays "closing" (the card where the desktop is) while the surface
+  -- goes; the next show starts it over.
+  later(0.5, function() open.value = false end)
 end
 
 callia.on_message(function(what, which)
@@ -240,24 +240,26 @@ local function piece(g, item, s, d, t, chosen, plain)
   elseif moving and t then
     w, h = t.w * g.cw - 2 * layout.GAP, t.h * g.ch - 2 * layout.GAP
   end
+  -- The handles sit on the card's corners, outside it, centred on them.
   local size = math.floor(HANDLE / s)
-  local more = Box {
-    self = "start", width = size, height = size, translate_x = w - size * 1.25, translate_y = size * 0.25,
-    radius = style.round(size / 2), justify = "center", align = "center",
-    background = callia.alpha(style.surface, 0.85),
-    Icon { "more_horiz", size = math.floor(size * 0.6), color = style.on_surface },
-  }
-  local corner = Box {
-    self = "start", width = size, height = size, translate_x = w - size * 0.85, translate_y = h - size * 0.85,
-    radius = style.round(size / 2), justify = "center", align = "center", background = style.primary,
-    shadow = style.shadow,
-    Icon { "south_east", size = math.floor(size * 0.55), color = style.on_primary },
-  }
+  local function handle(id, icon, hx, hy, background, color)
+    return Box {
+      id = id, self = "start", width = size, height = size, translate_x = hx - size / 2, translate_y = hy - size / 2,
+      radius = style.round(size / 2), justify = "center", align = "center", background = background,
+      border = math.ceil(1.5 / s), border_color = callia.alpha(style.surface, 0.9),
+      shadow = style.shadow, scale = moving and 1.15 or 1,
+      enter = { opacity = 0, scale = 0.4 }, exit = { opacity = 0, scale = 0.4 },
+      animate = { opacity = style.fade, scale = style.quick, translate_x = style.slide, translate_y = style.slide },
+      Icon { icon, size = math.floor(size * 0.58), color = color },
+    }
+  end
   return Box {
-    self = "stretch", padding = { y, 0, 0, x },
+    id = "slot:" .. item.id, self = "stretch", padding = { y, 0, 0, x },
     layout.card { g = g, item = item, w = w, h = h, framed = not plain, border = chosen or moving,
                   lifted = moving and d.mode == "move", cells = moving and t and d.mode == "resize" and t or nil,
-                  still = phase.value ~= "open", extra = not plain and { more, corner } or nil },
+                  still = phase.value ~= "open" },
+    not plain and handle("more:" .. item.id, "more_horiz", w - 4, 4, style.surface, style.on_surface) or false,
+    not plain and handle("size:" .. item.id, "south_east", w - 4, h - 4, style.primary, style.on_primary) or false,
   }
 end
 
@@ -275,16 +277,15 @@ local function card(g, output, geometry)
     background = wallpaper.background,
     scale = s, translate_x = geometry.tx, translate_y = geometry.ty,
     shadow = not plain and { y = 12 / s, blur = 48 / s, color = callia.alpha(style.scrim, 0.4) } or nil,
-    enter = { scale = 1, translate_x = 0, translate_y = 0, radius = 0 },
+    -- From where the desktop's area is, at its size.
+    enter = { scale = 1, translate_x = geometry.x0, translate_y = geometry.y0, radius = 0 },
     animate = { scale = style.slide, translate_x = style.slide, translate_y = style.slide, radius = style.slide },
-    wallpaper.image and Image { wallpaper.image, id = "wall:" .. tostring(wallpaper.path), fit = "screen",
-                                self = "stretch", enter = { opacity = 0 }, animate = { opacity = style.soft } }
-      or false,
+    function() return wallshow.layers { fit = "screen" } end,
     show_grid.value and phase.value == "open" and cells(g) or false,
   }
   if t then
     local x, y, w, h = layout.rect(g, t)
-    layers[#layers + 1] = Box { self = "stretch", padding = { y, 0, 0, x },
+    layers[#layers + 1] = Box { id = "landing-slot", self = "stretch", padding = { y, 0, 0, x },
       Box { id = "landing", self = "start", width = w, height = h, radius = style.round(26),
             border = math.ceil(2 / s), border_color = t.ok and style.primary or style.danger,
             background = callia.alpha(t.ok and style.primary or style.danger, 0.14),
@@ -308,18 +309,26 @@ local function card(g, output, geometry)
     on_drag = function(fx, fy, phase)
       local px, py = fx * g.W, fy * g.H
       if phase == "start" then
-        local hit
+        -- The handles first: they reach past the widget's edge.
+        local hit, corner, dots
+        local reach = size * 0.75
         for _, item in ipairs(items) do
           local x, y, w, h = layout.rect(g, item)
-          if px >= x and px <= x + w and py >= y and py <= y + h then hit = { item = item, x = x, y = y, w = w, h = h } end
+          local near = function(hx, hy) return math.abs(px - hx) <= reach and math.abs(py - hy) <= reach end
+          local this = { item = item, x = x, y = y, w = w, h = h }
+          if near(x + w - 4, y + h - 4) then hit, corner, dots = this, true, false
+          elseif near(x + w - 4, y + 4) then hit, corner, dots = this, false, true end
+        end
+        if not hit then
+          for _, item in ipairs(items) do
+            local x, y, w, h = layout.rect(g, item)
+            if px >= x and px <= x + w and py >= y and py <= y + h then hit = { item = item, x = x, y = y, w = w, h = h } end
+          end
         end
         if not hit then
           selected.value = nil
           return
         end
-        local x1, y1 = hit.x + hit.w, hit.y + hit.h
-        local corner = px >= x1 - size * 1.2 and py >= y1 - size * 1.2
-        local dots = px >= x1 - size * 1.5 and py <= hit.y + size * 1.5
         drag.value = { output = output, id = hit.item.id, mode = corner and "resize" or "move", dots = dots,
                        sx = px, sy = py, px = px, py = py, moved = false }
       elseif drag.value then
@@ -442,39 +451,57 @@ local function option_row(output, item, def)
   return ui.row { id = "row:" .. def.key, title = def.title, trailing = control }
 end
 
-local function add_tiles(g, output)
-  local rows, row = { gap = 8, align = "stretch" }, nil
-  for i, name in ipairs(widgets.order) do
+-- The kinds to add, each as it will look: the widget itself at its first
+-- size, scaled down onto a bit of the wallpaper, its name and sizes under it.
+local PREVIEW_W, PREVIEW_H = PANEL - 2 * 18 - 2 * 8, 128
+
+local function preview(g, name)
+  local k = widgets.kinds[name]
+  local wc, hc = layout.size_of(k.sizes[1])
+  local pw, ph = wc * g.cw - 2 * layout.GAP, hc * g.ch - 2 * layout.GAP
+  local sc = math.min(1, (PREVIEW_W - 24) / pw, (PREVIEW_H - 24) / ph)
+  local item = { output = "", id = "preview:" .. name, kind = name, col = 1, row = 1, w = wc, h = hc, options = {} }
+  local soft = wallpaper.path and wallpaper.thumbnail(wallpaper.path)
+  return Box {
+    width = PREVIEW_W, height = PREVIEW_H, radius = style.round(18), clip = true, justify = "center", align = "center",
+    background = style.container_high,
+    soft and Image { soft, self = "stretch", fit = "cover", opacity = 0.9 } or false,
+    Box { width = math.floor(pw * sc), height = math.floor(ph * sc),
+      Box { self = "start", width = pw, height = ph, scale = sc, origin_x = 0, origin_y = 0,
+            layout.card { g = g, item = item, w = pw, h = ph, still = true } } },
+  }
+end
+
+local function add_list(g, output)
+  local list = { gap = 10, align = "stretch" }
+  for _, name in ipairs(widgets.order) do
     local k = widgets.kinds[name]
-    if i % 2 == 1 then
-      row = { gap = 8 }
-      rows[#rows + 1] = row
+    local chips = { gap = 4 }
+    for _, size in ipairs(k.sizes) do
+      chips[#chips + 1] = Box { height = 22, padding = { 0, 8 }, radius = style.round(11), justify = "center",
+                                align = "center", background = style.container_high,
+                                ui.text((size:gsub("x", " × ")), { size = 11, weight = "medium", color = style.on_variant }) }
     end
-    row[#row + 1] = Column {
-      id = "add:" .. name, width = 0, grow = 1, height = 96, gap = 6, padding = 12, radius = style.round(20),
-      cursor = "pointer", background = style.container,
-      hovered = { background = style.hover(style.container, style.on_surface) }, pressed = { scale = 0.96 },
+    list[#list + 1] = Column {
+      id = "add:" .. name, gap = 8, padding = 8, radius = style.round(24), cursor = "pointer", align = "start",
+      background = style.container,
+      hovered = { background = style.hover(style.container, style.on_surface) }, pressed = { scale = 0.97 },
       animate = { background = style.soft, scale = style.quick },
       on_click = function()
         local id
         edit_layout(function() id = layout.add(output, g, name) end)
         if id then selected.value = output .. "\t" .. id end
       end,
-      Row { align = "center",
-        Box { width = 36, height = 36, radius = style.round(18), justify = "center", align = "center",
-              background = style.secondary_container,
-              Icon { k.icon, size = 20, color = style.on_secondary_container } },
-        Box { grow = 1 },
-        Icon { "add", size = 20, color = style.on_variant } },
-      ui.text(k.title, { size = 14, weight = "semibold" }),
-      ui.text(table.concat(k.sizes, " · "):gsub("x", "×"), { size = 11, color = style.on_variant }),
+      preview(g, name),
+      Row { gap = 8, align = "center", padding = { 0, 4, 2, 6 }, width = PREVIEW_W,
+        Icon { k.icon, size = 18, color = style.primary },
+        ui.text(k.title, { size = 14, weight = "semibold", grow = 1 }),
+        Row(chips),
+        Box { width = 28, height = 28, radius = style.round(14), justify = "center", align = "center",
+              background = style.primary, Icon { "add", size = 18, color = style.on_primary } } },
     }
   end
-  for _, r in ipairs(rows) do
-    if #r == 1 then r[2] = Box { width = 0, grow = 1 } end
-  end
-  for i, r in ipairs(rows) do rows[i] = Row(r) end
-  return Column(rows)
+  return Column(list)
 end
 
 local function widgets_panel(g, output)
@@ -521,7 +548,7 @@ local function widgets_panel(g, output)
   end
   list[#list + 1] = Column { gap = 8, align = "stretch",
     ui.text("Add a widget", { size = 13, weight = "semibold", color = style.primary }),
-    add_tiles(g, output) }
+    add_list(g, output) }
   return list
 end
 
@@ -558,11 +585,18 @@ local function wallpaper_panel()
       ui.text("How it covers the screen", { size = 13, weight = "semibold", color = style.primary }),
       ui.segmented { id = "fit", value = mode, options = MODES, grow = 1,
         on_change = function(m) if wallpaper.path then set_wallpaper(wallpaper.path, m) end end } },
+    Column { gap = 8, align = "stretch",
+      ui.text("How the next one comes in", { size = 13, weight = "semibold", color = style.primary }),
+      ui.segmented { id = "transition", small = true, grow = 1,
+        value = conf.get("wallpaper", "transition", "random"),
+        options = { { "random", "Any" }, { "ink", "Ink" }, { "dust", "Dust" }, { "shards", "Shards" },
+                    { "static", "Static" } },
+        on_change = function(v) conf.set(conf.path, "wallpaper", "transition", v) end } },
     Row { gap = 8, align = "center",
       ui.text(#list .. " wallpapers", { size = 13, weight = "semibold", color = style.primary, grow = 1 }),
       ui.button { "Browse", icon = "photo_library", size = "small",
                   on_click = function() close() callia.send("wallpapers", "show") end } },
-    #list > 0 and Scroll { id = "walls", grow = 1, gap = 8, items = pairs_, row = wall_row, row_height = 96,
+    #list > 0 and Scroll { id = "walls", grow = 1, height = 0, self = "stretch", gap = 8, items = pairs_, row = wall_row, row_height = 96,
                            key = function(p) return p.key end }
       or ui.text("No wallpapers in wall.conf's folders", { size = 13, color = style.on_variant }),
   }
@@ -635,7 +669,8 @@ local function panel(g, output)
   local body = which == "widgets" and widgets_panel(g, output) or which == "wallpaper" and wallpaper_panel()
                or style_panel()
   local scrolls = which ~= "wallpaper"
-  local content = { id = "panel:" .. which, grow = 1, gap = 16, align = "stretch",
+  -- The wallpapers' own Scroll needs a bounded column; the others scroll whole.
+  local content = { id = "panel:" .. which, grow = 1, height = not scrolls and 0 or nil, gap = 16, align = "stretch",
                     enter = { opacity = 0, translate_y = 8 }, animate = { opacity = style.fade, translate_y = style.quick } }
   for _, child in ipairs(body) do content[#content + 1] = child end
   return Column {
@@ -649,27 +684,34 @@ local function panel(g, output)
       ui.text(head[1], { size = 22, weight = "bold", grow = 1 }),
       ui.icon_button { "close", id = "panel:close", size = 36, on_click = function() tab.value = nil end } },
     ui.text(head[3], { size = 13, color = style.on_variant, wrap = true }),
-    scrolls and Scroll { grow = 1, self = "stretch", Column(content) } or Column(content),
+    scrolls and Scroll { grow = 1, height = 0, self = "stretch", Column(content) } or Column(content),
   }
 end
 
 -- The whole
 
 local function view()
+  -- The surface is the whole output (over the bars too, so the blur is
+  -- everywhere); the card is the area the bars leave, where the desktop's
+  -- widgets are, and goes back exactly there.
   local W, H = screen.width, screen.height
+  local FW, FH = screen.output_width, screen.output_height
   local g = layout.grid(W, H)
-  if not g then return nil end
+  if not g or not FW then return nil end
+  local x0, y0 = screen.x or 0, screen.y or 0
   local output = screen.name or ""
   local plain = phase.value == "closing"
   local side = tab.value and PANEL + MARGIN or 0
-  local aw, ah = W - 2 * MARGIN - side, H - TOP - MARGIN
+  local aw, ah = FW - 2 * MARGIN - side, FH - TOP - MARGIN
   local s = math.min(aw / W, ah / H)
-  local geometry = plain and { s = 1, tx = 0, ty = 0 } or { s = s, tx = MARGIN + aw / 2 - W / 2, ty = TOP + ah / 2 - H / 2 }
+  local geometry = plain and { s = 1, tx = x0, ty = y0 }
+                   or { s = s, tx = MARGIN + aw / 2 - W / 2, ty = TOP + ah / 2 - H / 2 }
+  geometry.x0, geometry.y0 = x0, y0
   local soft = wallpaper.path and wallpaper.thumbnail(wallpaper.path, true)
   return Box {
     self = "stretch",
     -- Behind: the wallpaper, blurred and dimmed.
-    not plain and Box { self = "stretch", background = callia.alpha(style.surface, 1), enter = { opacity = 0 }, exit = { opacity = 0 },
+    not plain and Box { self = "stretch", background = theme.surface, -- Solid: the desktop mustn't show through. enter = { opacity = 0 }, exit = { opacity = 0 },
           animate = { opacity = style.fade },
           soft and Image { soft, self = "stretch", fit = "cover", opacity = 0.8 } or false,
           Box { self = "stretch", background = callia.alpha(style.surface, 0.45) } } or false,
@@ -708,7 +750,7 @@ return Layer {
   layer = "top",
   anchor = "fill",
   output = "all",
-  exclusive = 0, -- The bars stay; the card is what they leave.
+  exclusive = -1, -- Over the bars: the card is what they leave.
   namespace = "callia-editor",
   visible = function() return open.value end,
   keyboard = function() return compositor.focused() and "exclusive" or "none" end,

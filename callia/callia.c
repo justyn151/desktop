@@ -80,6 +80,7 @@ struct surface {
     DeskWindow window;
     RenderTarget *target;
     int width, height, exclusive; /* What was asked of the compositor. */
+    int margin[4];                /* Its margin, as its own build gave it (each output's can differ). */
     int input;                    /* INPUT_*, as last set. */
     uint64_t input_shape;         /* INPUT_SHAPE: a hash of the region last set. */
     bool closed;
@@ -1055,11 +1056,15 @@ static bool surface_build(struct surface *surface)
     if (surface->output && surface->output->logical_width > 0) {
         int zone[4] = {0};
         output_zones(surface->output, surface, zone);
+        area[0] = zone[3], area[1] = zone[0];
         area[2] = surface->output->logical_width - zone[1] - zone[3];
         area[3] = surface->output->logical_height - zone[0] - zone[2];
     }
     BuildContext context = {
         .screen = surface->output ? surface->output->name : NULL,
+        .screen_x = area[0], .screen_y = area[1],
+        .output_width = surface->output ? surface->output->logical_width : 0,
+        .output_height = surface->output ? surface->output->logical_height : 0,
         .screen_width = area[2], .screen_height = area[3],
         .slot = surface,
         .hovered = surface->hovered,
@@ -1217,6 +1222,14 @@ static void surface_update_size(struct surface *surface)
     if (width != surface->width || height != surface->height) {
         desk_layer_set_size(&surface->window, width, height);
         surface->width = width, surface->height = height;
+    }
+    /* The margin as this surface's build gave it: the Layer's settings
+       are first read for no output in particular, where a margin that
+       depends on screen can't be known. */
+    if (memcmp(tree->layer.margin, surface->margin, sizeof surface->margin) != 0) {
+        memcpy(surface->margin, tree->layer.margin, sizeof surface->margin);
+        zwlr_layer_surface_v1_set_margin(surface->window.layer, surface->margin[0], surface->margin[1],
+                                         surface->margin[2], surface->margin[3]);
     }
     if (exclusive != surface->exclusive) {
         zwlr_layer_surface_v1_set_exclusive_zone(surface->window.layer, exclusive);
@@ -1410,6 +1423,7 @@ static void surface_create(struct component *component, struct output *output)
         return;
     }
     surface_request(tree, &surface->width, &surface->height, &surface->exclusive);
+    memcpy(surface->margin, tree->layer.margin, sizeof surface->margin);
     DeskLayerConfig config = {
         .layer = tree->layer.layer,
         .anchor = tree->layer.anchor,

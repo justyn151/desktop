@@ -134,6 +134,7 @@ function Wave(t) end
 ---@field previous? string|fun(): string? The image a transition starts from
 ---@field map? string|fun(): string? wallpaper.map's kind of image, for the transition
 ---@field progress? number|fun(): number 0 to 1, the transition from previous
+---@field transition? "ink"|"dust"|"shards"|"static" How the transition from previous plays (ink needs map)
 --- Arc
 ---@field from? number|fun(): number Fractions of the turn from the top, clockwise
 ---@field to? number|fun(): number
@@ -432,6 +433,12 @@ theme = {}
 
 ---@class callia.Screen
 ---@field name? string The output this build is for; nil for "focused" and outside bindings
+---@field width? integer What callia's bars leave of the output, logical pixels
+---@field height? integer
+---@field x? integer Where that area starts on the output
+---@field y? integer
+---@field output_width? integer The whole output
+---@field output_height? integer
 screen = {}
 
 ---@class callia.ButtonColors

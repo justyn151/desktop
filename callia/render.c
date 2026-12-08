@@ -70,7 +70,7 @@ static struct {
     GLuint program, quad;
     GLint a_corner;
     GLint u_box, u_view, u_uv, u_rect, u_radius, u_fill, u_fill2, u_dir, u_gradient, u_border, u_border_color,
-        u_mode, u_dash, u_wave, u_shape0, u_shape1, u_turn, u_morph, u_texture, u_opacity, u_mx, u_my, u_mw, u_clips, u_view_f, u_old, u_map, u_new_uv, u_old_uv,
+        u_mode, u_dash, u_wave, u_shape0, u_shape1, u_turn, u_morph, u_texture, u_opacity, u_mx, u_my, u_mw, u_clips, u_view_f, u_old, u_map, u_new_uv, u_old_uv, u_kind,
         u_progress;
     GLint u_clip_inv[2], u_clip_rect[2], u_clip_radius[2], u_clip_circle[2];
     int view_width, view_height;
@@ -242,6 +242,9 @@ static const char fragment_source[] =
     "uniform vec4 u_new_uv;\n"
     "uniform vec4 u_old_uv;\n"
     "uniform float u_progress;\n"
+    /* Which transition: 0 ink, 1 dust, 2 shards, 3 static; negative when
+       there's no map (its subject isn't known). */
+    "uniform float u_kind;\n"
     "float rounded(vec2 at, vec4 rect, vec4 radius) {\n"
     "    vec2 hs = rect.zw * 0.5;\n"
     "    vec2 p = at - (rect.xy + hs);\n"
@@ -321,6 +324,42 @@ static const char fragment_source[] =
     "}\n";
 
 /* The waves: a Wave's line and an Arc's ring. */
+/* Noise for the wallpaper transitions. */
+static const char fragment_noise[] =
+    /* Hashes without sin, steady at mediump too (Dave Hoskins'). */
+    "float hash12(vec2 p) {\n"
+    "    vec3 p3 = fract(vec3(p.xyx) * 0.1031);\n"
+    "    p3 += dot(p3, p3.yzx + 33.33);\n"
+    "    return fract((p3.x + p3.y) * p3.z);\n"
+    "}\n"
+    "vec2 hash22(vec2 p) {\n"
+    "    vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));\n"
+    "    p3 += dot(p3, p3.yzx + 33.33);\n"
+    "    return fract((p3.xx + p3.yz) * p3.zy);\n"
+    "}\n"
+    "float vnoise(vec2 p) {\n"
+    "    vec2 i = floor(p), f = fract(p);\n"
+    "    f = f * f * (3.0 - 2.0 * f);\n"
+    "    return mix(mix(hash12(i), hash12(i + vec2(1.0, 0.0)), f.x),\n"
+    "               mix(hash12(i + vec2(0.0, 1.0)), hash12(i + vec2(1.0, 1.0)), f.x), f.y);\n"
+    "}\n"
+    /* The nearest cell's point (xy) and how far inside it (z: 0 on an edge). */
+    "vec3 cells(vec2 x) {\n"
+    "    vec2 n = floor(x), fr = fract(x);\n"
+    "    float d1 = 8.0, d2 = 8.0;\n"
+    "    vec2 c = vec2(0.0);\n"
+    "    for (int j = -1; j <= 1; j++) {\n"
+    "        for (int i = -1; i <= 1; i++) {\n"
+    "            vec2 g = vec2(float(i), float(j));\n"
+    "            vec2 o = 0.15 + 0.7 * hash22(n + g);\n"
+    "            vec2 r = g + o - fr;\n"
+    "            float d = dot(r, r);\n"
+    "            if (d < d1) { d2 = d1; d1 = d; c = n + g + o; } else if (d < d2) { d2 = d; }\n"
+    "        }\n"
+    "    }\n"
+    "    return vec3(c, sqrt(d2) - sqrt(d1));\n"
+    "}\n";
+
 static const char fragment_waves[] =
     /* An arc's ring, waved: its radius goes up and down u_wave.y times
        around, moving with the phase. */
@@ -398,6 +437,83 @@ static const char fragment_main[] =
     "        vec4 od = texture2D(u_old, mix(u_old_uv.xy, u_old_uv.zw, f));\n"
     "        vec4 m = texture2D(u_map, v_uv);\n"
     "        float P = u_progress, t = m.g;\n"
+    "        float kind = abs(u_kind), mapped = step(0.0, u_kind);\n"
+    "        vec2 size = u_rect.zw;\n"
+    "        vec2 px = f * size;\n"
+    "        if (kind > 2.5) {\n"
+    /* Static: the old one turns to snow, rows tearing, and the new one
+       comes out of it, grain by grain. */
+    "            float amt = sin(3.14159 * P);\n"
+    "            float frame = floor(P * 32.0);\n"
+    "            vec2 g = floor(px / 2.0);\n"
+    "            float band = step(0.72, hash12(vec2(floor(px.y / 28.0), frame + 3.0)));\n"
+    "            float tear = (hash12(vec2(floor(px.y / 5.0), frame)) - 0.5) * 0.05 * amt * band;\n"
+    "            vec2 ft = vec2(f.x + tear, f.y);\n"
+    "            vec4 n2 = texture2D(u_texture, mix(u_new_uv.xy, u_new_uv.zw, ft));\n"
+    "            vec4 o2 = texture2D(u_old, mix(u_old_uv.xy, u_old_uv.zw, ft));\n"
+    "            float rev = step(hash12(g * 1.37 + 3.1), smoothstep(0.3, 0.7, P));\n"
+    "            vec4 base = mix(o2, n2, rev);\n"
+    "            float n = hash12(g + frame * 17.0);\n"
+    "            vec3 snow = vec3(n) * mix(vec3(1.0), mix(o2.rgb, n2.rgb, P) * 1.6, 0.35);\n"
+    "            base.rgb = mix(base.rgb, snow * base.a, amt * 0.8);\n"
+    "            color = base * cover;\n"
+    ;
+
+/* main, continued: the rest of the transitions and the arcs. */
+static const char fragment_main2[] =
+    "        } else if (kind > 1.5) {\n"
+    /* Shards: the new one's subject shows through first; then the old one
+       breaks into pieces from the middle out, each sliding away, falling
+       and shrinking from its edges, a light rim along them. */
+    "            vec2 A = vec2(size.x / max(size.y, 1.0), 1.0) * 4.5;\n"
+    "            vec2 x = f * A;\n"
+    "            vec3 c = cells(x);\n"
+    "            vec2 mid = 0.5 * A;\n"
+    "            vec2 dir = c.xy - mid;\n"
+    "            float dist = length(dir) / length(mid);\n"
+    "            float lt = clamp((P - 0.3) * 2.2 - dist * 0.55 - hash12(c.xy) * 0.2, 0.0, 1.0);\n"
+    "            float e = lt * lt;\n"
+    "            vec2 back = x - dir * e * 0.5 - vec2(0.0, e * e * 1.2);\n"
+    "            vec3 c2 = cells(back);\n"
+    "            float same = 1.0 - step(0.001, length(c2.xy - c.xy));\n"
+    "            float inset = e * 0.45;\n"
+    "            float keep = same * smoothstep(inset, inset + 0.015, c2.z) * (1.0 - step(0.999, lt));\n"
+    "            vec2 src = back / A;\n"
+    "            vec4 shard = texture2D(u_old, mix(u_old_uv.xy, u_old_uv.zw, src));\n"
+    "            float subject = mapped * texture2D(u_map, mix(u_new_uv.xy, u_new_uv.zw, src)).b;\n"
+    "            vec4 nw2 = texture2D(u_texture, mix(u_new_uv.xy, u_new_uv.zw, src));\n"
+    "            shard = mix(shard, nw2, subject * smoothstep(0.0, 0.3, P));\n"
+    "            shard.rgb *= 1.0 - 0.3 * e;\n"
+    "            shard.rgb += (1.0 - smoothstep(0.0, 0.05, c2.z - inset)) * 0.4 * step(0.001, lt) * shard.a;\n"
+    "            vec4 under = nw * (0.55 + 0.45 * smoothstep(0.3, 0.9, P));\n"
+    "            under.a = nw.a;\n"
+    "            color = mix(under, shard, keep) * cover;\n"
+    ;
+
+/* main, continued: dust, ink, and the arcs. */
+static const char fragment_main3[] =
+    "        } else if (kind > 0.5) {\n"
+    /* Dust: the old one blows away as grains, across from the left (its
+       subject last), leaving the dark; the new one's grains drift in after
+       and settle into it. */
+    "            vec2 g = floor(px / 2.5);\n"
+    "            float s = clamp(f.x * 0.55 + vnoise(f * 4.0) * 0.3 + mapped * m.b * 0.15, 0.0, 1.0);\n"
+    "            float out_t = smoothstep(s * 0.4, s * 0.4 + 0.35, P);\n"
+    "            float in_t = smoothstep(0.45 + s * 0.35, 0.65 + s * 0.35, P);\n"
+    "            vec2 flow = vec2(1.0, -0.35) + (vec2(vnoise(f * 3.0 + 7.0), vnoise(f * 3.0 + 3.0)) - 0.5) * 1.4;\n"
+    "            vec2 so = f - flow * out_t * 0.22;\n"
+    "            vec4 op = texture2D(u_old, mix(u_old_uv.xy, u_old_uv.zw, so));\n"
+    "            float om = out_t < 0.001 ? 1.0 : step(out_t * 1.05, hash12(floor(so * size / 2.5)));\n"
+    "            vec2 sn = f + flow * (1.0 - in_t) * 0.22;\n"
+    "            vec4 np = texture2D(u_texture, mix(u_new_uv.xy, u_new_uv.zw, sn));\n"
+    "            float nm = in_t > 0.999 ? 1.0 : step(1.0 - in_t, hash12(floor(sn * size / 2.5) + 5.3));\n"
+    "            vec4 dark = mix(od, nw, P) * 0.1;\n"
+    "            dark.a = 1.0;\n"
+    "            vec4 base = mix(dark, op * (1.0 + out_t * 0.6), om * (1.0 - step(0.999, out_t)));\n"
+    "            base = mix(base, np * (1.0 + (1.0 - in_t) * 0.6), nm * step(0.001, in_t));\n"
+    "            base.a = max(od.a, nw.a);\n"
+    "            color = base * cover;\n"
+    "        } else {\n"
     "        float sketch = smoothstep(0.0, 0.22, P - t * 0.3);\n"
     "        float r = (P - 0.28) / 0.72;\n"
     "        float w = 0.012;\n"
@@ -409,6 +525,7 @@ static const char fragment_main[] =
     "        base.rgb = mix(base.rgb, mix(nw.rgb, vec3(base.a), 0.5), line * 0.9);\n"
     "        base.rgb *= 1.0 - rim * 0.7;\n"
     "        color = base * cover;\n"
+    "        }\n"
     "    } else if (u_mode > 3.5) {\n"
     /* An arc: u_radius is from and to (turns from the top, clockwise) and
        the thickness; round caps. */
@@ -446,11 +563,10 @@ static const char fragment_main[] =
     "    gl_FragColor = color * u_opacity;\n"
     "}\n";
 
-static GLuint shader(GLenum type, const char *source, const char *more, const char *last)
+static GLuint shader(GLenum type, const char *const *sources, int count)
 {
     GLuint id = glCreateShader(type);
-    const char *sources[3] = {source, more, last};
-    glShaderSource(id, last ? 3 : more ? 2 : 1, sources, NULL);
+    glShaderSource(id, count, sources, NULL);
     glCompileShader(id);
     GLint ok = 0;
     glGetShaderiv(id, GL_COMPILE_STATUS, &ok);
@@ -468,8 +584,10 @@ static bool gl_ready(void)
 {
     if (gl.ready)
         return true;
-    GLuint vertex = shader(GL_VERTEX_SHADER, vertex_source, NULL, NULL);
-    GLuint fragment = shader(GL_FRAGMENT_SHADER, fragment_source, fragment_waves, fragment_main);
+    const char *const vertex_parts[] = {vertex_source};
+    const char *const fragment_parts[] = {fragment_source, fragment_noise, fragment_waves, fragment_main, fragment_main2, fragment_main3};
+    GLuint vertex = shader(GL_VERTEX_SHADER, vertex_parts, 1);
+    GLuint fragment = shader(GL_FRAGMENT_SHADER, fragment_parts, 6);
     if (!vertex || !fragment)
         return false;
     gl.program = glCreateProgram();
@@ -510,6 +628,7 @@ static bool gl_ready(void)
     UNIFORM(u_new_uv);
     UNIFORM(u_old_uv);
     UNIFORM(u_progress);
+    UNIFORM(u_kind);
     UNIFORM(u_opacity);
     UNIFORM(u_mx);
     UNIFORM(u_my);
@@ -1397,13 +1516,15 @@ static void fit_uv(enum fit fit, float iw, float ih, Rect r, double scale, Rect 
 static bool draw_transition(const Node *node, struct image_entry *entry, GLuint texture, Rect r, double scale,
                             float opacity)
 {
-    if (!node->previous || !node->map || node->progress >= 1 ||
+    /* Ink draws by the map; the others use it (the subject) when there is one. */
+    if (!node->previous || (!node->map && node->transition == 0) || node->progress >= 1 ||
         (node->fit != FIT_COVER && node->fit != FIT_FILL && node->fit != FIT_SCREEN))
         return false;
-    struct image_entry *old = image_get(node->previous), *map = image_get(node->map);
-    if (!old || old->failed || !map || map->failed)
+    struct image_entry *old = image_get(node->previous), *map = node->map ? image_get(node->map) : NULL;
+    bool mapped = map && !map->failed;
+    if (!old || old->failed || (!mapped && node->transition == 0))
         return false;
-    GLuint old_texture = image_texture(old), map_texture = image_texture(map);
+    GLuint old_texture = image_texture(old), map_texture = mapped ? image_texture(map) : texture;
     if (!old_texture || !map_texture)
         return false;
     Rect box;
@@ -1421,6 +1542,7 @@ static bool draw_transition(const Node *node, struct image_entry *entry, GLuint 
     glUniform4f(gl.u_new_uv, uv[0], uv[1], uv[2], uv[3]);
     glUniform4f(gl.u_old_uv, old_uv[0], old_uv[1], old_uv[2], old_uv[3]);
     glUniform1f(gl.u_progress, node->progress);
+    glUniform1f(gl.u_kind, mapped || node->transition == 0 ? (float)node->transition : -(float)node->transition);
     glUniform4f(gl.u_radius, (float)(node->radius[0] * scale), (float)(node->radius[1] * scale),
                 (float)(node->radius[2] * scale), (float)(node->radius[3] * scale));
     glUniform1f(gl.u_opacity, opacity);

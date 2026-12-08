@@ -262,6 +262,7 @@ struct Node {
        times, the subject) while progress is below 1. */
     const char *previous, *map;
     float progress;
+    int transition;          /* Image: 0 ink (needs the map), 1 dust, 2 shards, 3 static. */
 
     /* Input: text is what's typed, from the surface's field state. */
     const char *placeholder;
@@ -475,6 +476,8 @@ void script_close(Script *script);
 typedef struct {
     const char *screen;      /* The output's name; NULL for the focused output. */
     int screen_width, screen_height; /* What callia's bars leave of it; 0 when not known yet. */
+    int screen_x, screen_y;          /* Where that starts on the output. */
+    int output_width, output_height; /* The whole output, logical. */
     const void *slot;        /* Whose events the tree's handlers answer; NULL: none (a probe). */
     const uint64_t *hovered; /* Keys of the widgets under the pointer. */
     size_t hovered_count;

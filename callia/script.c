@@ -1429,17 +1429,24 @@ static int screen_index(lua_State *L)
         lua_pushstring(L, script_screen(L));
         return 1;
     }
-    if (strcmp(key, "width") != 0 && strcmp(key, "height") != 0)
-        return luaL_error(L, "screen has .name, .width and .height, not .%s", key);
+    bool offset = strcmp(key, "x") == 0 || strcmp(key, "y") == 0;
+    bool whole = strcmp(key, "output_width") == 0 || strcmp(key, "output_height") == 0;
+    if (!offset && !whole && strcmp(key, "width") != 0 && strcmp(key, "height") != 0)
+        return luaL_error(L, "screen has .name, .x, .y, .width, .height, .output_width and .output_height, not .%s",
+                          key);
     Script *script = script_of(L);
     script_reads(L, WATCH_SCREEN);
-    int size = 0;
-    if (script->building && script->context)
-        size = key[0] == 'w' ? script->context->screen_width : script->context->screen_height;
-    if (size > 0)
-        lua_pushinteger(L, size);
-    else
+    const BuildContext *c = script->building ? script->context : NULL;
+    if (!c || c->screen_width <= 0) {
         lua_pushnil(L);
+        return 1;
+    }
+    if (whole) {
+        lua_pushinteger(L, key[7] == 'w' ? c->output_width : c->output_height);
+        return 1;
+    }
+    lua_pushinteger(L, key[0] == 'w' ? c->screen_width : key[0] == 'h' ? c->screen_height
+                       : key[0] == 'x' ? c->screen_x : c->screen_y);
     return 1;
 }
 
@@ -1975,7 +1982,7 @@ static const char *icon_text(Script *script, const char *text)
     }
     return tree_strdup(script->tree, utf8);
 }
-static const char *const image_keys[] = {"path", "fit", "previous", "map", "progress", NULL};
+static const char *const image_keys[] = {"path", "fit", "previous", "map", "progress", "transition", NULL};
 static const char *const input_keys[] = {"value", "placeholder", "font", "size", "color", "placeholder_color",
                                          "selection_color", "cursor_color", "on_change", "on_submit", "focus",
                                          "secret", NULL};
@@ -3225,6 +3232,9 @@ static Node *read_node(Script *script, int t, uint64_t parent_key, int index)
             node->map = tree_strdup(script->tree, lua_tostring(script->L, -1));
         lua_pop(script->L, 1);
         node->progress = number_field(script, t, "progress", 1, 0, 1);
+        static const char *const transition_names[] = {"ink", "dust", "shards", "static"};
+        static const int transition_values[] = {0, 1, 2, 3};
+        node->transition = choice_field(script, t, "transition", transition_names, transition_values, 4, 0);
     } else if (kind == NODE_INPUT) {
         read_input(script, t, node);
     } else if (kind == NODE_ARC) {
