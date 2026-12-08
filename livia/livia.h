@@ -269,6 +269,14 @@ struct livia {
         struct window *split_across, *split_down; /* GRAB_SPLIT: the lines dragged. */
     } grab;
 
+    /* The surface a button went down on: it keeps the pointer, outside
+       it too, until the last button is up (Wayland's implicit grab), so a
+       drag can leave it (a slider, a selection, the bar's modules). */
+    struct {
+        struct wlr_surface *surface;
+        double x, y; /* Its origin in the layout, then. */
+    } held;
+
     /* Tiling: the mode, and Hyprland's dwindle. */
     bool tiling;
     long next_order;

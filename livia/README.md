@@ -204,6 +204,10 @@ don't reach the window. Ctrl+Alt+F1 to F12 change VT on a real session.
 | Volume and brightness keys | vol; the backlight |
 | mod + left drag, mod + right drag | Move (to an edge or corner to snap); resize from the nearest corner |
 
+A button pressed on a surface keeps the pointer there, outside it too,
+until the last button is up (Wayland's implicit grab): a slider, a
+selection or callia's bar modules can be dragged past the surface's edge.
+
 A `livia.conf` from before a version keeps its keys: a new default only
 reaches it by hand (or by deleting the file, which writes the new defaults).
 A section it doesn't have takes the defaults below.

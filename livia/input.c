@@ -250,6 +250,16 @@ void input_pointer_focus(uint32_t time)
 {
     if (livia.grab.mode != GRAB_NONE)
         return; /* The window being dragged doesn't see the pointer. */
+    if (livia.held.surface) {
+        struct wlr_seat_pointer_state *pointer = &livia.seat->pointer_state;
+        if (pointer->button_count > 0 && pointer->focused_surface == livia.held.surface) {
+            if (time)
+                wlr_seat_pointer_notify_motion(livia.seat, time, livia.cursor->x - livia.held.x,
+                                               livia.cursor->y - livia.held.y);
+            return;
+        }
+        livia.held.surface = NULL; /* Let go, or gone. */
+    }
     struct hit hit;
     window_at(livia.cursor->x, livia.cursor->y, &hit);
     if (time)
@@ -524,8 +534,17 @@ static void cursor_button(struct wl_listener *listener, void *data)
                 decoration_press(&hit, event->time_msec);
             return;
         }
+        if (!livia.held.surface && hit.surface && hit.surface == livia.seat->pointer_state.focused_surface) {
+            livia.held.surface = hit.surface;
+            livia.held.x = livia.cursor->x - hit.sx, livia.held.y = livia.cursor->y - hit.sy;
+        }
     }
     wlr_seat_pointer_notify_button(livia.seat, event->time_msec, event->button, event->state);
+    if (livia.held.surface && livia.seat->pointer_state.button_count == 0) {
+        /* The last button up: the pointer goes back to what's under it. */
+        livia.held.surface = NULL;
+        input_pointer_focus(event->time_msec);
+    }
 }
 
 static void cursor_axis(struct wl_listener *listener, void *data)
