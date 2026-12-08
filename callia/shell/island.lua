@@ -24,8 +24,11 @@ local function stop() if timer then timer:stop() timer = nil end end
 -- Open or closed; the player follows the sound only while it's open.
 local function set_open(on)
   expanded.value = on
-  player.showing("island", on)
 end
+
+-- The bars in the compact form dance too, so it samples the sound all along
+-- (nothing builds while it's quiet).
+if mode == "island" then player.showing("island", true) end
 
 -- Opens after the pointer rests a moment, closes a little after it leaves:
 -- passing over it on the way somewhere does nothing.
@@ -75,7 +78,7 @@ local function island()
     open and player.card { id = "island-card", width = open_width, padding = 16, radius = 28,
                            enter = { opacity = 0 }, exit = { opacity = 0 } }
       or Box { id = "island-compact", enter = { opacity = 0 }, exit = { opacity = 0 },
-               animate = { opacity = style.soft }, player.compact { height = compact_height } },
+               animate = { opacity = style.soft }, player.compact { height = compact_height, fill = true } },
   }
 end
 

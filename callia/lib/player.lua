@@ -233,21 +233,64 @@ function player.bars(t)
   end
 end
 
--- The island's compact form: the cover, the title, bars. t: height, width.
+-- The compact form: the cover, the title, bars dancing to the sound. t:
+-- height, width (the title's most), id; pill = true draws its own
+-- container in the cover's colours (the bar's; the island has its own);
+-- fill = true washes it with the cover's colour from the left as the track
+-- goes; cover_click = true makes the cover play and pause, a play mark over
+-- it while paused. Whoever shows it calls player.showing(who, true), or the
+-- bars stand still.
 function player.compact(t)
   if not media.present or not media.title then return nil end
   t = t or {}
   local h = t.height or 34
   local c = player.colors()
-  return Row {
+  local size = h - 10
+  local playing = media.playing
+  local cover = Box {
+    id = (t.id or "compact") .. ":cover", width = size, height = size, radius = style.round(size / 2), clip = true,
+    justify = "center", align = "center", background = c.accent,
+    cursor = t.cover_click and "pointer" or nil,
+    pressed = t.cover_click and style.squeeze(size / 2, 0.9) or nil,
+    animate = { scale = style.quick, radius = style.quick },
+    on_click = t.cover_click and function(button) if button == "left" then media.play_pause() end end or nil,
+    media.art and Image { media.art, width = size, height = size, fit = "cover",
+                          opacity = (t.cover_click and not playing) and 0.45 or 1, animate = { opacity = style.soft } }
+      or Icon { "music_note", size = math.floor(h * 0.4), fill = 1, color = c.on_accent },
+    -- Paused: a play mark over the cover, so clicking it reads as playing again.
+    t.cover_click and not playing and Icon { "play_arrow", id = (t.id or "compact") .. ":paused", size = math.floor(size * 0.6),
+                                             fill = 1, color = media.art and c.ink or c.on_accent,
+                                             enter = { opacity = 0, scale = 0.6 }, exit = { opacity = 0, scale = 0.6 } }
+      or nil,
+  }
+  local content = Row {
+    id = (t.id or "compact") .. ":content", self = "stretch",
     gap = 10, align = "center", height = h, padding = { 0, 14, 0, 5 },
-    media.art and Image { media.art, width = h - 10, height = h - 10, radius = style.round((h - 10) / 2), fit = "cover" }
-      or Box { width = h - 10, height = h - 10, radius = style.round((h - 10) / 2), justify = "center",
-               align = "center", background = c.accent,
-               Icon { "music_note", size = math.floor(h * 0.4), fill = 1, color = c.on_accent } },
-    ui.fade_text(media.title, { id = "compact:title", size = 13, weight = "semibold", color = c.ink,
+    cover,
+    ui.fade_text(media.title, { id = (t.id or "compact") .. ":title", size = 13, weight = "semibold", color = c.ink,
                                 max_width = t.width or 220, wrap = true, max_lines = 1 }),
     player.bars { colors = c },
+  }
+  local fill
+  if t.fill then
+    -- Two parts sharing the width by how far the track is: the played part tinted.
+    local done = progress()
+    fill = Row {
+      id = (t.id or "compact") .. ":fill", self = "stretch",
+      -- Its leading edge round, as the pill's ends are.
+      Box { grow = done, self = "stretch", background = callia.alpha(c.accent, 0.22),
+            radius = { 0, style.round(h / 2), style.round(h / 2), 0 } },
+      Box { grow = 1 - done },
+    }
+  end
+  if not t.pill and not fill then return content end
+  return Box {
+    id = t.id, height = h, clip = true, radius = style.round(h / 2),
+    background = t.pill and c.background or nil,
+    border = t.pill and 1 or 0, border_color = t.pill and callia.alpha(c.ink, 0.08) or nil,
+    animate = { background = style.soft, width = style.slide },
+    fill or nil,
+    content,
   }
 end
 

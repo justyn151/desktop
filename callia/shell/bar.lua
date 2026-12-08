@@ -27,6 +27,7 @@
 -- callia.conf's [bar] (Settings sets them):
 local conf = require "conf"
 local ui = require "ui"
+local player = require "player"
 local height = conf.get("bar", "height", 34)                         -- The bar's own height.
 local workspace_numbers = conf.get("bar", "workspace_numbers", false) -- Each workspace's number in its dot, or plain dots.
 local capsules = conf.get("bar", "layout", "island") == "capsules"   -- One island, or a capsule per group.
@@ -336,38 +337,25 @@ local function battery_chip()
   }
 end
 
--- What's playing, flat in the bar like the chips beside it: play or pause
--- in a ring that fills as the track goes (gently wavy while it plays), in
--- its cover's colour, then the title and artist.
+-- What's playing: the island's compact form as a pill of its own, in its
+-- cover's colours (the cover, the title, bars dancing to the sound), washed
+-- from the left as the track goes. The cover plays and pauses; elsewhere a
+-- click opens the dashboard, a right-click skips, scrolling steps.
+if media_mode == "bar" then player.showing("bar", true) end
+
 local function media_pill()
   if media_mode ~= "bar" or not media.present or not media.title then return nil end
-  local scheme = media.seed and callia.scheme(media.seed)
-  local accent = scheme and scheme.primary or primary
-  local length = media.length
-  local progress = (length and length > 0) and math.min(1, media.position / length) or 0
-  local playing = media.playing
-  local ring = 24
-  return chip {
-    id = "media", gap = 8, padding = { 0, 10, 0, 3 },
-    enter = { opacity = 0 }, exit = { opacity = 0 },
-    animate = { width = style.slide, background = soft, scale = quick, opacity = soft },
+  return Box {
+    id = "media", cursor = "pointer",
+    enter = { opacity = 0, scale = 0.9 }, exit = { opacity = 0, scale = 0.9 },
+    pressed = { scale = 0.97 },
+    animate = { opacity = soft, scale = quick },
     on_click = closing(function(button)
       if button == "right" then media.next() else dashboard("media") end
     end, "dashboard"),
     on_scroll = function(steps) if steps > 0 then media.next() else media.previous() end end,
-    Box {
-      id = "media-ring", width = ring, height = ring, justify = "center", align = "center", cursor = "pointer",
-      on_click = function(button) if button ~= "right" then media.play_pause() end end,
-      Arc { width = ring, height = ring, from = 0, to = math.max(0.02, progress), thickness = 2.5, color = accent,
-            track = callia.alpha(accent, 0.22), amplitude = playing and 0.9 or 0, waves = 7,
-            speed = playing and 0.25 or 0, animate = { to = quick, amplitude = style.slide } },
-      Icon { playing and "pause" or "play_arrow", size = 14, fill = 1, color = accent },
-    },
-    ui.fade_text(media.title, { id = "media:title", raw = true, font = font, weight = 600, size = 13, color = on_surface,
-                                max_width = 200, wrap = true, max_lines = 1 }),
-    media.artist and ui.fade_text(media.artist, { id = "media:artist", raw = true, font = font, size = 12,
-                                                  color = on_variant, max_width = 120, wrap = true, max_lines = 1 })
-      or false,
+    player.compact { id = "media-pill", height = math.max(26, math.min(height - 4, 32)), width = 200,
+                     pill = true, fill = true, cover_click = true },
   }
 end
 
