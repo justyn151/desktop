@@ -16,8 +16,9 @@ with the chevron; notify keeps only its command line. The bar
 draws the wallpaper ([shell/wallpaper.lua](shell/wallpaper.lua)) and serves
 wall's control socket, so `wall --set` changes it, and Super+W opens its
 picker ([shell/wallpapers.lua](shell/wallpapers.lua)), as an accordion of
-strips or a wall of tiles (`[wallpapers] style = accordion | wall` in
-callia.conf, or the buttons at the end of its header). Super+V opens
+strips, a wall of tiles or a stack going back into the screen
+(`[wallpapers] style = accordion | wall | depth` in callia.conf, or the
+buttons at the end of its header). Super+V opens
 the clipboard's history ([shell/clipboard.lua](shell/clipboard.lua)),
 which clip keeps; the component keeps clip's daemon running
 (`clip follow`). The dashboard ([shell/dashboard.lua](shell/dashboard.lua))
@@ -362,7 +363,7 @@ callia ships one app so far, **Settings** (`callia app settings`, or
 - **Wallpaper:** the picker, how the wallpaper meets the screen, how the
   next one comes in (any transition, the subject's or the simple ones,
   and which one), the background around it, the picker's style
-  (accordion or wall) and folders (wall's selection and `wall.conf`; the
+  (accordion, wall or depth) and folders (wall's selection and `wall.conf`; the
   transition and the style in `callia.conf`).
 - **Windows:** gaps, smart gaps, border width and whether borders take the
   wallpaper's colours (`dwl.conf`, which dwl reads again on save).

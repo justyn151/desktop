@@ -1,6 +1,6 @@
 -- The wallpaper picker: Super+W (`callia msg wallpapers toggle`), in one
--- of two styles, callia.conf's [wallpapers] style (the buttons at the end
--- of its header switch it):
+-- of three styles, callia.conf's [wallpapers] style (the buttons at the
+-- end of its header switch it):
 --
 --   accordion  every wallpaper in wall.conf's [browser] directories a thin
 --              strip leaning away; the selected one opens into a card in
@@ -8,15 +8,20 @@
 --   wall       all of them as a wall of tiles in rows of one height, each
 --              at its own shape, scrolling down; for folders too big to
 --              go through a dozen at a time
+--   depth      a stack going back into the screen: the chosen one a large
+--              card in front, the next ones behind it, each smaller, higher
+--              and darker; moving on, the front one flies past and the
+--              stack comes a step closer
 --
 -- The screen behind takes the selected one's colours, blurred and
 -- darkened. The dots above keep the wallpapers of one colour; typing
 -- searches their names (BackSpace erases).
 --
 --   Left, Right                move          Enter, a click on the chosen one   apply
---   Up, Down                   accordion: colour; wall: the row above, below
+--   Up, Down                   accordion: colour; wall: the row above, below;
+--                              depth: deeper into the stack, back out
 --   Tab, Shift+Tab             colour        Home, End                          first, last
---   the wheel                  accordion: move; wall: scroll
+--   the wheel                  accordion, depth: move; wall: scroll
 --   Page Up, Page Down         wall: a screenful of rows
 --   Escape                     clear the search, then close
 
@@ -41,11 +46,13 @@ local slide = style.slide
 local soft = style.soft
 
 local icons = { search = "search", close = "close", check = "check", image = "image",
-                accordion = "view_carousel", wall = "grid_view" }
+                accordion = "view_carousel", wall = "grid_view", depth = "stacks" }
 
--- The style, accordion or wall.
+-- The style: accordion, wall or depth.
+local styles = { accordion = true, wall = true, depth = true }
 local function picker_style()
-  return conf.get("wallpapers", "style", "accordion") == "wall" and "wall" or "accordion"
+  local name = conf.get("wallpapers", "style", "accordion")
+  return styles[name] and name or "accordion"
 end
 
 -- The colour dots: a wallpaper belongs to the one nearest its hue. Each
@@ -278,8 +285,12 @@ local function on_key(key, mods, text)
   elseif key == "End" then move(math.huge)
   elseif key == "Tab" then cycle_colour(1)
   elseif key == "ISO_Left_Tab" then cycle_colour(-1)
-  elseif key == "Up" then if picker_style() == "wall" then move_rows(-1) else cycle_colour(-1) end
-  elseif key == "Down" then if picker_style() == "wall" then move_rows(1) else cycle_colour(1) end
+  elseif key == "Up" then
+    local now = picker_style()
+    if now == "wall" then move_rows(-1) elseif now == "depth" then move(1) else cycle_colour(-1) end
+  elseif key == "Down" then
+    local now = picker_style()
+    if now == "wall" then move_rows(1) elseif now == "depth" then move(-1) else cycle_colour(1) end
   elseif key == "Page_Up" and picker_style() == "wall" then move_rows(-wall_page())
   elseif key == "Page_Down" and picker_style() == "wall" then move_rows(wall_page())
   elseif key == "Return" then apply(matches()[selected.value])
@@ -425,6 +436,92 @@ local function wall()
   }
 end
 
+-- The depth: the chosen card in front and depth_back behind it, each a
+-- step smaller, higher and darker. The one before the chosen is drawn too,
+-- past the front and gone, so moving on it flies out; the last behind is
+-- clear, so the next to come fades in. Every card is keyed by its path, so
+-- a move springs each to its new place.
+local depth_back = 6
+local depth_step = 0.88 -- Each card behind, this much of the one before.
+
+local function depth_size()
+  wall_size() -- Notes the screen's size while building.
+  -- Half the screen's width, as long as the stack (the card and four
+  -- steps above it) leaves the header and the caption room.
+  local width = math.floor(math.min(seen_w * 0.5, 900, (seen_h - 250) / (9 / 16 * 1.56)))
+  return width, math.floor(width * 9 / 16)
+end
+
+local function depth_card(w, index, k, cw, ch, rise)
+  local front = k == 0
+  local scale, y = 1, 0
+  if k > 0 then
+    scale = depth_step ^ k
+    for i = 1, k do y = y - rise * depth_step ^ (i - 1) end
+  elseif k < 0 then
+    scale, y = 1.18, ch * 0.9
+  end
+  y = y + rise * 2 -- The front one at the foot of the box, the stack rising above it.
+  local thumb = wallpaper.thumbnail(w.path)
+  return Box {
+    id = "depth:" .. w.path, width = cw, height = ch,
+    radius = style.round(front and 26 or 22), clip = true, background = container,
+    translate_y = y, scale = scale,
+    opacity = (k < 0 or k == depth_back) and 0 or 1,
+    border = front and 2 or 0, border_color = callia.alpha(on_surface, 0.85),
+    shadow = front and style.shadow_high or style.shadow,
+    cursor = k >= 0 and "pointer" or nil,
+    on_click = k >= 0 and function()
+      if front then apply(w) else selected.value = index end
+    end or nil,
+    enter = { opacity = 0 },
+    exit = { opacity = 0 },
+    -- The one flying past goes quickly, so it doesn't veil the new front one.
+    animate = { translate_y = slide, scale = slide, border = soft, radius = slide,
+                opacity = k < 0 and ease { duration = 0.16, curve = "out" } or soft },
+    thumb and Image { thumb, self = "stretch", fit = "cover", enter = { opacity = 0 }, animate = { opacity = soft } }
+      or Icon { icons.image, size = 40, color = on_variant },
+    -- Behind: darker the further back.
+    Box { self = "stretch", background = callia.alpha("#000000", k > 0 and math.min(0.62, 0.13 * k) or 0),
+          animate = { background = soft } },
+    front and w.path == wallpaper.path and Column {
+      self = "stretch", padding = 14, align = "start", justify = "start",
+      Row {
+        height = 30, radius = style.round(15), padding = { 0, 12 }, gap = 6, align = "center",
+        background = style.inverse,
+        enter = { opacity = 0, scale = 0.8 }, animate = { opacity = soft, scale = style.slide },
+        Icon { icons.check, size = 15, weight = 600, color = style.on_inverse },
+        Text { "Current", font = font .. ":semibold", size = 12, color = style.on_inverse },
+      },
+    } or nil,
+  }
+end
+
+local function depth()
+  local list = matches()
+  local cw, ch = depth_size()
+  local rise = math.floor(ch * 0.14)
+  local height = ch + rise * 4
+  if #list == 0 then return none(height) end
+  local at = math.max(1, math.min(#list, selected.value))
+  local cards = {}
+  -- Back to front, so the front is drawn last; the one flying past after it.
+  for k = depth_back, -1, -1 do
+    local w = list[at + k]
+    if w then cards[#cards + 1] = depth_card(w, at + k, k, cw, ch, rise) end
+  end
+  return Box {
+    id = "depth", width = math.floor(cw * 1.2), height = height,
+    justify = "center", align = "center",
+    on_click = function() end, -- A click beside the cards doesn't close the picker.
+    on_scroll = function(down, right)
+      local by = (down ~= 0 and down) or right or 0
+      if by ~= 0 then move(by > 0 and 1 or -1) end
+    end,
+    cards,
+  }
+end
+
 -- A colour dot: a circle, or a cookie ringed when it's the filter.
 local function dot(d)
   local on = colour.value == d[1]
@@ -474,7 +571,7 @@ local function controls()
     Box { width = 1, height = 22, background = callia.alpha(on_surface, 0.12) },
     Row { gap = 4, row },
     Box { width = 1, height = 22, background = callia.alpha(on_surface, 0.12) },
-    Row { gap = 2, style_button("accordion", "Accordion"), style_button("wall", "Wall") },
+    Row { gap = 2, style_button("accordion", "Accordion"), style_button("wall", "Wall"), style_button("depth", "Depth") },
   }
 end
 
@@ -530,7 +627,10 @@ return Layer {
       align = "center", gap = 26,
       enter = modal.enter, exit = modal.exit, animate = modal.animate,
       controls,
-      function() return picker_style() == "wall" and wall() or accordion() end,
+      function()
+        local now = picker_style()
+        return now == "wall" and wall() or now == "depth" and depth() or accordion()
+      end,
       caption,
     },
   },
