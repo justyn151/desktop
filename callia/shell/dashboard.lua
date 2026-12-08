@@ -410,7 +410,7 @@ local function body()
     return Column {
       id = "page:main", gap = 14, self = "stretch",
       enter = { opacity = 0, translate_x = -40 }, exit = { opacity = 0, translate_x = -40 },
-      animate = { opacity = ease { duration = 0.18, curve = "out" }, translate_x = style.slide },
+      animate = { opacity = style.fade, translate_x = style.slide },
       header, tiles, sliders, media_card,
     }
   end
@@ -418,7 +418,7 @@ local function body()
   return Column {
     id = "page:" .. p, self = "stretch",
     enter = { opacity = 0, translate_x = 60 }, exit = { opacity = 0, translate_x = 60 },
-    animate = { opacity = ease { duration = 0.18, curve = "out" }, translate_x = style.slide },
+    animate = { opacity = style.fade, translate_x = style.slide },
     build(),
   }
 end
@@ -459,7 +459,9 @@ return Layer {
     padding = function() return floating() and { 0, 6, 6, 0 } or { 6, 6, 0, 0 } end,
     on_click = close,
     cursor = "default",
-    Column {
+    Column(ui.motion("panel", {
+      origin = function() return origin.value end, bottom = floating,
+    }, {
       id = "card",
       width = width, padding = pad, gap = 10, radius = style.round(32),
       align = "start", -- While it's narrower than its content, the content's corner shows.
@@ -469,37 +471,15 @@ return Layer {
       border = 1, border_color = style.outline, shadow = style.shadow_high,
       clip = true,
       on_click = function() end,
-      -- Grows out of the chip that opened it and shrinks back into it
-      -- (Material's container transform); out of the bar's corner when
-      -- nothing said where it came from.
-      origin_x = 1, origin_y = function() return floating() and 1 or 0 end,
-      enter = function()
-        local at = floating() and { right = 6, bottom = 6 } or { right = 6, top = 6 }
-        return ui.grow_from(origin.value, at)
-               or { opacity = 0, scale = 0.88, translate_y = floating() and 16 or -16 }
-      end,
-      exit = function()
-        local at = floating() and { right = 6, bottom = 6 } or { right = 6, top = 6 }
-        return ui.grow_from(origin.value, at, true)
-               or { opacity = 0, scale = 0.92, translate_y = floating() and 12 or -12 }
-      end,
-      animate = {
-        -- Going out it fades, gone by the time it's small; coming in from a
-        -- chip it's opaque from the start.
-        opacity = ease { duration = 0.22, curve = "in" },
-        scale = style.slide, translate_x = style.slide, translate_y = style.slide,
-        width = style.slide, radius = style.slide,
-        height = spring { stiffness = 380, damping = 36 },
-      },
       -- The content at its own width, so it doesn't reflow as the card
       -- grows: the card clips it, and it fades in.
       Column {
         id = "content", width = width - 2 * pad, gap = 10,
         enter = { opacity = 0 }, exit = { opacity = 0 },
-        animate = { opacity = ease { duration = 0.18, curve = "out" } },
+        animate = { opacity = style.fade },
         body,
         footer,
       },
-    },
+    })),
   },
 }

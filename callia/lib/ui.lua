@@ -34,6 +34,7 @@
 --   ui.split_button { "Label", icon, on_click, open, items, kind, id }   a main action and a menu of the others
 --   ui.toolbar { ...buttons }                        a pill of buttons for a header
 --   ui.pair(row, row)                               two short rows side by side in a ui.section
+--   ui.motion(kind, options, card)                 how a surface opens and closes: panel, modal, transient
 --   ui.from(id), ui.origin(...), ui.grow_from(origin, at, leaving)   a panel growing out of what opened it
 --   ui.sheet { title, side, width, on_close, ...children }   a side panel over a scrim
 --   ui.keys { ["ctrl+q"] = quit, Escape = close }   shortcuts, as an on_key
@@ -1303,6 +1304,91 @@ function ui.grow_from(o, at, leaving)
     translate_x = at.left and (o.x - at.left) or (at.right - o.right),
     translate_y = at.bottom and (at.bottom - o.bottom) or (o.y - (at.top or 0)),
   }
+end
+
+-- The motion a surface opens and closes with, one of a few kinds, so every
+-- surface of a kind moves the same way (1.6.2). ui.motion(kind, options,
+-- props) fills props (a card's table) with enter, exit, animate, origin_x and
+-- origin_y, keeping what props sets itself (its own animate entries are
+-- added to the kind's). An option can be a function, read when it opens.
+--   "panel": dropped from the bar; grows out of what opened it and shrinks
+--     back into it (ui.grow_from). origin: the opener's place (ui.origin's,
+--     nil for none: then it grows out of the bar's corner); bottom: true when
+--     the bar is at the bottom; side: "right" (default) or "left"; inset: the
+--     card's gap from the corner (6).
+--   "modal": in the middle of the screen (the launcher, the switcher, a
+--     dialog); scales and fades in place. rise: how far it moves up as it
+--     comes (0; negative for down).
+--   "transient": comes in from an edge and goes back out (cards, the OSD).
+--     edge: "right" (default), "left", "top" or "bottom"; distance (90).
+--   ui.menu and tooltips are the fourth kind, built in.
+local function read(v) if type(v) == "function" then return v() end return v end
+local motions = {}
+function motions.panel(o)
+  local inset = o.inset or 6
+  local function at()
+    local bottom = read(o.bottom)
+    local corner = { bottom = bottom and inset or nil, top = not bottom and inset or nil }
+    if o.side == "left" then corner.left = inset else corner.right = inset end
+    return corner
+  end
+  local function fallback(leaving)
+    local bottom = read(o.bottom)
+    local reach = leaving and 10 or 14
+    return { opacity = 0, scale = leaving and 0.92 or 0.88, translate_y = bottom and reach or -reach }
+  end
+  return {
+    origin_x = o.side == "left" and 0 or 1,
+    origin_y = function() return read(o.bottom) and 1 or 0 end,
+    enter = function() return ui.grow_from(read(o.origin), at()) or fallback(false) end,
+    exit = function() return ui.grow_from(read(o.origin), at(), true) or fallback(true) end,
+    -- Going out it fades late, gone by the time it's small; coming in from
+    -- something it's opaque from the start.
+    animate = { opacity = style.fade_late, scale = style.slide, translate_x = style.slide, translate_y = style.slide,
+                width = style.slide, height = style.slide, radius = style.slide },
+  }
+end
+function motions.modal(o)
+  local rise = o.rise or 0
+  return {
+    origin_x = 0.5, origin_y = 0.5,
+    enter = function() return { opacity = 0, scale = 0.92, translate_y = read(rise) } end,
+    exit = function() return { opacity = 0, scale = 0.95, translate_y = read(rise) * 0.6 } end,
+    animate = { opacity = style.fade, scale = style.slide, translate_y = style.slide, height = style.slide },
+  }
+end
+function motions.transient(o)
+  local function away(leaving)
+    local edge, distance = read(o.edge) or "right", o.distance or 90
+    local t = { opacity = 0, scale = 0.94 }
+    if edge == "right" or edge == "left" then t.translate_x = edge == "right" and distance or -distance
+    else t.translate_y = edge == "bottom" and distance or -distance end
+    if leaving then t.scale = 0.96 end
+    return t
+  end
+  return {
+    enter = function() return away(false) end,
+    exit = function() return away(true) end,
+    animate = { opacity = style.fade, scale = style.slide, translate_x = style.slide, translate_y = style.slide },
+  }
+end
+function ui.motion(kind, options, props)
+  props = props or {}
+  local m = assert(motions[kind], "ui.motion: no kind " .. tostring(kind))(options or {})
+  for key, value in pairs(m) do
+    if key == "animate" then
+      local merged = {}
+      for k, v in pairs(value) do merged[k] = v end
+      for k, v in pairs(props.animate or {}) do merged[k] = v end
+      props.animate = merged
+    elseif props[key] == nil then
+      props[key] = value
+    end
+  end
+  if not style.animation.opening and kind == "panel" then
+    props.enter, props.exit = { opacity = 0 }, { opacity = 0 }
+  end
+  return props
 end
 
 -- A side sheet: a panel along the side (right, or left) of a full-screen

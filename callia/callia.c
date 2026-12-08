@@ -4329,6 +4329,34 @@ static int check_files(int count, char **paths)
                 }
                 c += 1 + digits;
             }
+            /* A spring or a timed ease written in a component: the style's
+               tokens (style.quick, style.slide, style.soft, style.fade)
+               follow the Animation page's speed and springiness. A linear
+               ease (a spinner) and one timed by a variable are left. */
+            if (!strstr(paths[f], "lib/")) {
+                const char *spring_at = strstr(line, "spring {");
+                if (!spring_at)
+                    spring_at = strstr(line, "spring{");
+                const char *ease_at = strstr(line, "ease {");
+                if (!ease_at)
+                    ease_at = strstr(line, "ease{");
+                bool timed = false;
+                if (ease_at && !strstr(ease_at, "linear")) {
+                    const char *d = strstr(ease_at, "duration");
+                    if (d) {
+                        d += strcspn(d, "=");
+                        d += *d == '=';
+                        d += strspn(d, " ");
+                        timed = isdigit((unsigned char)*d) || *d == '.';
+                    }
+                }
+                if (spring_at || timed) {
+                    printf("%s:%d: a %s written out: use style's motion (style.quick, style.slide, style.soft, "
+                           "style.fade) or ui.motion, so the Animation page's speed and springiness reach it\n",
+                           paths[f], number, spring_at ? "spring" : "timed ease");
+                    ++found;
+                }
+            }
             for (const char *c = line; (c = strstr(c, "theme."));) {
                 bool word_start = c == line || !(isalnum((unsigned char)c[-1]) || c[-1] == '_');
                 const char *name = c + 6;

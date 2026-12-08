@@ -234,7 +234,7 @@ local function notifications_chip()
   return chip {
     id = "notifications",
     on_click = closing(function(button)
-      if button == "left" then callia.send("history", "toggle") else notifications.toggle_dnd() end
+      if button == "left" then callia.send("history", "toggle", ui.from("notifications")) else notifications.toggle_dnd() end
     end, "history"),
     Box {
       Icon { notifications.dnd and icons.bell_off or icons.bell, size = 16, fill = 1,

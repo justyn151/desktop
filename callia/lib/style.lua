@@ -113,6 +113,9 @@ style.quick = style.motion.fast_spatial    -- Presses, small moves.
 style.slide = style.motion.default_spatial -- Surfaces coming and going.
 style.soft = style.motion.default_effects  -- Colours.
 style.morph = style.animation.morph and style.motion.default_spatial or false -- Shapes: they jump when it's off.
+style.fade = ease { duration = 0.2, curve = "out" } -- Opacity: things appearing and going.
+style.fade_late = ease { duration = 0.22, curve = "in" } -- Opacity that holds, then goes: a panel shrinking away.
+style.spin = ease { duration = 1, curve = "linear" } -- A spinner's turn, at a steady pace.
 
 -- A list's or grid's items coming in one after another: give the i-th
 -- enter = style.stagger_from and animate = style.stagger(i), or

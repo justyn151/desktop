@@ -335,7 +335,7 @@ local function tab_bar()
         Icon { t.icon, size = 15, fill = on and 1 or 0, animate = { fill = style.soft, color = soft },
                color = on and on_primary or on_variant },
         Text { t.label, font = font .. ":semibold", size = 12, color = on and on_primary or on_variant,
-               animate = { color = ease { duration = 0.3, curve = "in-out" } } },
+               animate = { color = style.soft } },
       },
     }
   end
@@ -383,13 +383,6 @@ local function on_key(key, mods)
   return false
 end
 
-local function from_origin(leaving)
-  local floating = compositor.mode() == "floating"
-  local at = floating and { right = 6, bottom = 6 } or { right = 6, top = 6 }
-  return ui.grow_from(origin.value, at, leaving)
-         or { opacity = 0, scale = 0.9, translate_y = floating and 12 or -12 }
-end
-
 return Layer {
   layer = "overlay",
   anchor = "fill",
@@ -408,7 +401,9 @@ return Layer {
     padding = function() return compositor.mode() == "floating" and { 0, 6, 6, 0 } or { 6, 6, 0, 0 } end,
     on_click = close,
     cursor = "default",
-    Column {
+    Column(ui.motion("panel", {
+      origin = function() return origin.value end, bottom = function() return compositor.mode() == "floating" end,
+    }, {
       id = "card",
       width = width, padding = pad, gap = 14, radius = style.round(28),
       align = "start", -- While it's narrower than its content, the content's corner shows.
@@ -417,29 +412,16 @@ return Layer {
       shadow = style.shadow_high,
       clip = true,
       on_click = function() end, -- Clicks on the card stay on it.
-      -- Grows out of the chip that opened it and shrinks back into it
-      -- (Material's container transform); from the bar's corner when it
-      -- wasn't a chip; a fade with reduced motion.
-      origin_x = 1, origin_y = function() return compositor.mode() == "floating" and 1 or 0 end,
-      enter = function() return from_origin() end,
-      exit = function() return from_origin(true) end,
-      animate = {
-        -- Going out it fades, gone by the time it's small; coming in from
-        -- a chip it's opaque from the start.
-        opacity = ease { duration = 0.22, curve = "in" },
-        scale = style.slide, translate_x = style.slide, translate_y = style.slide,
-        width = style.slide, height = style.slide, radius = style.slide,
-      },
       -- The content at its own width, so it doesn't reflow as the card grows:
       -- the card clips it, and it fades in.
       Column {
         width = width - 2 * pad, gap = 14,
         enter = { opacity = 0 }, exit = { opacity = 0 },
-        animate = { opacity = ease { duration = 0.18, curve = "out" } },
+        animate = { opacity = style.fade },
         header,
         tab_bar,
         body,
       },
-    },
+    })),
   },
 }

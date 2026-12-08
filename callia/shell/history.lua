@@ -9,6 +9,7 @@
 -- clears the lot. A click outside or Escape closes it; once clicked it
 -- takes keys: Escape closes, D toggles do not disturb, Delete clears.
 
+local ui = require "ui"
 local font = style.font
 local width = 400       -- The card.
 local pad = 16
@@ -55,6 +56,7 @@ local function glyph_for(name)
 end
 
 local open = state(false)
+local origin = state(nil) -- Where it opened from (ui.origin), to grow out of it and back.
 
 local function set_open(on)
   open.value = on
@@ -62,7 +64,9 @@ local function set_open(on)
 end
 
 -- `callia msg history dnd on` (or off): do not disturb, as Settings sets it.
-callia.on_message(function(what, value)
+callia.on_message(function(what, ...)
+  local value = ...
+  if (what == "toggle" and not open.value) or what == "show" then origin.value = ui.origin(...) end
   if what == "toggle" then set_open(not open.value)
   elseif what == "show" then set_open(true)
   elseif what == "hide" then set_open(false)
@@ -328,29 +332,24 @@ return Layer {
     padding = function() return compositor.mode() == "floating" and { 0, 6, 6, 0 } or { 6, 6, 0, 0 } end,
     on_click = function() set_open(false) end,
     cursor = "default",
-    Column {
-      id = "card",
+    Column(ui.motion("panel", {
+      origin = function() return origin.value end,
+      bottom = function() return compositor.mode() == "floating" end,
+    }, {
+      id = "card", align = "start", -- While it grows, the content's corner shows.
       width = width, padding = pad, gap = 12, radius = style.round(28),
       background = surface,
       border = 1, border_color = style.outline,
       shadow = style.shadow_high,
       clip = true,
       on_click = function() end,
-      origin_x = 1, origin_y = function() return compositor.mode() == "floating" and 1 or 0 end,
-      enter = function()
-        return { opacity = 0, scale = 0.9, translate_y = compositor.mode() == "floating" and 12 or -12 }
-      end,
-      exit = function()
-        return { opacity = 0, scale = 0.92, translate_y = compositor.mode() == "floating" and 10 or -10 }
-      end,
-      animate = {
-        opacity = ease { duration = 0.22, curve = "out" },
-        scale = spring { stiffness = 340, damping = 28 },
-        translate_y = spring { stiffness = 340, damping = 28 },
-        height = spring { stiffness = 380, damping = 36 },
+      -- The content at its own width, so it doesn't reflow as the card grows.
+      Column {
+        id = "content", width = width - 2 * pad, gap = 12, align = "stretch",
+        enter = { opacity = 0 }, exit = { opacity = 0 }, animate = { opacity = style.fade },
+        header,
+        body,
       },
-      header,
-      body,
-    },
+    })),
   },
 }
