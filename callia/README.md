@@ -424,10 +424,11 @@ right-click), flipped or slid to stay on screen. `passive = true` makes it
 only shown, as a tooltip: it takes no keyboard and no grab, the pointer
 goes through it, and a press outside it isn't spent closing it. It grows and shrinks with
 what's in it, plays its `enter` and `exit`, and its widgets' handlers and
-hover work as anywhere else. A click outside it, Escape, or the compositor
-calls `on_close(why)` (`"outside"`, `"escape"`); it stays until the state
-says otherwise. A press outside only closes it, so pressing what opened it
-again doesn't open it again. While it's open its surface has the keyboard.
+hover work as anywhere else. A click outside it, scrolling outside it,
+Escape, or the compositor calls `on_close(why)` (`"outside"`, `"scroll"`,
+`"escape"`); it stays until the state says otherwise. A press or a scroll
+outside only closes it, so pressing what opened it again doesn't open it
+again, and a list doesn't carry its button away from under it. While it's open its surface has the keyboard.
 One at a time on a surface; a Popup inside a Popup isn't shown.
 
 A long list goes in a `Scroll` of items, which builds only the rows near

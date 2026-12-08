@@ -2480,6 +2480,10 @@ static void pointer_frame(void *data, struct wl_pointer *pointer)
     callia.pointer.discrete = callia.pointer.stopped = false;
     callia.pointer.pixels[0] = callia.pointer.pixels[1] = 0;
     struct surface *surface = callia.pointer.focus;
+    /* Scrolling outside an open popup closes it, and scrolls nothing: the
+       popup is placed by its button, which a Scroll would carry away. */
+    if ((steps[0] || steps[1] || pixels != 0) && popups_dismiss(surface, "scroll"))
+        return;
     if (!surface || !surface->component->script)
         return;
     Node *path[MAX_PATH];
