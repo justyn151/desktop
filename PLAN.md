@@ -374,7 +374,7 @@ The desktop shell, after Quickshell. Today every surface on the edge of the scre
 | 1.6.2 | Consistency: every surface opens from what opened it and closes back into it, menus close animated, the same keys and clicks everywhere | Planned (asked 2026-12-08) |
 | 1.7 | Desktop widgets and their editor, on the lock screen too | Planned |
 | 1.7.1 | The bar and the dock apart (floating): the dock for the launcher, pinned and running apps, its showing (always, hidden while covered, auto-hide), its shape (pill or full width) and edge all settings | Planned (asked 2026-12-08) |
-| 1.7.2 | The bar and the dock arranged: the bar on any edge, modules placed and grouped by dragging in edit mode or in Settings, more styling options | Planned (asked 2026-12-08) |
+| 1.7.2 | The bar and the dock arranged: the bar's style (island, floating, or latch: against the edge with inward-curving corners), on any edge, modules placed and grouped by dragging in edit mode or in Settings, more styling options | Planned (asked 2026-12-08) |
 | 1.8 | Blur behind callia's surfaces, with livia | Planned |
 | 2.0 | The existing C apps ported to callia's toolkit: the mixer, blue and net as windows, then view, files, page and mark | Decided, after 1.0 |
 

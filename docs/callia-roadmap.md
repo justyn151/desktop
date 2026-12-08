@@ -598,14 +598,19 @@ The dock, everything a setting (Settings, Bar and dock):
 ### 1.7.2: The bar and the dock, arranged (asked 2026-12-08)
 
 On 1.7's edit mode and 1.7.1's split. Where things are, decided by the user:
+- **The bar's style, one of three** (asked 2026-12-08, with a screenshot of the latched look as the reference):
+  - *island:* today's default, one island along the edge with a gap from it.
+  - *floating:* today's `capsules` under a clearer name (the workspaces, the clock and the status apart, the wallpaper between them). `layout = capsules` keeps working as the old name for it.
+  - *latch:* the bar against the edge, the full width, no gap. Where its inner edge meets the screen's sides, the corners curve inward (concave fillets in the bar's colour), so the bar seems to grow out of the edge. Optionally the screen's other corners are rounded the same way, so the desktop looks framed. On a side edge (below) it latches the same way, the fillets at its top and bottom ends. Grouping (capsules of modules) shows as sections inside the latched bar rather than separate pills.
+  - Each style keeps its own options: the island's and floating's gap and corner radius, latch's fillet radius and screen corners on or off. Switching style animates: the bar's ends morph between the island's round ones and latch's fillets.
 - **The bar on any edge:** top, bottom, left or right (floating mode; tiling keeps the top for now). On a side the bar is a column: the workspaces stack, the clock stacks its hours over its minutes, and a module without a vertical form shows its compact one.
 - **Modules:** each piece of the bar (workspaces, clock, media, tray, Wi-Fi, Bluetooth, volume, battery, the bell, and what comes later) is a module, placed in the start, centre or end section, in an order.
 - **Grouping:** modules side by side in one capsule, or each in its own. 1.6's capsules layout becomes a case of this: which modules share a capsule is the user's.
 - **Live edit**, as on the desktop (1.7's Super + E): the bar and the dock show handles; modules drag between sections and capsules, onto each other to group, or off to remove; a side sheet adds modules and holds the chosen module's own options (the battery's percentage, the clock's seconds, ...); the whole bar drags to another edge. The dock's pinned apps reorder the same way.
 - **Settings has it too**, as a list you can use with the keyboard: the bar's Layout page shows the sections and their modules, with buttons to move, group and remove.
-- **More styling options:** for the bar, its thickness, gap from the edge (or attached to it), corner radius, background (solid, glass, none), module spacing and icon size. For the dock, its icon size, gap from the edge, background, and whether running apps show a dot or a line.
+- **More styling options:** for the bar, its thickness, gap from the edge (island and floating), corner radius, background (solid, glass, none), module spacing and icon size. For the dock, its icon size, gap from the edge, background, and whether running apps show a dot or a line.
 - **Stored** as one line per section (`[bar] start = workspaces`, `centre = media clock`, `end = tray (network bluetooth volume battery) bell`, the brackets a capsule), so it can be written by hand too.
-- **Done when:** a layout made by dragging (the bar on the left, Wi-Fi and Bluetooth in a capsule of their own, the clock at the end) looks the same in Settings' list, in callia.conf, and after a restart.
+- **Done when:** a layout made by dragging (the bar on the left, latched, Wi-Fi and Bluetooth in a capsule of their own, the clock at the end) looks the same in Settings' list, in callia.conf, and after a restart; and each of island, floating and latch works on every edge.
 
 ### 1.8: Glass, blur and the overview, with livia
 
