@@ -660,10 +660,10 @@ local function style_panel()
   local mode = conf.get("style", "mode", "dark")
   return {
     ui.section { "Look", icon = "palette",
-      ui.row { id = "style:mode", title = "Mode", leading = "contrast", trailing = ui.segmented {
+      stacked("style:mode", "Mode", ui.segmented {
         id = "mode", small = true, value = mode,
-        options = { { "dark", "Dark" }, { "light", "Light" }, { "auto", "Auto" } },
-        on_change = function(v) set_style("mode", v) end } },
+        options = { { "dark", "Dark", "dark_mode" }, { "light", "Light", "light_mode" }, { "auto", "Auto", "brightness_6" } },
+        on_change = function(v) set_style("mode", v) end }),
       ui.row { id = "style:glass", title = "Frosted glass", subtitle = "Behind the bar",
                leading = "blur_on", trailing = ui.switch { id = "glass", on = theme.glass,
                on_change = function(on) set_style("glass", tostring(on)) end } },
@@ -709,7 +709,7 @@ local function panel(g, output)
       Icon { head[2], size = 24, color = style.primary },
       ui.text(head[1], { size = 22, weight = "bold", grow = 1 }),
       ui.icon_button { "close", id = "panel:close", size = 36, on_click = function() tab.value = nil end } },
-    ui.text(head[3], { size = 13, color = style.on_variant, wrap = true }),
+    ui.text(head[3], { size = 13, color = style.on_variant, wrap = true, max_width = PANEL - 36 }),
     scrolls and Scroll { grow = 1, height = 0, self = "stretch", Column(content) } or Column(content),
   }
 end

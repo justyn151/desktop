@@ -228,31 +228,43 @@ function layout.uses(on)
   end
 end
 
--- The colours for a widget at x, y, w by h in the area (layout.rect's), from
--- the wallpaper under it: a scheme seeded with that part's colour, dark
--- where the wallpaper is dark there, so its ink always stands out. With no
--- wallpaper, the theme's. busy: how much the wallpaper varies there, 0 to 1.
+-- The widgets' colours, one scheme for all of them on an output: seeded
+-- with the colour of the wallpaper under them all, dark where it's dark
+-- there. Each widget also gets how its own part of the wallpaper looks:
+-- busy (how much it varies, 0 to 1) and clash (its own part is light under
+-- light ink or dark under dark), for those drawn straight on the wallpaper
+-- to put a soft card under themselves. With no wallpaper, the theme's.
 local schemes, scheme_count = {}, 0
-function layout.colors(x, y, w, h)
-  local s = screen.output_width and wallpaper.sample((screen.x or 0) + x, (screen.y or 0) + y, w, h,
-                                                     screen.output_width, screen.output_height)
-  if not s then
+local function sample(x, y, w, h)
+  return screen.output_width and wallpaper.sample((screen.x or 0) + x, (screen.y or 0) + y, w, h,
+                                                  screen.output_width, screen.output_height)
+end
+function layout.colors(g, item)
+  local x0, y0, x1, y1 = math.huge, math.huge, 0, 0
+  for _, other in ipairs(layout.on_output(layout.items(), screen.name or "")) do
+    local x, y, w, h = layout.rect(g, other)
+    x0, y0, x1, y1 = math.min(x0, x), math.min(y0, y), math.max(x1, x + w), math.max(y1, y + h)
+  end
+  local own = sample(layout.rect(g, item))
+  local all = x1 > x0 and sample(x0, y0, x1 - x0, y1 - y0) or own -- A preview, on no output.
+  if not all or not own then
     return { ink = style.on_surface, muted = style.on_variant, accent = style.primary, on_accent = style.on_primary,
              container = style.primary_container, on_container = style.on_primary_container,
-             card = style.container_low, track = style.secondary_container, busy = 0, dark = theme.mode == "dark" }
+             card = style.container_low, track = style.secondary_container, busy = 0, clash = false,
+             dark = theme.mode == "dark" }
   end
-  local dark = s.luma < 0.55
-  local key = s.color .. (dark and ":dark" or ":light")
+  local dark = all.luma < 0.55
+  local key = all.color .. (dark and ":dark" or ":light")
   local scheme = schemes[key]
   if not scheme then
     if scheme_count > 64 then schemes, scheme_count = {}, 0 end
-    scheme = callia.scheme(s.color, dark)
+    scheme = callia.scheme(all.color, dark)
     schemes[key], scheme_count = scheme, scheme_count + 1
   end
   return { ink = scheme.on_surface, muted = scheme.on_surface_variant, accent = scheme.primary,
            on_accent = scheme.on_primary, container = scheme.primary_container,
            on_container = scheme.on_primary_container, card = scheme.surface_container,
-           track = scheme.secondary_container, busy = s.busy, dark = dark }
+           track = scheme.secondary_container, busy = own.busy, clash = (own.luma < 0.5) ~= dark, dark = dark }
 end
 
 -- A widget drawn: its card (or none, for those drawn straight on the
@@ -266,7 +278,7 @@ function layout.card(t)
   local framed = k.frame ~= false or t.framed
   local pad = (k.bleed or not framed) and 0 or 14
   local cells = t.cells or item
-  local c = layout.colors(layout.rect(t.g, item))
+  local c = layout.colors(t.g, item)
   local card = {
     id = "w:" .. item.id, self = "start", width = t.w, height = t.h, radius = style.round(26), clip = true,
     background = framed and callia.alpha(c.card, k.frame == false and 0.5 or 0.86) or nil,

@@ -11,7 +11,8 @@
 --                       (every option's value, as default's type), t.id,
 --                       t.c its colours, from the wallpaper under it (ink,
 --                       muted, accent, on_accent, container, on_container,
---                       card, track; busy, how busy the wallpaper is there)
+--                       card, track; busy, how busy the wallpaper is there;
+--                       clash, whether its ink would sink into it there)
 --   frame               false: drawn straight on the wallpaper, no card
 --   uses(on)            called by the desktop as the first one is placed and
 --                       the last one goes (what it samples or polls)
@@ -59,13 +60,13 @@ kind("clock", {
   build = function(t)
     local o, c = t.options, t.c
     local date = o.date and t.h >= 2
-    local busy = c.busy > 0.3
+    local busy = c.busy > 0.3 or c.clash
     local pad_y, pad_x = busy and 12 or 0, busy and 20 or 8
     -- The digits' widths in em (condensed), the colon narrower, seconds small.
     local units = 4 * 0.54 + 0.3 + (o.seconds and 0.06 + 2 * 0.54 * 0.42 or 0)
     local pill = date and math.max(14, math.floor(math.min(t.height, t.width / 3) * 0.12)) or 0
-    local below = date and pill * 1.4 + 12 + 6 or 0
-    local size = math.floor(math.min((t.height - 2 * pad_y - below) / 1.24, (t.width - 2 * pad_x) / units))
+    local below = date and pill * 1.5 + 12 + 6 or 0
+    local size = math.floor(math.min((t.height - 2 * pad_y - below) / 1.32, (t.width - 2 * pad_x) / units))
     local function digits(text, id, color, scale)
       return ui.roll { text, id = t.id .. ":" .. id, size = math.floor(size * (scale or 1)), weight = DIGITS.weight,
                        stretch = DIGITS.stretch, round = DIGITS.round, color = color }
@@ -73,7 +74,7 @@ kind("clock", {
     local time = Row {
       gap = 0, align = "end",
       digits(clock.format(o.hours == "12" and "%-I" or "%H"), "h", c.accent),
-      Text { ":", size = size, weight = DIGITS.weight, stretch = DIGITS.stretch, color = c.muted, opacity = 0.7 },
+      Text { ":", font = style.font, size = size, weight = DIGITS.weight, stretch = DIGITS.stretch, color = c.muted, opacity = 0.7 },
       digits(clock.format("%M"), "m", c.ink),
       o.seconds and Box { padding = { 0, 0, math.floor(size * 0.12), math.floor(size * 0.06) },
                           digits(clock.format("%S"), "s", c.muted, 0.42) } or false,
@@ -103,7 +104,7 @@ local function month(t)
   local days = tonumber(os.date("%d", os.time { year = now.year, month = now.month + 1, day = 0, hour = 12 }))
   local cell = math.floor(math.min(t.width / 7, (t.height - 34) / 7))
   local rows = { Row { gap = 8, align = "center", padding = { 0, 0, 4, 0 },
-    Text { os.date("%B"), size = 22, weight = DIGITS.weight, stretch = 75, round = 100, color = c.accent, grow = 1 },
+    Text { os.date("%B"), font = style.font, size = 22, weight = DIGITS.weight, stretch = 75, round = 100, color = c.accent, grow = 1 },
     Box { radius = style.round(999), background = c.container, padding = { 2, 10 },
           ui.text(tostring(now.year), { size = 12, weight = "bold", color = c.on_container }) } } }
   local header = { gap = 0 }
@@ -121,7 +122,7 @@ local function month(t)
         width = cell, height = cell, justify = "center", align = "center",
         shape = today and "cookie9" or nil, radius = style.round(cell / 2),
         background = today and c.accent or style.clear,
-        (day >= 1 and day <= days) and Text { tostring(day),
+        (day >= 1 and day <= days) and Text { tostring(day), font = style.font,
           size = math.max(11, math.floor(cell * (today and 0.46 or 0.4))), weight = today and 800 or 500,
           stretch = today and 80 or nil, color = today and c.on_accent or c.ink } or false,
       }
@@ -147,10 +148,210 @@ kind("date", {
       Column {
         justify = "center", align = "center", gap = 0,
         ui.text(clock.format("%a"):upper(), { size = math.floor(side * 0.14), weight = "bold", color = c.on_container }),
-        Text { clock.format("%-d"), size = math.floor(side * 0.5), weight = DIGITS.weight, stretch = 70, round = 100,
+        Text { clock.format("%-d"), font = style.font, size = math.floor(side * 0.5), weight = DIGITS.weight, stretch = 70, round = 100,
                color = c.on_container, translate_y = -math.floor(side * 0.05) },
       },
     }
+  end,
+})
+
+-- Analog: a clock face in a cookie, the hands as pills.
+
+-- A hand: a pill from the middle out to length, turned by degrees. It is
+-- the top half of a box twice as long, so it turns about the middle.
+local function hand(length, width, color, degrees, id)
+  return Box {
+    id = id, width = width, height = 2 * length, rotation = degrees,
+    Column { width = width, height = 2 * length,
+             Box { width = width, height = length + width / 2, radius = style.round(width / 2), background = color } },
+  }
+end
+
+kind("analog", {
+  title = "Analog clock", icon = "nest_clock_farsight_analog", sizes = { "2x2", "1x1" }, frame = false,
+  options = {
+    { key = "seconds", title = "Seconds", kind = "switch", default = false },
+  },
+  bleed = true,
+  build = function(t)
+    local c = t.c
+    local h, m = tonumber(clock.format("%H")), tonumber(clock.format("%M"))
+    local sec = t.options.seconds and tonumber(clock.format("%S")) or nil
+    local side = math.floor(math.min(t.width, t.height))
+    local r = side / 2
+    local ticks = {}
+    for i = 0, 11 do
+      local a = math.rad(i * 30)
+      local d = r * 0.78
+      local big = i % 3 == 0
+      local dot = big and math.max(6, side * 0.045) or math.max(3, side * 0.025)
+      ticks[#ticks + 1] = Box { width = dot, height = dot, radius = style.round(dot / 2),
+                                background = big and c.on_container or callia.alpha(c.on_container, 0.45),
+                                translate_x = math.floor(d * math.sin(a)), translate_y = math.floor(-d * math.cos(a)) }
+    end
+    local face = { width = side, height = side, shape = "cookie12", background = c.container,
+                   justify = "center", align = "center" }
+    for _, tick in ipairs(ticks) do face[#face + 1] = tick end
+    face[#face + 1] = hand(r * 0.42, math.max(8, side * 0.07), c.accent, (h % 12 + m / 60) * 30, t.id .. ":h")
+    face[#face + 1] = hand(r * 0.62, math.max(6, side * 0.045), c.on_container, m * 6, t.id .. ":m")
+    if sec then face[#face + 1] = hand(r * 0.68, 2, c.ink, sec * 6, t.id .. ":s") end
+    local dot = math.max(10, side * 0.08)
+    face[#face + 1] = Box { width = dot, height = dot, radius = style.round(dot / 2), background = c.accent }
+    return Box { self = "stretch", grow = 1, justify = "center", align = "center", Box(face) }
+  end,
+})
+
+-- Battery: the charge in a ring, or a ring beside what it's doing.
+
+kind("battery", {
+  title = "Battery", icon = "battery_horiz_075", sizes = { "1x1", "2x1" },
+  options = {},
+  build = function(t)
+    local c = t.c
+    if not battery.present then
+      return Column { self = "stretch", grow = 1, justify = "center", align = "center", gap = 4,
+                      Icon { "battery_unknown", size = 28, color = c.muted },
+                      ui.text("No battery", { size = 12, color = c.muted }) }
+    end
+    local percent = battery.percent or 0
+    local low = percent <= 15 and not battery.charging
+    local size = math.floor(math.min(t.height, t.w >= 2 and t.width / 2.4 or t.width) * 0.86)
+    local ring = Box { width = size, height = size, justify = "center", align = "center",
+      ui.progress { value = percent / 100, ring = true, size = size, thickness = math.max(6, math.floor(size / 9)),
+                    color = low and style.danger or c.accent, track = c.track, wavy = battery.charging },
+      Column { align = "center", gap = 0,
+        Icon { battery.charging and "bolt" or battery.plugged and "power" or "battery_full", size = math.floor(size * 0.2),
+               fill = 1, color = c.accent },
+        ui.roll { tostring(math.floor(percent + 0.5)), id = t.id .. ":p", size = math.floor(size * 0.3),
+                  weight = DIGITS.weight, stretch = 70, round = 100, color = c.ink } } }
+    if t.w < 2 then return Box { self = "stretch", grow = 1, justify = "center", align = "center", ring } end
+    local left = battery.seconds and battery.seconds > 0
+      and string.format("%d h %02d min", battery.seconds // 3600, battery.seconds % 3600 // 60) or nil
+    return Row { self = "stretch", grow = 1, gap = 14, align = "center", padding = { 0, 4 },
+      ring,
+      Column { grow = 1, gap = 4, align = "start",
+        Box { radius = style.round(999), background = c.container, padding = { 3, 10 },
+              ui.text(battery.charging and "Charging" or battery.plugged and "Plugged in" or "On battery",
+                      { size = 12, weight = "bold", color = c.on_container }) },
+        left and ui.text(battery.charging and left .. " to full" or left .. " left",
+                         { size = 12, weight = "medium", color = c.muted }) or false } }
+  end,
+})
+
+-- Note: a few words kept on the desktop.
+
+kind("note", {
+  title = "Note", icon = "sticky_note_2", sizes = { "2x2", "2x1", "4x2" },
+  options = {
+    { key = "text", title = "Text", kind = "field", default = "Write something in the editor" },
+  },
+  bleed = true,
+  build = function(t)
+    local c = t.c
+    local size = t.h >= 2 and (t.w >= 4 and 26 or 20) or 16
+    return Column {
+      self = "stretch", grow = 1, padding = 18, gap = 8, background = c.container, align = "start",
+      Icon { "format_quote", size = 26, fill = 1, color = c.accent },
+      Text { t.options.text, font = style.font, size = size, weight = 650, color = c.on_container, wrap = true,
+             max_width = t.width - 36, max_lines = math.max(1, math.floor((t.height - 70) / (size * 1.3))) },
+    }
+  end,
+})
+
+-- Countdown: the days until a date, a new year's by default.
+
+local function days_until(text)
+  local now = os.date("*t")
+  local y, mo, d = (text or ""):match("^(%d%d%d%d)%-(%d%d?)%-(%d%d?)$")
+  local target
+  if y then
+    target = os.time { year = tonumber(y), month = tonumber(mo), day = tonumber(d), hour = 12 }
+  else
+    mo, d = (text or ""):match("^(%d%d?)%-(%d%d?)$")
+    mo, d = tonumber(mo) or 1, tonumber(d) or 1
+    target = os.time { year = now.year, month = mo, day = d, hour = 12 }
+    if target < os.time { year = now.year, month = now.month, day = now.day, hour = 12 } then
+      target = os.time { year = now.year + 1, month = mo, day = d, hour = 12 }
+    end
+  end
+  local today = os.time { year = now.year, month = now.month, day = now.day, hour = 12 }
+  return math.floor((target - today) / 86400 + 0.5)
+end
+
+kind("countdown", {
+  title = "Days until", icon = "event_upcoming", sizes = { "1x1", "2x1" },
+  options = {
+    { key = "title", title = "What", kind = "field", default = "New year" },
+    { key = "date", title = "When (MM-DD or YYYY-MM-DD)", kind = "field", default = "01-01" },
+  },
+  bleed = true,
+  build = function(t)
+    clock.format("%d") -- Again as the day turns.
+    local c = t.c
+    local days = days_until(t.options.date)
+    local word = days == 0 and "Today" or days < 0 and "days ago" or days == 1 and "day" or "days"
+    local side = math.min(t.width, t.height)
+    local number = Text { font = style.font, days == 0 and "!" or tostring(math.abs(days)), size = math.floor(side * 0.42),
+                          weight = DIGITS.weight, stretch = 70, round = 100, color = c.on_container }
+    local label = Column { gap = 0, align = t.w >= 2 and "start" or "center",
+      ui.text(word, { size = math.max(11, math.floor(side * 0.12)), weight = "bold", color = c.on_container }),
+      ui.text(t.options.title, { size = math.max(11, math.floor(side * 0.11)), color = c.on_container,
+                                 wrap = true, max_lines = 1, max_width = t.w >= 2 and t.width * 0.5 or t.width - 16 }) }
+    return Box { self = "stretch", grow = 1, background = c.container, justify = "center", align = "center",
+      t.w >= 2 and Row { gap = 12, align = "center", number, label }
+               or Column { gap = 0, align = "center", number, label } }
+  end,
+})
+
+-- Storage: how full the root and home filesystems are, read every minute
+-- while one is on the desktop.
+
+local disks = state({})
+local disk_timer
+local function read_disks()
+  exec.run("df -B1 --output=target,size,used / \"$HOME\" 2>/dev/null", function(output)
+    local found, seen = {}, {}
+    for target, size, used in output:gmatch("\n(%S+)%s+(%d+)%s+(%d+)") do
+      if not seen[target] then
+        seen[target] = true
+        found[#found + 1] = { target = target, size = tonumber(size), used = tonumber(used) }
+      end
+    end
+    disks.value = found
+  end)
+end
+
+local function gb(bytes) return bytes >= 1e12 and string.format("%.1f TB", bytes / 1e12) or string.format("%.0f GB", bytes / 1e9) end
+
+kind("storage", {
+  title = "Storage", icon = "hard_drive", sizes = { "2x1", "2x2" },
+  options = {},
+  uses = function(on)
+    if on and not disk_timer then
+      read_disks()
+      disk_timer = callia.every(60, read_disks)
+    elseif not on and disk_timer then
+      disk_timer:stop()
+      disk_timer = nil
+    end
+  end,
+  build = function(t)
+    local c = t.c
+    local rows = { self = "stretch", grow = 1, gap = 10, justify = "center", align = "stretch" }
+    for i, d in ipairs(disks.value) do
+      if i > (t.h >= 2 and 3 or 1) then break end
+      local f = d.size > 0 and d.used / d.size or 0
+      rows[#rows + 1] = Column { gap = 4, align = "stretch",
+        Row { gap = 8, align = "center",
+          Icon { d.target == "/" and "hard_drive" or "home", size = 18, color = c.accent },
+          ui.text(d.target == "/" and "System" or "Home", { size = 13, weight = "bold", color = c.ink, grow = 1 }),
+          ui.roll { tostring(math.floor(f * 100 + 0.5)) .. "%", id = t.id .. ":" .. d.target, size = 20,
+                    weight = DIGITS.weight, stretch = 70, round = 100, color = c.ink } },
+        ui.progress { value = f, width = t.width, thickness = 6, color = c.accent, track = c.track },
+        ui.text(gb(d.size - d.used) .. " free of " .. gb(d.size), { size = 11, color = c.muted }) }
+    end
+    if #rows == 0 then rows[1] = ui.text("Reading…", { size = 12, color = c.muted }) end
+    return Column(rows)
   end,
 })
 

@@ -43,14 +43,16 @@ local function view()
   local b = bounds()
   if not g or not b or b.none then return nil end
   local output = screen.name or ""
-  local layers = { self = "stretch", on_click = menu.show, menu.popup { output = output, g = g } }
+  local layers = { self = "stretch", on_click = menu.show }
   for _, item in ipairs(layout.on_output(layout.items(), output)) do
     local x, y, w, h = layout.rect(g, item)
+    -- Each by its own id: the menu coming and going mustn't shift them.
     layers[#layers + 1] = Box {
-      self = "stretch", padding = { y - b.y, 0, 0, x - b.x },
+      id = "place:" .. item.id, self = "stretch", padding = { y - b.y, 0, 0, x - b.x },
       layout.card { g = g, item = item, w = w, h = h },
     }
   end
+  layers[#layers + 1] = menu.popup { output = output, g = g }
   return Box(layers)
 end
 

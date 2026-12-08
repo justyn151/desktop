@@ -493,6 +493,7 @@ function ui.progress(t)
   end
   return Wave { id = t.id, width = t.width or 220, height = (t.thickness or 4) + 2 * amplitude + 4,
                 progress = value, thickness = t.thickness or 4, amplitude = amplitude,
+                color = t.color, track = t.track,
                 wavelength = t.wavelength or 32, speed = t.speed or 0,
                 animate = { progress = style.quick, amplitude = style.slide } }
 end
