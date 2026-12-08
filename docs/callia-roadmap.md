@@ -671,6 +671,14 @@ In this order:
    - Sand done (2026-12-09): a third family, `vortex`, `globe`, `galaxy`, `tornado` (each grain lifts off in the old colour, flies into the shape, turns the new colour there and lands, the middle first) and `bloom`, `drift` (the old picture's grains fly away as the new one's fly in). Not one grain a pixel as skwd-paper draws (four million quads with `gl_VertexID`, GL 3.3): a grain a cell of about 3 pixels at 1080 lines (some 230 000, at most 262 144, twice for bloom and drift), each a point, numbered by a buffer so it runs on GLES 2 as well as 3, in a second small program after the transition's base, which shows each cell's old colour until its grain leaves and its new one once it lands. Checked headless on livia at 1280×720, all six.
    - Left: how it runs on the laptop's GPU at 1080p (the grain size is the knob), the sandy picker style, the card flip.
    - The subject's, again (2026-12-09), after skwd-paper's drawing transition, whose photo floods in behind liquid glass: ink's dark rim is now a glass one, its normal from the map's reveal times, the picture bending outward along it with its colours split, lit from the top left, a soft shadow just ahead. The others keep their own endings (dust's grains, sketch's folding sheet, pencil's sweep, cutout's slab).
+6. **More transitions** (asked 2026-12-09, after sand; not started). In this order:
+   - *Hourglass* (sand): the old picture crumbles from the top, the grains fall with gravity, bounce a little and pile up from the bottom into the new one. The grain pass with a new motion.
+   - *Peel* (simple): the old one peels off from a corner like a sticker, curling back, its underside lit, a shadow on the new one under it.
+   - *Lift* (subject): the new subject rises out first in front of the old picture, with a drop shadow and a little parallax, a cut-out held above the page; then its background grows in behind it.
+   - *Watercolour* (subject): the new one bleeds in from the subject like wet paint, pooled darker edges, the paper's grain.
+   - *Origami* (simple): the old one folds in half twice and flies off.
+   - *Shards* (sand): the old one breaks into glass pieces that tumble and fall in perspective; triangles, not points.
+   - More from the subject to come; the user wants that family to grow most.
 
 Not planned from it: browsing Steam Workshop or Wallhaven, schedules and playlists, search by description, wallpapers per workspace.
 
