@@ -552,6 +552,27 @@ After 1.6's components, before 1.7. ii-p3drovfx's settings and sidebar stay the 
 - **Done when:** every selection in the shell travels instead of jumping, the Animation page changes each kind live, and Settings and the dashboard use button groups and the new buttons throughout.
   - Built (2026-12-08): every item above. Left: the hand checks on the laptop (the Animation page's switches changing the shell live, the split button's and the Login page's menus, the dashboard's slider ends and a drag's bubble, a group of notifications opening).
 
+### 1.6.2: Consistency (asked 2026-12-08)
+
+After 1.6.1, before 1.7. Everything that opens should open the same way, close the way it opened, and behave the same once it's open. Today it doesn't, because each component wrote its own numbers. Found on 2026-12-08:
+
+- **Four ways to open.** The dashboard and the mixer grow out of the chip that opened them (`ui.grow_from`). The history, Wi-Fi and Bluetooth panels scale from the bar's corner (0.9, 12 px), three copies of the same code, even though each has a chip in the bar. The launcher, clipboard, switcher, polkit dialog and wallpaper picker fade and scale in place, each with its own scale (0.92, 0.94, 0.96, 0.97). Notification cards and the OSD slide in from their edges.
+- **Menus close without an animation.** The bar's right-click menu (`ui.menu`) has an exit written, but it doesn't play. Most likely the `Popup`'s surface goes away as soon as it closes, before the exit can run. The same goes for every Popup: Settings' dropdowns, the split button's menu, the font picker, tooltips.
+- **Springs written by hand.** Some components carry their own `spring { stiffness = 340, damping = 28 }` in place of the style's tokens, so the Animation page's springiness and speed don't reach them.
+
+The plan:
+- **A few kinds of surface, each with one motion**, in the library, so a component picks a kind instead of writing numbers:
+  - *opened from something* (a chip, a button, a menu's item): grows out of it and shrinks back into it (`ui.grow_from`); from a key or `callia msg` with nothing to grow from, out of the bar's nearest corner.
+  - *modal, in the middle* (launcher, switcher, clipboard, polkit, wallpaper picker): one scale-and-fade pair.
+  - *transient* (notification cards, the OSD): slides in from its edge and back out.
+  - *menus and tooltips*: unfold from the edge touching their button and fold back into it.
+- **The history, Wi-Fi and Bluetooth grow from their chips**, as the dashboard does.
+- **Popups that close animated:** a closing Popup keeps its surface, passing input through, until its exit has played. This is in C, shared by every Popup.
+- **The same behaviour once open:** every panel closes on Escape and on a click outside, takes the keyboard the same way, and has one at a time open (opening another closes the first, back into where it came from). Lists reorder with movement, changed content cross-fades, and every control squeezes when pressed (1.6.1's pieces, used everywhere).
+- **No hand-written springs or eases in the shell:** components use the style's tokens, and `callia check` warns about a literal `spring {}` or `ease {}` in `shell/`.
+- **An audit table here**, one line per surface: what it opens from, what it closes into, Escape, a click outside, its keys. Filled in as each one is brought in line.
+- **Done when:** the audit table has no gaps, every Popup closes animated, and the Animation page's speed and springiness change every surface.
+
 ### 1.7: Desktop widgets and the editor
 
 - Widgets on the background layer, above the wallpaper and below windows: clock, date, media, weather, calendar and to-do (with cal and todo), system stats, a photo. Each is a Lua component with a size class (1×1, 2×1, 2×2, 4×2) on a grid that follows the output.
@@ -559,6 +580,32 @@ After 1.6's components, before 1.7. ii-p3drovfx's settings and sidebar stay the 
 - A widget's colours follow the scheme, or the part of the wallpaper under it.
 - **On the lock screen too.** The lock screen is drawn by callia from the login theme in a restricted environment without services, so the widgets that show there get a read-only feed of what they need (time, media, battery, weather) through the greeter API; nothing that reads files or D-Bus runs there. To settle with login's roadmap before starting.
 - **Done when:** five widgets placed, moved and resized in edit mode survive a restart and an output being unplugged and plugged back.
+
+### 1.7.1: The bar and the dock apart (asked 2026-12-08)
+
+After 1.7, whose editor it builds on. In floating mode today the bar turns into a taskbar along the bottom: the super button, the window buttons, the tray and the clock. Instead there will be two things:
+- **The bar:** workspaces, clock, media, tray, status chips and the bell, the same in both modes.
+- **The dock:** the launcher's button, pinned apps and the running windows. Floating mode only; tiling keeps today's bar and no dock (tiling is left as it is for now).
+
+The dock, everything a setting (Settings, Bar and dock):
+- **How it shows:** always (it reserves its space, so windows never cover it); hidden while a window covers it (it slides away when a window overlaps it and comes back when the edge is touched, or when nothing covers it); or auto-hide (hidden until the pointer touches its edge). Hiding while covered needs the windows' places from livia; see the open questions.
+- **Its shape:** a floating pill sized to what's in it, a gap from the edge, aligned to the start, centre or end; or full width along the edge.
+- **Its edge:** bottom, left or right.
+- **What's in it:** the launcher's button first, then pinned apps (`[dock] pinned`, desktop ids in order), then running apps that aren't pinned. An app's windows are one button with a dot per window. A click focuses it (again: the next window; on the focused one: minimizes); a middle click opens a new window; the right-click menu has New window, Pin or Unpin, and Close all. Today's taskbar options (icon size, titles) move here.
+- Pinning: from the launcher's menu, from the dock's menu, or by dragging an app from the launcher onto the dock.
+- **Done when:** in floating mode the bar and the dock are separate surfaces, each dock setting works and survives a restart, and switching to tiling and back puts both back.
+
+### 1.7.2: The bar and the dock, arranged (asked 2026-12-08)
+
+On 1.7's edit mode and 1.7.1's split. Where things are, decided by the user:
+- **The bar on any edge:** top, bottom, left or right (floating mode; tiling keeps the top for now). On a side the bar is a column: the workspaces stack, the clock stacks its hours over its minutes, and a module without a vertical form shows its compact one.
+- **Modules:** each piece of the bar (workspaces, clock, media, tray, Wi-Fi, Bluetooth, volume, battery, the bell, and what comes later) is a module, placed in the start, centre or end section, in an order.
+- **Grouping:** modules side by side in one capsule, or each in its own. 1.6's capsules layout becomes a case of this: which modules share a capsule is the user's.
+- **Live edit**, as on the desktop (1.7's Super + E): the bar and the dock show handles; modules drag between sections and capsules, onto each other to group, or off to remove; a side sheet adds modules and holds the chosen module's own options (the battery's percentage, the clock's seconds, ...); the whole bar drags to another edge. The dock's pinned apps reorder the same way.
+- **Settings has it too**, as a list you can use with the keyboard: the bar's Layout page shows the sections and their modules, with buttons to move, group and remove.
+- **More styling options:** for the bar, its thickness, gap from the edge (or attached to it), corner radius, background (solid, glass, none), module spacing and icon size. For the dock, its icon size, gap from the edge, background, and whether running apps show a dot or a line.
+- **Stored** as one line per section (`[bar] start = workspaces`, `centre = media clock`, `end = tray (network bluetooth volume battery) bell`, the brackets a capsule), so it can be written by hand too.
+- **Done when:** a layout made by dragging (the bar on the left, Wi-Fi and Bluetooth in a capsule of their own, the clock at the end) looks the same in Settings' list, in callia.conf, and after a restart.
 
 ### 1.8: Glass, blur and the overview, with livia
 
@@ -636,6 +683,8 @@ If these miss the target, the fallback is one process hosting several apps, whic
 - From 0.9 (left 2026-12-06): submenus (a Popup from a Popup), when a menu needs one; a shadow outside a popup's own size, which means growing its surface around the menu without moving it; Tab past the built rows of a Scroll of items (today it goes through the rows built and wraps).
 
 ## Open questions
+
+- **The windows' places for the dock (1.7.1).** "Hidden while a window covers it" needs to know where windows are. Foreign toplevel management gives no geometry; it's either a request in `livia-mode-v1` (the windows that overlap a rectangle), or livia hiding the dock itself. To settle with the compositor roadmap before 1.7.1.
 
 - Settled (2026-12-05): components share code with `require`, from `lib/` and then the modules callia ships; saving a file in `lib/` runs everything again.
 - How much of bar.conf-style configuration survives, or whether editing the Lua is the configuration.
