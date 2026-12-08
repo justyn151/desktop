@@ -8,11 +8,12 @@
 -- layout's grid, read in the build).
 --
 -- At its top, a strip of wallpapers (a click sets one, the last opens the
--- picker); then Colours & themes, Edit desktop, New widget, Settings. The
+-- picker); then Colours & themes, Presets (once one is saved), Edit desktop, New widget, Settings. The
 -- two with a › open a page inside it, Back returning.
 
 local ui = require "ui"
 local conf = require "conf"
+local presets = require "presets"
 local widgets = require "widgets"
 local layout = require "layout"
 
@@ -20,7 +21,8 @@ local deskmenu = {}
 
 local THUMB_W, THUMB_H = 92, 58
 local WIDTH = 312
-local HEIGHT = 262 -- The first page: the strip, four rows and a divider.
+local HEIGHT = 262 -- The first page: the strip, four rows and a divider,
+local ROW = 46     -- and one row more with Presets in it.
 
 -- The wallpapers the strip shows: the current one, then those after it.
 local function strip()
@@ -107,6 +109,8 @@ function deskmenu.new()
       thumbs(),
       row { "Colours & themes", id = "colours", icon = "palette", more = true, n = 1,
             on_click = function() m.page.value = "colours" end },
+      #presets.list() > 0 and row { "Presets", id = "presets", icon = "bookmarks", more = true, n = 1,
+                                    on_click = function() m.page.value = "presets" end } or false,
       row { "Edit desktop", id = "edit", icon = "edit", n = 2,
             on_click = function() close() callia.send("editor", "show") end },
       row { "New widget", id = "new", icon = "add", more = true, n = 3,
@@ -136,6 +140,22 @@ function deskmenu.new()
     return list
   end
 
+  -- The presets saved in the editor: as many as the page holds, then the editor.
+  function pages.presets()
+    local list = { back("Presets") }
+    local saved = presets.list()
+    for i, p in ipairs(saved) do
+      if i > 4 then break end
+      list[#list + 1] = row { p.name, id = "preset:" .. p.name, icon = "bookmark", n = i,
+                              selected = presets.matches(p.look),
+                              on_click = function() presets.apply(p.name) end }
+    end
+    list[#list + 1] = row { #saved > 4 and "All of them in the editor" or "Save one in the editor", id = "style",
+                            icon = "tune", n = math.min(#saved, 4) + 1,
+                            on_click = function() close() callia.send("editor", "show", "style") end }
+    return list
+  end
+
   function pages.new(where)
     local list = { back("New widget") }
     for i, name in ipairs(widgets.order) do
@@ -157,7 +177,7 @@ function deskmenu.new()
       local body = (pages[page] or pages.main)(where)
       -- The others at least as high as the first, so it doesn't jump smaller.
       body.id, body.gap, body.align = "dm:page:" .. page, 2, "stretch"
-      if page ~= "main" then body.min_height = HEIGHT end
+      if page ~= "main" then body.min_height = HEIGHT + (#presets.list() > 0 and ROW or 0) end
       body.enter = { opacity = 0, translate_x = page == "main" and -16 or 16 }
       body.animate = { opacity = style.fade, translate_x = style.quick }
       return Popup {

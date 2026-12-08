@@ -25,9 +25,14 @@ lead on to their full panels. What's playing rises as an island at the top
 ([shell/island.lua](shell/island.lua)) that grows into the player
 ([lib/player.lua](lib/player.lua): its timeline dances to the sound). Widgets sit on the desktop
 ([shell/desktop.lua](shell/desktop.lua), the kinds in
-[lib/widgets.lua](lib/widgets.lua)): a clock, the date or the month, what's
-playing, the processor and memory, a photo from a folder, on a grid of cells
-per output, kept in `desktop.conf` ([lib/layout.lua](lib/layout.lua)).
+[lib/widgets.lua](lib/widgets.lua)): a clock, an analog clock, the date or
+the month, what's playing, the processor and memory, the battery, storage, a
+note, the days until a date, a photo from a folder, on a grid of cells per
+output, kept in `desktop.conf` ([lib/layout.lua](lib/layout.lua)), all in
+one scheme from the wallpaper under them. Presets keep the whole look (the
+widgets, the wallpaper, the style) under a name in `presets.conf`
+([lib/presets.lua](lib/presets.lua)): saved and applied in the editor's
+Style panel, applied from the desktop's menu.
 The editor ([shell/editor.lua](shell/editor.lua): Super+Shift+E, the
 dashboard's widgets button, Edit desktop in the desktop's menu, or `callia
 msg editor toggle`) shrinks the desktop into a card over its blurred

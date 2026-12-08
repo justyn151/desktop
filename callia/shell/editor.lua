@@ -19,6 +19,7 @@ local conf = require "conf"
 local widgets = require "widgets"
 local layout = require "layout"
 local wallshow = require "wallshow"
+local presets = require "presets"
 
 -- Kept when the components run again, as a new wallpaper's colours or a
 -- style change make them do, so the editor stays as it was.
@@ -67,29 +68,8 @@ local tabs = { widgets = true, wallpaper = true, style = true }
 -- as they were before each change. Changes to one thing in quick
 -- succession (a slider dragged) are one step.
 
-local STYLE_KEYS = { "mode", "glass", "tint", "blur", "opacity", "roundness" }
-
-local function snapshot()
-  local parsed = {}
-  local s = { desktop = layout.file.value, wallpaper = wallpaper.path, mode = wallpaper.mode, style = {} }
-  local f = io.open(conf.path)
-  if f then parsed = conf.parse(f:read("a")) f:close() end
-  for _, key in ipairs(STYLE_KEYS) do s.style[key] = parsed.style and parsed.style[key] or nil end
-  return s
-end
-
-local function restore(s)
-  if s.desktop ~= layout.file.value then
-    if s.desktop then layout.write(s.desktop) else os.remove(layout.path) end
-  end
-  if s.wallpaper and (s.wallpaper ~= wallpaper.path or s.mode ~= wallpaper.mode) then
-    wallpaper.set(s.wallpaper, s.mode)
-  end
-  local now = snapshot().style
-  for _, key in ipairs(STYLE_KEYS) do
-    if now[key] ~= s.style[key] then conf.set(conf.path, "style", key, s.style[key]) end
-  end
-end
+-- A step is a look, as a preset keeps one (lib/presets.lua).
+local snapshot, restore = presets.snapshot, presets.restore
 
 local last_what, last_at = nil, 0
 local function record(what)
@@ -656,9 +636,72 @@ local function style_slider(key, title, icon, low, high, describe)
   }
 end
 
+-- Presets: each a tile on its wallpaper, its name over it; a click puts the
+-- whole look back (one undo step), the × forgets it. Under them, the look
+-- now saved under a name.
+local preset_name = state("")
+
+local function preset_tile(p)
+  local look = p.look
+  local current = presets.matches(look)
+  local thumb = look.wallpaper and wallpaper.thumbnail(look.wallpaper)
+  return Box {
+    id = "preset:" .. p.name, width = 0, grow = 1, height = 84, radius = style.round(16), clip = true,
+    cursor = "pointer", background = style.container_high,
+    border = current and 3 or 0, border_color = style.primary,
+    hovered = { scale = 1.03 }, pressed = { scale = 0.97 }, animate = { scale = style.quick, border = style.soft },
+    on_click = function()
+      if current then return end
+      record("preset:" .. p.name)
+      restore(look)
+    end,
+    thumb and Image { thumb, self = "stretch", fit = "cover", enter = { opacity = 0 },
+                      animate = { opacity = style.soft } } or false,
+    Column { self = "stretch", justify = "end", align = "start", padding = 6,
+      Box { radius = style.round(999), background = style.container, padding = { 3, 10 },
+        ui.text(p.name, { size = 12, weight = "bold", color = style.on_surface, wrap = true, max_lines = 1,
+                          max_width = (PANEL - 36 - 8) / 2 - 32 }) } },
+    Row { self = "stretch", justify = "end", padding = 6,
+      current and Box { width = 24, height = 24, radius = style.round(12), background = style.primary,
+                        justify = "center", align = "center", Icon { "check", size = 16, color = style.on_primary } }
+        or Box { id = "preset:" .. p.name .. ":forget", width = 24, height = 24, radius = style.round(12),
+                 background = style.container, justify = "center", align = "center", cursor = "pointer",
+                 hovered = { background = style.danger_container }, animate = { background = style.soft },
+                 on_click = function() presets.remove(p.name) end,
+                 Icon { "close", size = 15, color = style.on_surface } } },
+  }
+end
+
+local function presets_section()
+  local list = presets.list()
+  local rows = { gap = 8, align = "stretch" }
+  for i = 1, #list, 2 do
+    rows[#rows + 1] = Row { gap = 8, preset_tile(list[i]),
+                            list[i + 1] and preset_tile(list[i + 1]) or Box { width = 0, grow = 1 } }
+  end
+  local function save()
+    presets.save(preset_name.value)
+    preset_name.value = ""
+  end
+  rows[#rows + 1] = Row { gap = 8, align = "center",
+    ui.field { id = "preset:name", width = PANEL - 36 - 48, value = preset_name.value,
+               placeholder = #list == 0 and "Name this look to keep it" or "Name the look now",
+               on_change = function(v) preset_name.value = v end, on_submit = save },
+    ui.tooltip { "Save as a preset", id = "tip:preset-save",
+                 ui.icon_button { "bookmark_add", id = "preset:save", kind = "filled", on_click = save } } }
+  return Column { gap = 8, align = "stretch",
+    Row { gap = 8, align = "center",
+      Icon { "bookmarks", size = 18, color = style.primary },
+      ui.text("Presets", { size = 13, weight = "semibold", color = style.primary, grow = 1 }) },
+    ui.text("The widgets, the wallpaper and the style, together.", { size = 12, color = style.on_variant,
+                                                                     wrap = true, max_width = PANEL - 36 }),
+    Column(rows) }
+end
+
 local function style_panel()
   local mode = conf.get("style", "mode", "dark")
   return {
+    presets_section(),
     ui.section { "Look", icon = "palette",
       stacked("style:mode", "Mode", ui.segmented {
         id = "mode", small = true, value = mode,
@@ -686,7 +729,7 @@ callia.on_change(function() return table.concat({ theme.tint, theme.blur, theme.
 local titles = {
   widgets = { "Widgets", "widgets", "Drag to move, the corner to resize, ⋯ for options." },
   wallpaper = { "Wallpaper", "wallpaper", "The picture under everything, and how it fits." },
-  style = { "Style", "palette", "Light or dark, the glass and the corners. Undo takes them back." },
+  style = { "Style", "palette", "Presets, light or dark, the glass and the corners. Undo takes them back." },
 }
 
 local function panel(g, output)
