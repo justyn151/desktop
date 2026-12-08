@@ -107,6 +107,8 @@ struct surface {
     bool leaving;           /* A popup playing its exit. */
     bool stand_in;          /* Reopened passive to play its exit: see popup_stand_in. */
     bool focus_shown;       /* Tab moved the focus: it looks hovered until the pointer moves. */
+    struct livia_cover_v1 *cover; /* A Layer with cover: whether windows are over it. */
+    int covered;            /* screen.covered: 1, 0, or -1 not known. */
 };
 
 struct component {
@@ -894,6 +896,7 @@ static void popup_open(struct surface *surface, const Node *node, const Node *an
     wl_list_init(&popup->link);
     popup->component = surface->component;
     popup->output = surface->output;
+    popup->covered = -1;
     popup->parent = surface;
     popup->popup_key = node->key;
     popup->input = INPUT_ALL;
@@ -1072,6 +1075,7 @@ static bool surface_build(struct surface *surface)
         .pressed = surface->pressed,
         .widgets = surface->widgets,
         .popup_widgets = surface->popup ? surface->popup->widgets : NULL,
+        .covered = surface->covered,
     };
     /* What's hovered in its popup counts too: the popup's widgets are built
        here. So does the item Tab or an arrow key went to in a popup, which
@@ -1200,6 +1204,30 @@ static void surface_set_input(struct surface *surface, int input)
     }
 }
 
+/* livia says a window came over the surface, or went: its component
+   builds again, reading screen.covered. */
+static void surface_covered(void *data, bool covered)
+{
+    struct surface *surface = data;
+    if (surface->covered == (int)covered)
+        return;
+    surface->covered = covered;
+    if (surface->component->script)
+        script_touch(surface->component->script, WATCH_SCREEN);
+}
+
+/* Follow whether windows cover it while its Layer asks to. */
+static void surface_cover(struct surface *surface, bool want)
+{
+    if (want && !surface->cover && surface->window.surface && surface->window.layer)
+        surface->cover = compositor_cover(surface->window.surface, surface_covered, surface);
+    else if (!want && surface->cover) {
+        compositor_cover_free(surface->cover);
+        surface->cover = NULL;
+        surface->covered = -1;
+    }
+}
+
 /* Ask for the size its tree wants, and redraw. */
 static void surface_update_size(struct surface *surface)
 {
@@ -1243,6 +1271,7 @@ static void surface_update_size(struct surface *surface)
     }
     surface_set_input(surface, tree->layer.input);
     surface_keyboard(surface, false);
+    surface_cover(surface, tree->layer.cover);
     surface_layout(surface); /* surface_request laid it out at its content's size. */
     desk_window_redraw(&surface->window);
 }
@@ -1371,6 +1400,7 @@ static void surface_destroy(struct surface *surface)
     } else
         script_forget(surface->component->script, surface);
     pointer_surface_gone(surface);
+    compositor_cover_free(surface->cover);
     render_target_close(surface->target);
     desk_window_close(&surface->window);
     wl_list_remove(&surface->link);
@@ -1390,6 +1420,7 @@ static void surface_create(struct component *component, struct output *output)
         return;
     surface->component = component;
     surface->output = output;
+    surface->covered = -1;
     surface->widgets = widgets_new();
     /* desk_window_open starts at 1 too, but the first layout (below) comes
        before it: at 0, text measured nothing and fonts failed to open. */
@@ -1447,6 +1478,7 @@ static void surface_create(struct component *component, struct output *output)
     }
     surface->input = INPUT_ALL;
     surface_set_input(surface, tree->layer.input);
+    surface_cover(surface, tree->layer.cover);
     wl_list_insert(component->surfaces.prev, &surface->link);
 }
 
@@ -1765,7 +1797,7 @@ static void component_build(struct component *component)
        each surface for its own (in component_apply). */
     Tree tree;
     char error[2048];
-    BuildContext context = {.first = true, .layer_only = true};
+    BuildContext context = {.first = true, .layer_only = true, .covered = -1};
     if (!script_build(component->script, &tree, &context, error, sizeof error)) {
         set_error(component, error, false);
         return;
@@ -2321,7 +2353,8 @@ static void pointer_drag(const char *phase)
     double fx = (x - node->x) / node->w, fy = (y - node->y) / node->h;
     fx = fx < 0 ? 0 : fx > 1 ? 1 : fx;
     fy = fy < 0 ? 0 : fy > 1 ? 1 : fy;
-    script_drag(surface->component->script, slot_of(surface), callia.pointer.target, fx, fy, phase);
+    script_drag(surface->component->script, slot_of(surface), callia.pointer.target, fx, fy, phase,
+                callia.pointer.x, callia.pointer.y);
 }
 
 static void pointer_motion(void *data, struct wl_pointer *pointer, uint32_t time, wl_fixed_t x, wl_fixed_t y)
@@ -4045,7 +4078,7 @@ static int snapshot(const char *path, const char *png, int width, int height, do
         script = script_open(name, source, length, &callia.theme, keep, error, sizeof error);
     free(source);
     Tree tree = {0};
-    BuildContext context = {.first = true};
+    BuildContext context = {.first = true, .covered = -1};
     if (!script || !script_build(script, &tree, &context, error, sizeof error)) {
         fprintf(stderr, "callia: %s\n", error);
         script_close(script);
@@ -4162,7 +4195,7 @@ static int greeter_checkup(const char *directory, const char *png, int width, in
         KeepStore *keep = keep_new();
         Script *script = script_open("main.lua", source, length, &callia.theme, keep, error, sizeof error);
         Tree tree = {0};
-        BuildContext context = {.first = true};
+        BuildContext context = {.first = true, .covered = -1};
         if (!script || !script_build(script, &tree, &context, error, sizeof error)) {
             printf("  %s (%s)\n", error, state);
             ++problems;

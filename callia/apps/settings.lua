@@ -55,6 +55,8 @@ local icons = {
   font = "match_case", mono = "code", motion = "animation", speed = "speed", springs = "airwave",
   reduced = "motion_photos_off", opening = "open_in_full", travel = "swipe_right", morph = "category",
   waves = "graphic_eq", rolling = "pin",
+  dock = "dock_to_bottom", edge = "border_bottom", align = "align_horizontal_center", running = "more_horiz",
+  pin = "keep",
   shape = "interests", numbers = "123", height = "height", titles = "title", icon_size = "photo_size_select_large", clock = "schedule", seconds = "timer",
   dnd = "do_not_disturb_on", timer = "timer", stack = "stacks", history = "history",
   image = "image", fit = "fit_screen", transition = "transition_fade", colour = "format_color_fill", folder = "folder", subfolders = "folder_open",
@@ -458,28 +460,72 @@ local function bar()
                     subtitle = "At least this many; ones past it show once something is on them",
                     value = function() return get("callia", "bar", "workspaces_shown", 5) end,
                     set = function(v) set("callia", "bar", "workspaces_shown", v) end },
-      ui.pair(
-        switch_row { id = "numbers", title = "Workspace numbers", icon = icons.numbers,
-                     subtitle = function(on) return on and "Each workspace's number in its dot" or "Plain dots" end,
-                     on = function() return get("callia", "bar", "workspace_numbers", false) end,
-                     set = function(on) set("callia", "bar", "workspace_numbers", tostring(on)) end },
-        switch_row { id = "titles", title = "Window titles", icon = icons.titles,
-                     subtitle = function(on)
-                       return (on and "Each window's icon and title" or "Each window's app icon alone")
-                         .. " in the taskbar (floating mode)"
-                     end,
-                     on = function() return get("callia", "bar", "titles", true) end,
-                     set = function(on) set("callia", "bar", "titles", tostring(on)) end }
-      ),
-      stepper_row { id = "icon_size", title = "Taskbar icons", icon = icons.icon_size, min = 16, max = 48, step = 2,
-                    subtitle = function(v) return v == 26 and "Their size (the default)" or "Their size" end,
-                    format = function(v) return v .. " px" end,
-                    value = function() return get("callia", "bar", "icon_size", 26) end,
-                    set = function(v) set("callia", "bar", "icon_size", v) end },
+      switch_row { id = "numbers", title = "Workspace numbers", icon = icons.numbers,
+                   subtitle = function(on) return on and "Each workspace's number in its dot" or "Plain dots" end,
+                   on = function() return get("callia", "bar", "workspace_numbers", false) end,
+                   set = function(on) set("callia", "bar", "workspace_numbers", tostring(on)) end },
       choice_row { id = "height", title = "Height", icon = icons.height,
                    options = { { "30", "Compact" }, { "34", "Normal" }, { "40", "Tall" } },
                    value = function() return get("callia", "bar", "height", 34) end,
                    set = function(v) set("callia", "bar", "height", v) end },
+    },
+    ui.section { "Dock", icon = "dock_to_bottom",
+      choice_row { id = "dock_show", title = "Show the dock", icon = icons.dock,
+                   info = "In floating mode only: tiling keeps the bar alone.",
+                   subtitle = function()
+                     local v = get("callia", "dock", "show", "always")
+                     return v == "covered" and "Slides away while a window is over it; touch the edge to bring it back"
+                       or v == "auto" and "Hidden until the pointer touches its edge"
+                       or "Always: windows keep clear of it"
+                   end,
+                   options = { { "always", "Always" }, { "covered", "Hide behind windows" }, { "auto", "Auto-hide" } },
+                   value = function() return get("callia", "dock", "show", "always") end,
+                   set = function(v) set("callia", "dock", "show", v) end },
+      choice_row { id = "dock_edge", title = "Edge", icon = icons.edge,
+                   options = { { "bottom", "Bottom" }, { "left", "Left" }, { "right", "Right" } },
+                   value = function() return get("callia", "dock", "edge", "bottom") end,
+                   set = function(v) set("callia", "dock", "edge", v) end },
+      choice_row { id = "dock_shape", title = "Shape", icon = icons.shape,
+                   subtitle = function()
+                     return get("callia", "dock", "shape", "pill") == "full" and "Along the whole edge"
+                       or "A floating pill, as long as what's in it"
+                   end,
+                   options = { { "pill", "Pill" }, { "full", "Full width" } },
+                   value = function() return get("callia", "dock", "shape", "pill") end,
+                   set = function(v) set("callia", "dock", "shape", v) end },
+      choice_row { id = "dock_align", title = "Position", icon = icons.align,
+                   subtitle = "Where the pill sits along the edge, or where a full one's apps start",
+                   options = { { "start", "Start" }, { "center", "Centre" }, { "end", "End" } },
+                   value = function() return get("callia", "dock", "align", "center") end,
+                   set = function(v) set("callia", "dock", "align", v) end },
+      stepper_row { id = "dock_icon_size", title = "Icon size", icon = icons.icon_size, min = 24, max = 64, step = 4,
+                    format = function(v) return v .. " px" end,
+                    value = function() return get("callia", "dock", "icon_size", 36) end,
+                    set = function(v) set("callia", "dock", "icon_size", v) end },
+      stepper_row { id = "dock_gap", title = "Gap from the edge", icon = icons.gaps, min = 0, max = 48, step = 2,
+                    subtitle = "For the pill",
+                    format = function(v) return v .. " px" end,
+                    value = function() return get("callia", "dock", "gap", 8) end,
+                    set = function(v) set("callia", "dock", "gap", v) end },
+      ui.pair(
+        choice_row { id = "dock_indicator", title = "Running apps", icon = icons.running,
+                     subtitle = "A dot for each window, or one line",
+                     options = { { "dots", "Dots" }, { "line", "Line" } },
+                     value = function() return get("callia", "dock", "indicator", "dots") end,
+                     set = function(v) set("callia", "dock", "indicator", v) end },
+        switch_row { id = "dock_titles", title = "Window titles", icon = icons.titles,
+                     subtitle = function(on)
+                       return on and "Beside each running app's icon (a bottom dock)" or "Icons alone"
+                     end,
+                     on = function() return get("callia", "dock", "titles", false) end,
+                     set = function(on) set("callia", "dock", "titles", tostring(on)) end }
+      ),
+      function()
+        local n = select(2, tostring(get("callia", "dock", "pinned", "")):gsub("%S+", ""))
+        return ui.row { id = "dock_pins", title = "Pinned apps", leading = icons.pin,
+                        subtitle = (n == 0 and "None yet" or n == 1 and "One app" or (n .. " apps"))
+                          .. ": right-click an app in the dock or the launcher, or drag one from the launcher onto the dock" }
+      end,
     },
     ui.section { "Clock", icon = "schedule",
       choice_row { id = "hours", title = "Hours", icon = icons.clock,
@@ -1458,7 +1504,7 @@ end
 local pages = {
   { "appearance", "Appearance", icons.appearance, appearance },
   { "animation", "Animation", icons.motion, animation_page },
-  { "bar", "Bar", icons.bar, bar },
+  { "bar", "Bar and dock", icons.bar, bar },
   { "notifications", "Notifications", icons.notifications, notifications_page },
   { "wallpaper", "Wallpaper", icons.wallpaper, wallpaper_page },
   { "windows", "Windows", icons.windows, windows },

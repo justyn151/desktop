@@ -387,6 +387,47 @@ static void mode_identifier(void *data, struct livia_mode_manager_v1 *manager,
 static const struct livia_mode_manager_v1_listener mode_listener = {
     .mode = mode_event, .urgent = mode_urgent, .identifier = mode_identifier};
 
+/* Since version 5: whether windows cover a layer surface. */
+struct cover_watch {
+    void (*changed)(void *data, bool covered);
+    void *data;
+};
+
+static void cover_covered(void *data, struct livia_cover_v1 *cover, uint32_t covered)
+{
+    (void)cover;
+    struct cover_watch *watch = data;
+    watch->changed(watch->data, covered != 0);
+}
+
+static const struct livia_cover_v1_listener cover_listener = {.covered = cover_covered};
+
+struct livia_cover_v1 *compositor_cover(struct wl_surface *surface, void (*changed)(void *data, bool covered),
+                                        void *data)
+{
+    if (!mode_manager || livia_mode_manager_v1_get_version(mode_manager) < LIVIA_MODE_MANAGER_V1_GET_COVER_SINCE_VERSION)
+        return NULL;
+    struct cover_watch *watch = malloc(sizeof *watch);
+    if (!watch)
+        return NULL;
+    watch->changed = changed, watch->data = data;
+    struct livia_cover_v1 *cover = livia_mode_manager_v1_get_cover(mode_manager, surface);
+    if (!cover) {
+        free(watch);
+        return NULL;
+    }
+    livia_cover_v1_add_listener(cover, &cover_listener, watch);
+    return cover;
+}
+
+void compositor_cover_free(struct livia_cover_v1 *cover)
+{
+    if (!cover)
+        return;
+    free(livia_cover_v1_get_user_data(cover));
+    livia_cover_v1_destroy(cover);
+}
+
 bool compositor_bind(struct wl_registry *registry, uint32_t name, const char *interface, uint32_t version)
 {
     /* livia advertises the window list before the mode, so its handles are
@@ -398,7 +439,7 @@ bool compositor_bind(struct wl_registry *registry, uint32_t name, const char *in
         return true;
     }
     if (strcmp(interface, livia_mode_manager_v1_interface.name) == 0 && !mode_manager) {
-        mode_manager = wl_registry_bind(registry, name, &livia_mode_manager_v1_interface, version < 4 ? version : 4);
+        mode_manager = wl_registry_bind(registry, name, &livia_mode_manager_v1_interface, version < 5 ? version : 5);
         livia_mode_manager_v1_add_listener(mode_manager, &mode_listener, NULL);
         return true;
     }

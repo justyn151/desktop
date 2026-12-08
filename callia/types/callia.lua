@@ -108,7 +108,7 @@ function Wave(t) end
 ---@field on_release? fun(button: callia.Button)
 ---@field on_scroll? fun(down: number, right: number) Wheel steps, negative up or left
 ---@field on_hover? fun(inside: boolean)
----@field on_drag? fun(x: number, y: number, phase: "start"|"move"|"end") Fractions of the widget, for sliders
+---@field on_drag? fun(x: number, y: number, phase: "start"|"move"|"end", surface_x: number, surface_y: number) Fractions of the widget, for sliders; then the pointer on the surface, not held to the widget
 ---@field on_key? fun(key: string, mods: callia.Mods, text: string?): boolean? Return true when it took the key
 --- Text and Icon
 ---@field text? string|fun(): string
@@ -178,6 +178,7 @@ function Wave(t) end
 ---@field visible? boolean|fun(): boolean false plays the exits, then closes the surface
 ---@field input? boolean|"shape"|fun(): (boolean|"shape") false lets the pointer through; "shape" takes it only on widgets with handlers
 ---@field keyboard? "none"|"exclusive"|"on_demand"|fun(): string
+---@field cover? boolean Follow whether a window is over the surface: screen.covered (livia)
 ---@field on_mods? fun(mods: callia.Mods) The modifiers held changed
 
 ---@class callia.WindowProps: callia.Props
@@ -439,6 +440,7 @@ theme = {}
 ---@field y? integer
 ---@field output_width? integer The whole output
 ---@field output_height? integer
+---@field covered? boolean A window over this surface, for a Layer with cover; nil when not known
 screen = {}
 
 ---@class callia.ButtonColors
@@ -848,6 +850,7 @@ function brightness.change(d) end
 
 ---@class callia.App
 ---@field id string
+---@field desktop? string The desktop ID, for apps.launch and apps.app
 ---@field name string
 ---@field generic? string
 ---@field icon? string
@@ -859,7 +862,7 @@ apps = {}
 ---@param options? { limit?: integer, commands?: boolean }
 ---@return callia.App[] results, integer count
 function apps.search(query, options) end
----@param id string
+---@param id integer|string A search result's id, or a desktop ID such as "firefox"
 ---@return boolean ok, string? why
 function apps.launch(id) end
 ---@param line string
@@ -870,5 +873,8 @@ function apps.refresh() end
 ---@return string?
 function apps.icon(name) end
 ---@param app_id string
----@return { name: string, icon?: string }?
+---@return { name: string, icon?: string, desktop?: string }?
 function apps.for_window(app_id) end
+---@param desktop string A desktop ID, such as "org.gnome.Nautilus"
+---@return { desktop: string, name: string, generic?: string, icon?: string }?
+function apps.app(desktop) end

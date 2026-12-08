@@ -1,0 +1,382 @@
+-- The dock: under livia in floating mode, the launcher's button, the apps
+-- you pinned and the apps running, along an edge of the screen. Tiling has
+-- no dock; the bar is the same in both modes.
+-- Save this file and callia redraws it; every colour follows the wallpaper.
+--
+--   the launcher's button   opens the launcher (Super+D), which opens from it
+--   pinned apps             in their order, whether they run or not
+--   running apps            the rest, after a divider, as they opened
+--
+-- An app is one button whatever its windows: a dot under it per window, the
+-- focused one long. Click to focus it; again to go to its next window; on
+-- its only window, focused, to minimize it. Middle-click for a new window.
+-- Right-click for New window, Pin or Unpin, and Close. Drag an app from the
+-- launcher onto the dock to pin it.
+
+-- callia.conf's [dock] (Settings, Bar and dock):
+local conf = require "conf"
+local ui = require "ui"
+local edge = conf.get("dock", "edge", "bottom")            -- bottom, left or right.
+local shape = conf.get("dock", "shape", "pill")            -- pill: sized to what's in it; full: the whole edge.
+local align = conf.get("dock", "align", "center")          -- The pill along the edge: start, center or end.
+local showing = conf.get("dock", "show", "always")         -- always (windows keep clear of it), covered
+                                                           -- (hides while a window is over it) or auto
+                                                           -- (hidden until the pointer touches the edge).
+local icon_size = math.max(24, math.min(64, conf.get("dock", "icon_size", 36)))
+local titles = conf.get("dock", "titles", false)           -- Each running app's title beside its icon.
+local gap = math.max(0, math.min(48, conf.get("dock", "gap", 8))) -- From the edge, for the pill.
+local indicator = conf.get("dock", "indicator", "dots")    -- A running app's windows: dots or a line.
+
+if edge ~= "left" and edge ~= "right" then edge = "bottom" end
+if shape ~= "full" then shape = "pill" end
+if align ~= "start" and align ~= "end" then align = "center" end
+if showing ~= "covered" and showing ~= "auto" then showing = "always" end
+local side = edge ~= "bottom"         -- A column along a side.
+local full = shape == "full"
+local margin = full and 0 or gap
+local button = icon_size + 16
+local pad = 6
+local thickness = button + 2 * pad
+local shadow_room = full and 0 or 10  -- The shadow beyond the dock, inside the surface.
+-- The way into the screen, for tooltips and the menu's side.
+local inward = edge == "bottom" and "above" or edge == "left" and "right" or "left"
+
+local quick, soft = style.quick, style.soft
+local layer_hover = style.hover(style.surface, style.on_surface)
+
+local function floating() return compositor.mode() == "floating" end
+
+-- Pinned apps: desktop IDs, in order (`[dock] pinned`, separated by spaces).
+local pinned = {}
+for id in conf.get("dock", "pinned", ""):gmatch("%S+") do pinned[#pinned + 1] = id end
+
+local function save_pins()
+  if conf.path then conf.set(conf.path, "dock", "pinned", table.concat(pinned, " ")) end
+end
+
+local function pin_index(id)
+  for i, p in ipairs(pinned) do
+    if p:lower() == id:lower() then return i end
+  end
+end
+
+local function pin(id)
+  if id and not pin_index(id) then pinned[#pinned + 1] = id save_pins() end
+end
+
+local function unpin(id)
+  local i = id and pin_index(id)
+  if i then table.remove(pinned, i) save_pins() end
+end
+
+-- `callia msg dock pin firefox`, and the launcher when an app is dropped here.
+callia.on_message(function(what, id)
+  if what == "pin" then pin(id) elseif what == "unpin" then unpin(id) end
+end)
+
+-- The apps: each pinned one, then the running ones that aren't, each with
+-- its windows in the order they opened.
+local function groups()
+  local list, by_key = {}, {}
+  for _, id in ipairs(pinned) do
+    local app = apps.app(id)
+    if app then
+      local g = { key = id:lower(), desktop = app.desktop, name = app.name, icon = app.icon, pinned = true, windows = {} }
+      list[#list + 1], by_key[g.key] = g, g
+    end
+  end
+  local first_running = #list + 1
+  for _, w in ipairs(compositor.windows()) do
+    local app = apps.for_window(w.app_id)
+    local key = app and app.desktop and app.desktop:lower() or ("window:" .. (w.app_id ~= "" and w.app_id or w.id))
+    local g = by_key[key]
+    if not g then
+      g = { key = key, desktop = app and app.desktop, name = app and app.name or (w.title ~= "" and w.title or w.app_id),
+            icon = app and app.icon, windows = {} }
+      list[#list + 1], by_key[key] = g, g
+    end
+    g.windows[#g.windows + 1] = w
+  end
+  return list, first_running
+end
+
+local function launch(g)
+  if g.desktop then apps.launch(g.desktop) end
+end
+
+-- A click: focus the app's most recent window; on the app already focused,
+-- its next window, or minimize its only one.
+local function activate(g)
+  local ws = g.windows
+  if #ws == 0 then launch(g) return end
+  for i, w in ipairs(ws) do
+    if w.focused and not w.minimized then
+      if #ws > 1 then compositor.focus(ws[i % #ws + 1].id) else compositor.minimize(w.id) end
+      return
+    end
+  end
+  local best = ws[1]
+  for _, w in ipairs(ws) do
+    if (w.recent or 0) > (best.recent or 0) then best = w end
+  end
+  compositor.focus(best.id)
+end
+
+-- Showing and hiding.
+local inside = state(false)   -- The pointer is on the dock.
+local peek = state(false)     -- The edge was touched: shown until the pointer leaves.
+local menu_open = state(false)
+local menu_for = state(nil)   -- The app the menu is for; nil for the dock's own.
+local leave_timer
+
+local function shown()
+  if showing == "always" or menu_open.value or inside.value or peek.value then return true end
+  if showing == "covered" then return not screen.covered end
+  return false
+end
+
+local function on_hover(now_inside)
+  if leave_timer then leave_timer:stop() leave_timer = nil end
+  if now_inside then
+    inside.value = true
+  else
+    -- A moment's grace, so crossing the edge of it doesn't hide it.
+    leave_timer = callia.after(0.5, function()
+      leave_timer = nil
+      inside.value, peek.value = false, false
+    end)
+  end
+end
+
+-- The window dots: one per window (four at most), the focused one long,
+-- minimized ones faint; or one line under a running app.
+local function marks(g)
+  local ws = g.windows
+  if #ws == 0 then return nil end
+  local focused = false
+  for _, w in ipairs(ws) do if w.focused and not w.minimized then focused = true end end
+  local Line = side and Column or Row
+  local list = { gap = 3, align = "center" }
+  local function mark(id, long, color)
+    local along, across = long and 12 or 4, 4
+    list[#list + 1] = Box {
+      id = id, radius = style.round(2), background = color,
+      width = side and across or along, height = side and along or across,
+      enter = { opacity = 0, scale = 0 },
+      animate = { width = style.slide, height = style.slide, background = soft, opacity = soft, scale = quick },
+    }
+  end
+  if indicator == "line" then
+    mark(g.key .. ":line", focused, focused and style.primary or callia.alpha(style.on_surface, 0.5))
+    list[1].width = side and 4 or (focused and 18 or 10)
+    list[1].height = side and (focused and 18 or 10) or 4
+  else
+    for i = 1, math.min(#ws, 4) do
+      local w = ws[i]
+      local color = w.urgent and style.danger or (w.focused and not w.minimized) and style.primary
+        or callia.alpha(style.on_surface, w.minimized and 0.25 or 0.55)
+      mark(g.key .. ":dot" .. w.id, w.focused and not w.minimized, color)
+    end
+  end
+  return Line(list)
+end
+
+-- An app's button: its icon in a rounded square that rounds further on
+-- hover; the focused app's container travels from button to button.
+local function app_button(g)
+  local focused, urgent, all_minimized = false, false, #g.windows > 0
+  for _, w in ipairs(g.windows) do
+    if w.focused and not w.minimized then focused = true end
+    if w.urgent then urgent = true end
+    if not w.minimized then all_minimized = false end
+  end
+  local tip = ui.tip(g.name, { key = "dock:" .. g.key, place = inward })
+  local title = titles and not side and #g.windows > 0 and (g.windows[1].title ~= "" and g.windows[1].title or g.name)
+  local radius = style.round(button * 0.32)
+  -- The marks sit between the icon and the edge.
+  local mark_place = edge == "bottom" and { self = "stretch", justify = "end", align = "center", padding = { 0, 0, 3, 0 } }
+    or edge == "left" and { self = "stretch", justify = "start", align = "center", padding = { 0, 0, 0, 3 } }
+    or { self = "stretch", justify = "end", align = "center", padding = { 0, 3, 0, 0 } }
+  local m = marks(g)
+  local marks_box
+  if m then
+    mark_place.id = g.key .. ":marks"
+    mark_place[1] = m
+    marks_box = (side and Row or Column)(mark_place)
+  end
+  return Box {
+    id = "app:" .. g.key,
+    on_hover = tip.on_hover,
+    height = button, width = not title and button or nil,
+    radius = radius,
+    background = urgent and style.danger_container or style.clear,
+    hovered = not focused and not urgent and { background = layer_hover, radius = style.round(button / 2) } or nil,
+    pressed = style.squeeze(button * 0.32, 0.92),
+    enter = { opacity = 0, scale = 0.6 },
+    exit = { opacity = 0, scale = 0.6 },
+    animate = { radius = quick, background = soft, scale = quick, opacity = soft, width = quick, position = style.slide },
+    cursor = "pointer",
+    on_click = function(b)
+      tip.hide()
+      if b == "middle" then launch(g)
+      elseif b == "right" then menu_for.value, menu_open.value = g, true
+      else activate(g) end
+    end,
+    focused and not urgent and ui.indicator("dock:focus", radius, style.secondary_container) or nil,
+    Row {
+      id = "app:" .. g.key .. ":content", padding = { 0, title and 12 or 0 }, gap = 10, align = "center",
+      justify = "center", self = "stretch",
+      g.icon and Image { g.icon, width = icon_size, height = icon_size, fit = "contain",
+                         opacity = all_minimized and 0.6 or 1, animate = { opacity = soft } }
+        or Icon { "select_window", size = icon_size * 0.8,
+                  color = focused and style.on_secondary_container or style.on_surface },
+      title and ui.text(title, { size = 13, weight = focused and "semibold" or nil, max_width = 160, wrap = true,
+                                 max_lines = 1,
+                                 color = focused and style.on_secondary_container or style.on_surface }) or nil,
+    },
+    marks_box,
+    tip.popup,
+  }
+end
+
+-- The launcher's button: a cookie in the primary container that turns as
+-- the pointer comes onto it.
+local launcher_tip = ui.tip("Apps", { key = "dock:launcher", place = inward })
+local launcher_button = Box {
+  id = "launcher",
+  on_hover = launcher_tip.on_hover,
+  width = button, height = button, justify = "center", align = "center",
+  cursor = "pointer",
+  on_click = function(b)
+    launcher_tip.hide()
+    if b == "right" then menu_for.value, menu_open.value = nil, true
+    else callia.send("launcher", "toggle") end
+  end,
+  Box {
+    id = "launcher:shape",
+    width = button - 6, height = button - 6, shape = "square", justify = "center", align = "center",
+    background = style.primary_container,
+    hovered = { shape = "cookie9", rotation = 20, background = style.hover(style.primary_container, style.on_primary_container) },
+    pressed = { scale = 0.9 },
+    animate = { shape = style.morph, rotation = style.slide, background = soft, scale = quick },
+    Icon { "apps", size = math.floor(icon_size * 0.7), fill = 1, color = style.on_primary_container },
+  },
+  launcher_tip.popup,
+}
+
+local function divider()
+  return Box {
+    id = "divider",
+    width = side and button * 0.6 or 1, height = side and 1 or button * 0.6,
+    background = style.outline, enter = { opacity = 0 }, animate = { opacity = soft },
+  }
+end
+
+local function items()
+  local list, first_running = groups()
+  local out = { launcher_button }
+  for i, g in ipairs(list) do
+    if i == first_running and i > 1 then out[#out + 1] = divider() end
+    out[#out + 1] = app_button(g)
+  end
+  return out
+end
+
+-- The menu: an app's (New window, Pin or Unpin, Close), or the dock's own.
+local function menu()
+  local g = menu_for.value
+  local list = { id = "dock-menu", open = menu_open, place = "pointer", width = 230, icons = true }
+  if g then
+    if g.desktop then
+      list[#list + 1] = { #g.windows > 0 and "New window" or "Open", icon = "open_in_new", on_click = function() launch(g) end }
+      if g.pinned then
+        list[#list + 1] = { "Unpin from the dock", icon = "keep_off", on_click = function() unpin(g.desktop) end }
+      else
+        list[#list + 1] = { "Pin to the dock", icon = "keep", on_click = function() pin(g.desktop) end }
+      end
+    end
+    if #g.windows > 0 then
+      list[#list + 1] = "-"
+      list[#list + 1] = { #g.windows > 1 and ("Close " .. #g.windows .. " windows") or "Close", icon = "close",
+                          danger = true,
+                          on_click = function() for _, w in ipairs(g.windows) do compositor.close(w.id) end end }
+    end
+  else
+    list[#list + 1] = { "Dock settings", icon = "settings",
+                        on_click = function() apps.run("env CALLIA_SETTINGS_PAGE=bar callia app settings") end }
+  end
+  return ui.menu(list)()
+end
+
+-- Away from the screen while hidden, past its shadow.
+local away = thickness + margin + shadow_room + 4
+local function hidden_offset()
+  if shown() then return 0, 0 end
+  if edge == "bottom" then return 0, away end
+  return edge == "left" and -away or away, 0
+end
+
+local frost = style.frost(full and 0 or thickness / 2)
+
+local function dock()
+  local live = shown()
+  local dx, dy = hidden_offset()
+  local Line = side and Column or Row
+  return Line {
+    id = "dock",
+    grow = full and 1 or nil,
+    padding = side and { pad, pad } or { pad, pad + 2 }, gap = 4, align = "center",
+    justify = full and align or nil,
+    radius = full and 0 or style.round(thickness / 2),
+    background = style.glass and style.clear or style.surface,
+    shadow = not full and style.shadow or nil,
+    translate_x = dx, translate_y = dy,
+    enter = edge == "bottom" and { translate_y = away, opacity = 0 }
+      or { translate_x = edge == "left" and -away or away, opacity = 0 },
+    animate = { translate_x = style.slide, translate_y = style.slide, opacity = soft, width = style.slide,
+                height = style.slide },
+    -- Hidden, it has no handlers: the input region is only the edge.
+    on_hover = live and on_hover or nil,
+    on_click = live and function(b) if b == "right" then menu_for.value, menu_open.value = nil, true end end or nil,
+    cursor = "default",
+    frost or nil,
+    items,
+    menu,
+  }
+end
+
+-- Where the pill sits along the edge, and the strip at the edge that brings
+-- a hidden dock back.
+local along = align == "start" and "start" or align == "end" and "end" or "center"
+
+return Layer {
+  layer = "top",
+  anchor = edge,
+  namespace = "callia-dock",
+  visible = floating,
+  input = "shape",
+  cover = showing == "covered",
+  exclusive = showing == "always" and (thickness + margin) or 0,
+
+  (side and Column or Row) {
+    self = "stretch",
+    padding = edge == "bottom" and { shadow_room, margin, margin, margin }
+      or edge == "left" and { margin, shadow_room, margin, margin }
+      or { margin, margin, margin, shadow_room },
+    justify = full and "start" or along,
+    align = edge == "bottom" and "end" or edge == "left" and "start" or "end",
+    dock,
+  },
+  -- Touching the edge brings it back; shown, the gap under it keeps it
+  -- there, so the pointer resting at the edge doesn't send it away.
+  showing ~= "always" and (side and Row or Column) {
+    self = "stretch", align = "stretch",
+    justify = edge == "left" and "start" or "end",
+    Box {
+      id = "edge", background = style.clear,
+      width = side and function() return shown() and (margin + 2) or 2 end or nil,
+      height = not side and function() return shown() and (margin + 2) or 2 end or nil,
+      on_hover = function(now_inside) if now_inside then peek.value = true end on_hover(now_inside) end,
+    },
+  } or nil,
+}

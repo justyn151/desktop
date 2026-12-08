@@ -24,13 +24,40 @@ local width = 640
 local row_height = 52
 local max_height = 470
 
--- Under livia in floating mode the bar is a taskbar along the bottom, and
--- the launcher opens from its start button: bottom left, just above it.
-local above_taskbar = conf.get("bar", "taskbar_height", 44) + 2 * 6 + 4
+-- Under livia in floating mode it opens from the dock's button (dock.lua),
+-- beside the dock on whichever edge it's on; otherwise it drops from the top.
+local dock_edge = conf.get("dock", "edge", "bottom")
+local dock_align = conf.get("dock", "align", "center")
+local dock_full = conf.get("dock", "shape", "pill") == "full"
+-- The dock's thickness and gap, as dock.lua works them out, and a little room.
+local dock_reach = math.max(24, math.min(64, conf.get("dock", "icon_size", 36))) + 28
+  + (dock_full and 0 or math.max(0, math.min(48, conf.get("dock", "gap", 8)))) + 8
+if dock_edge ~= "left" and dock_edge ~= "right" then dock_edge = "bottom" end
+if dock_align ~= "start" and dock_align ~= "end" then dock_align = "center" end
+-- The launcher's button is the dock's first: where the dock starts, or the
+-- middle of a centred dock.
+local dock_start = dock_full and "start" or dock_align
 local function from_start() return compositor.mode() == "floating" end
--- How it opens and closes: the modal kind (ui.motion), rising from the start
--- button in floating mode, dropping from the top otherwise.
-local modal = ui.motion("modal", { rise = function() return from_start() and 16 or -16 end })
+-- How it opens and closes: the modal kind (ui.motion), rising from the dock
+-- in floating mode (sliding in from a side dock), dropping from the top otherwise.
+local modal = ui.motion("modal", { rise = function()
+  if not from_start() then return -16 end
+  return dock_edge == "bottom" and 16 or 0
+end })
+local function place()
+  if not from_start() then return "center", "start", { 120, 0, 0, 0 } end
+  if dock_edge == "bottom" then return dock_start, "end", { 0, 8, dock_reach, 8 } end
+  -- A side dock: the card beside it, at its start (top), middle or end.
+  return dock_edge == "left" and "start" or "end", dock_start,
+    dock_edge == "left" and { 8, 0, 8, dock_reach } or { 8, dock_reach, 8, 0 }
+end
+-- The card's corner that grows: the one toward the dock's button.
+local function origin()
+  if not from_start() then return 0.5, 0 end
+  local along = dock_start == "start" and 0 or dock_start == "end" and 1 or 0.5
+  if dock_edge == "bottom" then return along, 1 end
+  return dock_edge == "left" and 0 or 1, along
+end
 
 local icons = {
   search = "search", close = "close", console = "terminal", enter = "keyboard_return", calc = "calculate",
@@ -47,6 +74,15 @@ local found_files = state({ query = "", list = {} })
 local rates = state(nil)   -- { day = "2026-12-07", [code] = per euro }
 
 local function close() open.value = false end
+
+-- Pinning to the dock (floating mode): an app's right-click menu, or its
+-- row dragged onto the dock's edge.
+local pinned = {}
+for id in conf.get("dock", "pinned", ""):gmatch("%S+") do pinned[id:lower()] = true end
+local app_menu = state(false)
+local menu_item = state(nil)
+local drag = state(nil) -- { desktop, icon, x, y, over }: an app's row on the move.
+local drag_row
 
 local function show()
   apps.refresh()
@@ -257,7 +293,7 @@ end
 
 local settings_pages = {
   { "appearance", "Appearance", "palette", "mode dark light theme glass blur tint corners font motion animation colour colors" },
-  { "bar", "Bar", "toolbar", "taskbar workspaces clock seconds date island media playing status battery volume height" },
+  { "bar", "Bar and dock", "toolbar", "dock pinned taskbar workspaces clock seconds date island media playing status battery volume height" },
   { "notifications", "Notifications", "notifications", "do not disturb dnd cards history timeout" },
   { "wallpaper", "Wallpaper", "wallpaper", "background image folder fit fill" },
   { "windows", "Windows", "select_window", "gaps borders tiling floating focus" },
@@ -433,6 +469,34 @@ local function texts(item)
   return item.file.name, item.file.folder and ("~/" .. item.file.folder) or "~"
 end
 
+-- Where a dragged row's pointer is (the launcher covers the output), and
+-- whether it's over the dock's edge. A drag starts once the pointer has
+-- gone 12 px.
+local drag_start
+drag_row = function(item, x, y, phase)
+  local b = callia.bounds(item.id)
+  if not b or not x then return end
+  if phase == "start" then drag_start = { x, y } return end
+  if not drag_start then return end
+  local moved = math.abs(x - drag_start[1]) + math.abs(y - drag_start[2]) > 12
+  local over = dock_edge == "bottom" and y > b.output_height - dock_reach
+    or dock_edge == "left" and x < dock_reach
+    or dock_edge == "right" and x > b.output_width - dock_reach
+  if phase == "end" then
+    local was = drag.value
+    drag.value, drag_start = nil, nil
+    if was and over then
+      callia.send("dock", "pin", item.result.desktop)
+      close()
+    end
+    return
+  end
+  if moved or drag.value then
+    drag.value = { desktop = item.result.desktop, icon = item.result.icon, name = item.result.name,
+                   x = x, y = y, over = over }
+  end
+end
+
 local function row(item, index, chosen)
   local title, sub = texts(item)
   local ink = chosen and style.on_secondary_container or style.on_surface
@@ -446,7 +510,16 @@ local function row(item, index, chosen)
     pressed = { radius = style.round(10), scale = 0.98 },
     enter = style.stagger_from,
     animate = style.stagger(math.min(index, 8), { background = style.soft, radius = style.quick, scale = style.quick }),
-    on_click = function() activate(item) end,
+    on_click = function(button)
+      if button == "right" and item.kind == "app" and item.result.desktop and from_start() then
+        menu_item.value, app_menu.value = item, true
+      elseif button ~= "right" then
+        activate(item)
+      end
+    end,
+    on_drag = item.kind == "app" and item.result.desktop and from_start() and function(_, _, phase, x, y)
+      drag_row(item, x, y, phase)
+    end or nil,
     chosen and ui.indicator("launcher:indicator", style.round(18), style.secondary_container) or nil,
     Row {
     id = item.id .. ":content", self = "stretch", padding = { 0, 8 }, gap = 14, align = "center",
@@ -545,6 +618,65 @@ local function footer()
   }
 end
 
+-- An app's menu: open it, pin it to the dock or unpin it.
+local function pin_menu()
+  local item = menu_item.value
+  if not item then return nil end
+  local id = item.result.desktop
+  local on = pinned[id:lower()]
+  return ui.menu {
+    id = "app-menu", open = app_menu, place = "pointer", width = 230, icons = true,
+    { "Open", icon = "open_in_new", on_click = function() activate(item) end },
+    { on and "Unpin from the dock" or "Pin to the dock", icon = on and "keep_off" or "keep",
+      on_click = function() callia.send("dock", on and "unpin" or "pin", id) end },
+  }()
+end
+
+-- While a row is dragged: its icon under the pointer, and where the dock is,
+-- a place to drop it that fills as the pointer comes over it.
+local function drop_zone()
+  local d = drag.value
+  if not d then return nil end
+  local Line = dock_edge == "bottom" and Column or Row
+  local zone = Box {
+    id = "drop", justify = "center", align = "center",
+    width = dock_edge ~= "bottom" and dock_reach or nil, height = dock_edge == "bottom" and dock_reach or nil,
+    self = "stretch",
+    background = d.over and callia.alpha(style.primary_container, 0.92) or callia.alpha(style.surface, 0.7),
+    enter = { opacity = 0 }, exit = { opacity = 0 },
+    animate = { background = style.soft, opacity = style.soft },
+    Row {
+      gap = 8, align = "center",
+      Icon { "keep", size = 20, fill = d.over and 1 or 0,
+             color = d.over and style.on_primary_container or style.on_surface },
+      dock_edge == "bottom" and ui.text(d.over and "Let go to pin it" or "Drop here to pin to the dock",
+                                        { size = 14, weight = "medium",
+                                          color = d.over and style.on_primary_container or style.on_surface }) or nil,
+    },
+  }
+  return Line {
+    self = "stretch",
+    justify = dock_edge == "left" and "start" or "end",
+    zone,
+  }
+end
+
+local function ghost()
+  local d = drag.value
+  if not d then return nil end
+  return Box {
+    self = "stretch", align = "start", justify = "start",
+    Box {
+      id = "ghost", width = 56, height = 56, radius = style.round(18), justify = "center", align = "center",
+      background = style.container_high, shadow = style.shadow_high,
+      translate_x = d.x - 28, translate_y = d.y - 28,
+      enter = { opacity = 0, scale = 0.6 }, animate = { opacity = style.soft, scale = style.quick },
+      scale = d.over and 0.85 or 1,
+      d.icon and Image { d.icon, width = 40, height = 40, fit = "contain" } or Icon { "apps", size = 28 },
+    },
+  }
+end
+
 return Layer {
   layer = "overlay",
   anchor = "fill",
@@ -560,9 +692,9 @@ return Layer {
   -- Over the scrim, so a click anywhere but the card closes.
   Column {
     self = "stretch",
-    align = function() return from_start() and "start" or "center" end,
-    justify = function() return from_start() and "end" or "start" end,
-    padding = function() return from_start() and { 0, 0, above_taskbar, 8 } or { 120, 0, 0, 0 } end,
+    align = function() return (place()) end,
+    justify = function() local _, j = place() return j end,
+    padding = function() local _, _, p = place() return p end,
     on_click = close,
     cursor = "default",
     Column {
@@ -575,9 +707,9 @@ return Layer {
       shadow = style.shadow_high,
       clip = true,
       -- Grows from its top edge on opening, and shrinks back on closing; from
-      -- the start button, out of its bottom-left corner.
-      origin_x = function() return from_start() and 0 or 0.5 end,
-      origin_y = function() return from_start() and 1 or 0 end,
+      -- the dock, out of the corner toward its button.
+      origin_x = function() return (origin()) end,
+      origin_y = function() local _, y = origin() return y end,
       enter = modal.enter, exit = modal.exit, animate = modal.animate,
 
       -- The search field: Material 3's search bar.
@@ -607,6 +739,9 @@ return Layer {
 
       results,
       footer,
+      pin_menu,
     },
   },
+  drop_zone,
+  ghost,
 }

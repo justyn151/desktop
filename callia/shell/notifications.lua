@@ -1,7 +1,5 @@
 -- Notifications as cards: they slide in at the top right, under the bar,
--- newest on top, and the stack closes up as one leaves. Under livia in
--- floating mode, where the bar is a taskbar along the bottom, they stack up
--- from the bottom right instead, above its clock, the newest at the bottom. callia is the
+-- newest on top, and the stack closes up as one leaves. callia is the
 -- notification server; this draws what it holds.
 --
 -- A click runs the notification's default action, or dismisses it when it
@@ -174,9 +172,6 @@ local function card(n)
   }
 end
 
--- livia's floating mode: the taskbar is at the bottom, and so are the cards.
-local function from_bottom() return compositor.mode() == "floating" end
-
 return Layer {
   layer = "overlay",
   anchor = "right",
@@ -189,17 +184,16 @@ return Layer {
 
   Column {
     self = "stretch", align = "end",
-    justify = function() return from_bottom() and "end" or "start" end,
-    padding = function() return from_bottom() and { 0, margin, margin, 0 } or { margin, margin, 0, 0 } end,
+    justify = "start",
+    padding = { margin, margin, 0, 0 },
     Column {
       on_hover = function(inside) notifications.hold(inside) end,
       List {
         gap = 10,
         function()
           local cards, popups = {}, notifications.popups()
-          -- Newest first: on top under a top bar, nearest the taskbar above one.
-          local bottom = from_bottom()
-          for i = 1, #popups do cards[i] = card(popups[bottom and #popups + 1 - i or i]) end
+          -- Newest first, on top under the bar.
+          for i = 1, #popups do cards[i] = card(popups[i]) end
           return cards
         end,
       },

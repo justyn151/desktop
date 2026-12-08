@@ -220,11 +220,6 @@ already has the session, callia says so on stderr and leaves it be;
   workspace_numbers = false
   # The bar's height: 30, 34 or 40 in Settings.
   height = 34
-  # The taskbar's windows (livia's floating mode) with their titles, or
-  # false for each app's icon alone.
-  titles = true
-  # The taskbar's app icons, 16 to 48 pixels; the taskbar grows to fit.
-  icon_size = 26
   # 24 or 12, and whether the clock shows seconds.
   hours = 24
   seconds = false
@@ -244,6 +239,25 @@ already has the session, callia says so on stderr and leaves it be;
   volume_percent = true
   battery_percent = true
 
+  [dock]
+  # livia's floating mode only. Desktop IDs, in order, separated by spaces.
+  pinned = firefox org.gnome.Nautilus foot
+  # always (windows keep clear of it), covered (slides away while a window
+  # is over it) or auto (hidden until the pointer touches its edge).
+  show = always
+  # bottom, left or right; pill (as long as what's in it) or full (the
+  # whole edge); where the pill sits along it: start, center or end.
+  edge = bottom
+  shape = pill
+  align = center
+  # Its app icons, 24 to 64 pixels; its gap from the edge, for the pill.
+  icon_size = 36
+  gap = 8
+  # A running app's windows as dots (one each) or a line.
+  indicator = dots
+  # Each running app's title beside its icon (a bottom dock).
+  titles = false
+
   [notifications]
   # Seconds a card stays, cards on screen at once, entries the history keeps.
   timeout = 4
@@ -253,7 +267,7 @@ already has the session, callia says so on stderr and leaves it be;
 
   Comments go on lines of their own: a `#` after a value is part of it.
   `[animation]`, `[font]` and `[style]` are callia's; any other section
-  belongs to the components (`[bar]` to bar.lua, `[notifications]` to
+  belongs to the components (`[bar]` to bar.lua, `[dock]` to dock.lua, `[notifications]` to
   notifications.lua), which read it with `conf.get` (below). Saving one
   runs the components again.
 
@@ -555,13 +569,15 @@ is a `Column` whose children animate by default: `animate.position`
 | `visible` | `false` plays the widgets' `exit` animations, then closes the surface; `true` opens it again with their `enter` (default `true`) |
 | `input` | `false` lets the pointer through to what's below (default `true`); `"shape"` takes it only on the widgets with handlers, so clicks anywhere else reach the windows below (the notification cards) |
 | `keyboard` | `none` (default), `exclusive` (takes the keyboard while shown, as a launcher) or `on_demand` (when clicked) |
+| `cover` | `true` follows whether a window is over the surface, as `screen.covered` (livia-mode-v1 version 5; `nil` under another compositor). The dock hides with it |
 
 A component with `output = "all"` is built once per output: `screen.name`
 is the output it's being built for (`nil` for `focused`, and outside
 bindings), `screen.width` and `screen.height` what callia's bars leave of
 it and `screen.x` and `screen.y` where that starts, `screen.output_width`
-and `screen.output_height` the whole output, all in logical pixels (a
-binding reading them builds again when that changes), and the
+and `screen.output_height` the whole output, all in logical pixels, and
+`screen.covered` whether a window is over this surface, for a `Layer` with
+`cover` (a binding reading them builds again when that changes), and the
 `compositor` functions answer for that output. The `Layer`'s own `visible`
 is decided once for every output, where `screen` is `nil`; its other
 settings, such as `width` and `margin`, for each (each surface takes its
@@ -587,7 +603,7 @@ Colors are `"#rgb"`, `"#rrggbb"` or `"#rrggbbaa"`.
 | `on_press`, `on_release` | The same, for each half |
 | `on_scroll = function(down, right)` | Wheel steps (negative up or left); a touchpad's every 40 px |
 | `on_hover = function(inside)` | The pointer came onto the widget (or a child), or left |
-| `on_drag = function(x, y, phase)` | The left button held on the widget: where the pointer is, as fractions (0 to 1) of the widget in its own frame, on `"start"`, each `"move"` and `"end"`. For sliders |
+| `on_drag = function(x, y, phase, surface_x, surface_y)` | The left button held on the widget: where the pointer is, as fractions (0 to 1) of the widget in its own frame, on `"start"`, each `"move"` and `"end"`, for sliders; then where it is on the surface in logical pixels, not held to the widget, for dragging something elsewhere (the launcher's apps onto the dock) |
 | `hovered = { ... }`, `pressed = { ... }` | Values that apply while the pointer is over it, or a button is held on it: anything `animate` takes, such as `{ background = "#313244", scale = 0.95 }`. With `animate`, they ease in and out. Plain values switch as the pointer moves without running the component; a function among them makes the surface build again each time instead |
 | `cursor` | `default`, `pointer`, `text`, `grab` or `not-allowed`; widgets with `on_click` show `pointer` |
 
@@ -691,10 +707,11 @@ Read in a binding, these build the component again when they change.
 | `brightness.present`, `.percent` | The first backlight, 0 to 100 |
 | `brightness.set(p)`, `brightness.change(d)` | Set it to `p` percent, or move it by `d` percent as dwl's keys step (a percent at a time below 10%), through logind's `SetBrightness`; it never goes dark |
 | `apps.search(query, { limit = 50, commands })` | The desktop's applications, and the commands on `PATH` (by default only when `query` isn't empty), matched as `run` matches; a list of `{ id, name, generic, icon, terminal, command }` and the count before `limit`. `icon` is a path from the icon theme (GTK's, then hicolor, Adwaita, breeze), or `nil` |
-| `apps.launch(id)`, `apps.run("line")` | Start a result, in the terminal when it asks for one, or a command line through `sh`; `true`, or `false` and why. The app gets an xdg-activation token from the last key or click (`XDG_ACTIVATION_TOKEN`, `DESKTOP_STARTUP_ID`), so it opens focused |
+| `apps.launch(id)`, `apps.run("line")` | Start a result (or the application with this desktop ID, a string such as `"firefox"`), in the terminal when it asks for one, or a command line through `sh`; `true`, or `false` and why. The app gets an xdg-activation token from the last key or click (`XDG_ACTIVATION_TOKEN`, `DESKTOP_STARTUP_ID`), so it opens focused |
 | `apps.refresh()` | Read the applications again if any changed (the launcher calls it on opening) |
 | `apps.icon(name)` | An icon theme name's file, such as a stream's icon, or `nil` |
-| `apps.for_window(app_id)` | `{ name, icon }` for a window: the application its app ID names (desktop file, `StartupWMClass`, program or name, case ignored), else the icon theme's icon of that name; `nil` for nothing known |
+| `apps.for_window(app_id)` | `{ name, icon, desktop }` for a window: the application its app ID names (desktop file, `StartupWMClass`, program or name, case ignored), its desktop ID when it has one, else the icon theme's icon of that name; `nil` for nothing known |
+| `apps.app(desktop)` | `{ desktop, name, generic, icon }` for the application with this desktop ID (`"org.gnome.Nautilus"`, case ignored), or `nil`; search results carry their `desktop` too |
 | `audio.outputs()`, `audio.inputs()` | Every output, and every microphone (`inputs { monitors = true }` adds the outputs' monitors): `{ id, name, kind, volume, muted, default, playing, meter }`. `kind` is `speaker`, `headphones`, `headset`, `hdmi`, `bluetooth`, `usb` or `microphone` |
 | `audio.streams()` | What applications play: `{ id, app, title, icon, volume, muted, output, playing, adjustable }`; `output` is the id of the output it plays on |
 | `audio.cards()` | Sound cards: `{ id, name, profile, profiles = { { name, label, available } } }` |

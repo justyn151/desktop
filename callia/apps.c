@@ -1916,6 +1916,10 @@ static void push_result(lua_State *L, const struct result *result)
     lua_pushstring(L, result->name);
     lua_setfield(L, -2, "name");
     const struct application *app = result->application;
+    if (app && app->desktop_id) {
+        lua_pushstring(L, app->desktop_id);
+        lua_setfield(L, -2, "desktop");
+    }
     lua_pushboolean(L, app == NULL);
     lua_setfield(L, -2, "command");
     lua_pushboolean(L, app && app->terminal);
@@ -1990,14 +1994,28 @@ static int launched(lua_State *L)
     return 2;
 }
 
-/* apps.launch(id): start what search gave as id. */
+static const struct application *application_named(const char *desktop);
+
+/* apps.launch(id): start what search gave as id, or the application with
+   this desktop ID ("firefox", "org.gnome.Nautilus"). */
 static int apps_launch(lua_State *L)
 {
     script_no_binding(L, "apps.launch()");
-    const struct result *result = result_at(L, 1);
     struct launcher *run = &apps.run;
     run->closed = false;
     run->message[0] = 0;
+    if (lua_type(L, 1) == LUA_TSTRING) {
+        ensure_loaded();
+        const struct application *app = application_named(lua_tostring(L, 1));
+        if (!app)
+            snprintf(run->message, sizeof run->message, "No such application");
+        else if (app->terminal)
+            launch_in_terminal(run, app->path, app->argv, app->argc, app->directory);
+        else
+            launch(run, app->path, app->argv, app->directory);
+        return launched(L);
+    }
+    const struct result *result = result_at(L, 1);
     if (!result) {
         snprintf(run->message, sizeof run->message, "No such application");
         return launched(L);
@@ -2069,7 +2087,47 @@ static const struct application *application_for(const char *app_id)
     return weak;
 }
 
-/* apps.for_window(app_id): { name, icon } for a window, from the
+/* The application with this desktop ID, case ignored; NULL for none. */
+static const struct application *application_named(const char *desktop)
+{
+    for (size_t i = 0; desktop && i < apps.run.application_count; ++i) {
+        const struct application *app = &apps.run.applications[i];
+        if (app->desktop_id && strcasecmp(app->desktop_id, desktop) == 0)
+            return app;
+    }
+    return NULL;
+}
+
+/* apps.app(desktop): { desktop, name, generic, icon } for the application
+   with this desktop ID, or nil. */
+static int apps_app(lua_State *L)
+{
+    const char *desktop = luaL_checkstring(L, 1);
+    ensure_loaded();
+    script_reads(L, WATCH_APPS);
+    const struct application *app = application_named(desktop);
+    if (!app) {
+        lua_pushnil(L);
+        return 1;
+    }
+    lua_createtable(L, 0, 4);
+    lua_pushstring(L, app->desktop_id);
+    lua_setfield(L, -2, "desktop");
+    lua_pushstring(L, app->name);
+    lua_setfield(L, -2, "name");
+    if (app->generic) {
+        lua_pushstring(L, app->generic);
+        lua_setfield(L, -2, "generic");
+    }
+    const char *icon = app_icon(app);
+    if (icon) {
+        lua_pushstring(L, icon);
+        lua_setfield(L, -2, "icon");
+    }
+    return 1;
+}
+
+/* apps.for_window(app_id): { name, icon, desktop } for a window, from the
    application it belongs to, or the icon theme's icon of that name; nil
    for nothing known. */
 static int apps_for_window(lua_State *L)
@@ -2092,9 +2150,13 @@ static int apps_for_window(lua_State *L)
         lua_pushnil(L);
         return 1;
     }
-    lua_createtable(L, 0, 2);
+    lua_createtable(L, 0, 3);
     lua_pushstring(L, app ? app->name : app_id);
     lua_setfield(L, -2, "name");
+    if (app && app->desktop_id) {
+        lua_pushstring(L, app->desktop_id);
+        lua_setfield(L, -2, "desktop");
+    }
     if (icon) {
         lua_pushstring(L, icon);
         lua_setfield(L, -2, "icon");
@@ -2128,6 +2190,8 @@ void apps_lua(lua_State *L)
     lua_setfield(L, -2, "refresh");
     lua_pushcfunction(L, apps_for_window);
     lua_setfield(L, -2, "for_window");
+    lua_pushcfunction(L, apps_app);
+    lua_setfield(L, -2, "app");
     lua_pushcfunction(L, apps_icon);
     lua_setfield(L, -2, "icon");
     lua_setglobal(L, "apps");

@@ -1429,10 +1429,20 @@ static int screen_index(lua_State *L)
         lua_pushstring(L, script_screen(L));
         return 1;
     }
+    if (strcmp(key, "covered") == 0) { /* A Layer with cover: a window over it. */
+        Script *script = script_of(L);
+        script_reads(L, WATCH_SCREEN);
+        const BuildContext *c = script->building ? script->context : NULL;
+        if (!c || c->covered < 0)
+            lua_pushnil(L);
+        else
+            lua_pushboolean(L, c->covered);
+        return 1;
+    }
     bool offset = strcmp(key, "x") == 0 || strcmp(key, "y") == 0;
     bool whole = strcmp(key, "output_width") == 0 || strcmp(key, "output_height") == 0;
     if (!offset && !whole && strcmp(key, "width") != 0 && strcmp(key, "height") != 0)
-        return luaL_error(L, "screen has .name, .x, .y, .width, .height, .output_width and .output_height, not .%s",
+        return luaL_error(L, "screen has .name, .x, .y, .width, .height, .output_width, .output_height and .covered, not .%s",
                           key);
     Script *script = script_of(L);
     script_reads(L, WATCH_SCREEN);
@@ -1991,7 +2001,7 @@ static const char *const popup_keys[] = {"place", "offset", "on_close", "passive
 static const char *const arc_keys[] = {"from", "to", "thickness", "color", "track", "amplitude", "waves", "speed", NULL};
 static const char *const wave_keys[] = {"progress", "thickness", "color", "track", "amplitude", "wavelength", "speed", NULL};
 static const char *const layer_keys[] = {"layer", "anchor", "margin", "exclusive", "output",
-                                         "namespace", "visible", "input", "keyboard", NULL};
+                                         "namespace", "visible", "input", "keyboard", "cover", NULL};
 static const char *const window_keys[] = {"title", "app_id", "size", "min_size", "visible", NULL};
 
 static bool listed(const char *const *keys, const char *key)
@@ -3395,6 +3405,7 @@ static void read_layer(Script *script, int t, LayerConfig *layer)
                                           ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_ON_DEMAND};
     layer->keyboard = choice_field(script, t, "keyboard", keyboard_names, keyboard_values, 3,
                                    ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE);
+    layer->cover = bool_field(script, t, "cover", false);
 }
 
 /* A Window's settings: { width, height } pairs. */
@@ -3992,14 +4003,17 @@ void script_scroll(Script *script, const void *slot, uint64_t key, int steps_y, 
     call_callback(script, 2);
 }
 
-void script_drag(Script *script, const void *slot, uint64_t key, double x, double y, const char *phase)
+void script_drag(Script *script, const void *slot, uint64_t key, double x, double y, const char *phase,
+                 double surface_x, double surface_y)
 {
     if (!push_handler(script, slot, key, "on_drag"))
         return;
     lua_pushnumber(script->L, x);
     lua_pushnumber(script->L, y);
     lua_pushstring(script->L, phase);
-    call_callback(script, 3);
+    lua_pushnumber(script->L, surface_x);
+    lua_pushnumber(script->L, surface_y);
+    call_callback(script, 5);
 }
 
 void script_hover(Script *script, const void *slot, uint64_t key, bool inside)

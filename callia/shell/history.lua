@@ -328,14 +328,13 @@ return Layer {
 
   Column {
     self = "stretch", align = "end",
-    -- Under the bar at the top, or over the taskbar at the bottom (livia, floating).
-    justify = function() return compositor.mode() == "floating" and "end" or "start" end,
-    padding = function() return compositor.mode() == "floating" and { 0, 6, 6, 0 } or { 6, 6, 0, 0 } end,
+    -- Under the bar, at the top in both modes.
+    justify = "start",
+    padding = { 6, 6, 0, 0 },
     on_click = function() set_open(false) end,
     cursor = "default",
     Column(ui.motion("panel", {
       origin = function() return origin.value end,
-      bottom = function() return compositor.mode() == "floating" end,
     }, {
       id = "card", align = "start", -- While it grows, the content's corner shows.
       width = width, padding = pad, gap = 12, radius = style.round(28),

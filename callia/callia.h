@@ -318,6 +318,7 @@ typedef struct {
     bool visible;
     int input; /* INPUT_*: where it takes the pointer; elsewhere clicks go through to what's below. */
     int keyboard; /* ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_*. */
+    bool cover;   /* Follow whether windows cover it: screen.covered (livia-mode-v1 version 5). */
     /* A Window instead: an app's xdg toplevel. */
     bool window;
     const char *title, *app_id;
@@ -486,6 +487,7 @@ typedef struct {
     const Widgets *widgets;  /* The surface's: where its Scrolls are, for rows of items. */
     const Widgets *popup_widgets; /* Its popup's, for a Scroll in the popup. */
     bool layer_only;         /* Only the Layer's settings are wanted: Scrolls of items build no rows. */
+    int covered;             /* A Layer with cover: 1 when a window is over it, 0 not, -1 not known. */
 } BuildContext;
 
 /* Build the tree from what the component returned, running its bindings.
@@ -499,7 +501,10 @@ bool script_build(Script *script, Tree *tree, const BuildContext *context, char 
 void script_click(Script *script, const void *slot, uint64_t key, const char *handler, const char *button);
 void script_scroll(Script *script, const void *slot, uint64_t key, int steps_y, int steps_x);
 void script_hover(Script *script, const void *slot, uint64_t key, bool inside);
-void script_drag(Script *script, const void *slot, uint64_t key, double x, double y, const char *phase);
+/* on_drag(x, y, phase, surface_x, surface_y): x and y fractions of the widget,
+   0 to 1; then where the pointer is on the surface, unclamped. */
+void script_drag(Script *script, const void *slot, uint64_t key, double x, double y, const char *phase,
+                 double surface_x, double surface_y);
 /* on_key(name, mods, text) of the widget keyed key: whether it took the key. */
 bool script_key(Script *script, const void *slot, uint64_t key, const char *name, unsigned mods, const char *text);
 void script_mods(Script *script, const void *slot, uint64_t key, unsigned mods);
@@ -639,6 +644,12 @@ void compositor_lua(struct lua_State *L);
 bool compositor_keyboard_keymap(const char *layout, const char *variant, const char *options);
 bool compositor_keyboard_layout(unsigned index);
 bool compositor_keyboard_numlock(bool on);
+/* Whether windows cover a layer surface (livia-mode-v1 version 5): changed
+   is called with 1 or 0 as it changes. NULL without it. */
+struct livia_cover_v1;
+struct livia_cover_v1 *compositor_cover(struct wl_surface *surface, void (*changed)(void *data, bool covered),
+                                        void *data);
+void compositor_cover_free(struct livia_cover_v1 *cover);
 
 /* callia.c: the keymap the compositor sent. Layouts by index from 0, the
    one in use, and whether a modifier (XKB_MOD_NAME_CAPS, _NUM) is locked. */

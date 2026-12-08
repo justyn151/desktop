@@ -1,21 +1,16 @@
 -- The bar: a floating island along the top, or three capsules, in the
--- spirit of Material 3. Under livia in floating mode it's a taskbar along
--- the bottom instead: the start button, a button per window, then the
--- workspaces, the status and the clock.
+-- spirit of Material 3, the same in floating and tiling mode. In floating
+-- mode the windows are in the dock (dock.lua).
 -- Save this file and callia redraws it; every colour follows the wallpaper.
 --
---   left    the workspaces            (taskbar: start, then the windows)
---   centre  the clock (click for the date); what's playing (taskbar: between
---           the windows and the workspaces)
+--   left    the workspaces
+--   centre  the clock (click for the date); what's playing
 --   right   notifications, Bluetooth, network, volume, battery
 --
 -- What's playing: play or pause in a ring that fills as the track goes,
 -- wavy while it plays, in its cover's colour; the title and artist. Click
 -- the ring to play or pause, the rest for the dashboard; right-click for the
 -- next track, scroll for the next or previous one.
---
--- Taskbar: a window's button focuses it, or minimizes it when it's the
--- focused one; middle-click closes it. One asking for attention pulses.
 --
 -- Workspaces: click to go, right-click to add or take one from the view,
 -- scroll to step through. The status icons all work alike: click for the
@@ -42,10 +37,6 @@ local show = {                                                     -- What the b
 }
 local workspaces_shown = math.max(1, conf.get("bar", "workspaces_shown", 5)) -- At least these, the rest once used.
 local media_mode = conf.get("bar", "media", "island")             -- What's playing: "island" (island.lua), "bar" or "off".
-local taskbar_height = conf.get("bar", "taskbar_height", 44)       -- The taskbar's, in floating mode.
-local titles = conf.get("bar", "titles", true)                     -- The taskbar's windows with titles, or icons alone.
-local icon_size = math.max(16, math.min(48, conf.get("bar", "icon_size", 26))) -- The taskbar's app icons.
-taskbar_height = math.max(taskbar_height, icon_size + 20)          -- Grown to fit them.
 local time_format = (conf.get("bar", "hours", 24) == 12 and "%-I:%M" or "%H:%M")
   .. (conf.get("bar", "seconds", false) and ":%S" or "")
   .. (conf.get("bar", "hours", 24) == 12 and " %p" or "")
@@ -79,12 +70,7 @@ local icons = {
   charging = "battery_charging_full",
   bell = "notifications", bell_off = "notifications_off",
   wallpaper = "wallpaper", settings = "settings", check = "check",
-  apps = "apps", window = "select_window",
 }
-
--- livia in floating mode: the taskbar along the bottom. Anywhere else
--- (tiling, dwl) the bar along the top.
-local function taskbar_mode() return compositor.mode() == "floating" end
 
 local quick = style.quick
 local soft = style.soft
@@ -369,15 +355,14 @@ local status = Row {
 
 -- The island's surface, edge and shadow, sliding down into place when
 -- callia starts: around the whole bar, or around one group as a capsule.
-local function surface_box(t, from_bottom)
-  local h = from_bottom and taskbar_height or height
-  t.radius = t.radius or style.round(h / 2)
+local function surface_box(t)
+  t.radius = t.radius or style.round(height / 2)
   t.background = style.glass and clear or surface
   t.border, t.border_color = style.glass and 0 or 1, style.outline
   t.shadow = style.shadow
-  t.enter = { translate_y = from_bottom and (h + margin) or -(h + margin), opacity = 0 }
+  t.enter = { translate_y = -(height + margin), opacity = 0 }
   t.animate = { translate_y = style.slide, opacity = soft }
-  local frost = style.frost(from_bottom and 18 or height / 2)
+  local frost = style.frost(height / 2)
   if frost then table.insert(t, 1, frost) end
   return Box(t)
 end
@@ -409,127 +394,6 @@ end
 
 local function capsule(id, content, place)
   return surface_box { id = id, self = place, height = height, Row { padding = { 0, 4 }, content } }
-end
-
--- The taskbar (livia, floating mode)
-
-local button_height = taskbar_height - 10
-
--- Windows asking for attention pulse: every button that's urgent swaps
--- between the urgent colour and its own, all in step.
-local pulse = state(false)
-callia.every(0.7, function()
-  for _, w in ipairs(compositor.windows()) do
-    if w.urgent then pulse.value = not pulse.value return end
-  end
-  pulse.value = false
-end)
-
--- The start button: the launcher, which opens above it.
-local start = Box {
-  id = "start",
-  width = button_height, height = button_height, radius = style.round(14),
-  background = style.primary_container,
-  hovered = { background = style.hover(style.primary_container, style.on_primary_container) },
-  pressed = { scale = 0.92, radius = style.round(button_height / 2) },
-  animate = { background = soft, scale = quick, radius = quick },
-  on_click = closing(function() callia.send("launcher", "toggle") end),
-  Icon { icons.apps, size = math.floor(icon_size * 0.8), fill = 1, color = style.on_primary_container },
-}
-
-local function window_button(w)
-  local app = apps.for_window(w.app_id)
-  local title = w.title ~= "" and w.title or (app and app.name) or w.app_id
-  local urgent = w.urgent and pulse.value
-  local ink = w.minimized and on_variant or on_surface
-  -- Icons alone: the title shows over the icon once the pointer rests there.
-  local tip = not titles and ui.tip(title, { key = "win" .. w.id, place = taskbar_mode() and "above" or "below" })
-  -- The focused window's container is one indicator that travels from
-  -- button to button as the focus moves (ui.indicator); the buttons slide to
-  -- their new places when a window comes or goes.
-  return Box {
-    id = "win" .. w.id,
-    on_hover = tip and tip.on_hover or nil,
-    height = button_height, width = not titles and button_height or nil,
-    radius = style.round(12),
-    background = urgent and callia.alpha(danger, 0.32) or clear,
-    hovered = not w.focused and { background = layer_hover } or nil,
-    pressed = style.squeeze(12, 0.95),
-    enter = { opacity = 0, scale = 0.8 },
-    exit = { opacity = 0, scale = 0.8 },
-    animate = { radius = style.quick, background = soft, scale = quick, opacity = soft, width = quick, position = style.slide },
-    on_click = closing(function(button)
-      if tip then tip.hide() end
-      if button == "middle" then compositor.close(w.id)
-      elseif w.focused and not w.minimized then compositor.minimize(w.id)
-      else compositor.focus(w.id) end
-    end),
-    w.focused and not urgent and ui.indicator("taskbar:focus", style.round(12), container) or nil,
-    Column {
-    id = "win" .. w.id .. ":content", self = "stretch",
-    padding = { 0, titles and 10 or 0 }, gap = 0,
-    justify = "center", align = not titles and "center" or nil,
-    Row {
-      gap = 8, align = "center",
-      app and app.icon and Image { app.icon, width = icon_size, height = icon_size, fit = "contain",
-                                   opacity = w.minimized and 0.55 or 1 }
-        or Icon { icons.window, size = math.floor(icon_size * 0.9), color = ink },
-      titles and Text { title, font = font .. (w.focused and ":semibold" or ""), size = 13, color = ink,
-                        max_width = 180, wrap = true, max_lines = 1 } or nil,
-    },
-    -- Under it: a pill, long for the focused window, a dot for the others,
-    -- none when minimized.
-    Box {
-      self = "center",
-      width = w.focused and 18 or 5, height = 3, radius = style.round(1.5),
-      background = w.minimized and clear
-        or w.urgent and danger
-        or w.focused and primary or callia.alpha(on_surface, 0.35),
-      translate_y = 4,
-      animate = { width = style.slide, background = soft },
-    },
-    },
-    tip and tip.popup or nil,
-  }
-end
-
-local function window_buttons()
-  local list = {}
-  for _, w in ipairs(compositor.windows()) do list[#list + 1] = window_button(w) end
-  return list
-end
-
-local taskbar_workspaces = Row {
-  id = "tb-workspaces",
-  height = 26, radius = style.round(13), padding = { 0, 6 },
-  on_scroll = function(steps) step_workspace(steps) end,
-  workspace_dots,
-}
-
-local function taskbar()
-  return surface_box({
-    id = "taskbar",
-    self = "stretch",
-    radius = style.round(18),
-    on_click = bar_click,
-    cursor = "default",
-    Row {
-      self = "stretch",
-      padding = { 0, 5 },
-      gap = 6,
-      align = "center",
-      start,
-      Box { width = 1, height = button_height - 14, background = style.outline },
-      Row { id = "windows", gap = 4, align = "center", window_buttons },
-      Spacer {},
-      media_pill,
-      Spacer {},
-      show.workspaces and taskbar_workspaces or false,
-      status,
-      clock_chip,
-    },
-    bar_menu,
-  }, true)
 end
 
 -- The top bar
@@ -569,16 +433,12 @@ local function top_bar()
   }
 end
 
--- Built once, here: the surfaces' frost keeps state of its own.
-local taskbar_box, top_box = taskbar(), top_bar()
-local centre_capsule = capsules and capsule("centre", clock_chip, "center") or nil
-
 return Layer {
-  anchor = function() return taskbar_mode() and "bottom" or "top" end,
-  height = function() return (taskbar_mode() and taskbar_height or height) + 2 * margin end,
-  exclusive = function() return (taskbar_mode() and taskbar_height or height) + margin + 2 end,
+  anchor = "top",
+  height = height + 2 * margin,
+  exclusive = height + margin + 2,
   padding = { margin, margin + 2, margin, margin + 2 },
-  function() return taskbar_mode() and taskbar_box or top_box end,
+  top_bar(),
   -- The clock, centred on the screen whatever the sides hold.
-  function() return not taskbar_mode() and centre_capsule or nil end,
+  capsules and capsule("centre", clock_chip, "center") or nil,
 }

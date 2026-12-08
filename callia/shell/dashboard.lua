@@ -437,7 +437,6 @@ local function footer()
   }
 end
 
-local function floating() return compositor.mode() == "floating" end
 
 return Layer {
   layer = "overlay",
@@ -457,13 +456,13 @@ return Layer {
 
   Column {
     self = "stretch", align = "end",
-    -- Under the bar at the top, or over the taskbar at the bottom (livia, floating).
-    justify = function() return floating() and "end" or "start" end,
-    padding = function() return floating() and { 0, 6, 6, 0 } or { 6, 6, 0, 0 } end,
+    -- Under the bar, at the top in both modes.
+    justify = "start",
+    padding = { 6, 6, 0, 0 },
     on_click = close,
     cursor = "default",
     Column(ui.motion("panel", {
-      origin = function() return origin.value end, bottom = floating,
+      origin = function() return origin.value end,
     }, {
       id = "card",
       width = width, padding = pad, gap = 10, radius = style.round(32),
