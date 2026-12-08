@@ -3,7 +3,7 @@ PKG_CONFIG ?= pkg-config
 WAYLAND_SCANNER ?= wayland-scanner
 WAYLAND_PROTOCOLS_DIR ?= $(shell $(PKG_CONFIG) --variable=pkgdatadir wayland-protocols)
 WLR_PROTOCOLS_DIR ?= /usr/share/wlr-protocols
-PREFIX ?= /usr/local
+PREFIX ?= /usr
 BINDIR ?= $(PREFIX)/bin
 
 PACKAGES = wayland-client wayland-egl egl glesv2 lua54 freetype2 fontconfig libpng libjpeg libpulse libsystemd librsvg-2.0 cairo xkbcommon

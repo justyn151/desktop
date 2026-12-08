@@ -52,7 +52,7 @@ widget, Settings.
 
 ```sh
 make
-make install PREFIX=~/.local
+sudo make install   # into /usr; PREFIX=... for elsewhere
 ```
 
 Needs wayland-client, wayland-egl, EGL and GLES 2 (Mesa), Lua 5.4 (`lua54`),

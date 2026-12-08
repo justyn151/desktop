@@ -1,5 +1,5 @@
 CC ?= cc
-PREFIX ?= /usr/local
+PREFIX ?= /usr
 BINDIR ?= $(PREFIX)/bin
 DATADIR ?= $(PREFIX)/share
 PKG_CONFIG ?= pkg-config

@@ -106,7 +106,7 @@ Until 0.5 livia ran only nested, as a window inside dwl.
 
 ```sh
 make
-make install PREFIX=~/.local
+sudo make install   # into /usr; PREFIX=... for elsewhere
 ```
 
 Needs wlroots 0.20, wayland-server, xkbcommon, libdrm, freetype2,
