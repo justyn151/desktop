@@ -33,6 +33,7 @@
 --   ui.stepper { value, min, max, step, on_change, format, small, id }   − 26 + as connected buttons
 --   ui.split_button { "Label", icon, on_click, open, items, kind, id }   a main action and a menu of the others
 --   ui.toolbar { ...buttons }                        a pill of buttons for a header
+--   ui.pair(row, row)                               two short rows side by side in a ui.section
 --   ui.from(id), ui.origin(...), ui.grow_from(origin, at, leaving)   a panel growing out of what opened it
 --   ui.sheet { title, side, width, on_close, ...children }   a side panel over a scrim
 --   ui.keys { ["ctrl+q"] = quit, Escape = close }   shortcuts, as an on_key
@@ -927,8 +928,15 @@ function ui.row(t)
       -- Both wrap at what the row leaves them (layout narrows a wrapping
       -- text to fit), so a long one never pushes the control out of sight;
       -- subtitle_width: the subtitle wraps there at most.
-      ui.text(t.title, { size = 15, weight = "medium", wrap = true, max_lines = 2,
-                         color = on and style.on_secondary_container or style.on_surface }),
+      -- info: more about it, in a tooltip on an ⓘ after the title.
+      Row { gap = 6, align = "center",
+        ui.text(t.title, { size = 15, weight = "medium", wrap = true, max_lines = 2,
+                           color = on and style.on_secondary_container or style.on_surface }),
+        t.info and ui.tooltip {
+          t.info, id = (t.id or t.title) .. ":info",
+          Icon { "info", size = 16, color = style.on_variant },
+        } or false,
+      },
       t.subtitle and ui.text(t.subtitle, { size = 12, color = on and style.on_secondary_container or style.on_variant,
                                            wrap = true, max_lines = 3, max_width = t.subtitle_width })
         or false,
@@ -974,19 +982,42 @@ function ui.section(t)
   end
   local outer, inner = style.round(t.radius or 22), style.round(6)
   local segments = {}
+  local background = t.background or style.container
   for i, row in ipairs(rows) do
     local first, last = i == 1, i == #rows
-    segments[#segments + 1] = Column {
-      self = "stretch", align = "stretch", padding = t.padding or 4, background = t.background or style.container,
-      radius = { first and outer or inner, first and outer or inner, last and outer or inner, last and outer or inner },
-      row,
-    }
+    local top, bottom = first and outer or inner, last and outer or inner
+    if type(row) == "table" and row.pair then
+      -- ui.pair: two segments side by side, an equal share each.
+      local a, b = row[1], row[2]
+      segments[#segments + 1] = Row {
+        id = row.id, self = "stretch", align = "stretch", gap = 2,
+        Column { width = 0, grow = 1, align = "stretch", justify = "center", padding = t.padding or 4,
+                 background = background, radius = { top, inner, inner, bottom }, a },
+        Column { width = 0, grow = 1, align = "stretch", justify = "center", padding = t.padding or 4,
+                 background = background, radius = { inner, top, bottom, inner }, b or false },
+      }
+    else
+      segments[#segments + 1] = Column {
+        self = "stretch", align = "stretch", padding = t.padding or 4, background = background,
+        radius = { top, top, bottom, bottom },
+        row,
+      }
+    end
   end
   return Column {
     id = t.id, gap = 8, align = "stretch",
-    t[1] and Row { padding = { 0, 8 }, ui.text(t[1], { size = 13, weight = "semibold", color = style.primary }) } or false,
+    -- icon: a Material Symbol before the heading.
+    t[1] and Row { padding = { 0, 8 }, gap = 8, align = "center",
+                   t.icon and Icon { t.icon, size = 18, fill = 1, color = style.primary } or false,
+                   ui.text(t[1], { size = 13, weight = "semibold", color = style.primary }) } or false,
     Column { gap = 2, align = "stretch", segments },
   }
+end
+
+-- Two of a section's rows side by side, each in its own segment with an
+-- equal share of the width: for short settings, a switch each.
+function ui.pair(a, b, id)
+  return { pair = true, a, b, id = id }
 end
 
 -- Material 3's cards. kind: filled (default, a container on the surface),

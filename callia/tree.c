@@ -817,7 +817,8 @@ static bool constrain(Node *node, float avail)
 {
     if (node->ghost)
         return false;
-    if (node->width >= 0)
+    /* width = 0 with grow: a share of its row (see the row below), not 0. */
+    if (node->width >= 0 && !(node->width == 0 && node->grow > 0))
         avail = node->width;
     if (node->max_width >= 0 && avail > node->max_width)
         avail = node->max_width;
@@ -831,7 +832,7 @@ static bool constrain(Node *node, float avail)
     bool changed = false;
     float inner = avail - node->padding[1] - node->padding[3];
     if (node->kind == NODE_ROW) {
-        float total = 0, shrinkable = 0;
+        float total = 0, shrinkable = 0, total_grow = 0;
         int shown = 0;
         for (int i = 0; i < node->child_count; ++i) {
             Node *child = node->children[i];
@@ -840,6 +841,7 @@ static bool constrain(Node *node, float avail)
             total += child->measured_w + (shown++ ? node->gap : 0);
             if (child->can_shrink)
                 shrinkable += child->measured_w;
+            total_grow += child->grow;
         }
         float over = total - inner;
         for (int i = 0; i < node->child_count; ++i) {
@@ -847,6 +849,10 @@ static bool constrain(Node *node, float avail)
             float room = child->measured_w;
             if (over > 0.5f && child->can_shrink && shrinkable > 0)
                 room = fmaxf(16, room - over * child->measured_w / shrinkable);
+            /* A share (width = 0, grow): what the row has free, by its grow,
+               as arrange gives it. */
+            if (child->width == 0 && child->grow > 0 && total_grow > 0)
+                room = fmaxf(0, -over) * child->grow / total_grow;
             changed |= constrain(child, room);
         }
     } else {

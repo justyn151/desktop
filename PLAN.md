@@ -370,7 +370,7 @@ The desktop shell, after Quickshell. Today every surface on the edge of the scre
 | 1.4 | Material shapes and morphing, wavy progress, M3 Expressive motion tokens, panels that grow from what opened them | Done (2026-12-07) |
 | 1.5 | The Material widget library in `lib/ui.lua`, and `callia check` | Done (2026-12-07) |
 | 1.6 | The bar (media in the centre), a dashboard, the launcher's search and the rest rebuilt on 1.2 to 1.5, and the login screen's theme | Done (2026-12-07) |
-| 1.6.1 | Motion and style, refined: selections that travel, panels growing from what opened them, rolling numbers, press feedback everywhere, Settings' Animation page; connected button groups, steppers, split buttons, header toolbars | In progress: the motion half done (2026-12-08), the buttons done; Settings' rows, notifications grouped by app and the new sliders left |
+| 1.6.1 | Motion and style, refined: selections that travel, panels growing from what opened them, rolling numbers, press feedback everywhere, Settings' Animation page; connected button groups, steppers, split buttons, header toolbars | In progress: the motion half, the buttons and Settings' rows done (2026-12-08); notifications grouped by app and the new sliders left |
 | 1.7 | Desktop widgets and their editor, on the lock screen too | Planned |
 | 1.8 | Blur behind callia's surfaces, with livia | Planned |
 | 2.0 | The existing C apps ported to callia's toolkit: the mixer, blue and net as windows, then view, files, page and mark | Decided, after 1.0 |

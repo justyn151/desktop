@@ -147,7 +147,7 @@ function ui.origin(x, y, width, height, right, bottom) end
 function ui.grow_from(origin, at, leaving) end
 
 ---A list row; leading is an icon (in a circle) or a widget; selected gives it a pill.
----@param t { title: string|fun(): string, selected?: boolean, radius?: number, subtitle?: string|fun(): string, subtitle_width?: number, leading?: string|callia.Widget, trailing?: callia.Widget, on_click?: fun(button: callia.Button), id?: string|number }
+---@param t { title: string|fun(): string, selected?: boolean, radius?: number, subtitle?: string|fun(): string, subtitle_width?: number, info?: string, leading?: string|callia.Widget, trailing?: callia.Widget, on_click?: fun(button: callia.Button), id?: string|number }
 ---@return callia.Widget
 function ui.row(t) end
 
@@ -155,6 +155,13 @@ function ui.row(t) end
 ---@param t table
 ---@return callia.Widget
 function ui.section(t) end
+
+---Two of a section's rows side by side, an equal share of the width each.
+---@param a callia.Widget|fun(): callia.Widget
+---@param b? callia.Widget|fun(): callia.Widget
+---@param id? string|number
+---@return table
+function ui.pair(a, b, id) end
 
 ---Material's text field: filled or outlined, a label, supporting text, an error.
 ---@param t { value?: string|fun(): string, label?: string, placeholder?: string, kind?: "filled"|"outlined", icon?: string, trailing?: callia.Widget, supporting?: string, error?: string|boolean, secret?: boolean, on_submit?: fun(text: string), on_change?: fun(text: string), width?: number, focus?: boolean, id?: string|number }

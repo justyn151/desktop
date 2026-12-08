@@ -711,8 +711,9 @@ component and app again. callia ships `ui`, widgets in the shared look:
 | `ui.roll { "12:45", id, size, weight, ... }` | Text whose changed characters roll, up as the number grows and down as it shrinks; plain text when `[animation] rolling` is off |
 | `ui.fade_text(text, { id, size, raw, ... })` | Text that fades the new over the old when it changes, its width easing between them |
 | `ui.from(id)`, `ui.origin(...)`, `ui.grow_from(origin, at, leaving)` | The container transform: a panel's `enter` and `exit` growing out of the widget that opened it (`ui.from` its place by id); `{ opacity = 0 }` when `[animation] opening` is off |
-| `ui.row { title, subtitle, leading, trailing, selected, on_click, id }` | A list row; `leading` an icon (in a circle) or a widget; `selected` gives it the secondary container's pill |
-| `ui.section { "Title", row, row, ... }` | Material 3 Expressive's grouped list: a heading over rows each in a segment of its own, a little apart, round outside and tight between; `false` for no heading |
+| `ui.row { title, subtitle, info, leading, trailing, selected, on_click, id }` | A list row; `leading` an icon (in a circle) or a widget; `info` a tooltip on an ⓘ after the title; `selected` gives it the secondary container's pill. The title and subtitle wrap at what the row leaves them |
+| `ui.section { "Title", icon, row, row, ... }` | Material 3 Expressive's grouped list: a heading (after `icon`) over rows each in a segment of its own, a little apart, round outside and tight between; `false` for no heading |
+| `ui.pair(row, row)` | In a `ui.section`, two short rows side by side, each in its own segment with half the width |
 | `ui.card { kind, on_click, padding, gap, width, ... }` | A card holding its children: `kind` `"filled"` (default), `"elevated"` or `"outlined"`; `on_click` makes the whole card a button |
 | `ui.stat { value, unit, label, icon, progress, wavy, kind, grow }` | A tile with a big number, its unit and a label, and a progress line for `progress` (0 to 1); `kind` the surface (`secondary_container`) |
 | `ui.empty { icon, title, text, action, shape }` | What shows where there's nothing: an icon in a soft shape, a title, a line, an action |

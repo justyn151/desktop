@@ -87,7 +87,7 @@ local function switch_row(t)
   return function()
     local on = t.on()
     return ui.row {
-      id = t.id, title = t.title, leading = t.icon,
+      id = t.id, title = t.title, leading = t.icon, info = t.info,
       subtitle = type(t.subtitle) == "function" and t.subtitle(on) or t.subtitle,
       trailing = ui.switch { id = t.id .. ":switch", on = on, on_change = t.set },
     }
@@ -104,7 +104,7 @@ local function slider_row(t)
     local value = live.value or t.value()
     local span = t.high - t.low
     return ui.row {
-      id = t.id, title = t.title, leading = t.icon,
+      id = t.id, title = t.title, leading = t.icon, info = t.info,
       subtitle = t.describe(value),
       trailing = ui.slider {
         id = t.id .. ":slider", width = 220, step = (t.step or 0.01) / span,
@@ -123,7 +123,7 @@ end
 local function choice_row(t)
   return function()
     return ui.row {
-      id = t.id, title = t.title, leading = t.icon,
+      id = t.id, title = t.title, leading = t.icon, info = t.info,
       subtitle = type(t.subtitle) == "function" and t.subtitle() or t.subtitle,
       trailing = ui.segmented { id = t.id .. ":choice", value = tostring(t.value()), options = t.options,
                                 on_change = t.set },
@@ -136,7 +136,7 @@ local function stepper_row(t)
   return function()
     local value = math.floor(tonumber(t.value()) or t.min or 0)
     return ui.row {
-      id = t.id, title = t.title, leading = t.icon,
+      id = t.id, title = t.title, leading = t.icon, info = t.info,
       subtitle = type(t.subtitle) == "function" and t.subtitle(value) or t.subtitle,
       trailing = ui.stepper { id = t.id .. ":stepper", value = value, min = t.min, max = t.max, step = t.step,
                               format = t.format, on_change = function(v) t.set(tostring(v)) end },
@@ -292,7 +292,7 @@ end
 
 local function appearance()
   return {
-    ui.section { "Look",
+    ui.section { "Look", icon = "palette",
       choice_row { id = "mode", title = "Mode", icon = icons.mode,
                    subtitle = function()
                      local mode = get("callia", "style", "mode", "dark")
@@ -304,7 +304,7 @@ local function appearance()
                    options = { { "dark", "Dark" }, { "light", "Light" }, { "auto", "Auto" } },
                    value = function() return get("callia", "style", "mode", "dark") end,
                    set = function(v) set("callia", "style", "mode", v) end },
-      switch_row { id = "glass", title = "Frosted glass", icon = icons.glass,
+      switch_row { id = "glass", title = "Frosted glass", info = "The blur is of the wallpaper callia draws, not of the windows behind; Panel opacity sets how much of it shows.", icon = icons.glass,
                    subtitle = "The bar shows the wallpaper behind it, blurred",
                    on = function() return theme.glass end,
                    set = function(on) set("callia", "style", "glass", tostring(on)) end },
@@ -324,7 +324,7 @@ local function appearance()
                      describe = function(v) return v < 0.05 and "Square" or v < 0.75 and "Slightly rounded"
                        or v < 1.25 and "Rounded (the default)" or "Extra round" end },
     },
-    ui.section { "Fonts",
+    ui.section { "Fonts", icon = "match_case",
       font_row { key = "sans", title = "Interface", icon = icons.font, default = "Google Sans Flex",
                  subtitle = "Pick one, or type families in order of preference, then Enter" },
       font_row { key = "mono", title = "Monospace", icon = icons.mono, default = "JetBrains Mono,monospace",
@@ -387,42 +387,46 @@ end
 local function animation_page()
   return {
     preview(),
-    ui.section { "Motion",
+    ui.section { "Motion", icon = "animation",
       switch_row { id = "animations", title = "Animations", icon = icons.motion,
                    subtitle = function(on) return on and "Things slide, grow and fade"
                                                     or "Everything jumps straight to its place" end,
                    on = animation_key("enabled"), set = animation_set("enabled") },
-      choice_row { id = "speed", title = "Speed", icon = icons.speed,
+      choice_row { id = "speed", title = "Speed", info = "How fast every animation runs. Slow is twice as long, Faster half; the springs keep their shape.", icon = icons.speed,
                    options = { { "0.5", "Slow" }, { "1", "Normal" }, { "1.5", "Fast" }, { "2", "Faster" } },
                    value = function() return format(get("callia", "animation", "speed", 1)) end,
                    set = function(v) set("callia", "animation", "speed", v) end },
-      choice_row { id = "springs", title = "Springiness", icon = icons.springs,
+      choice_row { id = "springs", title = "Springiness", info = "Expressive springs overshoot a little and settle, as Material 3 Expressive's do; Calm ones are damped more, so they barely overshoot.", icon = icons.springs,
                    subtitle = function()
                      return get("callia", "animation", "springs", "expressive") == "standard"
-                       and "Calm: things settle without overshooting"
+                       and "Calm: things settle with barely a bounce"
                        or "Expressive: a little bounce as things land"
                    end,
                    options = { { "expressive", "Expressive" }, { "standard", "Calm" } },
                    value = function() return get("callia", "animation", "springs", "expressive") end,
                    set = function(v) set("callia", "animation", "springs", v) end },
-      switch_row { id = "reduced", title = "Reduced motion", icon = icons.reduced,
+      switch_row { id = "reduced", title = "Reduced motion", info = "For when motion is uncomfortable: no overshoot, and panels, menus and shapes fade in place instead of growing, morphing or rolling.", icon = icons.reduced,
                    subtitle = "No bounce; panels and shapes fade instead of growing and morphing",
                    on = function() return get("callia", "style", "reduced_motion", false) end,
                    set = function(on) set("callia", "style", "reduced_motion", tostring(on)) end },
     },
-    ui.section { "What moves",
-      switch_row { id = "opening", title = "Panels opening", icon = icons.opening,
-                   subtitle = "The dashboard and menus grow out of what opened them",
-                   on = animation_key("opening"), set = animation_set("opening") },
-      switch_row { id = "travel", title = "Selections travelling", icon = icons.travel,
-                   subtitle = "The highlight slides to what's chosen, stretching on the way",
-                   on = animation_key("travel"), set = animation_set("travel") },
-      switch_row { id = "morph", title = "Shapes morphing", icon = icons.morph,
-                   subtitle = "Workspaces, buttons and badges change shape smoothly",
-                   on = animation_key("morph"), set = animation_set("morph") },
-      switch_row { id = "waves", title = "Waves and visualiser", icon = icons.waves,
-                   subtitle = "Wavy progress, and bars dancing to the sound",
-                   on = animation_key("waves"), set = animation_set("waves") },
+    ui.section { "What moves", icon = "motion_mode",
+      ui.pair(
+        switch_row { id = "opening", title = "Panels opening", icon = icons.opening,
+                     subtitle = "The dashboard and menus grow out of what opened them",
+                     on = animation_key("opening"), set = animation_set("opening") },
+        switch_row { id = "travel", title = "Selections travelling", icon = icons.travel,
+                     subtitle = "The highlight slides to what's chosen, stretching on the way",
+                     on = animation_key("travel"), set = animation_set("travel") }
+      ),
+      ui.pair(
+        switch_row { id = "morph", title = "Shapes morphing", icon = icons.morph,
+                     subtitle = "Workspaces, buttons and badges change shape smoothly",
+                     on = animation_key("morph"), set = animation_set("morph") },
+        switch_row { id = "waves", title = "Waves and visualiser", icon = icons.waves,
+                     subtitle = "Wavy progress, and bars dancing to the sound",
+                     on = animation_key("waves"), set = animation_set("waves") }
+      ),
       switch_row { id = "rolling", title = "Numbers rolling", icon = icons.rolling,
                    subtitle = "The clock's digits and levels roll as they change",
                    on = animation_key("rolling"), set = animation_set("rolling") },
@@ -434,7 +438,7 @@ end
 
 local function bar()
   return {
-    ui.section { "Layout",
+    ui.section { "Layout", icon = "space_dashboard",
       choice_row { id = "shape", title = "Shape", icon = icons.shape,
                    subtitle = function()
                      return get("callia", "bar", "layout", "island") == "capsules"
@@ -448,21 +452,23 @@ local function bar()
                    subtitle = function(on) return on and "Shown in the bar" or "Hidden: the keys still switch them" end,
                    on = function() return get("callia", "bar", "workspaces", true) end,
                    set = function(on) set("callia", "bar", "workspaces", tostring(on)) end },
-      stepper_row { id = "workspaces_shown", title = "Workspaces shown", icon = icons.workspaces, min = 1, max = 10,
+      stepper_row { id = "workspaces_shown", title = "Workspaces shown", info = "Workspaces past this number appear in the bar only while a window is on them.", icon = icons.workspaces, min = 1, max = 10,
                     subtitle = "At least this many; ones past it show once something is on them",
                     value = function() return get("callia", "bar", "workspaces_shown", 5) end,
                     set = function(v) set("callia", "bar", "workspaces_shown", v) end },
-      switch_row { id = "numbers", title = "Workspace numbers", icon = icons.numbers,
-                   subtitle = function(on) return on and "Each workspace's number in its dot" or "Plain dots" end,
-                   on = function() return get("callia", "bar", "workspace_numbers", false) end,
-                   set = function(on) set("callia", "bar", "workspace_numbers", tostring(on)) end },
-      switch_row { id = "titles", title = "Window titles", icon = icons.titles,
-                   subtitle = function(on)
-                     return (on and "Each window's icon and title" or "Each window's app icon alone")
-                       .. " in the taskbar (floating mode)"
-                   end,
-                   on = function() return get("callia", "bar", "titles", true) end,
-                   set = function(on) set("callia", "bar", "titles", tostring(on)) end },
+      ui.pair(
+        switch_row { id = "numbers", title = "Workspace numbers", icon = icons.numbers,
+                     subtitle = function(on) return on and "Each workspace's number in its dot" or "Plain dots" end,
+                     on = function() return get("callia", "bar", "workspace_numbers", false) end,
+                     set = function(on) set("callia", "bar", "workspace_numbers", tostring(on)) end },
+        switch_row { id = "titles", title = "Window titles", icon = icons.titles,
+                     subtitle = function(on)
+                       return (on and "Each window's icon and title" or "Each window's app icon alone")
+                         .. " in the taskbar (floating mode)"
+                     end,
+                     on = function() return get("callia", "bar", "titles", true) end,
+                     set = function(on) set("callia", "bar", "titles", tostring(on)) end }
+      ),
       stepper_row { id = "icon_size", title = "Taskbar icons", icon = icons.icon_size, min = 16, max = 48, step = 2,
                     subtitle = function(v) return v == 26 and "Their size (the default)" or "Their size" end,
                     format = function(v) return v .. " px" end,
@@ -473,7 +479,7 @@ local function bar()
                    value = function() return get("callia", "bar", "height", 34) end,
                    set = function(v) set("callia", "bar", "height", v) end },
     },
-    ui.section { "Clock",
+    ui.section { "Clock", icon = "schedule",
       choice_row { id = "hours", title = "Hours", icon = icons.clock,
                    subtitle = function()
                      local twelve = get("callia", "bar", "hours", 24) == 12
@@ -494,7 +500,7 @@ local function bar()
                    on = function() return get("callia", "bar", "date", false) end,
                    set = function(on) set("callia", "bar", "date", tostring(on)) end },
     },
-    ui.section { "Now playing",
+    ui.section { "Now playing", icon = "music_note",
       choice_row { id = "media", title = "What's playing", icon = icons.media,
                    subtitle = function()
                      local m = get("callia", "bar", "media", "island")
@@ -506,25 +512,29 @@ local function bar()
                    value = function() return get("callia", "bar", "media", "island") end,
                    set = function(v) set("callia", "bar", "media", v) end },
     },
-    ui.section { "Status",
+    ui.section { "Status", icon = "toggle_on",
       switch_row { id = "show_notifications", title = "Notifications", icon = icons.bell,
                    subtitle = "The bell, with a dot for what's unread",
                    on = function() return get("callia", "bar", "notifications", true) end,
                    set = function(on) set("callia", "bar", "notifications", tostring(on)) end },
-      switch_row { id = "show_bluetooth", title = "Bluetooth", icon = icons.bluetooth,
-                   on = function() return get("callia", "bar", "bluetooth", true) end,
-                   set = function(on) set("callia", "bar", "bluetooth", tostring(on)) end },
-      switch_row { id = "show_network", title = "Network", icon = icons.wifi,
-                   on = function() return get("callia", "bar", "network", true) end,
-                   set = function(on) set("callia", "bar", "network", tostring(on)) end },
-      switch_row { id = "volume_percent", title = "Volume percentage", icon = icons.sound,
-                   subtitle = function(on) return on and "The level beside the speaker" or "The speaker alone" end,
-                   on = function() return get("callia", "bar", "volume_percent", true) end,
-                   set = function(on) set("callia", "bar", "volume_percent", tostring(on)) end },
-      switch_row { id = "battery_percent", title = "Battery percentage", icon = icons.battery,
-                   subtitle = function(on) return on and "The charge beside the battery" or "The battery alone" end,
-                   on = function() return get("callia", "bar", "battery_percent", true) end,
-                   set = function(on) set("callia", "bar", "battery_percent", tostring(on)) end },
+      ui.pair(
+        switch_row { id = "show_bluetooth", title = "Bluetooth", icon = icons.bluetooth,
+                     on = function() return get("callia", "bar", "bluetooth", true) end,
+                     set = function(on) set("callia", "bar", "bluetooth", tostring(on)) end },
+        switch_row { id = "show_network", title = "Network", icon = icons.wifi,
+                     on = function() return get("callia", "bar", "network", true) end,
+                     set = function(on) set("callia", "bar", "network", tostring(on)) end }
+      ),
+      ui.pair(
+        switch_row { id = "volume_percent", title = "Volume percentage", icon = icons.sound,
+                     subtitle = function(on) return on and "The level beside the speaker" or "The speaker alone" end,
+                     on = function() return get("callia", "bar", "volume_percent", true) end,
+                     set = function(on) set("callia", "bar", "volume_percent", tostring(on)) end },
+        switch_row { id = "battery_percent", title = "Battery percentage", icon = icons.battery,
+                     subtitle = function(on) return on and "The charge beside the battery" or "The battery alone" end,
+                     on = function() return get("callia", "bar", "battery_percent", true) end,
+                     set = function(on) set("callia", "bar", "battery_percent", tostring(on)) end }
+      ),
     },
   }
 end
@@ -533,7 +543,7 @@ end
 
 local function notifications_page()
   return {
-    ui.section { "Cards",
+    ui.section { "Cards", icon = "stacks",
       switch_row { id = "dnd", title = "Do not disturb", icon = icons.dnd,
                    subtitle = function(on) return on and "Only critical ones show; the rest wait in the history"
                                                     or "Cards show as they come" end,
@@ -554,7 +564,7 @@ local function notifications_page()
                    value = function() return get("callia", "notifications", "history", 100) end,
                    set = function(v) set("callia", "notifications", "history", v) end },
     },
-    ui.section { "History",
+    ui.section { "History", icon = "history",
       link_row { id = "open-history", title = "Open the history", icon = icons.bell,
                  subtitle = "Also the bell in the bar",
                  on_click = function() exec.run("callia msg history show") end },
@@ -578,7 +588,7 @@ local wallpaper_menu = state(false)
 
 local function wallpaper_page()
   return {
-    ui.section { "Wallpaper",
+    ui.section { "Wallpaper", icon = "wallpaper",
       function()
         local current = selection()
         local name = current and current.path and current.path:match("([^/]+)$")
@@ -620,7 +630,7 @@ local function wallpaper_page()
                     exec.run("wall --reload")
                   end },
     },
-    ui.section { "Picker",
+    ui.section { "Picker", icon = "folder",
       field_row { id = "folders", title = "Folders", icon = icons.folder, width = 280,
                   subtitle = "Where the picker looks; commas between them",
                   value = function() return get("wall", "browser", "directories", "~/Pictures/Wallpapers") end,
@@ -654,7 +664,7 @@ end
 
 local function windows()
   return {
-    ui.section { "Gaps",
+    ui.section { "Gaps", icon = "crop_free",
       switch_row { id = "gaps", title = "Gaps", icon = icons.gaps,
                    subtitle = "Room between windows, and around them (Super+Shift+G)",
                    on = function() return get("dwl", "gaps", "enabled", true) end,
@@ -668,7 +678,7 @@ local function windows()
                    on = function() return get("dwl", "gaps", "smart", false) end,
                    set = function(on) set("dwl", "gaps", "smart", tostring(on)) end },
     },
-    ui.section { "Borders",
+    ui.section { "Borders", icon = "border_outer",
       dwl_slider { id = "border", title = "Width", icon = icons.border, section = "appearance",
                    keys = { "border_width" }, default = 2, low = 0, high = 8,
                    describe = function(v)
@@ -694,7 +704,7 @@ end
 
 local function screenshots()
   return {
-    ui.section { "Saving",
+    ui.section { "Saving", icon = "download",
       field_row { id = "shots", title = "Folder", icon = icons.folder, width = 240,
                   subtitle = "Where Print saves them",
                   value = function() return get("shot", "save", "directory", "~/Pictures/Screenshots") end,
@@ -714,7 +724,7 @@ local function screenshots()
       shot_switch { id = "view", title = "Open each one", icon = icons.open,
                     section = "save", key = "open", default = false },
     },
-    ui.section { "Capturing",
+    ui.section { "Capturing", icon = "photo_camera",
       shot_switch { id = "cursor", title = "Include the pointer", icon = icons.pointer,
                     section = "capture", key = "cursor", default = false },
     },
@@ -725,7 +735,7 @@ end
 
 local function devices()
   return {
-    ui.section { "Devices",
+    ui.section { "Devices", icon = "devices",
       function()
         local output = audio.output
         return link_row {
@@ -1226,8 +1236,10 @@ local function option_row(name, section, item)
     local reset = override() ~= nil and ui.icon_button {
       icons.reset, id = id .. ":reset", size = 32, on_click = function() set_value(nil) end,
     } or Box { width = 32 }
+    local kind_icon = ({ switch = "toggle_on", choice = "list", colour = "palette", number = "123", font = "match_case",
+                         picture = "image", folder = "folder" })[item.kind] or "edit"
     return ui.row {
-      id = id, title = label(item.key), subtitle = item.about, subtitle_width = 200,
+      id = id, title = label(item.key), subtitle = item.about, subtitle_width = 200, leading = kind_icon,
       trailing = Row { gap = 6, trailing, reset },
     }
   end
@@ -1268,7 +1280,7 @@ local function login_page()
         ui.text(busy and "Applying…" or problem, { size = 13, grow = 1, wrap = true, max_width = 480 }),
       }
     end,
-    ui.section { "Theme",
+    ui.section { "Theme", icon = "brush",
       function()
         local name = login_value("theme", "callia")
         local preview = previews[name] and previews[name].value
@@ -1321,7 +1333,7 @@ local function login_page()
       end
       return Column(column)
     end,
-    ui.section { "Who and how",
+    ui.section { "Who and how", icon = "person_pin",
       switch_row { id = "list-users", title = "Show the users", icon = icons.users,
                    subtitle = function(on) return on and "To choose from" or "A name is typed in instead" end,
                    on = function() return login_value("list_users", true) end,
@@ -1372,7 +1384,7 @@ local function login_page()
                    value = function() return login_value("numlock", "") end,
                    set = function(v) login_set("numlock", v ~= "" and v or nil) end },
     },
-    ui.section { "You",
+    ui.section { "You", icon = "account_circle",
       switch_row { id = "share", title = "Your wallpaper and colours", icon = icons.wallpaper,
                    subtitle = "On the login screen when you're chosen (no password needed)",
                    on = function() return get("callia", "login", "share", true) end,
@@ -1417,7 +1429,7 @@ end
 
 local function about()
   return {
-    ui.section { "callia " .. callia.version,
+    ui.section { "callia " .. callia.version, icon = "info",
       ui.row {
         id = "conf", title = "callia.conf", leading = icons.file,
         subtitle = "The look, the bar and notifications, as a file",
