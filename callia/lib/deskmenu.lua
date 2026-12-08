@@ -20,7 +20,7 @@ local deskmenu = {}
 
 local THUMB_W, THUMB_H = 92, 58
 local WIDTH = 312
-local HEIGHT = 282 -- The strip and five rows.
+local HEIGHT = 262 -- The first page: the strip, four rows and a divider.
 
 -- The wallpapers the strip shows: the current one, then those after it.
 local function strip()
@@ -64,7 +64,7 @@ function deskmenu.new()
   end
 
   local function thumbs()
-    local tiles = { gap = 6, padding = { 0, 0, 4, 0 } }
+    local tiles = { gap = 6, padding = { 0, 4, 6, 4 } }
     for i, w in ipairs(strip()) do
       local current = w.path == wallpaper.path
       local thumb = wallpaper.thumbnail(w.path)
@@ -155,12 +155,13 @@ function deskmenu.new()
       if not m.open.value then return nil end
       local page = m.page.value
       local body = (pages[page] or pages.main)(where)
-      -- Every page as high as the first, so it never outgrows where it opened.
-      body.id, body.gap, body.align, body.height = "dm:page:" .. page, 2, "stretch", HEIGHT
+      -- The others at least as high as the first, so it doesn't jump smaller.
+      body.id, body.gap, body.align = "dm:page:" .. page, 2, "stretch"
+      if page ~= "main" then body.min_height = HEIGHT end
       body.enter = { opacity = 0, translate_x = page == "main" and -16 or 16 }
       body.animate = { opacity = style.fade, translate_x = style.quick }
       return Popup {
-        place = "pointer", on_close = close, min_width = WIDTH, max_width = WIDTH, padding = 8, gap = 2,
+        place = "pointer", on_close = close, min_width = WIDTH, max_width = WIDTH, padding = { 12, 8, 8, 8 }, gap = 2,
         radius = style.round(22), background = style.container, shadow = style.shadow_high, clip = true,
         enter = style.animation.opening and { opacity = 0, scale = 0.9 } or { opacity = 0 },
         exit = { opacity = 0, scale = 0.95 },

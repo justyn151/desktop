@@ -318,13 +318,17 @@ return Layer {
 
   backdrop,
 
-  Column {
-    self = "stretch", align = "center", justify = "center", gap = 26,
+  -- The whole of it in the middle of the screen; a click beside it closes.
+  Box {
+    self = "stretch", justify = "center", align = "center",
     on_click = close,
     cursor = "default",
-    enter = modal.enter, exit = modal.exit, animate = modal.animate,
-    controls,
-    accordion,
-    caption,
+    Column {
+      align = "center", gap = 26,
+      enter = modal.enter, exit = modal.exit, animate = modal.animate,
+      controls,
+      accordion,
+      caption,
+    },
   },
 }
