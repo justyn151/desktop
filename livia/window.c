@@ -17,7 +17,7 @@
 
 struct popup {
     struct wlr_xdg_popup *xdg;
-    struct wl_listener commit, destroy;
+    struct wl_listener commit, destroy, reposition;
 };
 
 struct window *window_from_toplevel(struct wlr_xdg_toplevel *toplevel)
@@ -1455,11 +1455,20 @@ static void popup_commit(struct wl_listener *listener, void *data)
     wlr_xdg_surface_schedule_configure(popup->xdg->base);
 }
 
+/* Moved (a menu that grew or shrank asks again): kept on its output again,
+   flipped or slid as it was when it opened. */
+static void popup_reposition(struct wl_listener *listener, void *data)
+{
+    struct popup *popup = wl_container_of(listener, popup, reposition);
+    popup_unconstrain(popup->xdg);
+}
+
 static void popup_destroy(struct wl_listener *listener, void *data)
 {
     struct popup *popup = wl_container_of(listener, popup, destroy);
     wl_list_remove(&popup->commit.link);
     wl_list_remove(&popup->destroy.link);
+    wl_list_remove(&popup->reposition.link);
     free(popup);
 }
 
@@ -1483,4 +1492,5 @@ void window_new_popup(struct wl_listener *listener, void *data)
     xdg->base->data = parent_tree ? wlr_scene_xdg_surface_create(parent_tree, xdg->base) : NULL;
     LISTEN(&xdg->base->surface->events.commit, &popup->commit, popup_commit);
     LISTEN(&xdg->events.destroy, &popup->destroy, popup_destroy);
+    LISTEN(&xdg->events.reposition, &popup->reposition, popup_reposition);
 }
