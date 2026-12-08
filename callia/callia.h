@@ -474,6 +474,7 @@ void script_close(Script *script);
 /* What a build is for. */
 typedef struct {
     const char *screen;      /* The output's name; NULL for the focused output. */
+    int screen_width, screen_height; /* What callia's bars leave of it; 0 when not known yet. */
     const void *slot;        /* Whose events the tree's handlers answer; NULL: none (a probe). */
     const uint64_t *hovered; /* Keys of the widgets under the pointer. */
     size_t hovered_count;
@@ -533,6 +534,7 @@ enum {
     WATCH_POLKIT = 1 << 17,  /* A polkit agent's request. */
     WATCH_ROWS = 1 << 18,    /* A Scroll of items scrolled past the rows it built. */
     WATCH_MEDIA = 1 << 19,   /* The player shown, its track and state. */
+    WATCH_SCREEN = 1 << 20,  /* screen.width or .height: what the bars leave of the output. */
 };
 
 /* For services' Lua functions: what = WATCH_* was read; it counts when a

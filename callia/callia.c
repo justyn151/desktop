@@ -1050,8 +1050,17 @@ static bool surface_build(struct surface *surface)
     struct component *component = surface->component;
     if (!component->script)
         return true;
+    /* screen.width and .height: what callia's bars leave of the output. */
+    int area[4] = {0};
+    if (surface->output && surface->output->logical_width > 0) {
+        int zone[4] = {0};
+        output_zones(surface->output, surface, zone);
+        area[2] = surface->output->logical_width - zone[1] - zone[3];
+        area[3] = surface->output->logical_height - zone[0] - zone[2];
+    }
     BuildContext context = {
         .screen = surface->output ? surface->output->name : NULL,
+        .screen_width = area[2], .screen_height = area[3],
         .slot = surface,
         .hovered = surface->hovered,
         .hovered_count = surface->hovered_count,
@@ -1212,6 +1221,12 @@ static void surface_update_size(struct surface *surface)
     if (exclusive != surface->exclusive) {
         zwlr_layer_surface_v1_set_exclusive_zone(surface->window.layer, exclusive);
         surface->exclusive = exclusive;
+        /* What the bars leave changed: screen.width and .height. */
+        struct component *any;
+        wl_list_for_each(any, &callia.components, link) {
+            if (any->script)
+                script_touch(any->script, WATCH_SCREEN);
+        }
     }
     surface_set_input(surface, tree->layer.input);
     surface_keyboard(surface, false);
@@ -2852,9 +2867,12 @@ static void xdg_output_size(void *data, struct zxdg_output_v1 *xdg, int32_t widt
         return;
     output->logical_width = width;
     output->logical_height = height;
-    /* Images placed on the screen move with it. */
+    /* Images placed on the screen move with it; screen.width and .height
+       read it. */
     struct component *component;
     wl_list_for_each(component, &callia.components, link) {
+        if (component->script)
+            script_touch(component->script, WATCH_SCREEN);
         struct surface *surface;
         wl_list_for_each(surface, &component->surfaces, link) {
             if (surface->output == output)

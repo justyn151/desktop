@@ -1420,13 +1420,26 @@ static int anim_ease(lua_State *L)
 }
 
 /* screen.name: the output the current build is for, nil for the focused
-   one. */
+   one; screen.width and .height what callia's bars leave of it, in logical
+   pixels (nil when not known, or outside a build). */
 static int screen_index(lua_State *L)
 {
     const char *key = luaL_checkstring(L, 2);
-    if (strcmp(key, "name") != 0)
-        return luaL_error(L, "screen has only .name, not .%s", key);
-    lua_pushstring(L, script_screen(L));
+    if (strcmp(key, "name") == 0) {
+        lua_pushstring(L, script_screen(L));
+        return 1;
+    }
+    if (strcmp(key, "width") != 0 && strcmp(key, "height") != 0)
+        return luaL_error(L, "screen has .name, .width and .height, not .%s", key);
+    Script *script = script_of(L);
+    script_reads(L, WATCH_SCREEN);
+    int size = 0;
+    if (script->building && script->context)
+        size = key[0] == 'w' ? script->context->screen_width : script->context->screen_height;
+    if (size > 0)
+        lua_pushinteger(L, size);
+    else
+        lua_pushnil(L);
     return 1;
 }
 

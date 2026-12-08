@@ -23,7 +23,15 @@ is the first stop from the bar's status: quick settings as tiles, volume and
 brightness, what's playing, and sheets for Wi-Fi, Bluetooth and sound that
 lead on to their full panels. What's playing rises as an island at the top
 ([shell/island.lua](shell/island.lua)) that grows into the player
-([lib/player.lua](lib/player.lua): its timeline dances to the sound).
+([lib/player.lua](lib/player.lua): its timeline dances to the sound). Widgets sit on the desktop
+([shell/desktop.lua](shell/desktop.lua), the kinds in
+[lib/widgets.lua](lib/widgets.lua)): a clock, the date or the month, what's
+playing, the processor and memory, a photo from a folder, on a grid of cells
+per output, kept in `desktop.conf`. Super+Shift+E (or the dashboard's
+widgets button, or `callia msg desktop edit`) is edit mode: drag one to move
+it, its corner to resize it to the sizes it comes in, click one for its
+options; the panel adds new ones. Escape or Done ends it, Delete removes the
+chosen one.
 
 ## Build and install
 
@@ -534,7 +542,21 @@ is a `Column` whose children animate by default: `animate.position`
 
 A component with `output = "all"` is built once per output: `screen.name`
 is the output it's being built for (`nil` for `focused`, and outside
-bindings), and the `compositor` functions answer for that output.
+bindings), `screen.width` and `screen.height` what callia's bars leave of
+it, in logical pixels (a binding reading them builds again when that
+changes), and the `compositor` functions answer for that output. The
+`Layer`'s own `visible` is decided once for every output, where `screen` is
+`nil`; its other settings, such as `width` and `margin`, for each.
+
+A desktop widget kind is a table in `lib/widgets.lua`'s `widgets.kinds`:
+`title`, `icon`, `sizes` (`"2x1"`, `"2x2"`, … in cells, the first the
+default), `options` (`{ key, title, kind = "switch" | "choice" | "field",
+default, choices }`), and `build(t)`, its content in a build (`t.w`, `t.h`
+its cells, `t.width`, `t.height` its inside in pixels, `t.options`, `t.id`);
+optionally `frame = false` (no card), `bleed` (to the card's edges),
+`uses(on)` (as the first is placed and the last goes) and
+`prepare(options)` (outside a build, for each placed one, when the layout
+changes).
 
 Colors are `"#rgb"`, `"#rrggbb"` or `"#rrggbbaa"`.
 
