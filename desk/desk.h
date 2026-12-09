@@ -761,4 +761,66 @@ bool desk_image_load(FILE *file, DeskImage *image, size_t max_bytes, unsigned fl
                      char *error, size_t error_size);
 #endif
 
+
+#ifdef DESK_ICAL
+/* iCalendar (RFC 5545), for cal and todo's store: one component tree per
+   file, every property kept in order with its parameters as written, so
+   what a file had that nothing here understands is written back as it
+   was. Times through the system's zoneinfo, read here (not through TZ);
+   recurrence expanded over a range. */
+#include <stdint.h>
+
+typedef struct {
+    char *name;   /* As written ("DTSTART"); compared without case. */
+    char *params; /* ";TZID=Europe/Berlin;VALUE=DATE" as written, or NULL. */
+    char *value;  /* Raw: TEXT still escaped. */
+} DeskIcalProperty;
+
+typedef struct DeskIcalComponent {
+    char *name; /* VCALENDAR, VEVENT, VTODO, VALARM, VTIMEZONE... */
+    DeskIcalProperty *props;
+    size_t prop_count;
+    struct DeskIcalComponent *children;
+    size_t child_count;
+} DeskIcalComponent;
+
+/* The file's first top-level component (its VCALENDAR) into root. */
+bool desk_ical_parse(const char *text, size_t length, DeskIcalComponent *root, char *error, size_t error_size);
+/* Written back with CRLF and lines folded at 75 octets; malloc'd. */
+char *desk_ical_write(const DeskIcalComponent *root, size_t *length);
+void desk_ical_free(DeskIcalComponent *component);
+const DeskIcalProperty *desk_ical_get(const DeskIcalComponent *component, const char *name);
+/* A parameter's value, unquoted, malloc'd; NULL when it's not there. */
+char *desk_ical_param(const DeskIcalProperty *property, const char *name);
+/* The first property of the name replaced (or one added): params may be NULL. */
+void desk_ical_set(DeskIcalComponent *component, const char *name, const char *params, const char *value);
+void desk_ical_remove(DeskIcalComponent *component, const char *name);
+DeskIcalComponent *desk_ical_add(DeskIcalComponent *parent, const char *name);
+/* TEXT values: \\, \; \, and \n undone, and done; malloc'd. */
+char *desk_ical_unescape(const char *value);
+char *desk_ical_escape(const char *text);
+
+typedef struct {
+    int year, month, day, hour, minute, second;
+    bool date;     /* All day: a DATE, no time. */
+    bool utc;      /* Ends in Z. */
+    char tzid[64]; /* TZID's zone; empty with none (floating: the local zone). */
+} DeskIcalTime;
+
+bool desk_ical_time(const DeskIcalProperty *property, DeskIcalTime *time);
+bool desk_ical_time_text(const char *value, const char *tzid, bool date, DeskIcalTime *time);
+/* Seconds since the epoch: floating and all-day times in the local zone. */
+int64_t desk_ical_epoch(const DeskIcalTime *time);
+/* A zone's offset from UTC at a moment, in seconds; NULL or "" for the
+   local zone (/etc/localtime). False for a zone the system doesn't have. */
+bool desk_tz_offset(const char *zone, int64_t utc, int *offset);
+/* A wall-clock time in a zone (seconds since the epoch as if it were UTC)
+   to the moment it is. */
+int64_t desk_tz_to_utc(const char *zone, int64_t local);
+
+/* The starts of an item's instances (DTSTART, RRULE, RDATE, less EXDATE)
+   from `from` up to `to`, ascending, at most max; how many. */
+size_t desk_ical_expand(const DeskIcalComponent *item, int64_t from, int64_t to, int64_t *starts, size_t max);
+#endif
+
 #endif

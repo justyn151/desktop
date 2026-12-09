@@ -65,3 +65,4 @@ passwords
 passwords.*
 tokens
 tokens.*
+/desk/.build/

@@ -39,6 +39,8 @@ They come after callia 1.0, its expressive look's foundation (1.2 to 1.5: the Ma
 
 Done when the corpus round-trips and every recurrence matches.
 
+- Done (2026-12-10), the parser, zones and recurrence: `-DDESK_ICAL` in desk (see desk/README.md). Checked by `make -C desk check`: the corpus round-trips byte for byte, 283 random rules match python-dateutil (DTSTART counted as the first instance, as RFC 5545 has it; rules where dateutil and the RFC disagree about COUNT are left out), 22 860 zone offsets and wall-to-UTC conversions match Python's zoneinfo (gaps and overlaps included), and 2.4 million fuzz rounds under ASan and UBSan found one thing, fixed (a fold after a blank line). The corpus is hand-made in each app's shape, not real exports; folds other than at 75 octets (Thunderbird's own) round-trip by content, not byte for byte. Left: the `calendar` service in callia.
+
 ## cal 0.1: Month view
 
 - `apps/cal.lua`: a `Window` with the month as a grid of days, events as coloured chips (all-day ones as bars across days), "+3 more" when a day overflows, today marked.

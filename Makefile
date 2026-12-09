@@ -17,6 +17,7 @@ all:
 	@set -e; for d in $(filter-out login,$(DIRS)); do $(MAKE) -C $$d; done
 
 check: all
+	@$(MAKE) -C desk check
 	@set -e; for d in $(DIRS); do \
 		if grep -q '^check:' $$d/Makefile; then $(MAKE) -C $$d check; fi; \
 	done

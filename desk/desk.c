@@ -4341,3 +4341,1152 @@ bool desk_image_load(FILE *file, DeskImage *image, size_t max_bytes, unsigned fl
     return ok;
 }
 #endif
+
+#ifdef DESK_ICAL
+/* iCalendar */
+
+#include <limits.h>
+
+static char *ical_dup(const char *s, size_t n)
+{
+    char *d = malloc(n + 1);
+    if (d) {
+        memcpy(d, s, n);
+        d[n] = '\0';
+    }
+    return d;
+}
+
+static bool ical_push_prop(DeskIcalComponent *c, char *name, char *params, char *value)
+{
+    DeskIcalProperty *grown = realloc(c->props, (c->prop_count + 1) * sizeof *grown);
+    if (!grown)
+        return false;
+    c->props = grown;
+    c->props[c->prop_count++] = (DeskIcalProperty){name, params, value};
+    return true;
+}
+
+DeskIcalComponent *desk_ical_add(DeskIcalComponent *parent, const char *name)
+{
+    DeskIcalComponent *grown = realloc(parent->children, (parent->child_count + 1) * sizeof *grown);
+    if (!grown)
+        return NULL;
+    parent->children = grown;
+    DeskIcalComponent *c = &parent->children[parent->child_count++];
+    *c = (DeskIcalComponent){.name = strdup(name)};
+    return c;
+}
+
+void desk_ical_free(DeskIcalComponent *c)
+{
+    if (!c)
+        return;
+    for (size_t i = 0; i < c->prop_count; ++i) {
+        free(c->props[i].name);
+        free(c->props[i].params);
+        free(c->props[i].value);
+    }
+    free(c->props);
+    for (size_t i = 0; i < c->child_count; ++i)
+        desk_ical_free(&c->children[i]);
+    free(c->children);
+    free(c->name);
+    *c = (DeskIcalComponent){0};
+}
+
+bool desk_ical_parse(const char *text, size_t length, DeskIcalComponent *root, char *error, size_t error_size)
+{
+    *root = (DeskIcalComponent){0};
+    /* Unfolded, one logical line at a time. */
+    char *line = NULL;
+    size_t used = 0, capacity = 0;
+    DeskIcalComponent *stack[32];
+    int depth = 0;
+    bool done = false, ok = true;
+    size_t at = 0;
+    int number = 0;
+    while (ok && !done && at <= length) {
+        /* One physical line. */
+        size_t end = at;
+        while (end < length && text[end] != '\n')
+            ++end;
+        size_t n = end - at;
+        if (n && text[at + n - 1] == '\r')
+            --n;
+        bool continues = end + 1 < length && (text[end + 1] == ' ' || text[end + 1] == '\t');
+        if (used + n + 1 > capacity) {
+            capacity = (used + n + 1) * 2;
+            char *grown = realloc(line, capacity);
+            if (!grown) {
+                ok = false;
+                break;
+            }
+            line = grown;
+        }
+        memcpy(line + used, text + at, n);
+        used += n;
+        line[used] = '\0';
+        ++number;
+        at = end + 1;
+        if (continues) {
+            ++at; /* The fold's space or tab. */
+            /* The next physical line goes on this one. */
+            size_t next_end = at;
+            (void)next_end;
+            continue;
+        }
+        if (used == 0) {
+            if (at > length)
+                break;
+            continue;
+        }
+        /* name[;params]:value, a colon inside a quoted parameter not counting. */
+        char *colon = NULL, *semi = NULL;
+        bool quoted = false;
+        for (char *p = line; *p; ++p) {
+            if (*p == '"')
+                quoted = !quoted;
+            else if (!quoted && *p == ';' && !semi && !colon)
+                semi = p;
+            else if (!quoted && *p == ':') {
+                colon = p;
+                break;
+            }
+        }
+        if (!colon) {
+            snprintf(error, error_size, "line %d has no colon", number);
+            ok = false;
+            break;
+        }
+        char *name_end = semi ? semi : colon;
+        size_t name_length = (size_t)(name_end - line);
+        const char *value = colon + 1;
+        /* Names are letters, digits and dashes: a line with anything else
+           (one that began as a fold after a blank line) is noise, dropped,
+           since written back it would join the line before. */
+        bool named = name_length > 0;
+        for (size_t i = 0; i < name_length && named; ++i)
+            named = isalnum((unsigned char)line[i]) || line[i] == '-' || line[i] == '_' || line[i] == '.';
+        if (!named) {
+            used = 0;
+            if (at > length)
+                break;
+            continue;
+        }
+        if (name_length == 5 && strncasecmp(line, "BEGIN", 5) == 0) {
+            if (depth == 32) {
+                snprintf(error, error_size, "nested too deep");
+                ok = false;
+                break;
+            }
+            DeskIcalComponent *c;
+            if (depth == 0) {
+                if (root->name) { /* A second top-level component: ignored. */
+                    done = true;
+                    break;
+                }
+                root->name = strdup(value);
+                c = root;
+            } else {
+                c = desk_ical_add(stack[depth - 1], value);
+                /* Children moved when the parent's array grew: the stack
+                   holds parents only, so it stays right. */
+            }
+            if (!c || !c->name) {
+                ok = false;
+                break;
+            }
+            stack[depth++] = c;
+        } else if (name_length == 3 && strncasecmp(line, "END", 3) == 0) {
+            if (depth == 0 || strcasecmp(stack[depth - 1]->name, value) != 0) {
+                snprintf(error, error_size, "line %d: END:%s without its BEGIN", number, value);
+                ok = false;
+                break;
+            }
+            --depth;
+            if (depth == 0)
+                done = true;
+        } else if (depth > 0) {
+            char *name = ical_dup(line, name_length);
+            char *params = semi ? ical_dup(semi, (size_t)(colon - semi)) : NULL;
+            char *v = strdup(value);
+            if (!name || (semi && !params) || !v || !ical_push_prop(stack[depth - 1], name, params, v)) {
+                free(name);
+                free(params);
+                free(v);
+                ok = false;
+                break;
+            }
+        }
+        used = 0;
+        if (at > length)
+            break;
+    }
+    free(line);
+    if (ok && !root->name) {
+        snprintf(error, error_size, "no BEGIN in it");
+        ok = false;
+    } else if (ok && depth > 0) {
+        snprintf(error, error_size, "%s isn't closed", stack[depth - 1]->name);
+        ok = false;
+    }
+    if (!ok)
+        desk_ical_free(root);
+    return ok;
+}
+
+struct ical_out {
+    char *text;
+    size_t length, capacity;
+    bool failed;
+};
+
+static void ical_put(struct ical_out *o, const char *s, size_t n)
+{
+    if (o->failed)
+        return;
+    if (o->length + n + 1 > o->capacity) {
+        size_t capacity = (o->length + n + 1) * 2;
+        char *grown = realloc(o->text, capacity);
+        if (!grown) {
+            o->failed = true;
+            return;
+        }
+        o->text = grown;
+        o->capacity = capacity;
+    }
+    memcpy(o->text + o->length, s, n);
+    o->length += n;
+    o->text[o->length] = '\0';
+}
+
+/* A content line, folded at 75 octets without splitting a UTF-8 character. */
+static void ical_line(struct ical_out *o, const char *a, const char *b, const char *c, const char *d)
+{
+    const char *parts[] = {a, b, c, d};
+    size_t column = 0;
+    for (int i = 0; i < 4; ++i) {
+        if (!parts[i])
+            continue;
+        for (const unsigned char *p = (const unsigned char *)parts[i]; *p;) {
+            size_t n = 1;
+            if (*p >= 0xc0)
+                while ((p[n] & 0xc0) == 0x80)
+                    ++n;
+            if (column + n > 75) {
+                ical_put(o, "\r\n ", 3);
+                column = 1;
+            }
+            ical_put(o, (const char *)p, n);
+            column += n;
+            p += n;
+        }
+    }
+    ical_put(o, "\r\n", 2);
+}
+
+static void ical_write_component(struct ical_out *o, const DeskIcalComponent *c)
+{
+    ical_line(o, "BEGIN:", c->name, NULL, NULL);
+    for (size_t i = 0; i < c->prop_count; ++i)
+        ical_line(o, c->props[i].name, c->props[i].params ? c->props[i].params : "", ":", c->props[i].value);
+    for (size_t i = 0; i < c->child_count; ++i)
+        ical_write_component(o, &c->children[i]);
+    ical_line(o, "END:", c->name, NULL, NULL);
+}
+
+char *desk_ical_write(const DeskIcalComponent *root, size_t *length)
+{
+    struct ical_out o = {0};
+    ical_write_component(&o, root);
+    if (o.failed) {
+        free(o.text);
+        return NULL;
+    }
+    if (length)
+        *length = o.length;
+    return o.text;
+}
+
+const DeskIcalProperty *desk_ical_get(const DeskIcalComponent *c, const char *name)
+{
+    for (size_t i = 0; i < c->prop_count; ++i) {
+        if (strcasecmp(c->props[i].name, name) == 0)
+            return &c->props[i];
+    }
+    return NULL;
+}
+
+char *desk_ical_param(const DeskIcalProperty *property, const char *name)
+{
+    if (!property || !property->params)
+        return NULL;
+    size_t n = strlen(name);
+    const char *p = property->params;
+    while (*p == ';') {
+        ++p;
+        const char *eq = strchr(p, '=');
+        if (!eq)
+            return NULL;
+        const char *v = eq + 1, *end;
+        bool quoted = *v == '"';
+        if (quoted) {
+            end = strchr(v + 1, '"');
+            if (!end)
+                return NULL;
+        } else {
+            end = v + strcspn(v, ";");
+        }
+        if ((size_t)(eq - p) == n && strncasecmp(p, name, n) == 0)
+            return quoted ? ical_dup(v + 1, (size_t)(end - v - 1)) : ical_dup(v, (size_t)(end - v));
+        p = quoted ? end + 1 : end;
+    }
+    return NULL;
+}
+
+void desk_ical_set(DeskIcalComponent *c, const char *name, const char *params, const char *value)
+{
+    for (size_t i = 0; i < c->prop_count; ++i) {
+        if (strcasecmp(c->props[i].name, name) == 0) {
+            char *v = strdup(value), *pa = params ? strdup(params) : NULL;
+            if (!v || (params && !pa)) {
+                free(v);
+                free(pa);
+                return;
+            }
+            free(c->props[i].value);
+            free(c->props[i].params);
+            c->props[i].value = v;
+            c->props[i].params = pa;
+            return;
+        }
+    }
+    char *n = strdup(name), *v = strdup(value), *pa = params ? strdup(params) : NULL;
+    if (!n || !v || (params && !pa) || !ical_push_prop(c, n, pa, v)) {
+        free(n);
+        free(v);
+        free(pa);
+    }
+}
+
+void desk_ical_remove(DeskIcalComponent *c, const char *name)
+{
+    size_t kept = 0;
+    for (size_t i = 0; i < c->prop_count; ++i) {
+        if (strcasecmp(c->props[i].name, name) == 0) {
+            free(c->props[i].name);
+            free(c->props[i].params);
+            free(c->props[i].value);
+        } else {
+            c->props[kept++] = c->props[i];
+        }
+    }
+    c->prop_count = kept;
+}
+
+char *desk_ical_unescape(const char *value)
+{
+    char *out = malloc(strlen(value) + 1), *o = out;
+    if (!out)
+        return NULL;
+    for (const char *p = value; *p; ++p) {
+        if (*p == '\\' && p[1]) {
+            ++p;
+            *o++ = (*p == 'n' || *p == 'N') ? '\n' : *p;
+        } else {
+            *o++ = *p;
+        }
+    }
+    *o = '\0';
+    return out;
+}
+
+char *desk_ical_escape(const char *text)
+{
+    char *out = malloc(strlen(text) * 2 + 1), *o = out;
+    if (!out)
+        return NULL;
+    for (const char *p = text; *p; ++p) {
+        if (*p == '\\' || *p == ';' || *p == ',') {
+            *o++ = '\\';
+            *o++ = *p;
+        } else if (*p == '\n') {
+            *o++ = '\\';
+            *o++ = 'n';
+        } else if (*p != '\r') {
+            *o++ = *p;
+        }
+    }
+    *o = '\0';
+    return out;
+}
+
+/* Civil dates (Howard Hinnant's algorithms): days since 1970-01-01. */
+
+static int64_t ical_days(int64_t y, int m, int d)
+{
+    y -= m <= 2;
+    int64_t era = (y >= 0 ? y : y - 399) / 400;
+    int64_t yoe = y - era * 400;
+    int64_t doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+    int64_t doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    return era * 146097 + doe - 719468;
+}
+
+static void ical_civil(int64_t z, int *y, int *m, int *d)
+{
+    z += 719468;
+    int64_t era = (z >= 0 ? z : z - 146096) / 146097;
+    int64_t doe = z - era * 146097;
+    int64_t yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    int64_t yy = yoe + era * 400;
+    int64_t doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    int64_t mp = (5 * doy + 2) / 153;
+    *d = (int)(doy - (153 * mp + 2) / 5 + 1);
+    *m = (int)(mp < 10 ? mp + 3 : mp - 9);
+    *y = (int)(yy + (*m <= 2));
+}
+
+static int ical_month_days(int y, int m)
+{
+    static const int days[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    bool leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
+    return m == 2 && leap ? 29 : days[m - 1];
+}
+
+/* 0 Monday to 6 Sunday. */
+static int ical_weekday(int64_t days)
+{
+    int w = (int)((days + 3) % 7);
+    return w < 0 ? w + 7 : w;
+}
+
+/* Zones: TZif files with their POSIX rule for after the last transition. */
+
+struct tz_rule_day {
+    char kind; /* 'M' month.week.day, 'J' 1-365 without Feb 29, 'n' 0-365. */
+    int month, week, day;
+    int seconds; /* The local time of the change. */
+};
+
+struct tz_zone {
+    char name[64];
+    bool ok;
+    int64_t *times;
+    unsigned char *index;
+    size_t count;
+    int32_t *offsets;
+    unsigned char *dst;
+    size_t types;
+    bool rule, rule_dst; /* A footer; with DST. */
+    int std_offset, dst_offset; /* Seconds east of UTC. */
+    struct tz_rule_day start, end;
+};
+
+static struct tz_zone tz_cache[16];
+static size_t tz_cache_next;
+
+static int64_t tz_be(const unsigned char *p, int n)
+{
+    uint64_t v = 0;
+    for (int i = 0; i < n; ++i)
+        v = v << 8 | p[i];
+    if (n == 4)
+        return (int32_t)(uint32_t)v;
+    return (int64_t)v;
+}
+
+/* "<+07>-7", "CET-1CEST,M3.5.0,M10.5.0/3": POSIX offsets are west of UTC. */
+static const char *tz_name(const char *p)
+{
+    if (*p == '<') {
+        const char *e = strchr(p, '>');
+        return e ? e + 1 : NULL;
+    }
+    while (isalpha((unsigned char)*p))
+        ++p;
+    return p;
+}
+
+static const char *tz_time(const char *p, int *seconds)
+{
+    int sign = 1;
+    if (*p == '+' || *p == '-')
+        sign = *p++ == '-' ? -1 : 1;
+    if (!isdigit((unsigned char)*p))
+        return NULL;
+    int h = (int)strtol(p, (char **)&p, 10), m = 0, s = 0;
+    if (*p == ':') {
+        m = (int)strtol(p + 1, (char **)&p, 10);
+        if (*p == ':')
+            s = (int)strtol(p + 1, (char **)&p, 10);
+    }
+    *seconds = sign * (h * 3600 + m * 60 + s);
+    return p;
+}
+
+static const char *tz_day(const char *p, struct tz_rule_day *r)
+{
+    r->seconds = 7200;
+    if (*p == 'M') {
+        r->kind = 'M';
+        r->month = (int)strtol(p + 1, (char **)&p, 10);
+        if (*p != '.')
+            return NULL;
+        r->week = (int)strtol(p + 1, (char **)&p, 10);
+        if (*p != '.')
+            return NULL;
+        r->day = (int)strtol(p + 1, (char **)&p, 10);
+    } else if (*p == 'J') {
+        r->kind = 'J';
+        r->day = (int)strtol(p + 1, (char **)&p, 10);
+    } else if (isdigit((unsigned char)*p)) {
+        r->kind = 'n';
+        r->day = (int)strtol(p, (char **)&p, 10);
+    } else {
+        return NULL;
+    }
+    if (*p == '/')
+        p = tz_time(p + 1, &r->seconds);
+    return p;
+}
+
+static void tz_footer(struct tz_zone *z, const char *p)
+{
+    int off;
+    if (!(p = tz_name(p)) || !(p = tz_time(p, &off)))
+        return;
+    z->rule = true;
+    z->std_offset = -off;
+    if (!*p || *p == '\n')
+        return;
+    if (!(p = tz_name(p)))
+        return;
+    z->dst_offset = z->std_offset + 3600;
+    if (*p && *p != ',' && *p != '\n') {
+        if (!(p = tz_time(p, &off)))
+            return;
+        z->dst_offset = -off;
+    }
+    if (*p != ',' || !(p = tz_day(p + 1, &z->start)) || *p != ',' || !tz_day(p + 1, &z->end))
+        return;
+    z->rule_dst = true;
+}
+
+static struct tz_zone *tz_load(const char *name)
+{
+    if (!name)
+        name = "";
+    for (size_t i = 0; i < sizeof tz_cache / sizeof *tz_cache; ++i) {
+        if (tz_cache[i].name[0] || i < tz_cache_next) {
+            if (strcmp(tz_cache[i].name, name) == 0 && (tz_cache[i].ok || tz_cache[i].name[0]))
+                return tz_cache[i].ok ? &tz_cache[i] : NULL;
+        }
+    }
+    struct tz_zone *z = &tz_cache[tz_cache_next++ % (sizeof tz_cache / sizeof *tz_cache)];
+    free(z->times);
+    free(z->index);
+    free(z->offsets);
+    free(z->dst);
+    *z = (struct tz_zone){0};
+    snprintf(z->name, sizeof z->name, "%s", name);
+    char path[512];
+    if (!name[0])
+        snprintf(path, sizeof path, "/etc/localtime");
+    else if (strstr(name, "..") || name[0] == '/')
+        return NULL;
+    else
+        snprintf(path, sizeof path, "/usr/share/zoneinfo/%s", name);
+    FILE *file = fopen(path, "rb");
+    if (!file)
+        return NULL;
+    unsigned char *data = NULL;
+    size_t size = 0, cap = 0;
+    for (;;) {
+        if (size == cap) {
+            cap = cap ? cap * 2 : 8192;
+            if (cap > (1u << 22))
+                break;
+            unsigned char *grown = realloc(data, cap);
+            if (!grown)
+                break;
+            data = grown;
+        }
+        size_t got = fread(data + size, 1, cap - size, file);
+        size += got;
+        if (!got)
+            break;
+    }
+    fclose(file);
+    /* Header: "TZif", version, 15 unused, six counts. */
+    size_t at = 0;
+    int width = 4;
+    for (int pass = 0; pass < 2; ++pass) {
+        if (!data || size < at + 44 || memcmp(data + at, "TZif", 4) != 0) {
+            free(data);
+            return NULL;
+        }
+        char version = (char)data[at + 4];
+        const unsigned char *h = data + at + 20;
+        size_t isut = (size_t)tz_be(h, 4), isstd = (size_t)tz_be(h + 4, 4), leap = (size_t)tz_be(h + 8, 4);
+        size_t timecnt = (size_t)tz_be(h + 12, 4), typecnt = (size_t)tz_be(h + 16, 4),
+               charcnt = (size_t)tz_be(h + 20, 4);
+        size_t body = timecnt * (size_t)width + timecnt + typecnt * 6 + charcnt + leap * (size_t)(width + 4) + isstd +
+                      isut;
+        if (pass == 0 && version >= '2') {
+            at += 44 + body; /* The 32-bit part: skip to the 64-bit one. */
+            width = 8;
+            continue;
+        }
+        if (size < at + 44 + body || typecnt == 0) {
+            free(data);
+            return NULL;
+        }
+        const unsigned char *p = data + at + 44;
+        z->times = malloc(sizeof *z->times * (timecnt ? timecnt : 1));
+        z->index = malloc(timecnt ? timecnt : 1);
+        z->offsets = malloc(sizeof *z->offsets * typecnt);
+        z->dst = malloc(typecnt);
+        if (!z->times || !z->index || !z->offsets || !z->dst) {
+            free(data);
+            return NULL;
+        }
+        for (size_t i = 0; i < timecnt; ++i)
+            z->times[i] = tz_be(p + i * (size_t)width, width);
+        p += timecnt * (size_t)width;
+        for (size_t i = 0; i < timecnt; ++i)
+            z->index[i] = p[i] < typecnt ? p[i] : 0;
+        p += timecnt;
+        for (size_t i = 0; i < typecnt; ++i) {
+            z->offsets[i] = (int32_t)tz_be(p + i * 6, 4);
+            z->dst[i] = p[i * 6 + 4];
+        }
+        z->count = timecnt;
+        z->types = typecnt;
+        size_t end = at + 44 + body;
+        if (width == 8 && end < size && data[end] == '\n') {
+            char footer[128];
+            size_t n = 0;
+            for (size_t i = end + 1; i < size && data[i] != '\n' && n + 1 < sizeof footer; ++i)
+                footer[n++] = (char)data[i];
+            footer[n] = '\0';
+            tz_footer(z, footer);
+        }
+        break;
+    }
+    free(data);
+    z->ok = true;
+    return z;
+}
+
+/* The moment a rule's day and time comes in a year, local wall time as
+   seconds since the epoch. */
+static int64_t tz_rule_local(const struct tz_rule_day *r, int year)
+{
+    int64_t day;
+    if (r->kind == 'M') {
+        int64_t first = ical_days(year, r->month, 1);
+        int want = (r->day + 6) % 7; /* POSIX: 0 Sunday; here 0 Monday. */
+        int64_t d = first + (want - ical_weekday(first) + 7) % 7 + 7 * (r->week - 1);
+        while (d >= first + ical_month_days(year, r->month))
+            d -= 7;
+        day = d;
+    } else if (r->kind == 'J') {
+        day = ical_days(year, 1, 1) + r->day - 1;
+        if (ical_month_days(year, 2) == 29 && r->day >= 60)
+            ++day;
+    } else {
+        day = ical_days(year, 1, 1) + r->day;
+    }
+    return day * 86400 + r->seconds;
+}
+
+static int tz_offset_at(const struct tz_zone *z, int64_t t)
+{
+    if (z->count && t < z->times[z->count - 1]) {
+        if (t < z->times[0]) {
+            for (size_t i = 0; i < z->types; ++i)
+                if (!z->dst[i])
+                    return z->offsets[i];
+            return z->offsets[0];
+        }
+        size_t lo = 0, hi = z->count - 1;
+        while (lo < hi) { /* The last transition at or before t. */
+            size_t mid = (lo + hi + 1) / 2;
+            if (z->times[mid] <= t)
+                lo = mid;
+            else
+                hi = mid - 1;
+        }
+        return z->offsets[z->index[lo]];
+    }
+    if (!z->rule)
+        return z->count ? z->offsets[z->index[z->count - 1]] : z->offsets[0];
+    if (!z->rule_dst)
+        return z->std_offset;
+    int y, m, d;
+    ical_civil((t + z->std_offset) / 86400 - ((t + z->std_offset) % 86400 < 0), &y, &m, &d);
+    int64_t start = tz_rule_local(&z->start, y) - z->std_offset;
+    int64_t end = tz_rule_local(&z->end, y) - z->dst_offset;
+    bool in = start < end ? (t >= start && t < end) : !(t >= end && t < start);
+    return in ? z->dst_offset : z->std_offset;
+}
+
+bool desk_tz_offset(const char *zone, int64_t utc, int *offset)
+{
+    struct tz_zone *z = tz_load(zone);
+    if (!z)
+        return false;
+    *offset = tz_offset_at(z, utc);
+    return true;
+}
+
+int64_t desk_tz_to_utc(const char *zone, int64_t local)
+{
+    struct tz_zone *z = tz_load(zone);
+    if (!z && zone && zone[0])
+        z = tz_load(NULL); /* A zone the system doesn't know: the local one. */
+    if (!z)
+        return local;
+    /* The offsets a day either side: across a change they differ. A time
+       both read right (the hour that comes twice) is the first; one
+       neither does (skipped by the change) takes the offset from before,
+       so 02:30 on the spring's morning is 03:30. */
+    int before = tz_offset_at(z, local - 86400), after = tz_offset_at(z, local + 86400);
+    int64_t a = local - before, b = local - after;
+    bool a_ok = tz_offset_at(z, a) == before, b_ok = tz_offset_at(z, b) == after;
+    if (a_ok && b_ok)
+        return a < b ? a : b;
+    if (b_ok)
+        return b;
+    return a;
+}
+
+/* Times */
+
+bool desk_ical_time_text(const char *v, const char *tzid, bool date, DeskIcalTime *t)
+{
+    *t = (DeskIcalTime){0};
+    if (!v || strlen(v) < 8)
+        return false;
+    for (int i = 0; i < 8; ++i)
+        if (!isdigit((unsigned char)v[i]))
+            return false;
+    t->year = (v[0] - '0') * 1000 + (v[1] - '0') * 100 + (v[2] - '0') * 10 + (v[3] - '0');
+    t->month = (v[4] - '0') * 10 + (v[5] - '0');
+    t->day = (v[6] - '0') * 10 + (v[7] - '0');
+    if (t->month < 1 || t->month > 12 || t->day < 1 || t->day > 31)
+        return false;
+    if (v[8] == 'T' && strlen(v) >= 15) {
+        for (int i = 9; i < 15; ++i)
+            if (!isdigit((unsigned char)v[i]))
+                return false;
+        t->hour = (v[9] - '0') * 10 + (v[10] - '0');
+        t->minute = (v[11] - '0') * 10 + (v[12] - '0');
+        t->second = (v[13] - '0') * 10 + (v[14] - '0');
+        t->utc = v[15] == 'Z';
+    } else {
+        t->date = true;
+    }
+    if (date)
+        t->date = true;
+    if (tzid && !t->utc && !t->date)
+        snprintf(t->tzid, sizeof t->tzid, "%s", tzid);
+    return true;
+}
+
+bool desk_ical_time(const DeskIcalProperty *p, DeskIcalTime *t)
+{
+    if (!p)
+        return false;
+    char *tzid = desk_ical_param(p, "TZID"), *kind = desk_ical_param(p, "VALUE");
+    bool ok = desk_ical_time_text(p->value, tzid, kind && strcasecmp(kind, "DATE") == 0, t);
+    free(tzid);
+    free(kind);
+    return ok;
+}
+
+static int64_t ical_wall(const DeskIcalTime *t)
+{
+    return ical_days(t->year, t->month, t->day) * 86400 + t->hour * 3600 + t->minute * 60 + t->second;
+}
+
+int64_t desk_ical_epoch(const DeskIcalTime *t)
+{
+    int64_t wall = ical_wall(t);
+    if (t->utc)
+        return wall;
+    return desk_tz_to_utc(t->tzid[0] ? t->tzid : NULL, wall);
+}
+
+/* Recurrence */
+
+struct ical_rule {
+    enum { FREQ_NONE, FREQ_DAILY, FREQ_WEEKLY, FREQ_MONTHLY, FREQ_YEARLY } freq;
+    int interval;
+    long count; /* 0: no COUNT. */
+    bool has_until;
+    int64_t until;
+    int byday[64], byday_ord[64], byday_count;     /* 0 Monday; ordinal 0 for every one. */
+    int bymonthday[32], bymonthday_count;
+    int bymonth[12], bymonth_count;
+    int bysetpos[32], bysetpos_count;
+    int wkst;
+};
+
+static int ical_weekday_code(const char *p)
+{
+    static const char *const codes[] = {"MO", "TU", "WE", "TH", "FR", "SA", "SU"};
+    for (int i = 0; i < 7; ++i)
+        if (strncasecmp(p, codes[i], 2) == 0)
+            return i;
+    return -1;
+}
+
+static int ical_list(const char *v, int *out, int max)
+{
+    int n = 0;
+    while (*v && n < max) {
+        out[n++] = (int)strtol(v, (char **)&v, 10);
+        if (*v != ',')
+            break;
+        ++v;
+    }
+    return n;
+}
+
+static bool ical_rule_parse(const char *v, const DeskIcalTime *start, struct ical_rule *r)
+{
+    *r = (struct ical_rule){.interval = 1};
+    char *copy = strdup(v), *save = NULL;
+    if (!copy)
+        return false;
+    for (char *part = strtok_r(copy, ";", &save); part; part = strtok_r(NULL, ";", &save)) {
+        char *eq = strchr(part, '=');
+        if (!eq)
+            continue;
+        *eq = '\0';
+        const char *value = eq + 1;
+        if (strcasecmp(part, "FREQ") == 0) {
+            r->freq = strcasecmp(value, "DAILY") == 0     ? FREQ_DAILY
+                      : strcasecmp(value, "WEEKLY") == 0  ? FREQ_WEEKLY
+                      : strcasecmp(value, "MONTHLY") == 0 ? FREQ_MONTHLY
+                      : strcasecmp(value, "YEARLY") == 0  ? FREQ_YEARLY
+                                                          : FREQ_NONE;
+        } else if (strcasecmp(part, "INTERVAL") == 0) {
+            r->interval = atoi(value) > 0 ? atoi(value) : 1;
+        } else if (strcasecmp(part, "COUNT") == 0) {
+            r->count = atol(value);
+        } else if (strcasecmp(part, "UNTIL") == 0) {
+            DeskIcalTime u;
+            if (desk_ical_time_text(value, start->tzid[0] ? start->tzid : NULL, false, &u)) {
+                if (u.date) { /* The whole of that day. */
+                    u.date = false;
+                    u.hour = 23, u.minute = 59, u.second = 59;
+                    if (start->date)
+                        u.tzid[0] = '\0';
+                    else
+                        snprintf(u.tzid, sizeof u.tzid, "%s", start->tzid);
+                }
+                r->has_until = true;
+                r->until = desk_ical_epoch(&u);
+            }
+        } else if (strcasecmp(part, "BYDAY") == 0) {
+            for (const char *p = value; *p && r->byday_count < 64;) {
+                int ord = (int)strtol(p, (char **)&p, 10);
+                int day = ical_weekday_code(p);
+                if (day < 0)
+                    break;
+                r->byday[r->byday_count] = day;
+                r->byday_ord[r->byday_count++] = ord;
+                p += 2;
+                if (*p == ',')
+                    ++p;
+            }
+        } else if (strcasecmp(part, "BYMONTHDAY") == 0) {
+            r->bymonthday_count = ical_list(value, r->bymonthday, 32);
+        } else if (strcasecmp(part, "BYMONTH") == 0) {
+            r->bymonth_count = ical_list(value, r->bymonth, 12);
+        } else if (strcasecmp(part, "BYSETPOS") == 0) {
+            r->bysetpos_count = ical_list(value, r->bysetpos, 32);
+        } else if (strcasecmp(part, "WKST") == 0) {
+            int d = ical_weekday_code(value);
+            r->wkst = d >= 0 ? d : 0;
+        }
+    }
+    free(copy);
+    return r->freq != FREQ_NONE;
+}
+
+static bool ical_in_month_list(const struct ical_rule *r, int m)
+{
+    if (!r->bymonth_count)
+        return true;
+    for (int i = 0; i < r->bymonth_count; ++i)
+        if (r->bymonth[i] == m)
+            return true;
+    return false;
+}
+
+static bool ical_monthday_ok(const struct ical_rule *r, int y, int m, int d)
+{
+    if (!r->bymonthday_count)
+        return true;
+    int length = ical_month_days(y, m);
+    for (int i = 0; i < r->bymonthday_count; ++i) {
+        int want = r->bymonthday[i] < 0 ? length + 1 + r->bymonthday[i] : r->bymonthday[i];
+        if (want == d)
+            return true;
+    }
+    return false;
+}
+
+/* Whether a day is one of BYDAY's within a span (a month or a year, from
+   first for length days): ordinals count within it. */
+static bool ical_byday_ok(const struct ical_rule *r, int64_t day, int64_t first, int length)
+{
+    if (!r->byday_count)
+        return true;
+    int w = ical_weekday(day);
+    for (int i = 0; i < r->byday_count; ++i) {
+        if (r->byday[i] != w)
+            continue;
+        int ord = r->byday_ord[i];
+        if (ord == 0)
+            return true;
+        int nth = (int)((day - first) / 7) + 1;              /* From the start. */
+        int nth_back = (int)((first + length - 1 - day) / 7) + 1; /* From the end. */
+        if ((ord > 0 && ord == nth) || (ord < 0 && -ord == nth_back))
+            return true;
+    }
+    return false;
+}
+
+static int ical_cmp64(const void *a, const void *b)
+{
+    int64_t x = *(const int64_t *)a, y = *(const int64_t *)b;
+    return (x > y) - (x < y);
+}
+
+/* The first day a period can hold: once it's past the range, nothing later is in it. */
+static int64_t ical_period_first(const struct ical_rule *r, const DeskIcalTime *s, int64_t period)
+{
+    int64_t start_day = ical_days(s->year, s->month, s->day);
+    switch (r->freq) {
+    case FREQ_DAILY:
+        return start_day + period * r->interval;
+    case FREQ_WEEKLY:
+        return start_day - (ical_weekday(start_day) - r->wkst + 7) % 7 + period * 7 * r->interval;
+    case FREQ_MONTHLY: {
+        int64_t index = (int64_t)s->year * 12 + (s->month - 1) + period * r->interval;
+        return ical_days(index / 12, (int)(index % 12) + 1, 1);
+    }
+    case FREQ_YEARLY:
+        return ical_days(s->year + period * r->interval, 1, 1);
+    default:
+        return INT64_MAX / 2;
+    }
+}
+
+/* The days (since the epoch) of one period of the rule: candidates,
+   before BYSETPOS. */
+static size_t ical_period(const struct ical_rule *r, const DeskIcalTime *s, int64_t period, int64_t *days,
+                          size_t max)
+{
+    size_t n = 0;
+    int64_t start_day = ical_days(s->year, s->month, s->day);
+    if (r->freq == FREQ_DAILY) {
+        int64_t d = start_day + period * r->interval;
+        int y, m, dd;
+        ical_civil(d, &y, &m, &dd);
+        int64_t first = ical_days(y, m, 1);
+        if (ical_in_month_list(r, m) && ical_monthday_ok(r, y, m, dd) &&
+            ical_byday_ok(r, d, first, ical_month_days(y, m)))
+            days[n++] = d;
+    } else if (r->freq == FREQ_WEEKLY) {
+        /* The week holding the start, by WKST, moved on. */
+        int64_t week = start_day - (ical_weekday(start_day) - r->wkst + 7) % 7 + period * 7 * r->interval;
+        for (int i = 0; i < 7 && n < max; ++i) {
+            int64_t d = week + i;
+            int y, m, dd;
+            ical_civil(d, &y, &m, &dd);
+            bool day_ok = r->byday_count ? ical_byday_ok(r, d, d, 1) : ical_weekday(d) == ical_weekday(start_day);
+            if (day_ok && ical_in_month_list(r, m))
+                days[n++] = d;
+        }
+    } else if (r->freq == FREQ_MONTHLY) {
+        int64_t index = (int64_t)(s->year) * 12 + (s->month - 1) + period * r->interval;
+        int y = (int)(index / 12), m = (int)(index % 12) + 1;
+        if (!ical_in_month_list(r, m))
+            return 0;
+        int length = ical_month_days(y, m);
+        int64_t first = ical_days(y, m, 1);
+        for (int dd = 1; dd <= length && n < max; ++dd) {
+            int64_t d = first + dd - 1;
+            bool ok;
+            if (!r->byday_count && !r->bymonthday_count)
+                ok = dd == s->day;
+            else
+                ok = ical_monthday_ok(r, y, m, dd) && ical_byday_ok(r, d, first, length);
+            if (ok)
+                days[n++] = d;
+        }
+    } else if (r->freq == FREQ_YEARLY) {
+        int y = s->year + (int)(period * r->interval);
+        if (r->bymonth_count || r->bymonthday_count || (r->byday_count == 0)) {
+            /* By month: BYDAY's ordinals count within each month (or
+               within the year with no BYMONTH). */
+            for (int m = 1; m <= 12 && n < max; ++m) {
+                if (r->bymonth_count ? !ical_in_month_list(r, m) : (!r->bymonthday_count && !r->byday_count && m != s->month))
+                    continue;
+                int length = ical_month_days(y, m);
+                int64_t first = ical_days(y, m, 1);
+                for (int dd = 1; dd <= length && n < max; ++dd) {
+                    int64_t d = first + dd - 1;
+                    bool ok;
+                    if (!r->byday_count && !r->bymonthday_count)
+                        ok = dd == s->day;
+                    else if (r->bymonth_count)
+                        ok = ical_monthday_ok(r, y, m, dd) && ical_byday_ok(r, d, first, length);
+                    else
+                        ok = ical_monthday_ok(r, y, m, dd) &&
+                             ical_byday_ok(r, d, ical_days(y, 1, 1), (int)(ical_days(y + 1, 1, 1) - ical_days(y, 1, 1)));
+                    if (ok)
+                        days[n++] = d;
+                }
+            }
+        } else {
+            /* BYDAY alone: within the year (20MO, the twentieth Monday). */
+            int64_t first = ical_days(y, 1, 1);
+            int length = (int)(ical_days(y + 1, 1, 1) - first);
+            for (int i = 0; i < length && n < max; ++i)
+                if (ical_byday_ok(r, first + i, first, length))
+                    days[n++] = first + i;
+        }
+    }
+    if (r->bysetpos_count && n) {
+        int64_t picked[32];
+        size_t k = 0;
+        for (int i = 0; i < r->bysetpos_count; ++i) {
+            int pos = r->bysetpos[i];
+            int64_t at = pos > 0 ? pos - 1 : (int64_t)n + pos;
+            if (at >= 0 && at < (int64_t)n && k < 32)
+                picked[k++] = days[at];
+        }
+        qsort(picked, k, sizeof *picked, ical_cmp64);
+        memcpy(days, picked, k * sizeof *picked);
+        n = k;
+    }
+    return n;
+}
+
+/* A value list (EXDATE, RDATE: several, comma separated) to epochs. */
+static size_t ical_dates(const DeskIcalComponent *item, const char *name, const DeskIcalTime *start, int64_t *out,
+                         size_t max)
+{
+    size_t n = 0;
+    for (size_t i = 0; i < item->prop_count; ++i) {
+        const DeskIcalProperty *p = &item->props[i];
+        if (strcasecmp(p->name, name) != 0)
+            continue;
+        char *tzid = desk_ical_param(p, "TZID"), *kind = desk_ical_param(p, "VALUE");
+        bool date = (kind && strcasecmp(kind, "DATE") == 0) || start->date;
+        for (const char *v = p->value; *v && n < max;) {
+            DeskIcalTime t;
+            if (desk_ical_time_text(v, tzid ? tzid : (start->tzid[0] ? start->tzid : NULL), date, &t)) {
+                if (t.date && !start->date) { /* A date against a time: that day at the start's time. */
+                    t.date = false;
+                    t.hour = start->hour, t.minute = start->minute, t.second = start->second;
+                    snprintf(t.tzid, sizeof t.tzid, "%s", start->tzid);
+                    t.utc = start->utc;
+                }
+                out[n++] = desk_ical_epoch(&t);
+            }
+            const char *comma = strchr(v, ',');
+            if (!comma)
+                break;
+            v = comma + 1;
+        }
+        free(tzid);
+        free(kind);
+    }
+    return n;
+}
+
+size_t desk_ical_expand(const DeskIcalComponent *item, int64_t from, int64_t to, int64_t *starts, size_t max)
+{
+    DeskIcalTime s;
+    const DeskIcalProperty *dtstart = desk_ical_get(item, "DTSTART");
+    if (!dtstart)
+        dtstart = desk_ical_get(item, "DUE"); /* A task's instances, by its due date. */
+    if (!desk_ical_time(dtstart, &s) || !max)
+        return 0;
+    int64_t excluded[256];
+    size_t excluded_count = ical_dates(item, "EXDATE", &s, excluded, 256);
+    size_t n = 0;
+    int64_t first = desk_ical_epoch(&s);
+    const DeskIcalProperty *rrule = desk_ical_get(item, "RRULE");
+    struct ical_rule r;
+    if (rrule && ical_rule_parse(rrule->value, &s, &r)) {
+        long counted = 0;
+        int64_t days[400];
+        bool over = false;
+        for (int64_t period = 0; period < 200000 && !over; ++period) {
+            /* Two days' slack for the zones' offsets. */
+            if ((ical_period_first(&r, &s, period) - 2) * 86400 > to || (r.has_until && (ical_period_first(&r, &s, period) - 2) * 86400 > r.until))
+                break;
+            size_t k = ical_period(&r, &s, period, days, 400);
+            for (size_t i = 0; i < k; ++i) {
+                DeskIcalTime t = s;
+                ical_civil(days[i], &t.year, &t.month, &t.day);
+                int64_t at = desk_ical_epoch(&t);
+                if (at < first)
+                    continue; /* Before DTSTART, in its first period. */
+                if ((r.has_until && at > r.until) || (r.count && counted >= r.count)) {
+                    over = true;
+                    break;
+                }
+                ++counted;
+                if (at >= to) {
+                    over = true;
+                    break;
+                }
+                bool skip = at < from;
+                for (size_t e = 0; e < excluded_count && !skip; ++e)
+                    skip = excluded[e] == at;
+                if (!skip && n < max)
+                    starts[n++] = at;
+            }
+            if (n >= max)
+                break;
+        }
+        /* DTSTART is the first instance, whether the rule matches it or not. */
+        bool has_first = false;
+        for (size_t i = 0; i < n && !has_first; ++i)
+            has_first = starts[i] == first;
+        bool first_excluded = false;
+        for (size_t e = 0; e < excluded_count; ++e)
+            first_excluded |= excluded[e] == first;
+        if (!has_first && !first_excluded && first >= from && first < to && n < max)
+            starts[n++] = first;
+    } else if (first >= from && first < to) {
+        bool skip = false;
+        for (size_t e = 0; e < excluded_count; ++e)
+            skip |= excluded[e] == first;
+        if (!skip)
+            starts[n++] = first;
+    }
+    int64_t added[256];
+    size_t added_count = ical_dates(item, "RDATE", &s, added, 256);
+    for (size_t i = 0; i < added_count && n < max; ++i) {
+        bool dup = false;
+        for (size_t k = 0; k < n && !dup; ++k)
+            dup = starts[k] == added[i];
+        if (!dup && added[i] >= from && added[i] < to)
+            starts[n++] = added[i];
+    }
+    qsort(starts, n, sizeof *starts, ical_cmp64);
+    return n;
+}
+#endif
