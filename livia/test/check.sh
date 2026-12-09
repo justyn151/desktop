@@ -587,6 +587,29 @@ check_since "the bar gone, its room goes back to the windows" "$D/W.log" "$m" "W
 send "key super+q"
 wait_for "$D/W.log" "W gone" || fail "W closed"
 
+# A window dragged up stops under a bar along the top, where it can be held
+# again, and dragged down keeps its top above the bottom.
+"$PROBE" layer topbar top top 40 40 > "$D/topbar.log" 2>&1 &
+topbar=$!
+pids="$pids $topbar"
+check "a bar along the top" "$D/topbar.log" "topbar configure 1280 40"
+"$PROBE" window Y 300 200 > "$D/Y.log" 2>&1 &
+pids="$pids $!"
+wait_for "$D/Y.log" "Y focus" || fail "Y opened"
+drag left 640 360 640 2
+m=$(mark "$D/Y.log")
+send "move 1 1"; send "move 640 45"
+if since "$D/Y.log" "$m" "Y pointer [0-9]* 5$"; then pass "dragged up, a window stops under the top bar"
+else fail "dragged up, a window stops under the top bar"; fi
+drag left 640 45 640 719
+m=$(mark "$D/Y.log")
+send "move 1 1"; send "move 640 700"
+if since "$D/Y.log" "$m" "Y pointer [0-9]* 12$"; then pass "dragged down, its top stays above the bottom"
+else fail "dragged down, its top stays above the bottom"; fi
+send "key super+q"
+wait_for "$D/Y.log" "Y gone" || fail "Y closed"
+kill "$topbar"
+
 # The session lock, over a window: the keyboard goes to the locker, no key
 # binding works, and nothing changes until it unlocks.
 "$PROBE" window X 300 200 > "$D/X.log" 2>&1 &

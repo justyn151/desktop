@@ -411,6 +411,18 @@ static void grab_motion(void)
         }
         int x = from.x + dx, y = from.y + dy;
         window_resist(window, &from, &x, &y);
+        /* Its top stays where it can be held again: not under a bar along
+           the top (the output's usable area, less the layer surfaces'
+           exclusive zones), nor down past one along the bottom. */
+        struct wlr_output *output = output_at(livia.cursor->x, livia.cursor->y);
+        if (output) {
+            struct wlr_box usable = output_usable(output);
+            int hold = window_title_height(window) > 0 ? window_title_height(window) : 32;
+            if (y > usable.y + usable.height - hold)
+                y = usable.y + usable.height - hold;
+            if (y < usable.y)
+                y = usable.y;
+        }
         window->box.x = x, window->box.y = y;
         window_position(window);
         show_zone(window);

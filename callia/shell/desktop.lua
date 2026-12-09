@@ -43,7 +43,7 @@ local function view()
   local b = bounds()
   if not g or not b or b.none then return nil end
   local output = screen.name or ""
-  local layers = { self = "stretch", on_click = menu.show }
+  local layers = { self = "stretch", on_click = menu.show, cursor = "default" }
   for _, item in ipairs(layout.on_output(layout.items(), output)) do
     local x, y, w, h = layout.rect(g, item)
     -- Each by its own id: the menu coming and going mustn't shift them.

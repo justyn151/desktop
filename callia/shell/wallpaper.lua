@@ -31,6 +31,7 @@ return Layer {
   Box {
     background = function() return wallpaper.background end,
     on_click = menu.show,
+    cursor = "default", -- Clickable (the menu, by its right button), but nothing to point at.
     function() return menu.popup { output = screen.name, g = layout.grid(screen.width, screen.height) }() end,
     function() return wallshow.layers() end,
   },
