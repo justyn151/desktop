@@ -116,8 +116,11 @@ local function card(n)
                                         on_click = function() notifications.invoke(n.id, a.key) end }
   end
   local background = critical and callia.mix(style.container, style.danger_container, 0.5) or style.container
+  -- Dragged to the right, off the screen's edge, it goes.
+  local swipe = ui.swipe("n" .. n.id, width, function() notifications.dismiss(n.id) end)
   return Column {
     id = "n" .. n.id,
+    on_drag = swipe.on_drag, translate_x = swipe.translate_x, opacity = swipe.opacity,
     width = width, padding = pad, gap = 12, radius = style.round(28),
     background = background,
     shadow = style.shadow_high,
@@ -127,6 +130,7 @@ local function card(n)
     pressed = { radius = style.round(20), scale = 0.985 },
     cursor = n.default and "pointer" or "default",
     on_click = function(button)
+      if not swipe.clicked() then return end
       if button == "right" then notifications.dismiss_all()
       elseif button == "left" and n.default then notifications.invoke(n.id)
       else notifications.dismiss(n.id) end

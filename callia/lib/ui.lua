@@ -25,6 +25,7 @@
 --   ui.fold(id, open)                               opens or folds that collapsible section
 --   ui.reveal(key)                                  .on_hover on a row, .wrap(action) shown while it's hovered
 --   ui.shake(props, on)                             props entering with a shake: a refusal
+--   ui.swipe(key, width, on_dismiss, toward)        a card dragged to the edge goes: on_drag, translate_x, opacity
 --   ui.ornament { w, h, shape, color, corner, turn }  a large faint shape behind a hero tile, on its corner
 --   ui.nav { icon, "Label", selected, badge, on_click, group, id }   a sidebar's entry; one indicator travels per group
 --   ui.indicator(name, radius, color)                a selection indicator that travels between a group's items
@@ -96,7 +97,8 @@ local tip_shown = state(nil)
 local fab_over = state(nil)
 local picker_months = state({})
 local revealed = state(nil) -- ui.reveal: the key the pointer is over.
-local folded = state({}) -- ui.section { collapsible }: the ids folded or opened by hand.
+local folded = state({})
+local swiping = state(nil) -- ui.swipe: { key, dx } while a card is dragged sideways. -- ui.section { collapsible }: the ids folded or opened by hand.
 
 -- The colours for a kind of surface, or the one being built on.
 function ui.colors(kind)
@@ -1241,6 +1243,45 @@ function ui.reveal(key)
       }
     end
   end
+  return r
+end
+
+-- A card swiped away: drag it toward the screen's edge (right, or left
+-- with toward = -1) and it follows the pointer, fading; let go past
+-- 35 % of its width and on_dismiss runs (its exit carries it off), short
+-- of that it springs back. The other way it gives only a little. Returns
+-- props to merge into the card: on_drag, translate_x, opacity; and
+-- clicked(), false for the click that ends a swipe.
+local swiped_key
+function ui.swipe(key, width, on_dismiss, toward)
+  key, toward = tostring(key), toward or 1
+  local s = swiping.value
+  local dx = s and s.key == key and s.dx or 0
+  local r = {
+    translate_x = dx,
+    opacity = 1 - math.min(0.7, math.abs(dx) / width),
+  }
+  function r.on_drag(_, _, phase, sx)
+    if phase == "start" then
+      swiping.value = { key = key, dx = 0, start = sx }
+      return
+    end
+    local now = swiping.value
+    if not now or now.key ~= key then return end
+    local d = (sx - now.start) * toward
+    d = d < 0 and d * 0.2 or d -- Back the other way, it only gives.
+    if phase == "end" then
+      swiping.value = nil
+      if math.abs(d) > 6 then
+        swiped_key = key
+        callia.after(0.1, function() if swiped_key == key then swiped_key = nil end end)
+      end
+      if d > width * 0.35 then on_dismiss() end
+      return
+    end
+    swiping.value = { key = key, dx = d * toward, start = now.start }
+  end
+  function r.clicked() return swiped_key ~= key end
   return r
 end
 

@@ -192,13 +192,16 @@ local function entry(n)
   end
   local runs = n.open and n.default
   local reveal = ui.reveal("h" .. n.id)
+  local swipe = ui.swipe("h" .. n.id, inner, function() notifications.dismiss(n.id) end)
   return Column {
     id = "h" .. n.id, on_hover = reveal.on_hover,
+    on_drag = swipe.on_drag, translate_x = swipe.translate_x, opacity = swipe.opacity,
     padding = entry_pad, gap = 10, radius = style.round(20),
     background = container,
     hovered = { background = callia.mix(container, on_surface, 0.04) },
     cursor = runs and "pointer" or "default",
     on_click = function(button)
+      if not swipe.clicked() then return end
       if button == "left" and runs then notifications.invoke(n.id)
       elseif button ~= "left" then notifications.dismiss(n.id) end
     end,
