@@ -366,7 +366,7 @@ callia ships one app so far, **Settings** (`callia app settings`, or
 - **Wallpaper:** the picker, how the wallpaper meets the screen, how the
   next one comes in (any transition, the subject's, the simple ones or sand,
   which one and how long, with a preview playing it over and over), the background around it, the picker's style
-  (accordion, wall or depth) and folders (wall's selection and `wall.conf`; the
+  (accordion, wall, depth or sand) and folders (wall's selection and `wall.conf`; the
   transition and the style in `callia.conf`).
 - **Windows:** gaps, smart gaps, border width and whether borders take the
   wallpaper's colours (`dwl.conf`, which dwl reads again on save).
