@@ -869,6 +869,18 @@ size_t render_mask_offset(const char *text, size_t offset);
 size_t render_unmask_offset(const char *text, size_t masked);
 size_t render_text_offset(const char *font, float size, double scale, const char *text, float x);
 
+/* video.c: videos played as images, and their poster frames. */
+struct video;
+bool video_is(const char *path);
+/* The poster frame: RGBA, *pixels to free. */
+bool video_poster(const char *path, unsigned char **pixels, int *width, int *height, size_t max_bytes, char *error,
+                  size_t size);
+struct video *video_open(const char *path);
+void video_close(struct video *video);
+bool video_take(struct video *video, int *width, int *height,
+                void (*upload)(void *data, const unsigned char *pixels, int width, int height), void *data);
+bool video_failed(struct video *video);
+
 /* An image's size in pixels, or false when it won't load. */
 bool render_image_size(const char *path, int *width, int *height);
 /* An image from pixels (premultiplied RGBA, copied) that Image draws by

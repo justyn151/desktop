@@ -510,7 +510,7 @@ return Layer {
 | `Spacer` | Empty space that grows (`grow = 1`) |
 | `Text { "text" }` | Text: one line, or wrapped, with markup and links |
 | `Icon { "wifi" }` | A Material Symbol by name ([fonts.google.com/icons](https://fonts.google.com/icons) lists them), or any character of the icon font |
-| `Image { "~/path.png" }` | A PNG, JPEG, GIF (first frame) or SVG |
+| `Image { "~/path.png" }` | A PNG, JPEG or SVG; or a video (MP4, WebM, MKV, MOV, M4V, AVI, GIF), played muted and looping through FFmpeg, paused when nothing has drawn it for half a second |
 | `Arc { from = 0, to = 0.7 }` | A ring's stretch, as a gauge: turns from the top, clockwise, with round ends; wavy with `amplitude` |
 | `Wave { progress = 0.6 }` | Material's wavy progress line: wavy to `progress`, a flat track after |
 | `Input { value = ..., on_change = ... }` | A one-line text field |

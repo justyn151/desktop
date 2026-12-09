@@ -826,6 +826,7 @@ function polkit.cancel() end
 ---@field soft? string The wallpaper small and blurred, for frosted glass
 ---@field map? string For Image's transition into wallpaper.image
 ---@field image? string The wallpaper decoded
+---@field video? string Set to a video: its path, played over image (its poster frame)
 ---@field path? string
 ---@field mode "fill"|"fit"|"stretch"|"center"|"solid"
 ---@field background callia.Color

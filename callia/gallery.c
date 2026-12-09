@@ -221,7 +221,8 @@ static void hues_append(uint64_t key, int hue, int w, int h)
 static bool wanted_file(const char *name)
 {
     const char *dot = strrchr(name, '.');
-    return dot && (strcasecmp(dot, ".png") == 0 || strcasecmp(dot, ".jpg") == 0 || strcasecmp(dot, ".jpeg") == 0);
+    return dot && (strcasecmp(dot, ".png") == 0 || strcasecmp(dot, ".jpg") == 0 || strcasecmp(dot, ".jpeg") == 0 ||
+                   video_is(name)); /* A video by its poster frame. */
 }
 
 static void add_entry(const char *path, const struct stat *st, size_t *capacity)
@@ -554,6 +555,14 @@ static bool jpeg_write(const char *path, const unsigned char *rgba, int w, int h
 
 static bool load(const char *path, DeskImage *image, size_t max, char *error, size_t size)
 {
+    if (video_is(path)) { /* Its poster frame stands for it. */
+        unsigned char *pixels;
+        int w, h;
+        if (!video_poster(path, &pixels, &w, &h, max, error, size))
+            return false;
+        *image = (DeskImage){.width = (uint32_t)w, .height = (uint32_t)h, .pixels = pixels, .orientation = 1};
+        return true;
+    }
     FILE *file = fopen(path, "rb");
     if (!file) {
         snprintf(error, size, "can't open %s: %s", path, strerror(errno));

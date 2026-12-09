@@ -88,6 +88,15 @@ function wallshow.layers(t)
   if wallpaper.image then
     list[#list + 1] = picture({ image = wallpaper.image, mode = wallpaper.mode }, old, t.fit)
   end
+  -- A video: its poster frame is the still above (the palette, the change,
+  -- the frost); once the change is over, the video plays over it.
+  if wallpaper.video and not old then
+    list[#list + 1] = Image {
+      wallpaper.video, id = "video:" .. wallpaper.video, self = "stretch",
+      fit = t.fit or fits[wallpaper.mode] or "cover",
+      enter = { opacity = 0 }, animate = { opacity = ease { duration = fade, curve = "out" } },
+    }
+  end
   return list
 end
 

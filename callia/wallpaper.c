@@ -281,8 +281,8 @@ static bool image_ok(const char *path, char *error, size_t size)
     bool webp = got >= 12 && memcmp(head, "RIFF", 4) == 0 && memcmp(head + 8, "WEBP", 4) == 0;
     const char *dot = strrchr(path, '.');
     bool svg = dot && strcasecmp(dot, ".svg") == 0;
-    if (!png && !jpeg && !webp && !svg) {
-        snprintf(error, size, "%s is not a PNG or JPEG image", path);
+    if (!png && !jpeg && !webp && !svg && !video_is(path)) {
+        snprintf(error, size, "%s is not a PNG, JPEG, WebP or SVG image, or a video", path);
         return false;
     }
     return true;
@@ -600,13 +600,19 @@ static int wallpaper_index(lua_State *L)
             lua_pushstring(L, w.map);
         else
             lua_pushnil(L);
+    } else if (strcmp(key, "video") == 0) {
+        /* Set to a video: it, played over the image (its poster frame). */
+        if (w.path && w.image && strcmp(w.mode, "solid") != 0 && video_is(w.path))
+            lua_pushstring(L, w.path);
+        else
+            lua_pushnil(L);
     } else if (strcmp(key, "image") == 0) {
         if (w.image && strcmp(w.mode, "solid") != 0)
             lua_pushstring(L, w.image);
         else
             lua_pushnil(L);
     } else {
-        return luaL_error(L, "wallpaper has path, image, soft, map, mode, background and owned, not %s", key);
+        return luaL_error(L, "wallpaper has path, image, video, soft, map, mode, background and owned, not %s", key);
     }
     return 1;
 }

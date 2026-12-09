@@ -63,6 +63,8 @@ struct image_entry {
     unsigned char *pixels; /* Until uploaded. */
     GLuint texture;
     double used;
+    struct video *video; /* A video's player (video.c), while it's drawn. */
+    int texture_width, texture_height; /* A video's texture, as allocated. */
 };
 
 static struct {
@@ -1684,6 +1686,7 @@ static void images_clear(void)
     for (size_t i = 0; i < gl.image_count; ++i) {
         if (gl.images[i].texture)
             glDeleteTextures(1, &gl.images[i].texture);
+        video_close(gl.images[i].video);
         free(gl.images[i].pixels);
         free(gl.images[i].path);
     }
@@ -1782,6 +1785,7 @@ static void image_forget(const char *path)
             continue;
         if (gl.images[i].texture)
             glDeleteTextures(1, &gl.images[i].texture);
+        video_close(gl.images[i].video);
         free(gl.images[i].pixels);
         free(gl.images[i].path);
         gl.images[i] = gl.images[--gl.image_count];
@@ -1885,6 +1889,12 @@ static struct image_entry *image_get(const char *path)
     if (!entry->path)
         return NULL;
     gl.image_count++;
+    if (video_is(path)) {
+        /* Played: its frames come from video.c as it's drawn. */
+        entry->failed = false;
+        entry->video = video_open(path);
+        return entry;
+    }
     DeskImage image;
     char error[256];
     if (image_decode(path, &image, error, sizeof error)) {
@@ -1921,14 +1931,51 @@ bool render_image_size(const char *path, int *width, int *height)
     struct image_entry *entry = image_get(path);
     if (!entry || entry->failed)
         return false;
+    if (video_is(path)) {
+        if (!entry->video || !video_take(entry->video, &entry->width, &entry->height, NULL, NULL))
+            return false;
+    }
     *width = entry->width;
     *height = entry->height;
     return true;
 }
 
+/* A video's new frame into its texture: video.c calls it, its lock held. */
+static void video_upload(void *data, const unsigned char *pixels, int width, int height)
+{
+    struct image_entry *entry = data;
+    if (!entry->texture) {
+        glGenTextures(1, &entry->texture);
+        entry->texture_width = entry->texture_height = 0;
+    }
+    glBindTexture(GL_TEXTURE_2D, entry->texture);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+    if (entry->texture_width != width || entry->texture_height != height) {
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        entry->texture_width = width;
+        entry->texture_height = height;
+    } else {
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+    }
+}
+
 static GLuint image_texture(struct image_entry *entry)
 {
     entry->used = now_seconds();
+    if (video_is(entry->path)) {
+        if (!entry->video && !(entry->video = video_open(entry->path)))
+            return 0;
+        if (!video_take(entry->video, &entry->width, &entry->height, video_upload, entry)) {
+            if (video_failed(entry->video))
+                entry->failed = true;
+            return 0;
+        }
+        return entry->texture;
+    }
     if (entry->texture || entry->failed)
         return entry->texture;
     if (!entry->pixels) {
@@ -2030,6 +2077,9 @@ void render_trim(void)
                 memory_read_back(entry);
             glDeleteTextures(1, &entry->texture);
             entry->texture = 0;
+            /* A video not drawn for a while: its player goes too. */
+            video_close(entry->video);
+            entry->video = NULL;
         }
     }
 }

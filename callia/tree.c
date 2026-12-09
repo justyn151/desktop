@@ -443,6 +443,8 @@ bool tree_waving(const Node *node)
         return true;
     if (node_marqueeing(node) && node->opacity > 0)
         return true;
+    if (node->kind == NODE_IMAGE && node->opacity > 0 && video_is(node->image)) /* Playing. */
+        return true;
     for (int i = 0; i < node->child_count; ++i) {
         if (tree_waving(node->children[i]))
             return true;
