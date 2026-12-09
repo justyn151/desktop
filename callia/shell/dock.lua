@@ -301,6 +301,91 @@ reorder = function(key, fx, fy, phase, sx, sy)
   end
 end
 
+-- Previews: resting on a running app for a moment opens its windows as
+-- live thumbnails beside the dock (none while sweeping across it); moving
+-- to another app's button shows its at once. A click on one focuses it.
+-- [dock] previews = false leaves only the tooltip.
+local previews = conf.get("dock", "previews", true) and compositor.can_capture()
+local preview = state(nil) -- The key of the app shown.
+local preview_timer
+local function preview_stop() if preview_timer then preview_timer:stop() preview_timer = nil end end
+local function capture(key)
+  for _, g in ipairs(groups()) do
+    if g.key == key then for _, w in ipairs(g.windows) do compositor.capture(w.id) end end
+  end
+end
+local function preview_hover(key)
+  return function(inside)
+    preview_stop()
+    if inside then
+      if preview.value ~= key then
+        preview_timer = callia.after(preview.value and 0.01 or 0.07, function()
+          preview_timer = nil
+          preview.value = key
+          capture(key)
+        end)
+      end
+    else
+      preview_timer = callia.after(0.25, function()
+        preview_timer = nil
+        preview.value = nil
+        compositor.release_captures()
+      end)
+    end
+  end
+end
+local function preview_close()
+  preview_stop()
+  if preview.value then preview.value = nil compositor.release_captures() end
+end
+-- While one is shown its thumbnails stay live.
+if previews then
+  callia.every(0.5, function() if preview.value then capture(preview.value) end end)
+end
+
+local thumb_w, thumb_h = 208, 130
+local function preview_card(w, app)
+  local title = w.title ~= "" and w.title or (app and app.name) or ""
+  return Column {
+    id = "preview:" .. w.id, width = thumb_w + 12, padding = 6, gap = 6, radius = style.round(18),
+    background = w.focused and style.secondary_container or style.clear,
+    hovered = { background = style.hover(w.focused and style.secondary_container or style.surface, style.on_surface) },
+    pressed = { scale = 0.97 }, cursor = "pointer",
+    animate = { background = soft, scale = quick },
+    on_click = function(b)
+      if b == "middle" then compositor.close(w.id) return end
+      preview_close()
+      if w.minimized then compositor.restore(w.id) end
+      compositor.focus(w.id)
+    end,
+    Box { width = thumb_w, height = thumb_h, radius = style.round(12), clip = true, justify = "center", align = "center",
+          background = style.container,
+          w.thumbnail and Image { w.thumbnail, width = thumb_w, height = thumb_h, fit = "contain",
+                                  opacity = w.minimized and 0.6 or 1 }
+            or (app and app.icon and Image { app.icon, width = 48, height = 48, fit = "contain" })
+            or Icon { "select_window", size = 40, color = style.on_variant } },
+    Row { gap = 4, align = "center", padding = { 0, 4 },
+          ui.text(title, { size = 12, weight = w.focused and "semibold" or nil, grow = 1, max_width = thumb_w - 36,
+                           wrap = true, max_lines = 1,
+                           color = w.focused and style.on_secondary_container or style.on_surface }),
+          ui.icon_button { "close", size = 28, id = "preview:close:" .. w.id,
+                           on_click = function() compositor.close(w.id) end } },
+  }
+end
+
+local function preview_popup(g)
+  if not previews or preview.value ~= g.key or #g.windows == 0 or arranging.value then return nil end
+  local app = g.desktop and apps.app(g.desktop)
+  local list = { gap = 4, padding = 6 }
+  for _, w in ipairs(g.windows) do list[#list + 1] = preview_card(w, app) end
+  return Popup { passive = true, hover = true, place = inward, offset = 10,
+    Box { id = "preview", radius = style.round(26), background = style.surface, shadow = style.shadow_high,
+          on_hover = preview_hover(g.key),
+          enter = { opacity = 0, scale = 0.94 }, exit = { opacity = 0, scale = 0.96 },
+          animate = { opacity = soft, scale = style.slide },
+          (side and Column or Row)(list) } }
+end
+
 local function app_button(g, center)
   local f = growth(center)
   local hop = hopping.value[g.key] and bounce == "hop" and icon_size * 0.35 or 0
@@ -329,7 +414,13 @@ local function app_button(g, center)
   local dragged = moving and pin_drag.value and pin_drag.value.key == g.key
   return Box {
     id = "app:" .. g.key,
-    on_hover = tip.on_hover,
+    -- A running app's preview takes the tooltip's place.
+    on_hover = (previews and #g.windows > 0) and function(inside)
+      preview_hover(g.key)(inside)
+    end or function(inside)
+      tip.on_hover(inside)
+      if inside and previews then preview_hover(nil)(false) end
+    end,
     on_drag = moving and function(fx, fy, phase, sx, sy) reorder(g.key, fx, fy, phase, sx, sy) end or nil,
     scale = dragged and 1.12 or nil, opacity = moving and not dragged and 0.85 or nil,
     height = not side and button or (f > 1 and button * f or button),
@@ -346,6 +437,7 @@ local function app_button(g, center)
     cursor = moving and "grab" or "pointer",
     on_click = function(b)
       tip.hide()
+      preview_close()
       if moving then return end
       if b == "middle" then launch(g)
       elseif b == "right" then menu_for.value, menu_open.value = g, true
@@ -372,6 +464,7 @@ local function app_button(g, center)
     },
     marks_box,
     tip.popup,
+    preview_popup(g),
   }
 end
 

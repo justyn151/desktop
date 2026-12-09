@@ -302,6 +302,9 @@ already has the session, callia says so on stderr and leaves it be;
   # An app's icon while it starts (until its window opens, at most 6 s)
   # and three times when a window of it wants attention: hop, wiggle or off.
   bounce = hop
+  # Resting on a running app shows its windows as live thumbnails (livia);
+  # a click on one focuses it. false: only the tooltip.
+  previews = true
   gap = 8
   # A running app's windows as dots (one each) or a line.
   indicator = dots
