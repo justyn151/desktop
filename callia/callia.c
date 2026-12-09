@@ -4298,12 +4298,14 @@ static int greeter_checkup(const char *directory, const char *png, int width, in
     return problems ? 1 : 0;
 }
 
-/* A theme given by name is one of the installed ones; a folder is itself. */
+/* A theme given by name is one of the installed ones; a folder, written as
+   a path (a '/' in it, or from '.'), is itself. A bare name is never the
+   folder of that name where callia was started: Settings, started in a
+   checkout with a callia/ folder, drew that instead of the theme. */
 static char *theme_directory(const char *theme)
 {
-    struct stat info;
     char *directory = NULL;
-    if (strchr(theme, '/') || theme[0] == '.' || (stat(theme, &info) == 0 && S_ISDIR(info.st_mode)))
+    if (strchr(theme, '/') || theme[0] == '.')
         directory = realpath(theme, NULL);
     else if (asprintf(&directory, "%s/%s", LOGIN_THEMES, theme) < 0)
         directory = NULL;

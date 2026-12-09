@@ -411,7 +411,8 @@ written to `apps/` like the shipped components, and updated the same way.
 
 ### The greeter
 
-`callia greeter [-t THEME]` is the login screen, run by login's wrapper
+`callia greeter [-t THEME]` (a theme's name, or its folder as a path:
+`-t ./mine`) is the login screen, run by login's wrapper
 inside `livia --greeter`. It runs one theme's `main.lua`, by default the
 theme `/etc/login.conf` names in `/usr/share/login/themes/`. The theme runs
 in a sandbox with the `greeter` table (greetd's conversation, in

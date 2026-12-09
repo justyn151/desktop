@@ -398,8 +398,7 @@ local function colours_pane()
   local preview_w = beside and math.floor(math.min(340, inner * 0.45)) or inner
   local grid_w = beside and inner - preview_w - 16 or inner
   local gap = 8
-  local cols = ui.columns(#variants, grid_w, 120, gap)
-  local cell_w = math.floor((grid_w - gap * (cols - 1)) / cols)
+  local cols, cell_w = ui.cells(#variants, grid_w, 120, 220, gap)
   local cells = {}
   for _, v in ipairs(variants) do
     local s = callia.scheme(seed, theme.dark, v[1])
@@ -431,7 +430,7 @@ local function colours_pane()
   local grid = grid_of(cells, cols, gap)
   local narrow_header = inner < 560
   return ui.pane {
-    id = "colours-pane", title = "Colours", icon = icons.appearance,
+    id = "colours-pane", width = page_width(), trailing_width = narrow_header and 0 or 270, title = "Colours", icon = icons.appearance,
     shape = theme.dark and "cookie9" or "sunny", subtitle = said,
     trailing = not narrow_header and mode_control() or nil,
     narrow_header and mode_control() or nil,
@@ -1119,8 +1118,7 @@ local function transition_pane()
     local options = { { family, "Each time", "shuffle", "family" } }
     for _, t in ipairs(transitions[family]) do options[#options + 1] = { t[1], t[2], t[3], t[1] } end
     local gap = 8
-    local cols = ui.columns(#options, grid_w, 96, gap)
-    local cell_w = math.floor((grid_w - gap * (cols - 1)) / cols)
+    local cols, cell_w = ui.cells(#options, grid_w, 96, 150, gap)
     local cell_h = math.floor(math.max(64, math.min(80, cell_w * 0.6)))
     local cells = {}
     for _, o in ipairs(options) do
@@ -1157,7 +1155,7 @@ local function transition_pane()
     or Column { gap = 16, align = "center", transition_preview(preview_w), grid }
 
   return ui.pane {
-    id = "transition-pane", title = "Changing it", icon = icons.transition,
+    id = "transition-pane", width = page_width(), title = "Changing it", icon = icons.transition,
     shape = family == "random" and "cookie9" or family == "subject" and "flower"
       or family == "sand" and "soft_burst" or "clover4",
     subtitle = said,
@@ -1182,8 +1180,7 @@ local function picker_pane()
   local width = page_width() - 40
   local chosen_style = get("callia", "wallpapers", "style", "accordion")
   local gap = 8
-  local cols = ui.columns(#picker_styles, width, 160, gap)
-  local cell_w = math.floor((width - gap * (cols - 1)) / cols)
+  local cols, cell_w = ui.cells(#picker_styles, width, 160, 340, gap)
   local cells = {}
   for _, p in ipairs(picker_styles) do
     local on = p[1] == chosen_style
@@ -1202,7 +1199,7 @@ local function picker_pane()
     }
   end
   return ui.pane {
-    id = "picker-pane", title = "The picker", icon = "grid_view", shape = "clover4",
+    id = "picker-pane", width = page_width(), title = "The picker", icon = "grid_view", shape = "clover4",
     subtitle = (function() for _, p in ipairs(picker_styles) do if p[1] == chosen_style then return p[2] .. " · Super+W" end end return "Super+W" end)(),
     grid_of(cells, cols, gap),
   }
@@ -1928,8 +1925,7 @@ local function themes_pane()
   local chosen = login_value("theme", "callia")
   local inner = page_width() - 40
   local gap = 10
-  local cols = ui.columns(#list, inner, 180, gap)
-  local cell_w = math.floor((inner - gap * (cols - 1)) / cols)
+  local cols, cell_w = ui.cells(#list, inner, 180, 360, gap)
   local thumb_h = math.floor((cell_w - 16) * 0.625)
   local cells = {}
   for _, t in ipairs(list) do
@@ -1962,7 +1958,7 @@ local function themes_pane()
   local said = (about and about ~= "") and (title .. ": " .. about) or title
   if not hovered and themes.value then said = said .. " · " .. #list .. (#list == 1 and " theme" or " themes") end
   return ui.pane {
-    id = "themes-pane", title = "Themes", icon = "brush", shape = "flower", subtitle = said,
+    id = "themes-pane", width = page_width(), title = "Themes", icon = "brush", shape = "flower", subtitle = said,
     #cells > 0 and grid_of(cells, cols, gap)
       or ui.text(themes.value and "No themes in " .. login.themes or "Looking for themes…", { color = style.on_variant }),
   }

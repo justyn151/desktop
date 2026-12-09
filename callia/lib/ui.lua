@@ -26,8 +26,9 @@
 --   ui.card { kind, on_click, padding, gap, ...children }    kind: filled, elevated, outlined
 --   ui.stat { value, unit, label, icon, progress, kind }     a big number in a tile
 --   ui.empty { icon, title, text, action }           what shows where there's nothing
---   ui.pane { title, subtitle, icon, shape, trailing, ...children }   a page's main control on a slab, its header saying the value
+--   ui.pane { title, subtitle, icon, shape, trailing, width, trailing_width, ...children }   a page's main control on a slab, its header saying the value
 --   ui.columns(n, width, min, gap)                   columns for n cells of at least min, balanced over the rows
+--   ui.cells(n, width, min, max, gap)                those columns and each cell's width, no wider than max
 --   ui.feature { title, summary, icon, shape, on, on_change, width, footer }   a feature as a tile: on fills it and morphs its icon
 --   ui.rail { items = { { value, icon, "Label", badge } }, value, on_change, top }
 --   ui.nav_bar { items, value, on_change }           the rail as a row, at a narrow window's foot
@@ -1147,8 +1148,12 @@ function ui.pane(t)
         grow = 1, width = 0, gap = 2, align = "start",
         ui.text(t.title, { size = 22, weight = "bold", round = 100, color = style.on_surface }),
         -- Wrapped, it gives way to the width it has: two lines at most.
+        -- Wrapped to what the header leaves of the pane's width (a wrapped
+        -- text with no width of its own would give all of it away).
         t.subtitle and ui.fade_text(t.subtitle, { id = (t.id or "pane") .. ":subtitle", size = 13, wrap = true,
-                                                  max_lines = 2, color = style.on_variant }) or nil,
+                                                  max_lines = 2, color = style.on_variant,
+                                                  max_width = t.width and math.max(120, t.width - 102 - (t.trailing_width or 0))
+                                                    or nil }) or nil,
       },
       t.trailing,
     },
@@ -1204,6 +1209,14 @@ function ui.columns(n, width, min, gap)
     if last == 0 or last >= cols / 2 then return cols end
   end
   return balanced
+end
+
+-- Columns as ui.columns, and the width of each cell: no wider than max,
+-- so a grid on a wide page keeps its cells' size rather than swelling them.
+function ui.cells(n, width, min, max, gap)
+  gap = gap or 8
+  local cols = ui.columns(n, width, min, gap)
+  return cols, math.floor(math.min(max or width, (width - gap * (cols - 1)) / cols))
 end
 
 function ui.empty(t)
