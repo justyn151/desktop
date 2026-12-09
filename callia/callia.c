@@ -2178,6 +2178,7 @@ void services_lua(struct lua_State *L)
     media_lua(L);
     polkit_lua(L);
     wallpaper_lua(L);
+    calendar_lua(L);
 }
 
 const char *output_name(struct wl_output *wl_output)
@@ -3736,7 +3737,8 @@ static int loop_timeout(void)
     }
     double services[] = {battery_deadline(), status_deadline(now), audio_deadline(), notifications_deadline(),
                          callia_greeter ? -1 : media_deadline(),
-                        polkit_deadline(), wallpaper_deadline(), callia_greeter ? greetd_deadline() : -1};
+                        polkit_deadline(), wallpaper_deadline(), callia_greeter ? greetd_deadline() : -1,
+                         calendar_deadline()};
     for (size_t i = 0; i < sizeof services / sizeof *services; ++i) {
         if (services[i] >= 0 && (soonest < 0 || services[i] < soonest))
             soonest = services[i];
@@ -3925,7 +3927,7 @@ static int run(const char *directory, const char *app)
     errors_update();
 
     enum { FD_DISPLAY, FD_INOTIFY, FD_PALETTE, FD_SIGNAL, FD_AUDIO, FD_BATTERY, FD_REPEAT, FD_IPC, FD_NOTIFY, FD_WALLPAPER, FD_GALLERY,
-           FD_GREETD, FD_OPTIONS, FD_OPTIONS_USER, FD_OPTIONS_LOCAL, FD_POLKIT, FD_POLKIT_HELPER, FD_MEDIA, FD_STATUS, FD_FIXED = FD_STATUS + STATUS_FDS };
+           FD_GREETD, FD_OPTIONS, FD_OPTIONS_USER, FD_OPTIONS_LOCAL, FD_POLKIT, FD_POLKIT_HELPER, FD_MEDIA, FD_CALENDAR, FD_STATUS, FD_FIXED = FD_STATUS + STATUS_FDS };
     int status = 0;
     while (callia.running) {
         surfaces_update();
@@ -3960,6 +3962,7 @@ static int run(const char *directory, const char *app)
             media_pollfd(&fds[FD_MEDIA]);
         polkit_pollfds(&fds[FD_POLKIT]);
         wallpaper_pollfd(&fds[FD_WALLPAPER]);
+        calendar_pollfd(&fds[FD_CALENDAR]);
         fds[FD_GALLERY] = (struct pollfd){gallery_fd(), POLLIN, 0};
         fds[FD_GREETD] = (struct pollfd){callia_greeter ? greetd_fd() : -1, POLLIN, 0};
         if (callia_greeter)
@@ -4047,6 +4050,7 @@ static int run(const char *directory, const char *app)
             media_dispatch(now);
             polkit_dispatch(now, fds[FD_POLKIT_HELPER].revents);
             wallpaper_dispatch(fds[FD_WALLPAPER].revents & POLLIN, now);
+            calendar_dispatch(fds[FD_CALENDAR].revents & POLLIN, now);
             gallery_dispatch(fds[FD_GALLERY].revents & POLLIN);
         }
         if (fds[FD_INOTIFY].revents & POLLIN)
@@ -4091,6 +4095,7 @@ static int run(const char *directory, const char *app)
     media_stop();
     polkit_stop();
     wallpaper_stop();
+    calendar_stop();
     share_stop();
     status_stop();
     capture_finish();

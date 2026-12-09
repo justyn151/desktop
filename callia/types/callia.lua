@@ -890,3 +890,47 @@ function apps.for_window(app_id) end
 ---@param desktop string A desktop ID, such as "org.gnome.Nautilus"
 ---@return { desktop: string, name: string, generic?: string, icon?: string }?
 function apps.app(desktop) end
+
+---@class callia.CalendarItem
+---@field uid string
+---@field collection string
+---@field color string
+---@field kind "event"|"task"
+---@field summary? string
+---@field start? integer Seconds since the epoch
+---@field finish? integer
+---@field all_day boolean
+---@field location? string
+---@field notes? string
+---@field rrule? string
+---@field recurring boolean
+---@field done? boolean
+---@field due? integer
+---@field completed? integer
+---@field priority? integer 1 highest to 9
+---@field order? integer
+---@field categories string[]
+
+---@class callia.Calendar
+---@field collections { id: string, name: string, color: string, events: boolean, tasks: boolean }[]
+calendar = {}
+---@param from integer
+---@param to integer
+---@return callia.CalendarItem[]
+function calendar.range(from, to) end
+---@param filter? { collection?: string, done?: boolean }
+---@return callia.CalendarItem[]
+function calendar.tasks(filter) end
+---@param uid string
+---@return callia.CalendarItem?
+function calendar.item(uid) end
+---@param item table Fields of callia.CalendarItem; uid to change one
+---@return string uid
+function calendar.save(item) end
+---@param uid string
+---@param done? boolean
+---@return string uid
+function calendar.done(uid, done) end
+---@param uid string
+---@return boolean
+function calendar.delete(uid) end

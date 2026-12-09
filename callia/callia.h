@@ -557,6 +557,7 @@ enum {
     WATCH_ROWS = 1 << 18,    /* A Scroll of items scrolled past the rows it built. */
     WATCH_MEDIA = 1 << 19,   /* The player shown, its track and state. */
     WATCH_SCREEN = 1 << 20,  /* screen.width or .height: what the bars leave of the output. */
+    WATCH_CALENDAR = 1 << 21, /* The calendar's collections and items. */
 };
 
 /* For services' Lua functions: what = WATCH_* was read; it counts when a
@@ -868,6 +869,13 @@ char *render_mask(const char *text);
 size_t render_mask_offset(const char *text, size_t offset);
 size_t render_unmask_offset(const char *text, size_t masked);
 size_t render_text_offset(const char *font, float size, double scale, const char *text, float x);
+
+/* calendar.c: cal and todo's store, read when Lua first asks. */
+void calendar_pollfd(struct pollfd *fd);
+double calendar_deadline(void);
+void calendar_dispatch(bool readable, double now);
+void calendar_stop(void);
+void calendar_lua(struct lua_State *L);
 
 /* video.c: videos played as images, and their poster frames. */
 struct video;

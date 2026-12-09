@@ -1,0 +1,1169 @@
+/* The calendar service: cal and todo's store, read by the shell too.
+
+   Collections are folders under $XDG_DATA_HOME/calendars/ (personal/,
+   work/, todo/), each item a UID.ics file with one VEVENT or VTODO (and its
+   overrides): the vdir layout vdirsyncer and khal use, so syncing is
+   vdirsyncer pointed at the same folders. A collection's collection.conf
+   gives its name, colour and what it holds (events, tasks or both); a
+   folder without one is read with defaults.
+
+   Read the first time Lua asks, then kept: inotify on the folders, a file
+   parsed again only when its size or time changed. Times are seconds since
+   the epoch, as os.time gives them; all-day ones the local midnight.
+
+   Lua:
+     calendar.collections            { {id, name, color, events, tasks}... }
+     calendar.range(from, to)        instances starting before to and ending
+                                     after from, events and due tasks, by start
+     calendar.tasks{collection=, done=}  tasks, by their order, due, title
+     calendar.item(uid)              one item, everything cal shows
+     calendar.save{...}              made or changed; returns its uid
+     calendar.delete(uid)
+     calendar.done(uid, done)
+   An instance or item: uid, collection, kind ("event" or "task"), summary,
+   start, finish, all_day, location, notes, rrule, recurring, done, due,
+   priority, order, categories. What the file has beyond these is kept when
+   it's saved. */
+#define _GNU_SOURCE
+#include "callia.h"
+#include "desk.h"
+
+#include <dirent.h>
+#include <errno.h>
+#include <lauxlib.h>
+#include <lua.h>
+#include <poll.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <sys/inotify.h>
+#include <sys/random.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+
+#define SETTLE 0.15 /* After a change in the folders, this long before reading them. */
+#define MAX_INSTANCES 2000
+
+struct collection {
+    char *id;   /* Its folder's name. */
+    char *path;
+    char *name;
+    char *color;
+    bool events, tasks;
+};
+
+struct item_file {
+    char *path;
+    size_t collection;
+    struct timespec mtime;
+    off_t size;
+    DeskIcalComponent root;
+    bool seen;
+};
+
+struct calendar_state {
+    bool started;
+    char *base; /* $XDG_DATA_HOME/calendars */
+    char *data; /* $XDG_DATA_HOME */
+    int inotify;
+    double rescan_at; /* -1: nothing waiting. */
+    struct collection *collections;
+    size_t collection_count;
+    struct item_file *files;
+    size_t file_count, file_capacity;
+};
+static struct calendar_state cal = {.inotify = -1, .rescan_at = -1};
+
+/* Reading the folders */
+
+static char *joined(const char *a, const char *b)
+{
+    char *s;
+    return asprintf(&s, "%s/%s", a, b) < 0 ? NULL : s;
+}
+
+static void collection_free(struct collection *c)
+{
+    free(c->id);
+    free(c->path);
+    free(c->name);
+    free(c->color);
+}
+
+static void conf_line(void *data, const char *section, const char *key, const char *value, int line)
+{
+    (void)section;
+    (void)line;
+    struct collection *c = data;
+    if (!key || !value)
+        return;
+    if (strcmp(key, "name") == 0 && value[0]) {
+        free(c->name);
+        c->name = strdup(value);
+    } else if ((strcmp(key, "color") == 0 || strcmp(key, "colour") == 0) && value[0]) {
+        free(c->color);
+        c->color = strdup(value);
+    } else if (strcmp(key, "holds") == 0) {
+        c->events = strstr(value, "event") || strcmp(value, "both") == 0;
+        c->tasks = strstr(value, "task") || strcmp(value, "both") == 0;
+    }
+}
+
+/* A collection's colour when its conf gives none: one of these by its name. */
+static const char *default_color(const char *id)
+{
+    static const char *const colors[] = {"#4f7cff", "#e0565b", "#2fa36b", "#d98a1f", "#9b5de5", "#1fa2b8", "#c2557a"};
+    unsigned h = 5381;
+    for (const char *p = id; *p; ++p)
+        h = h * 33 + (unsigned char)*p;
+    return colors[h % (sizeof colors / sizeof *colors)];
+}
+
+static void watch(const char *path)
+{
+    if (cal.inotify >= 0)
+        inotify_add_watch(cal.inotify, path,
+                          IN_CREATE | IN_DELETE | IN_MOVED_TO | IN_MOVED_FROM | IN_CLOSE_WRITE | IN_DELETE_SELF |
+                              IN_ONLYDIR);
+}
+
+static struct item_file *file_find(const char *path)
+{
+    for (size_t i = 0; i < cal.file_count; ++i)
+        if (strcmp(cal.files[i].path, path) == 0)
+            return &cal.files[i];
+    return NULL;
+}
+
+/* One .ics file: parsed again only if it changed. */
+static bool file_read(const char *path, size_t collection)
+{
+    struct stat st;
+    if (stat(path, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size > (8 << 20))
+        return false;
+    struct item_file *f = file_find(path);
+    if (f && f->mtime.tv_sec == st.st_mtim.tv_sec && f->mtime.tv_nsec == st.st_mtim.tv_nsec &&
+        f->size == st.st_size) {
+        f->seen = true;
+        bool moved = f->collection != collection;
+        f->collection = collection;
+        return moved;
+    }
+    FILE *file = fopen(path, "rb");
+    if (!file)
+        return false;
+    char *text = malloc((size_t)st.st_size + 1);
+    size_t length = text ? fread(text, 1, (size_t)st.st_size, file) : 0;
+    fclose(file);
+    DeskIcalComponent root;
+    char error[256];
+    bool ok = text && desk_ical_parse(text, length, &root, error, sizeof error);
+    free(text);
+    if (!ok) {
+        if (text)
+            fprintf(stderr, "callia: %s: %s\n", path, error);
+        if (f) { /* Unreadable now: gone, until it's fixed. */
+            f->seen = false;
+            return true;
+        }
+        return false;
+    }
+    if (!f) {
+        if (cal.file_count == cal.file_capacity) {
+            size_t capacity = cal.file_capacity ? cal.file_capacity * 2 : 64;
+            struct item_file *grown = realloc(cal.files, capacity * sizeof *grown);
+            if (!grown) {
+                desk_ical_free(&root);
+                return false;
+            }
+            cal.files = grown;
+            cal.file_capacity = capacity;
+        }
+        f = &cal.files[cal.file_count++];
+        *f = (struct item_file){.path = strdup(path)};
+    } else {
+        desk_ical_free(&f->root);
+    }
+    f->root = root;
+    f->mtime = st.st_mtim;
+    f->size = st.st_size;
+    f->collection = collection;
+    f->seen = true;
+    return true;
+}
+
+static int by_id(const void *a, const void *b)
+{
+    return strcmp(((const struct collection *)a)->id, ((const struct collection *)b)->id);
+}
+
+/* Everything again: the collections, then their files. Says whether
+   anything changed. */
+static bool rescan(void)
+{
+    bool changed = false;
+    for (size_t i = 0; i < cal.file_count; ++i)
+        cal.files[i].seen = false;
+    struct collection *found = NULL;
+    size_t count = 0;
+    DIR *dir = opendir(cal.base);
+    if (dir) {
+        watch(cal.base);
+        struct dirent *d;
+        while ((d = readdir(dir))) {
+            if (d->d_name[0] == '.')
+                continue;
+            char *path = joined(cal.base, d->d_name);
+            struct stat st;
+            if (!path || stat(path, &st) != 0 || !S_ISDIR(st.st_mode)) {
+                free(path);
+                continue;
+            }
+            struct collection *grown = realloc(found, (count + 1) * sizeof *grown);
+            if (!grown) {
+                free(path);
+                break;
+            }
+            found = grown;
+            struct collection *c = &found[count++];
+            *c = (struct collection){.id = strdup(d->d_name), .path = path, .events = true, .tasks = true};
+            char *conf = joined(path, "collection.conf");
+            if (conf)
+                desk_ini_load(conf, conf_line, c);
+            free(conf);
+            if (!c->name) {
+                c->name = strdup(d->d_name);
+                if (c->name && c->name[0] >= 'a' && c->name[0] <= 'z')
+                    c->name[0] = (char)(c->name[0] - 'a' + 'A');
+            }
+            if (!c->color)
+                c->color = strdup(default_color(c->id));
+        }
+        closedir(dir);
+    }
+    qsort(found, count, sizeof *found, by_id);
+    /* The collections themselves: a change in any is a change. */
+    if (count != cal.collection_count)
+        changed = true;
+    for (size_t i = 0; i < count && !changed; ++i) {
+        const struct collection *a = &found[i], *b = &cal.collections[i];
+        changed = strcmp(a->id, b->id) || strcmp(a->name, b->name) || strcmp(a->color, b->color) ||
+                  a->events != b->events || a->tasks != b->tasks;
+    }
+    for (size_t i = 0; i < cal.collection_count; ++i)
+        collection_free(&cal.collections[i]);
+    free(cal.collections);
+    cal.collections = found;
+    cal.collection_count = count;
+    for (size_t i = 0; i < count; ++i) {
+        watch(found[i].path);
+        DIR *items = opendir(found[i].path);
+        if (!items)
+            continue;
+        struct dirent *d;
+        while ((d = readdir(items))) {
+            size_t n = strlen(d->d_name);
+            if (d->d_name[0] == '.' || n < 5 || strcasecmp(d->d_name + n - 4, ".ics") != 0)
+                continue;
+            char *path = joined(found[i].path, d->d_name);
+            if (path && file_read(path, i))
+                changed = true;
+            free(path);
+        }
+        closedir(items);
+    }
+    size_t kept = 0;
+    for (size_t i = 0; i < cal.file_count; ++i) {
+        if (cal.files[i].seen) {
+            cal.files[kept++] = cal.files[i];
+        } else {
+            free(cal.files[i].path);
+            desk_ical_free(&cal.files[i].root);
+            changed = true;
+        }
+    }
+    cal.file_count = kept;
+    return changed;
+}
+
+static void ensure(void)
+{
+    if (cal.started)
+        return;
+    cal.started = true;
+    const char *data = getenv("XDG_DATA_HOME"), *home = getenv("HOME");
+    if (data && data[0] == '/')
+        cal.data = strdup(data);
+    else if (home)
+        asprintf(&cal.data, "%s/.local/share", home);
+    if (!cal.data)
+        return;
+    cal.base = joined(cal.data, "calendars");
+    cal.inotify = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+    /* For calendars/ appearing: */
+    if (cal.inotify >= 0)
+        inotify_add_watch(cal.inotify, cal.data, IN_CREATE | IN_MOVED_TO | IN_ONLYDIR);
+    if (cal.base)
+        rescan();
+}
+
+void calendar_pollfd(struct pollfd *fd)
+{
+    *fd = (struct pollfd){cal.inotify, POLLIN, 0};
+}
+
+double calendar_deadline(void)
+{
+    return cal.rescan_at;
+}
+
+void calendar_dispatch(bool readable, double now)
+{
+    if (readable) {
+        char buffer[4096] __attribute__((aligned(__alignof__(struct inotify_event))));
+        ssize_t n;
+        while ((n = read(cal.inotify, buffer, sizeof buffer)) > 0) {
+            for (char *p = buffer; p < buffer + n;) {
+                struct inotify_event *e = (struct inotify_event *)p;
+                /* In the data folder, only calendars/ itself counts; the
+                   temporary files of atomic writes come and go quietly. */
+                bool counts = !(e->len && e->name[0] == '.');
+                if (counts && cal.rescan_at < 0)
+                    cal.rescan_at = now + SETTLE;
+                p += sizeof *e + e->len;
+            }
+        }
+    }
+    if (cal.rescan_at >= 0 && now >= cal.rescan_at) {
+        cal.rescan_at = -1;
+        if (cal.base && rescan())
+            services_changed(WATCH_CALENDAR);
+    }
+}
+
+void calendar_stop(void)
+{
+    for (size_t i = 0; i < cal.file_count; ++i) {
+        free(cal.files[i].path);
+        desk_ical_free(&cal.files[i].root);
+    }
+    free(cal.files);
+    for (size_t i = 0; i < cal.collection_count; ++i)
+        collection_free(&cal.collections[i]);
+    free(cal.collections);
+    if (cal.inotify >= 0)
+        close(cal.inotify);
+    free(cal.base);
+    free(cal.data);
+    cal = (struct calendar_state){.inotify = -1, .rescan_at = -1};
+}
+
+/* Times */
+
+/* Seconds since the epoch to a zone's wall clock. */
+static void wall_of(int64_t t, const char *zone, struct tm *tm)
+{
+    int offset = 0;
+    if (!desk_tz_offset(zone, t, &offset))
+        desk_tz_offset(NULL, t, &offset);
+    time_t local = (time_t)(t + offset);
+    gmtime_r(&local, tm);
+}
+
+/* "PT1H30M", "P1D", "-P1W": seconds. */
+static int64_t duration(const char *v)
+{
+    int64_t sign = 1, total = 0;
+    if (*v == '+' || *v == '-')
+        sign = *v++ == '-' ? -1 : 1;
+    if (*v++ != 'P')
+        return 0;
+    while (*v) {
+        if (*v == 'T') {
+            ++v;
+            continue;
+        }
+        char *end;
+        long n = strtol(v, &end, 10);
+        if (end == v)
+            break;
+        static const char units[] = "WDHMS";
+        static const int64_t seconds[] = {604800, 86400, 3600, 60, 1};
+        const char *u = strchr(units, *end);
+        if (!u || !*end)
+            break;
+        total += n * seconds[u - units];
+        v = end + 1;
+    }
+    return sign * total;
+}
+
+static bool prop_epoch(const DeskIcalComponent *c, const char *name, int64_t *t, bool *date)
+{
+    DeskIcalTime time;
+    if (!desk_ical_time(desk_ical_get(c, name), &time))
+        return false;
+    *t = desk_ical_epoch(&time);
+    if (date)
+        *date = time.date;
+    return true;
+}
+
+static bool is_item(const DeskIcalComponent *c)
+{
+    return strcasecmp(c->name, "VEVENT") == 0 || strcasecmp(c->name, "VTODO") == 0;
+}
+
+static const char *text_of(const DeskIcalComponent *c, const char *name)
+{
+    const DeskIcalProperty *p = desk_ical_get(c, name);
+    return p ? p->value : NULL;
+}
+
+static bool task_done(const DeskIcalComponent *c)
+{
+    const char *status = text_of(c, "STATUS");
+    return (status && strcasecmp(status, "COMPLETED") == 0) || desk_ical_get(c, "COMPLETED");
+}
+
+/* Into Lua */
+
+static void field_text(lua_State *L, const DeskIcalComponent *c, const char *prop, const char *key)
+{
+    const char *v = text_of(c, prop);
+    if (!v)
+        return;
+    char *text = desk_ical_unescape(v);
+    if (text) {
+        lua_pushstring(L, text);
+        lua_setfield(L, -2, key);
+        free(text);
+    }
+}
+
+/* The item's fields into the table on top; start and finish its first
+   instance's (range sets its own). */
+static void push_item_fields(lua_State *L, const struct item_file *f, const DeskIcalComponent *c)
+{
+    bool task = strcasecmp(c->name, "VTODO") == 0;
+    lua_pushstring(L, task ? "task" : "event");
+    lua_setfield(L, -2, "kind");
+    field_text(L, c, "UID", "uid");
+    field_text(L, c, "SUMMARY", "summary");
+    field_text(L, c, "LOCATION", "location");
+    field_text(L, c, "DESCRIPTION", "notes");
+    const char *rrule = text_of(c, "RRULE");
+    if (rrule) {
+        lua_pushstring(L, rrule);
+        lua_setfield(L, -2, "rrule");
+    }
+    lua_pushboolean(L, rrule || desk_ical_get(c, "RDATE") || desk_ical_get(c, "RECURRENCE-ID"));
+    lua_setfield(L, -2, "recurring");
+    lua_pushstring(L, cal.collections[f->collection].id);
+    lua_setfield(L, -2, "collection");
+    lua_pushstring(L, cal.collections[f->collection].color);
+    lua_setfield(L, -2, "color");
+    int64_t t;
+    bool date = false;
+    if (prop_epoch(c, "DTSTART", &t, &date)) {
+        lua_pushinteger(L, t);
+        lua_setfield(L, -2, "start");
+        int64_t end;
+        const char *d = text_of(c, "DURATION");
+        if (prop_epoch(c, task ? "DUE" : "DTEND", &end, NULL) && !task)
+            ;
+        else if (d)
+            end = t + duration(d);
+        else
+            end = date ? t + 86400 : t;
+        if (!task) {
+            lua_pushinteger(L, end);
+            lua_setfield(L, -2, "finish");
+        }
+    }
+    lua_pushboolean(L, date);
+    lua_setfield(L, -2, "all_day");
+    if (task) {
+        bool due_date = false;
+        if (prop_epoch(c, "DUE", &t, &due_date)) {
+            lua_pushinteger(L, t);
+            lua_setfield(L, -2, "due");
+            lua_pushboolean(L, due_date);
+            lua_setfield(L, -2, "all_day");
+        }
+        lua_pushboolean(L, task_done(c));
+        lua_setfield(L, -2, "done");
+        if (prop_epoch(c, "COMPLETED", &t, NULL)) {
+            lua_pushinteger(L, t);
+            lua_setfield(L, -2, "completed");
+        }
+    }
+    const char *priority = text_of(c, "PRIORITY");
+    if (priority && atoi(priority) > 0) {
+        lua_pushinteger(L, atoi(priority));
+        lua_setfield(L, -2, "priority");
+    }
+    const char *order = text_of(c, "X-DESK-ORDER");
+    if (order) {
+        lua_pushinteger(L, atol(order));
+        lua_setfield(L, -2, "order");
+    }
+    const char *categories = text_of(c, "CATEGORIES");
+    lua_newtable(L);
+    if (categories) {
+        char *list = strdup(categories);
+        int n = 0;
+        /* Split on commas not escaped. */
+        for (char *p = list, *start = list; list && *start; ++p) {
+            if (*p == '\\' && p[1]) {
+                ++p;
+                continue;
+            }
+            if (*p == ',' || !*p) {
+                bool last = !*p;
+                *p = '\0';
+                char *text = desk_ical_unescape(start);
+                if (text && text[0]) {
+                    lua_pushstring(L, text);
+                    lua_rawseti(L, -2, ++n);
+                }
+                free(text);
+                if (last)
+                    break;
+                start = p + 1;
+            }
+        }
+        free(list);
+    }
+    lua_setfield(L, -2, "categories");
+}
+
+struct instance {
+    const struct item_file *file;
+    const DeskIcalComponent *item;
+    int64_t start, finish;
+};
+
+static int by_start(const void *a, const void *b)
+{
+    const struct instance *x = a, *y = b;
+    if (x->start != y->start)
+        return (x->start > y->start) - (x->start < y->start);
+    return (x->finish < y->finish) - (x->finish > y->finish); /* Longer first. */
+}
+
+/* An override's moment: which of its master's instances it replaces. */
+static bool override_of(const DeskIcalComponent *c, int64_t *t)
+{
+    return prop_epoch(c, "RECURRENCE-ID", t, NULL);
+}
+
+static bool overridden(const char *uid, int64_t at)
+{
+    for (size_t i = 0; i < cal.file_count; ++i) {
+        const DeskIcalComponent *root = &cal.files[i].root;
+        for (size_t k = 0; k < root->child_count; ++k) {
+            const DeskIcalComponent *c = &root->children[k];
+            int64_t t;
+            const char *other = text_of(c, "UID");
+            if (is_item(c) && other && strcmp(other, uid) == 0 && override_of(c, &t) && t == at)
+                return true;
+        }
+    }
+    return false;
+}
+
+static int calendar_range(lua_State *L)
+{
+    script_reads(L, WATCH_CALENDAR);
+    int64_t from = (int64_t)luaL_checknumber(L, 1), to = (int64_t)luaL_checknumber(L, 2);
+    struct instance *list = malloc(MAX_INSTANCES * sizeof *list);
+    int64_t *starts = malloc(MAX_INSTANCES * sizeof *starts);
+    size_t n = 0;
+    for (size_t i = 0; list && starts && i < cal.file_count && n < MAX_INSTANCES; ++i) {
+        const struct item_file *f = &cal.files[i];
+        for (size_t k = 0; k < f->root.child_count && n < MAX_INSTANCES; ++k) {
+            const DeskIcalComponent *c = &f->root.children[k];
+            if (!is_item(c))
+                continue;
+            bool task = strcasecmp(c->name, "VTODO") == 0;
+            int64_t first, last;
+            bool date = false;
+            int64_t length;
+            if (task) {
+                if (!prop_epoch(c, "DUE", &first, &date))
+                    continue; /* No date: not on the calendar. */
+                length = 0;
+            } else {
+                if (!prop_epoch(c, "DTSTART", &first, &date))
+                    continue;
+                const char *d = text_of(c, "DURATION");
+                if (prop_epoch(c, "DTEND", &last, NULL))
+                    length = last - first;
+                else
+                    length = d ? duration(d) : date ? 86400 : 0;
+            }
+            int64_t t;
+            bool is_override = override_of(c, &t);
+            const char *uid = text_of(c, "UID");
+            /* An instance that started before from but still runs counts. */
+            size_t k2 = is_override ? (first < to && first + length > from - (length == 0) ? 1 : 0)
+                                    : desk_ical_expand(c, from - length, to, starts, MAX_INSTANCES - n);
+            if (is_override && k2)
+                starts[0] = first;
+            for (size_t s = 0; s < k2 && n < MAX_INSTANCES; ++s) {
+                if (starts[s] + length < from || (starts[s] + length == from && length > 0))
+                    continue;
+                if (!is_override && uid && (desk_ical_get(c, "RRULE") || desk_ical_get(c, "RDATE")) &&
+                    overridden(uid, starts[s]))
+                    continue;
+                list[n++] = (struct instance){f, c, starts[s], starts[s] + length};
+            }
+        }
+    }
+    if (list)
+        qsort(list, n, sizeof *list, by_start);
+    lua_createtable(L, (int)n, 0);
+    for (size_t i = 0; i < n; ++i) {
+        lua_newtable(L);
+        push_item_fields(L, list[i].file, list[i].item);
+        lua_pushinteger(L, list[i].start);
+        lua_setfield(L, -2, "start");
+        lua_pushinteger(L, list[i].finish);
+        lua_setfield(L, -2, "finish");
+        lua_rawseti(L, -2, (int)i + 1);
+    }
+    free(list);
+    free(starts);
+    return 1;
+}
+
+struct task_ref {
+    const struct item_file *file;
+    const DeskIcalComponent *item;
+    long order;
+    int64_t due;
+    const char *summary;
+};
+
+static int by_order(const void *a, const void *b)
+{
+    const struct task_ref *x = a, *y = b;
+    if (x->order != y->order)
+        return (x->order > y->order) - (x->order < y->order);
+    if (x->due != y->due)
+        return (x->due > y->due) - (x->due < y->due);
+    return strcmp(x->summary ? x->summary : "", y->summary ? y->summary : "");
+}
+
+static int calendar_tasks(lua_State *L)
+{
+    script_reads(L, WATCH_CALENDAR);
+    const char *collection = NULL;
+    int done = -1; /* Either. */
+    if (lua_istable(L, 1)) {
+        lua_getfield(L, 1, "collection");
+        collection = lua_tostring(L, -1);
+        lua_getfield(L, 1, "done");
+        if (!lua_isnil(L, -1))
+            done = lua_toboolean(L, -1);
+        lua_pop(L, 2);
+    }
+    struct task_ref *list = NULL;
+    size_t n = 0;
+    for (size_t i = 0; i < cal.file_count; ++i) {
+        const struct item_file *f = &cal.files[i];
+        if (collection && strcmp(cal.collections[f->collection].id, collection) != 0)
+            continue;
+        for (size_t k = 0; k < f->root.child_count; ++k) {
+            const DeskIcalComponent *c = &f->root.children[k];
+            int64_t t;
+            if (strcasecmp(c->name, "VTODO") != 0 || override_of(c, &t))
+                continue;
+            if (done >= 0 && task_done(c) != (bool)done)
+                continue;
+            struct task_ref *grown = realloc(list, (n + 1) * sizeof *grown);
+            if (!grown)
+                break;
+            list = grown;
+            const char *order = text_of(c, "X-DESK-ORDER");
+            int64_t due = INT64_MAX;
+            prop_epoch(c, "DUE", &due, NULL);
+            list[n++] = (struct task_ref){f, c, order ? atol(order) : LONG_MAX, due, text_of(c, "SUMMARY")};
+        }
+    }
+    qsort(list, n, sizeof *list, by_order);
+    lua_createtable(L, (int)n, 0);
+    for (size_t i = 0; i < n; ++i) {
+        lua_newtable(L);
+        push_item_fields(L, list[i].file, list[i].item);
+        lua_rawseti(L, -2, (int)i + 1);
+    }
+    free(list);
+    return 1;
+}
+
+/* The file and master component (not an override) of a uid. */
+static struct item_file *find_uid(const char *uid, DeskIcalComponent **item)
+{
+    for (size_t i = 0; i < cal.file_count; ++i) {
+        DeskIcalComponent *root = &cal.files[i].root;
+        for (size_t k = 0; k < root->child_count; ++k) {
+            DeskIcalComponent *c = &root->children[k];
+            const char *other = text_of(c, "UID");
+            int64_t t;
+            if (is_item(c) && other && strcmp(other, uid) == 0 && !override_of(c, &t)) {
+                if (item)
+                    *item = c;
+                return &cal.files[i];
+            }
+        }
+    }
+    return NULL;
+}
+
+static int calendar_item(lua_State *L)
+{
+    script_reads(L, WATCH_CALENDAR);
+    DeskIcalComponent *c;
+    struct item_file *f = find_uid(luaL_checkstring(L, 1), &c);
+    if (!f) {
+        lua_pushnil(L);
+        return 1;
+    }
+    lua_newtable(L);
+    push_item_fields(L, f, c);
+    return 1;
+}
+
+/* Writing */
+
+static bool write_file(const char *path, const DeskIcalComponent *root, char *error, size_t size)
+{
+    size_t length;
+    char *text = desk_ical_write(root, &length);
+    if (!text) {
+        snprintf(error, size, "out of memory");
+        return false;
+    }
+    char *dir = strdup(path), *slash = dir ? strrchr(dir, '/') : NULL;
+    if (slash) {
+        *slash = '\0';
+        desk_mkdirs(dir, 0700);
+    }
+    free(dir);
+    DeskAtomic atomic;
+    int e = desk_atomic_open(&atomic, path, 0600);
+    if (e == 0) {
+        fwrite(text, 1, length, atomic.file);
+        e = desk_atomic_commit(&atomic, true);
+        desk_atomic_abort(&atomic);
+    }
+    free(text);
+    if (e) {
+        snprintf(error, size, "%s: %s", path, strerror(e));
+        return false;
+    }
+    return true;
+}
+
+/* A time property set to t in the form it had: its TZID's zone, UTC, or
+   floating local (new ones). A date for all-day. */
+static void set_time(DeskIcalComponent *c, const char *name, int64_t t, bool date)
+{
+    const DeskIcalProperty *old = desk_ical_get(c, name);
+    char *zone = old ? desk_ical_param(old, "TZID") : NULL;
+    bool utc = old && !zone && old->value[0] && old->value[strlen(old->value) - 1] == 'Z';
+    struct tm tm;
+    char value[32], params[96] = "";
+    if (date) {
+        wall_of(t, NULL, &tm);
+        strftime(value, sizeof value, "%Y%m%d", &tm);
+        snprintf(params, sizeof params, ";VALUE=DATE");
+    } else if (utc) {
+        time_t u = (time_t)t;
+        gmtime_r(&u, &tm);
+        strftime(value, sizeof value, "%Y%m%dT%H%M%SZ", &tm);
+    } else {
+        wall_of(t, zone, &tm);
+        strftime(value, sizeof value, "%Y%m%dT%H%M%S", &tm);
+        if (zone)
+            snprintf(params, sizeof params, ";TZID=%s", zone);
+    }
+    free(zone);
+    desk_ical_set(c, name, params[0] ? params : NULL, value);
+}
+
+static void set_text(DeskIcalComponent *c, const char *name, const char *text)
+{
+    if (!text || !text[0]) {
+        desk_ical_remove(c, name);
+        return;
+    }
+    char *escaped = desk_ical_escape(text);
+    if (escaped)
+        desk_ical_set(c, name, NULL, escaped);
+    free(escaped);
+}
+
+static void stamp(DeskIcalComponent *c, const char *name)
+{
+    char value[32];
+    time_t now = time(NULL);
+    struct tm tm;
+    gmtime_r(&now, &tm);
+    strftime(value, sizeof value, "%Y%m%dT%H%M%SZ", &tm);
+    desk_ical_set(c, name, NULL, value);
+}
+
+static char *new_uid(void)
+{
+    unsigned char bytes[16];
+    if (getrandom(bytes, sizeof bytes, 0) != (ssize_t)sizeof bytes) {
+        struct timespec ts;
+        clock_gettime(CLOCK_REALTIME, &ts);
+        for (size_t i = 0; i < sizeof bytes; ++i)
+            bytes[i] = (unsigned char)((ts.tv_nsec >> (i % 4 * 8)) ^ (ts.tv_sec >> i) ^ (long)i * 131);
+    }
+    char *uid = malloc(64);
+    if (uid)
+        snprintf(uid, 64, "%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-%02x%02x%02x%02x%02x%02x@callia", bytes[0],
+                 bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7], bytes[8], bytes[9], bytes[10],
+                 bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]);
+    return uid;
+}
+
+/* A collection's folder by id, made if it isn't there. */
+static char *collection_path(const char *id)
+{
+    if (!cal.base || !id || !id[0] || strchr(id, '/') || id[0] == '.')
+        return NULL;
+    char *path = joined(cal.base, id);
+    if (path)
+        desk_mkdirs(path, 0700);
+    return path;
+}
+
+static bool field(lua_State *L, int table, const char *key)
+{
+    lua_getfield(L, table, key);
+    if (lua_isnil(L, -1)) {
+        lua_pop(L, 1);
+        return false;
+    }
+    return true; /* Left on the stack. */
+}
+
+/* calendar.save{uid=?, kind=, collection=, summary=, ...}: a field left out
+   is left as it was; false or "" clears it. */
+static int calendar_save(lua_State *L)
+{
+    script_no_binding(L, "calendar.save()");
+    luaL_checktype(L, 1, LUA_TTABLE);
+    ensure();
+    char error[512];
+    DeskIcalComponent *c = NULL, fresh = {0};
+    struct item_file *f = NULL;
+    char *uid = NULL, *old_path = NULL;
+    if (field(L, 1, "uid")) {
+        uid = strdup(luaL_checkstring(L, -1));
+        lua_pop(L, 1);
+        f = uid ? find_uid(uid, &c) : NULL;
+    }
+    const char *kind = "event";
+    if (field(L, 1, "kind")) {
+        kind = luaL_checkstring(L, -1);
+        lua_pop(L, 1);
+    } else if (c) {
+        kind = strcasecmp(c->name, "VTODO") == 0 ? "task" : "event";
+    }
+    bool task = strcmp(kind, "task") == 0;
+    /* Where: the collection asked for, else where it was, else the first
+       that holds its kind, else personal/ or todo/. */
+    const char *collection = NULL;
+    if (field(L, 1, "collection")) {
+        collection = lua_tostring(L, -1);
+        lua_pop(L, 1); /* Still referenced by the table. */
+    } else if (f) {
+        collection = cal.collections[f->collection].id;
+    } else {
+        for (size_t i = 0; i < cal.collection_count && !collection; ++i)
+            if (task ? cal.collections[i].tasks : cal.collections[i].events)
+                collection = cal.collections[i].id;
+        if (!collection)
+            collection = task ? "todo" : "personal";
+    }
+    char *folder = collection_path(collection);
+    if (!folder) {
+        free(uid);
+        return luaL_error(L, "calendar.save: no collection %s", collection ? collection : "");
+    }
+    DeskIcalComponent *root;
+    if (f) {
+        root = &f->root;
+    } else {
+        if (!uid)
+            uid = new_uid();
+        fresh.name = strdup("VCALENDAR");
+        desk_ical_set(&fresh, "VERSION", NULL, "2.0");
+        desk_ical_set(&fresh, "PRODID", NULL, "-//desk//callia//EN");
+        c = desk_ical_add(&fresh, task ? "VTODO" : "VEVENT");
+        if (c) {
+            desk_ical_set(c, "UID", NULL, uid);
+            stamp(c, "CREATED");
+        }
+        root = &fresh;
+    }
+    if (!c || !uid) {
+        free(uid);
+        free(folder);
+        desk_ical_free(&fresh);
+        return luaL_error(L, "calendar.save: out of memory");
+    }
+    stamp(c, "DTSTAMP");
+    stamp(c, "LAST-MODIFIED");
+    if (f) {
+        const char *sequence = text_of(c, "SEQUENCE");
+        char next[24];
+        snprintf(next, sizeof next, "%d", sequence ? atoi(sequence) + 1 : 1);
+        desk_ical_set(c, "SEQUENCE", NULL, next);
+    }
+    static const char *const texts[][2] = {{"summary", "SUMMARY"}, {"location", "LOCATION"}, {"notes", "DESCRIPTION"}};
+    for (size_t i = 0; i < sizeof texts / sizeof *texts; ++i) {
+        if (field(L, 1, texts[i][0])) {
+            set_text(c, texts[i][1], lua_toboolean(L, -1) ? lua_tostring(L, -1) : NULL);
+            lua_pop(L, 1);
+        }
+    }
+    bool all_day = false;
+    if (field(L, 1, "all_day")) {
+        all_day = lua_toboolean(L, -1);
+        lua_pop(L, 1);
+    } else {
+        DeskIcalTime t;
+        all_day = desk_ical_time(desk_ical_get(c, task ? "DUE" : "DTSTART"), &t) && t.date;
+    }
+    if (!task && field(L, 1, "start")) {
+        int64_t start = (int64_t)luaL_checknumber(L, -1);
+        lua_pop(L, 1);
+        int64_t finish = start + (all_day ? 86400 : 3600);
+        if (field(L, 1, "finish")) {
+            finish = (int64_t)luaL_checknumber(L, -1);
+            lua_pop(L, 1);
+        } else {
+            int64_t old_start, old_end; /* Moved: it keeps its length. */
+            if (prop_epoch(c, "DTSTART", &old_start, NULL) && prop_epoch(c, "DTEND", &old_end, NULL))
+                finish = start + (old_end - old_start);
+        }
+        set_time(c, "DTSTART", start, all_day);
+        desk_ical_remove(c, "DURATION");
+        set_time(c, "DTEND", finish, all_day);
+    } else if (!task && field(L, 1, "finish")) {
+        set_time(c, "DTEND", (int64_t)luaL_checknumber(L, -1), all_day);
+        desk_ical_remove(c, "DURATION");
+        lua_pop(L, 1);
+    }
+    if (field(L, 1, "due")) {
+        if (lua_toboolean(L, -1))
+            set_time(c, "DUE", (int64_t)luaL_checknumber(L, -1), all_day);
+        else
+            desk_ical_remove(c, "DUE");
+        lua_pop(L, 1);
+    }
+    if (field(L, 1, "done")) {
+        if (lua_toboolean(L, -1)) {
+            desk_ical_set(c, "STATUS", NULL, "COMPLETED");
+            stamp(c, "COMPLETED");
+            desk_ical_set(c, "PERCENT-COMPLETE", NULL, "100");
+        } else {
+            desk_ical_set(c, "STATUS", NULL, "NEEDS-ACTION");
+            desk_ical_remove(c, "COMPLETED");
+            desk_ical_remove(c, "PERCENT-COMPLETE");
+        }
+        lua_pop(L, 1);
+    }
+    if (field(L, 1, "priority")) {
+        int priority = lua_toboolean(L, -1) ? (int)luaL_checkinteger(L, -1) : 0;
+        char value[8];
+        snprintf(value, sizeof value, "%d", priority);
+        if (priority > 0)
+            desk_ical_set(c, "PRIORITY", NULL, value);
+        else
+            desk_ical_remove(c, "PRIORITY");
+        lua_pop(L, 1);
+    }
+    if (field(L, 1, "order")) {
+        char value[24];
+        snprintf(value, sizeof value, "%lld", (long long)luaL_checkinteger(L, -1));
+        desk_ical_set(c, "X-DESK-ORDER", NULL, value);
+        lua_pop(L, 1);
+    }
+    if (field(L, 1, "rrule")) {
+        const char *rule = lua_toboolean(L, -1) ? lua_tostring(L, -1) : NULL;
+        if (rule && rule[0])
+            desk_ical_set(c, "RRULE", NULL, rule);
+        else
+            desk_ical_remove(c, "RRULE");
+        lua_pop(L, 1);
+    }
+    if (field(L, 1, "categories")) {
+        int list = lua_gettop(L);
+        lua_Integer count = lua_istable(L, list) ? luaL_len(L, list) : 0;
+        char *joined_text = NULL;
+        size_t length = 0;
+        for (lua_Integer i = 1; i <= count; ++i) {
+            lua_rawgeti(L, list, i);
+            const char *s = lua_tostring(L, -1);
+            char *e = s ? desk_ical_escape(s) : NULL;
+            char *grown = e ? realloc(joined_text, length + strlen(e) + 2) : NULL;
+            if (grown) {
+                joined_text = grown;
+                if (length)
+                    joined_text[length++] = ',';
+                strcpy(joined_text + length, e);
+                length += strlen(e);
+            }
+            free(e);
+            lua_pop(L, 1);
+        }
+        if (joined_text && length)
+            desk_ical_set(c, "CATEGORIES", NULL, joined_text);
+        else
+            desk_ical_remove(c, "CATEGORIES");
+        free(joined_text);
+        lua_pop(L, 1);
+    }
+    /* The file: its own when it's staying, UID.ics in the new folder when
+       it's new or moving. */
+    char *path = NULL;
+    bool moving = f && strcmp(cal.collections[f->collection].id, collection) != 0;
+    if (f && !moving) {
+        path = strdup(f->path);
+    } else {
+        char name[256];
+        snprintf(name, sizeof name, "%s.ics", uid);
+        for (char *p = name; *p; ++p)
+            if (*p == '/' || *p == '\\')
+                *p = '_';
+        path = joined(folder, name);
+        if (moving)
+            old_path = strdup(f->path);
+    }
+    bool ok = path && write_file(path, root, error, sizeof error);
+    if (ok && old_path)
+        unlink(old_path);
+    desk_ical_free(&fresh);
+    free(path);
+    free(old_path);
+    free(folder);
+    if (!ok) {
+        free(uid);
+        return luaL_error(L, "calendar.save: %s", error);
+    }
+    if (rescan())
+        services_changed(WATCH_CALENDAR);
+    lua_pushstring(L, uid);
+    free(uid);
+    return 1;
+}
+
+static int calendar_delete(lua_State *L)
+{
+    script_no_binding(L, "calendar.delete()");
+    const char *uid = luaL_checkstring(L, 1);
+    ensure();
+    struct item_file *f = find_uid(uid, NULL);
+    if (!f) {
+        lua_pushboolean(L, false);
+        return 1;
+    }
+    /* Its components out (the master and its overrides); the file goes if
+       nothing else is left in it. */
+    DeskIcalComponent *root = &f->root;
+    size_t kept = 0, items = 0;
+    for (size_t k = 0; k < root->child_count; ++k) {
+        DeskIcalComponent *c = &root->children[k];
+        const char *other = text_of(c, "UID");
+        if (is_item(c) && other && strcmp(other, uid) == 0) {
+            desk_ical_free(c);
+            continue;
+        }
+        items += is_item(c);
+        root->children[kept++] = *c;
+    }
+    root->child_count = kept;
+    char error[512];
+    bool ok = items ? write_file(f->path, root, error, sizeof error) : unlink(f->path) == 0;
+    if (!ok && !items)
+        snprintf(error, sizeof error, "%s: %s", f->path, strerror(errno));
+    if (!ok)
+        return luaL_error(L, "calendar.delete: %s", error);
+    if (rescan())
+        services_changed(WATCH_CALENDAR);
+    lua_pushboolean(L, true);
+    return 1;
+}
+
+static int calendar_done(lua_State *L)
+{
+    script_no_binding(L, "calendar.done()");
+    const char *uid = luaL_checkstring(L, 1);
+    bool done = lua_isnone(L, 2) || lua_toboolean(L, 2);
+    lua_settop(L, 0);
+    lua_newtable(L);
+    lua_pushstring(L, uid);
+    lua_setfield(L, 1, "uid");
+    lua_pushboolean(L, done);
+    lua_setfield(L, 1, "done");
+    return calendar_save(L);
+}
+
+static int calendar_index(lua_State *L)
+{
+    const char *key = luaL_checkstring(L, 2);
+    ensure();
+    static const struct {
+        const char *name;
+        lua_CFunction function;
+    } functions[] = {{"range", calendar_range}, {"tasks", calendar_tasks}, {"item", calendar_item},
+                     {"save", calendar_save},   {"delete", calendar_delete}, {"done", calendar_done}};
+    for (size_t i = 0; i < sizeof functions / sizeof *functions; ++i) {
+        if (strcmp(key, functions[i].name) == 0) {
+            lua_pushcfunction(L, functions[i].function);
+            return 1;
+        }
+    }
+    if (strcmp(key, "collections") == 0) {
+        script_reads(L, WATCH_CALENDAR);
+        lua_createtable(L, (int)cal.collection_count, 0);
+        for (size_t i = 0; i < cal.collection_count; ++i) {
+            const struct collection *c = &cal.collections[i];
+            lua_newtable(L);
+            lua_pushstring(L, c->id);
+            lua_setfield(L, -2, "id");
+            lua_pushstring(L, c->name);
+            lua_setfield(L, -2, "name");
+            lua_pushstring(L, c->color);
+            lua_setfield(L, -2, "color");
+            lua_pushboolean(L, c->events);
+            lua_setfield(L, -2, "events");
+            lua_pushboolean(L, c->tasks);
+            lua_setfield(L, -2, "tasks");
+            lua_rawseti(L, -2, (int)i + 1);
+        }
+        return 1;
+    }
+    return luaL_error(L, "calendar has collections, range, tasks, item, save, delete and done, not %s", key);
+}
+
+void calendar_lua(lua_State *L)
+{
+    lua_newtable(L);
+    lua_newtable(L);
+    lua_pushcfunction(L, calendar_index);
+    lua_setfield(L, -2, "__index");
+    lua_setmetatable(L, -2);
+    lua_setglobal(L, "calendar");
+}
