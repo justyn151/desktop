@@ -587,8 +587,189 @@ function modules.media(side)
     }
   end
 end
+-- The focused window's title, moving along when it's long; not on a side.
+function modules.title(side)
+  return function()
+    local w = compositor.window()
+    if side or not w or (w.title or "") == "" then return nil end
+    -- Its own pill (it's bare: with no window there's no capsule).
+    return chip {
+      id = "title", enter = { opacity = 0 }, exit = { opacity = 0 },
+      background = look.background == "none" and callia.alpha(container, 0.85) or container,
+      Text { w.title, font = font .. ":medium", size = 13, color = on_surface, max_width = 320,
+             marquee = not style.reduced_motion or nil, wrap = style.reduced_motion or nil,
+             max_lines = style.reduced_motion and 1 or nil },
+    }
+  end
+end
+
+-- The keyboard layout, from livia.conf's [input] layout (the first of a
+-- list); a layout switched to says so in the island.
+local function config_home()
+  local v = os.getenv("XDG_CONFIG_HOME")
+  return (v and v:sub(1, 1) == "/") and v or ((os.getenv("HOME") or "") .. "/.config")
+end
+local livia_conf = files.read(config_home() .. "/livia/livia.conf")
+function modules.keyboard(side)
+  return function()
+    local layout = (livia_conf.value or ""):match("\n%s*layout%s*=%s*([%w_,%-]+)") or "us"
+    layout = layout:match("^[^,]+"):upper()
+    return chip({ id = "keyboard", Icon { "keyboard", size = icon_size, color = on_variant },
+                  not side and label(layout) or nil }, side)
+  end
+end
+
+-- The processor's and memory's use, as two small rings, from /proc every
+-- 2 s while the module is on the bar.
+local usage = state({ cpu = 0, mem = 0, rx = 0, tx = 0 })
+local last_cpu, last_net
+local function sample()
+  local now = {}
+  local f = io.open("/proc/stat")
+  if f then
+    local line = f:read("l") or ""
+    f:close()
+    local n, total, idle = 0, 0, 0
+    for v in line:gmatch("%d+") do
+      n = n + 1
+      total = total + tonumber(v)
+      if n == 4 or n == 5 then idle = idle + tonumber(v) end
+    end
+    if last_cpu and total > last_cpu[1] then now.cpu = 1 - (idle - last_cpu[2]) / (total - last_cpu[1]) end
+    last_cpu = { total, idle }
+  end
+  f = io.open("/proc/meminfo")
+  if f then
+    local text = f:read("a") or ""
+    f:close()
+    local total = tonumber(text:match("MemTotal:%s*(%d+)")) or 1
+    local avail = tonumber(text:match("MemAvailable:%s*(%d+)")) or total
+    now.mem = 1 - avail / total
+  end
+  f = io.open("/proc/net/dev")
+  if f then
+    local rx, tx = 0, 0
+    for line in f:lines() do
+      local name, r, t = line:match("^%s*([^:%s]+):%s*(%d+)%s+%d+%s+%d+%s+%d+%s+%d+%s+%d+%s+%d+%s+%d+%s+(%d+)")
+      if name and name ~= "lo" then rx, tx = rx + tonumber(r), tx + tonumber(t) end
+    end
+    f:close()
+    -- A sample every 2 s.
+    if last_net then now.rx, now.tx = math.max(0, rx - last_net[1]) / 2, math.max(0, tx - last_net[2]) / 2 end
+    last_net = { rx, tx }
+  end
+  local before = usage.value
+  usage.value = { cpu = now.cpu or before.cpu, mem = now.mem or before.mem, rx = now.rx or before.rx, tx = now.tx or before.tx }
+end
+-- Whether the bar has a module, in any section.
+local function on_bar(name)
+  for _, capsules in pairs(sections) do
+    for _, capsule in ipairs(capsules) do
+      for _, m in ipairs(capsule) do if m == name then return true end end
+    end
+  end
+  return false
+end
+if on_bar("resources") or on_bar("netspeed") then
+  callia.every(2, sample)
+  sample()
+end
+local function sampled() return usage.value end
+
+local function ring(id, value, icon)
+  return Box { id = id, width = icon_size + 6, height = icon_size + 6, justify = "center", align = "center",
+    Arc { width = icon_size + 6, height = icon_size + 6, from = 0, to = math.max(0.01, value), thickness = 2.5,
+          color = value > 0.85 and danger or primary, track = callia.alpha(on_surface, 0.16),
+          animate = { to = style.slide } },
+    Icon { icon, size = icon_size - 6, fill = 1, color = on_surface } }
+end
+
+function modules.resources(side)
+  return function()
+    local u = sampled()
+    return chip({ id = "resources", gap = 6,
+                  ring("resources:cpu", u.cpu, "memory"),
+                  not side and label(math.floor(u.cpu * 100 + 0.5) .. "%") or nil,
+                  ring("resources:mem", u.mem, "memory_alt"),
+                  not side and label(math.floor(u.mem * 100 + 0.5) .. "%") or nil }, side)
+  end
+end
+
+local function rate(bytes)
+  if bytes >= 1e6 then return string.format("%.1f MB/s", bytes / 1e6) end
+  if bytes >= 1e3 then return string.format("%.0f kB/s", bytes / 1e3) end
+  return string.format("%.0f B/s", bytes)
+end
+
+function modules.netspeed(side)
+  return function()
+    local u = sampled()
+    if side then return chip({ id = "netspeed", Icon { "swap_vert", size = icon_size, color = on_surface } }, true) end
+    return chip { id = "netspeed", gap = 4,
+                  Icon { "arrow_downward", size = icon_size - 2, color = primary }, label(rate(u.rx)),
+                  Icon { "arrow_upward", size = icon_size - 2, color = on_variant }, label(rate(u.tx), { color = on_variant }) }
+  end
+end
+
+-- The weather from wttr.in every half hour: [bar] weather_place (a city;
+-- empty for where the connection seems to be). Only asked while the module
+-- is on the bar.
+local weather = on_bar("weather")
+  and exec.poll("curl -s -m 10 'https://wttr.in/" .. conf.get("bar", "weather_place", ""):gsub("[^%w%-%.,]", "+")
+                .. "?format=%C|%t'", 1800) or nil
+local weather_icons = {
+  { "thunder", "thunderstorm" }, { "snow", "weather_snowy" }, { "sleet", "weather_mix" }, { "rain", "rainy" },
+  { "drizzle", "rainy" }, { "shower", "rainy" }, { "fog", "foggy" }, { "mist", "foggy" }, { "overcast", "cloud" },
+  { "cloud", "partly_cloudy_day" }, { "sun", "sunny" }, { "clear", "clear_day" },
+}
+function modules.weather(side)
+  return function()
+    if not weather then return nil end
+    local condition, temp = (weather.value or ""):match("^([^|<]+)|%s*([%+%-]?%d+°%a)")
+    if not condition then return nil end
+    local icon = "partly_cloudy_day"
+    for _, w in ipairs(weather_icons) do if condition:lower():find(w[1]) then icon = w[2] break end end
+    return chip({ id = "weather", Icon { icon, size = icon_size, fill = 1, color = on_surface },
+                  not side and label(temp:gsub("^%+", "")) or nil }, side)
+  end
+end
+
+-- Power: a menu of lock, log out, suspend, restart and shut down; the last
+-- three ask for a second click.
+local power_open = state(false)
+local power_armed = state(nil)
+local function power_item(key, text, icon, command, careful)
+  local armed = power_armed.value == key
+  return { armed and ("Click again to " .. text:lower()) or text, icon, function()
+    if careful and not armed then
+      power_armed.value = key
+      callia.after(3, function() if power_armed.value == key then power_armed.value = nil end end)
+      power_open.value = true
+      return
+    end
+    power_armed.value = nil
+    exec.run(command)
+  end, danger = careful and armed }
+end
+function modules.power(side)
+  return function()
+    return chip({
+      id = "power", on_click = closing(function() power_open.value = not power_open.value end),
+      Icon { "power_settings_new", size = icon_size, fill = 1, color = on_surface },
+      ui.menu { open = power_open, place = card_place[edge()] or "below", width = 220,
+        power_item("lock", "Lock", "lock", "loginctl lock-session"),
+        power_item("logout", "Log out", "logout", "loginctl terminate-session \"$XDG_SESSION_ID\"", true),
+        "-",
+        power_item("suspend", "Suspend", "bedtime", "systemctl suspend"),
+        power_item("reboot", "Restart", "restart_alt", "systemctl reboot", true),
+        power_item("poweroff", "Shut down", "power_settings_new", "systemctl poweroff", true),
+      },
+    }, side)
+  end
+end
+
 -- Modules that draw their own pill when they're alone.
-local bare = { media = true }
+local bare = { media = true, title = true }
 
 -- Edit mode (Super+E's Bar, the bar's menu, `callia msg bar edit`): each
 -- module shows a handle; dragged, it follows the pointer, a mark shows where

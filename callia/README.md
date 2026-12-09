@@ -229,8 +229,9 @@ already has the session, callia says so on stderr and leaves it be;
   # top. On a side the bar is a column.
   edge = top
   # What's where, one line per section, a capsule in brackets: the modules
-  # are workspaces, clock, media, bell, bluetooth, network, volume and
-  # battery. A module on its own is a capsule of its own. Left out, the
+  # are workspaces, clock, media, bell, bluetooth, network, volume,
+  # battery, title (the focused window's), keyboard (livia's layout),
+  # resources (processor and memory), netspeed, weather and power. A module on its own is a capsule of its own. Left out, the
   # sections follow the on and off keys below.
   start = workspaces
   centre = clock
@@ -262,6 +263,9 @@ already has the session, callia says so on stderr and leaves it be;
   # A card beside the bar while the pointer rests on the clock, battery,
   # network, volume or what's playing.
   hover_cards = true
+  # The weather module's place, for wttr.in; empty for where the
+  # connection seems to be. Asked every half hour, only while it's on the bar.
+  weather_place =
   # Before workspaces_style: each workspace's number in its dot.
   workspace_numbers = false
   # 24 or 12, and whether the clock shows seconds.

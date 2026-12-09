@@ -28,6 +28,12 @@ barlayout.modules = {
   { "network", "Network", "wifi" },
   { "volume", "Volume", "volume_up" },
   { "battery", "Battery", "battery_full" },
+  { "title", "Window title", "title" },
+  { "keyboard", "Keyboard layout", "keyboard" },
+  { "resources", "Processor and memory", "memory" },
+  { "netspeed", "Network speed", "swap_vert" },
+  { "weather", "Weather", "partly_cloudy_day" },
+  { "power", "Power", "power_settings_new" },
 }
 local known = {}
 for _, m in ipairs(barlayout.modules) do known[m[1]] = m end
