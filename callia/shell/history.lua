@@ -65,9 +65,58 @@ local function set_open(on)
   notifications.set_viewing(on)
 end
 
+-- Clearing waits for its Undo: the cards go at once, and are dismissed
+-- when the snackbar's 6 s are up (only those: one that comes meanwhile
+-- stays). Undo brings them back.
+-- While a clear can be undone: "token id id ...", kept so it outlasts the
+-- file running again (a new palette does that), its clock starting over.
+local held_kept = callia.keep("held", "")
+local hold_timer
+local function held()
+  local token, rest = held_kept.value:match("^(%S+)%s*(.*)$")
+  if not token then return nil end
+  local ids = {}
+  for id in rest:gmatch("%S+") do ids[tonumber(id) or id] = true end
+  return { token = token, ids = ids }
+end
+local function history()
+  local all = notifications.history()
+  local h = held()
+  if not h then return all end
+  local left = {}
+  for _, n in ipairs(all) do if not h.ids[n.id] then left[#left + 1] = n end end
+  return left
+end
+local function commit()
+  if hold_timer then hold_timer:stop() hold_timer = nil end
+  local h = held()
+  held_kept.value = ""
+  if h then for id in pairs(h.ids) do notifications.dismiss(id) end end
+end
+if held_kept.value ~= "" then hold_timer = callia.after(6, commit) end
+local function clear()
+  commit() -- An earlier clear still waiting goes through now.
+  local ids, n = {}, 0
+  for _, item in ipairs(notifications.history()) do ids[#ids + 1] = tostring(item.id) n = n + 1 end
+  if n == 0 then return end
+  local token = tostring(os.time()) .. ":" .. n
+  held_kept.value = token .. " " .. table.concat(ids, " ")
+  hold_timer = callia.after(6, commit)
+  callia.send("snackbar", "show", "history", token,
+              n == 1 and "1 notification cleared" or (n .. " notifications cleared"), "clear_all", "Undo")
+end
+
 -- `callia msg history dnd on` (or off): do not disturb, as Settings sets it.
 callia.on_message(function(what, ...)
   local value = ...
+  if what == "undo" then
+    local h = held()
+    if h and h.token == value then
+      if hold_timer then hold_timer:stop() hold_timer = nil end
+      held_kept.value = ""
+    end
+    return
+  end
   if (what == "toggle" and not open.value) or what == "show" then origin.value = ui.origin(...) end
   if what == "toggle" then set_open(not open.value)
   elseif what == "show" then set_open(true)
@@ -274,7 +323,7 @@ local function group(app, items)
 end
 
 local function header()
-  local count = #notifications.history()
+  local count = #history()
   return Row {
     gap = 10, padding = { 2, 4, 0, 4 },
     Icon { notifications.dnd and icons.bell_off or icons.bell, size = 20, color = primary },
@@ -286,14 +335,14 @@ local function header()
             or count == 1 and "1 notification" or (count .. " notifications"), 12, on_variant),
     },
     icon_button("dnd", icons.bell_off, function() notifications.toggle_dnd() end, notifications.dnd),
-    count > 0 and icon_button("clear", icons.clear, function() notifications.clear() end) or false,
+    count > 0 and icon_button("clear", icons.clear, clear) or false,
   }
 end
 
 local function body()
   local list = {}
   local groups, order = {}, {}
-  for _, n in ipairs(notifications.history()) do
+  for _, n in ipairs(history()) do
     local app = app_of(n)
     if not groups[app] then groups[app] = {} order[#order + 1] = app end
     table.insert(groups[app], n)
@@ -325,7 +374,7 @@ return Layer {
   on_key = function(key)
     if key == "Escape" then set_open(false) return true end
     if key == "d" then notifications.toggle_dnd() return true end
-    if key == "Delete" then notifications.clear() return true end
+    if key == "Delete" then clear() return true end
     return false
   end,
 

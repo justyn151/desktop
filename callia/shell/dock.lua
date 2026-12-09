@@ -67,6 +67,15 @@ end
 local function unpin(id)
   local i = id and pin_index(id)
   if i then table.remove(pinned, i) save_pins() end
+  return i
+end
+
+-- Unpinned from its menu: the snackbar offers it back, to the same place.
+local function unpin_undoable(id, name)
+  local i = unpin(id)
+  if i then
+    callia.send("snackbar", "show", "dock", i .. " " .. id, "Unpinned " .. (name or id), "keep_off", "Undo")
+  end
 end
 
 local reorder
@@ -79,6 +88,14 @@ local pin_drag = state(nil)   -- { key, offset_x, offset_y }
 -- `callia msg dock pin firefox`, and the launcher when an app is dropped here.
 callia.on_message(function(what, id)
   if what == "pin" then pin(id) elseif what == "unpin" then unpin(id)
+  elseif what == "undo" then
+    -- The snackbar's Undo: "place id", back where it was.
+    local at, back = (id or ""):match("^(%d+) (.+)$")
+    if back and not pin_index(back) then
+      table.insert(pinned, math.min(tonumber(at), #pinned + 1), back)
+      save_pins()
+      order.value = order.value + 1
+    end
   elseif what == "edit" then arranging.value = true
   elseif what == "done" then arranging.value, pin_drag.value = false, nil
   end
@@ -340,7 +357,7 @@ local function menu()
     if g.desktop then
       list[#list + 1] = { #g.windows > 0 and "New window" or "Open", icon = "open_in_new", on_click = function() launch(g) end }
       if g.pinned then
-        list[#list + 1] = { "Unpin from the dock", icon = "keep_off", on_click = function() unpin(g.desktop) end }
+        list[#list + 1] = { "Unpin from the dock", icon = "keep_off", on_click = function() unpin_undoable(g.desktop, g.name) end }
       else
         list[#list + 1] = { "Pin to the dock", icon = "keep", on_click = function() pin(g.desktop) end }
       end
