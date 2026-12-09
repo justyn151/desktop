@@ -370,6 +370,12 @@ end
 
 local frost = style.frost(full and 0 or thickness / 2)
 
+-- Coming, the slow spring: it settles into place. Going, a tween slow at
+-- both ends, fading as it nears the edge: the spring, starting from rest,
+-- was at its fastest just as the dock left the screen, and went in jumps.
+local go_away = style.reduced_motion and style.fade or ease { duration = 0.34, curve = "in-out" }
+local fade_away = ease { duration = 0.3, curve = "in" }
+
 local function dock()
   local dx, dy = offset()
   local Line = side and Column or Row
@@ -382,6 +388,7 @@ local function dock()
     background = style.glass and style.clear or style.surface,
     shadow = not full and style.shadow or nil,
     translate_x = dx, translate_y = dy,
+    opacity = shown() and 1 or 0,
     enter = edge == "bottom" and { translate_y = away, opacity = 0 }
       or { translate_x = edge == "left" and -away or away, opacity = 0 },
     -- Leaving (tiling mode): back off the edge the way it came.
@@ -389,7 +396,9 @@ local function dock()
       or { translate_x = edge == "left" and -away or away, opacity = 0 },
     -- The slide on and off the edge on the slow spring: on the default one
     -- its few dozen pixels go by in a blink.
-    animate = { translate_x = style.motion.slow_spatial, translate_y = style.motion.slow_spatial, opacity = soft,
+    animate = { translate_x = shown() and style.motion.slow_spatial or go_away,
+                translate_y = shown() and style.motion.slow_spatial or go_away,
+                opacity = shown() and soft or fade_away,
                 width = style.slide,
                 height = style.slide },
     on_click = function(b) if b == "right" then menu_for.value, menu_open.value = nil, true end end,
