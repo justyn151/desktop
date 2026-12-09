@@ -502,6 +502,130 @@ function ui.progress(t)
                 animate = { progress = style.quick, amplitude = style.slide } }
 end
 
+-- Material 3 Expressive's loading indicator: a shape that turns and
+-- becomes the next shape every 0.8 s (soft burst, cookie, pentagon, pill,
+-- sunny, cookie, circle), in a primary container circle unless contained
+-- is false. Made at the top of a file (it has a clock: one for all of a
+-- component's indicators, which moves only while one was built lately);
+-- what it returns goes in the tree, in a binding or not, and t can be
+-- changed per use: spinner { size = 22 }.
+local loading_step = state(0)
+local loading_timer, loading_seen = nil, -10
+local loading_shapes = { "soft_burst", "cookie9", "pentagon", "pill", "sunny", "cookie4", "circle" }
+function ui.loading(defaults)
+  defaults = defaults or {}
+  if not loading_timer then
+    loading_timer = callia.every(0.8, function()
+      if os.time() - loading_seen <= 2 then loading_step.value = loading_step.value + 1 end
+    end)
+  end
+  local function view(t)
+    t = t or {}
+    for k, v in pairs(defaults) do if t[k] == nil then t[k] = v end end
+    local size = t.size or 48
+    local contained = t.contained ~= false
+    local inner = math.floor(size * (contained and 0.7 or 1) + 0.5)
+    return function()
+      loading_seen = os.time()
+      local step = loading_step.value
+      local still = style.reduced_motion
+      return Box {
+        id = t.id, width = size, height = size, radius = size / 2, justify = "center", align = "center",
+        background = contained and (t.background or style.primary_container) or style.clear,
+        Box {
+          id = (t.id or "loading") .. ":shape", width = inner, height = inner,
+          shape = loading_shapes[step % #loading_shapes + 1],
+          background = t.color or (contained and style.on_primary_container or style.primary),
+          -- A leap of a quarter turn each step, and the slow turn between.
+          rotation = still and 0 or step * 114,
+          scale = (not still and step % 2 == 1) and 1.06 or 1,
+          animate = { shape = style.morph or nil, rotation = ease { duration = 0.5, curve = "in-out" },
+                      scale = style.quick },
+        },
+      }
+    end
+  end
+  return view
+end
+
+-- Material 3 Expressive's snackbar: a pill on the inverse surface at the
+-- bottom of what it's put over (a Box's last child), rising as it fades
+-- in. t: { id, text, icon, action = "Undo", on_action, on_close }; nil text
+-- is none.
+function ui.snackbar(t)
+  if not t or not t.text then return nil end
+  local id = t.id or "snackbar"
+  return Column {
+    self = "stretch", justify = "end", align = "center", padding = { 0, 24, t.bottom or 24, 24 },
+    Row {
+      id = id .. ":" .. t.text, height = 52, gap = 12, align = "center", padding = { 0, 8, 0, 16 },
+      max_width = t.max_width or 560, radius = style.round(18),
+      background = style.inverse, shadow = style.shadow_high,
+      enter = style.reduced_motion and { opacity = 0 } or { opacity = 0, translate_y = 20 },
+      exit = { opacity = 0, translate_y = style.reduced_motion and 0 or 12 },
+      animate = { opacity = ease { duration = 0.24, curve = "out" },
+                  translate_y = ease { duration = 0.36, curve = "out" } },
+      on_click = function() end, -- Not through to what's under it.
+      t.icon and Icon { t.icon, size = 20, fill = 1, color = style.inverse_primary } or nil,
+      ui.text(t.text, { size = 14, weight = "medium", color = style.on_inverse, grow = 1, max_lines = 1 }),
+      t.action and Box {
+        id = id .. ":action", height = 36, padding = { 0, 12 }, radius = style.round(18), justify = "center",
+        align = "center", cursor = "pointer",
+        hovered = { background = callia.alpha(style.inverse_primary, 0.14) }, pressed = style.squeeze(18),
+        animate = { background = style.soft, scale = style.quick },
+        on_click = function() if t.on_action then t.on_action() end end,
+        ui.text(t.action, { size = 14, weight = "bold", color = style.inverse_primary }),
+      } or nil,
+      t.on_close and Box {
+        id = id .. ":close", width = 36, height = 36, radius = style.round(18), justify = "center",
+        align = "center", cursor = "pointer",
+        hovered = { background = callia.alpha(style.on_inverse, 0.12) }, pressed = style.squeeze(18),
+        animate = { background = style.soft, scale = style.quick },
+        on_click = t.on_close,
+        Icon { "close", size = 18, color = style.on_inverse },
+      } or nil,
+    },
+  }
+end
+
+-- A window's snackbars, one at a time: toasts.show(text, { icon, action,
+-- on_action, seconds = 4 }) shows one, a newer one taking its place;
+-- toasts.view() goes last in a Box over the window's content.
+function ui.toasts()
+  local current = state(nil)
+  local timer
+  local function close()
+    if timer then timer:stop() timer = nil end
+    current.value = nil
+  end
+  local toasts = {}
+  function toasts.show(text, options)
+    options = options or {}
+    if timer then timer:stop() end
+    local toast = { text = text, icon = options.icon, action = options.action }
+    toast.on_action = function()
+      close()
+      if options.on_action then options.on_action() end
+    end
+    current.value = toast
+    timer = callia.after(options.seconds or (options.action and 6 or 4), function()
+      timer = nil
+      if current.value == toast then current.value = nil end
+    end)
+  end
+  toasts.close = close
+  function toasts.view(t)
+    t = t or {}
+    return function()
+      local toast = current.value
+      if not toast then return nil end
+      return ui.snackbar { id = t.id, text = toast.text, icon = toast.icon, action = toast.action,
+                           on_action = toast.on_action, on_close = close, bottom = t.bottom }
+    end
+  end
+  return toasts
+end
+
 -- Material 3 Expressive's connected button group: a row of choices, one
 -- chosen. Each is a tonal button of its own, 2 px from the next, the group's
 -- outer corners round and the inner ones tight; the chosen one is fully

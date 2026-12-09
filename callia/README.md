@@ -361,7 +361,8 @@ search over all of them at the top of its sidebar (Ctrl+F): every setting's
 name and what it does, as the pages make them; a result opens its page,
 scrolls to it and lights it a moment. Below 1100 px of window the sidebar folds to a rail
 of icons (or by its button, kept between runs); a font is picked in a side
-sheet that pushes the page aside, not in a pop-up.
+sheet that pushes the page aside, not in a pop-up. What can be undone (the wallpaper, a
+font, the pointer) says so in a snackbar at the bottom, with Undo.
 
 - **Appearance:** the colours as the page's pane (dark, light or auto;
   the scheme's variant, tonal spot, vibrant, expressive, neutral or
@@ -838,6 +839,9 @@ component and app again. callia ships `ui`, widgets in the shared look:
 | `ui.radio { selected, on_change, id }` | `on_change(true)` when chosen |
 | `ui.slider { value, on_change, width, step, size, icon, from, to, on_from, on_to, bubble, track, handle, id }` | `value` from 0 to 1, dragged, scrolled or Left and Right: a thick track and a thin handle. `size = "large"` makes the track 40 high with `icon` inside, as a quick setting's; `track` and `handle` set the heights for a tighter one (the mixer's: 14 and 30). `from` and `to`: an icon at each end, outside the track, that steps a tenth when clicked (or calls `on_from`, `on_to`). While dragged, a bubble over the handle shows the value: `bubble(value)` for its text (a percentage by default), `false` for none |
 | `ui.progress { value, ring, size, wavy, playing, speed, width, id }` | Material 3 Expressive's wavy progress, a line or with `ring` a ring; `wavy = false` straight, `playing = false` eases the wave flat, `speed` makes it travel |
+| `local spinner = ui.loading { size, contained, color, background }` | Material 3 Expressive's loading indicator: a shape turning and becoming the next every 0.8 s, in a primary container circle (`contained = false`: the shape alone, in `primary`). Made at the top of a file (it has a clock, shared by a component's indicators, that moves only while one was built in the last seconds); `spinner { id, size, ... }` is the widget, anywhere |
+| `ui.snackbar { text, icon, action, on_action, on_close, id }` | A snackbar: a pill on the inverse surface at the bottom of the Box it's the last child of, rising as it fades in, with an action and a close button |
+| `local toasts = ui.toasts()` | One snackbar at a time for a window: `toasts.show(text, { icon, action, on_action, seconds })` (4 s, 6 with an action; a newer one takes its place), `toasts.close()`, and `toasts.view()` as the last child of a Box over the window's content |
 | `ui.control_colors(kind)` | A control's `{ background, hovered, text, border }` for `kind` on the surface being built on |
 | `ui.segmented { options, value, on_change, small, id }` | Expressive's connected button group: `options` as `{ { value, "Label", icon }, ... }`, the outer corners round and the inner tight, the chosen one fully round with a pill that travels to it; `small` is 32 high (40 otherwise) |
 | `ui.stepper { value, min, max, step, on_change, format, width, small, id }` | A number between − and + as connected buttons; the number rolls, an end greys out at `min` or `max`; `format(value)` for what shows (`"26 px"`) |

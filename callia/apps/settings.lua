@@ -49,6 +49,11 @@ end
 
 local function quote(text) return "'" .. tostring(text):gsub("'", "'\\''") .. "'" end
 
+-- What was just done, at the bottom of the window a few seconds, with Undo
+-- when it can be undone.
+local toasts = ui.toasts()
+local spinner = ui.loading()
+
 local icons = {
   -- Material Symbols, by name.
   pick = "expand_more", search = "search",
@@ -259,8 +264,16 @@ for key, target in pairs(font_targets) do
 end
 
 local function choose_font(key, name)
-  font_targets[key].choose(name)
-  picking.value = nil
+  local target = font_targets[key]
+  local before = target.current and target.current() or nil
+  target.choose(name)
+  if before and before ~= "" then
+    local first = before:match("^%s*([^,:]*)") or before
+    if first:lower() ~= name:lower() then
+      toasts.show((target.title or "Font") .. ": " .. name,
+                  { icon = "match_case", action = "Undo", on_action = function() target.choose(first) end })
+    end
+  end
 end
 
 local function font_choice(name)
@@ -1012,15 +1025,23 @@ local function pill(t)
     pressed = t.on_click and style.squeeze((t.height or 40) / 2) or nil,
     animate = { background = style.soft, scale = style.quick, radius = style.quick },
     on_click = t.on_click,
-    t.icon and Icon { t.icon, size = 18, color = t.color or style.on_surface } or nil,
+    t.leading or (t.icon and Icon { t.icon, size = 18, color = t.color or style.on_surface }) or nil,
     t.text and ui.text(t.text, { size = 14, weight = "semibold", color = t.color or style.on_surface,
                                  max_width = t.max_width, wrap = t.max_width and true or nil, max_lines = 1 }) or nil,
   }
 end
 
 local function open_picker() exec.run("callia msg wallpapers show") end
-local function set_wallpaper(path, mode)
+local function set_wallpaper(path, mode, quiet)
+  local before = selection()
   exec.run("wall --set " .. quote(path) .. (mode and (" --mode " .. mode) or ""))
+  if quiet or not before or not before.path then return end
+  local undo = function() set_wallpaper(before.path, before.mode, true) end
+  if before.path ~= path then
+    toasts.show("Wallpaper: " .. (path:match("([^/]+)$") or path), { icon = icons.wallpaper, action = "Undo", on_action = undo })
+  elseif mode and before.mode ~= mode then
+    toasts.show("Fit: " .. mode, { icon = icons.wallpaper, action = "Undo", on_action = undo })
+  end
 end
 
 -- The wallpaper's own picture, as large as the page allows: the thumbnail
@@ -1336,7 +1357,14 @@ local function cursor_choice(name)
     hovered = { background = style.hover(chosen and style.secondary_container or style.container_high,
                                          chosen and style.on_secondary_container or style.on_surface) },
     animate = { background = style.soft },
-    on_click = function() set("livia", "appearance", "cursor_theme", name) end,
+    on_click = function()
+      local before = cursor_theme()
+      if before == name then return end
+      set("livia", "appearance", "cursor_theme", name)
+      toasts.show("Pointer: " .. (name == "default" and "the system's" or name),
+                  { icon = "arrow_selector_tool", action = "Undo",
+                    on_action = function() set("livia", "appearance", "cursor_theme", before) end })
+    end,
     Icon { chosen and "check" or "arrow_selector_tool", size = 20,
            color = chosen and style.on_secondary_container or style.on_variant },
     ui.text(name == "default" and "The system's" or name,
@@ -1694,7 +1722,10 @@ local function apply()
   applying.value = "busy"
   login_theme(arguments, function(problem)
     applying.value = problem
-    if not problem then autologin.value = nil end
+    if not problem then
+      autologin.value = nil
+      toasts.show("The login screen is applied", { icon = "check" })
+    end
   end)
 end
 
@@ -1992,8 +2023,8 @@ local function login_hero()
     background = style.container,
     preview and Image { preview, id = "login-hero:" .. preview, self = "stretch", fit = "cover",
                         enter = { opacity = 0 }, animate = { opacity = style.soft } }
-      or Column { self = "stretch", gap = 10, justify = "center", align = "center",
-                  Icon { icons.login, size = 48, color = style.on_variant },
+      or Column { self = "stretch", gap = 14, justify = "center", align = "center",
+                  spinner { id = "login-hero:loading", size = 56 },
                   ui.text(themes.value and "Drawing it…" or "Looking for themes…", { color = style.on_variant }) },
   }
   local narrow = w < 520
@@ -2002,6 +2033,8 @@ local function login_hero()
     picture,
     Row { align = "center", gap = 8,
           pill { id = "login-hero:status", icon = status[1], text = not narrow and status[2] or nil,
+                 leading = busy and spinner { id = "login-hero:busy", size = 22, contained = false,
+                                                 color = style.on_secondary_container } or nil,
                  background = (trying or dirty or busy) and style.secondary_container or style.container,
                  color = (trying or dirty or busy) and style.on_secondary_container or style.on_surface },
           pill { id = "login-hero:name", icon = "brush", text = theme_title(name), background = style.container,
@@ -2358,6 +2391,7 @@ return Window {
                        else return false end
                      end },
 
+  Box { self = "stretch",
   Row {
     self = "stretch", background = style.window, align = "stretch", padding = { 12, 12, 12, 0 },
     sidebar(),
@@ -2441,5 +2475,7 @@ return Window {
         } or nil,
       }
     end,
+  },
+  toasts.view { id = "toast" },
   },
 }

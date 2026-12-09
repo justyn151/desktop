@@ -87,6 +87,19 @@ function ui.slider(t) end
 ---@return callia.Widget
 function ui.progress(t) end
 
+---Material 3 Expressive's loading indicator. Call at the top of a file; the result makes the widget.
+---@param t? { size?: number, contained?: boolean, color?: string, background?: string }
+---@return fun(t?: { id?: string, size?: number, contained?: boolean, color?: string, background?: string }): function
+function ui.loading(t) end
+
+---A snackbar pill at the bottom of the Box it's the last child of.
+---@param t { text?: string, icon?: string, action?: string, on_action?: function, on_close?: function, id?: string, bottom?: number, max_width?: number }
+function ui.snackbar(t) end
+
+---One snackbar at a time for a window.
+---@return { show: fun(text: string, options?: { icon?: string, action?: string, on_action?: function, seconds?: number }), close: function, view: fun(t?: { id?: string, bottom?: number }): function }
+function ui.toasts() end
+
 ---A control's colours for kind on the surface being built on.
 ---@param kind "filled"|"tonal"|"outlined"|"text"|"danger"
 ---@return { background: callia.Color, hovered: callia.Color, text: callia.Color, border?: callia.Color }
