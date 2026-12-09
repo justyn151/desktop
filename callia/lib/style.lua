@@ -114,6 +114,9 @@ style.slide = style.motion.default_spatial -- Surfaces coming and going.
 style.soft = style.motion.default_effects  -- Colours.
 style.morph = style.animation.morph and style.motion.default_spatial or false -- Shapes: they jump when it's off.
 style.fade = ease { duration = 0.2, curve = "out" } -- Opacity: things appearing and going.
+-- How far a Scroll's edges fade where there's more past them: content
+-- thins out under the edge rather than being cut by it.
+style.edge_fade = 28
 style.fade_late = ease { duration = 0.22, curve = "in" } -- Opacity that holds, then goes: a panel shrinking away.
 style.spin = ease { duration = 1, curve = "linear" } -- A spinner's turn, at a steady pace.
 -- A card turning over (tilt 0 to 90, then the other face -90 to 0): half

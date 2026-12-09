@@ -350,7 +350,7 @@ local function body()
   elseif tab.value == "input" then content = devices("input")
   elseif tab.value == "apps" then content = streams()
   else content = cards() end
-  return Scroll { id = "body" .. tab.value, max_height = 440, enter = { opacity = 0 }, content }
+  return Scroll { id = "body" .. tab.value, max_height = 440, fade = style.edge_fade, enter = { opacity = 0 }, content }
 end
 
 local function header()

@@ -590,7 +590,7 @@ local function results()
       column[#column + 1] = item.kind == "answer" and answer_card(item, item == chosen) or row(item, index, item == chosen)
     end
   end
-  return Scroll { id = "results", max_height = max_height, follow = chosen and chosen.id or nil, Column(column) }
+  return Scroll { id = "results", max_height = max_height, fade = style.edge_fade, follow = chosen and chosen.id or nil, Column(column) }
 end
 
 local function key_cap(label)

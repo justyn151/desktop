@@ -341,7 +341,7 @@ local function font_sheet(key)
       local first = (using:match("^%s*([^,:]*)") or ""):lower()
       local at
       for i, name in ipairs(list) do if name:lower() == first then at = i break end end
-      return Scroll { id = "fonts:" .. key .. ":" .. font_search.value, grow = 1, gap = 2, items = list,
+      return Scroll { id = "fonts:" .. key .. ":" .. font_search.value, grow = 1, fade = style.edge_fade, gap = 2, items = list,
                       row = font_choice, key = font_name, row_height = 40, start = at }
     end,
   }
@@ -1382,7 +1382,7 @@ sheets.cursor = function()
       if not list then return ui.text("Looking…", { size = 13, color = style.on_variant }) end
       local rows = { gap = 2, align = "stretch", cursor_choice("default") }
       for _, name in ipairs(list) do rows[#rows + 1] = cursor_choice(name) end
-      return Scroll { id = "cursor-themes", grow = 1, Column(rows) }
+      return Scroll { id = "cursor-themes", grow = 1, fade = style.edge_fade, Column(rows) }
     end,
     ui.text("More go in ~/.local/share/icons, a folder each with a cursors folder in it.",
             { size = 12, color = style.on_variant, wrap = true }),
@@ -2343,7 +2343,7 @@ local function sidebar()
     if rail_mode() then
       local items = {}
       for _, page in ipairs(pages) do items[#items + 1] = { page[1], page[3], page[2] } end
-      return Scroll { id = "sidebar:scroll", width = 88, self = "stretch",
+      return Scroll { id = "sidebar:scroll", width = 88, fade = style.edge_fade, self = "stretch",
         Box { padding = { 0, 4 }, ui.rail { id = "sidebar", items = items, value = query.value == "" and current.value or nil,
                   top = (screen.width or 880) >= 1100 and fold_button() or nil,
                   on_change = function(v) query.value = "" current.value = v end } } }
@@ -2357,7 +2357,7 @@ local function sidebar()
                                        selected = query.value == "" and current.value == id,
                                        on_click = function() query.value = "" current.value = id end }
     end
-    return Scroll { id = "sidebar:scroll", width = 220, self = "stretch", Column(entries) }
+    return Scroll { id = "sidebar:scroll", width = 220, fade = style.edge_fade, self = "stretch", Column(entries) }
   end
 end
 
@@ -2423,16 +2423,20 @@ return Window {
                 Spacer {},
                 page_width() >= 560 and ui.text("Enter opens the first", { size = 13, color = style.on_variant }) or nil,
                 search_field() },
-          Scroll { id = "scroll:search", grow = 1, Column(rows) },
+          Scroll { id = "scroll:search", grow = 1, fade = style.edge_fade, Column(rows) },
         }
       end
       local id = current.value
       if not built[id] then id = "appearance" end
+      -- The card stays; what's in it changes: the old page fades out where
+      -- it was while the new one fades in rising 24 px.
       return Column {
-        id = "page:" .. id, grow = 1, align = "stretch",
+        id = "page", grow = 1, align = "stretch", clip = true,
         background = style.tone(0.03), radius = style.round(24),
-        enter = { opacity = 0, translate_y = 8 },
-        animate = { opacity = style.soft, translate_y = style.quick },
+        Column {
+        id = "page:" .. id, grow = 1, align = "stretch",
+        enter = { opacity = 0, translate_y = 24 }, exit = { opacity = 0 },
+        animate = { opacity = style.fade, translate_y = style.slide },
         -- The header: the page's title, and a toolbar for what's behind it all.
         Row { padding = { 20, 20, 10, 28 }, align = "center", gap = 12,
               ui.text(title_of[id], { size = 24, weight = "bold" }),
@@ -2447,8 +2451,8 @@ return Window {
                 ui.icon_button { icons.folder, id = "header:folder", size = 32,
                                  on_click = function() exec.run("xdg-open " .. quote(callia.directory)) end },
               } },
-        Scroll { id = "scroll:" .. id, grow = 1, built[id] },
-      }
+        Scroll { id = "scroll:" .. id, grow = 1, fade = style.edge_fade, built[id] },
+      } }
     end,
     -- The side sheet: its slot's width animates and clips, the sheet keeps
     -- its width pinned to the right, so it slides in rather than reflowing.

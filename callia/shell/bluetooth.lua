@@ -319,7 +319,7 @@ local function lists()
     Row { gap = 5, Icon { icons.search, size = 13, color = on_variant }, label("Search", 12, on_variant, "semibold") },
   }
   return Scroll {
-    id = "lists", max_height = 420,
+    id = "lists", max_height = 420, fade = style.edge_fade,
     Column {
       gap = 2,
       #mine > 0 and section("My devices") or false,

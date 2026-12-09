@@ -309,7 +309,7 @@ local function body()
       label("New ones show up here", 12, on_variant),
     }
   end
-  return Scroll { id = "list", max_height = 560, List { gap = 8, list } }
+  return Scroll { id = "list", max_height = 560, fade = style.edge_fade, List { gap = 8, list } }
 end
 
 return Layer {

@@ -84,7 +84,7 @@ static struct {
         s_radius, s_opacity, s_focus, s_mapg;
     bool vertex_maps; /* The grains can read the map (gather's order). */
     float matrix[9]; /* The transform in use, for the grains. */
-    GLint u_clip_inv[2], u_clip_rect[2], u_clip_radius[2], u_clip_circle[2];
+    GLint u_clip_inv[2], u_clip_rect[2], u_clip_radius[2], u_clip_circle[2], u_clip_fade[2];
     int view_width, view_height;
 
     struct font_entry *fonts;
@@ -243,6 +243,7 @@ static const char fragment_source[] =
     "uniform vec4 u_clip_rect[2];\n"
     "uniform vec4 u_clip_radius[2];\n"
     "uniform vec3 u_clip_circle[2];\n"
+    "uniform vec2 u_clip_fade[2];\n"
     "uniform vec2 u_view_f;\n"
     "uniform sampler2D u_texture;\n"
     "uniform float u_opacity;\n"
@@ -335,6 +336,12 @@ static const char fragment_source[] =
     "    float cover = 1.0;\n"
     "    if (u_clip_rect[i].z > 0.0)\n"
     "        cover = clamp(0.5 - rounded(at, u_clip_rect[i], u_clip_radius[i]), 0.0, 1.0);\n"
+    /* A Scroll's edges fading where there's more past them: eased, so
+       the content thins out rather than stopping at a line. */
+    "    if (u_clip_fade[i].x > 0.0)\n"
+    "        cover *= smoothstep(0.0, 1.0, clamp((at.y - u_clip_rect[i].y) / u_clip_fade[i].x, 0.0, 1.0));\n"
+    "    if (u_clip_fade[i].y > 0.0)\n"
+    "        cover *= smoothstep(0.0, 1.0, clamp((u_clip_rect[i].y + u_clip_rect[i].w - at.y) / u_clip_fade[i].y, 0.0, 1.0));\n"
     "    if (u_clip_circle[i].z >= 0.0)\n"
     "        cover *= clamp(0.5 - (length(at - u_clip_circle[i].xy) - u_clip_circle[i].z), 0.0, 1.0);\n"
     "    return cover;\n"
@@ -1514,6 +1521,7 @@ static bool gl_ready(void)
     UNIFORM(u_clip_rect);
     UNIFORM(u_clip_radius);
     UNIFORM(u_clip_circle);
+    UNIFORM(u_clip_fade);
 #undef UNIFORM
     static const GLfloat corners[] = {0, 0, 1, 0, 0, 1, 1, 1};
     glGenBuffers(1, &gl.quad);
@@ -2072,6 +2080,7 @@ struct shaped_clip {
     float rect[4];         /* Rounded rectangle; width 0: none. */
     float radius[4];
     float circle[3];       /* Center and radius; radius < 0: none. */
+    float fade[2];         /* The rectangle's top and bottom fading over this many pixels; 0: none. */
 };
 
 #define MAX_SHAPED_CLIPS 2
@@ -2100,6 +2109,7 @@ static void set_clips(const struct draw *draw)
         glUniform4fv(gl.u_clip_rect[i], 1, c->rect);
         glUniform4fv(gl.u_clip_radius[i], 1, c->radius);
         glUniform3fv(gl.u_clip_circle[i], 1, c->circle);
+        glUniform2fv(gl.u_clip_fade[i], 1, c->fade);
     }
 }
 
@@ -2748,8 +2758,18 @@ static void draw_node(const Node *node, struct draw *draw, float opacity)
     /* Shaped clips this node adds, restored at the end. */
     struct shaped_clip saved_shaped[MAX_SHAPED_CLIPS];
     int saved_shaped_count = draw->shaped_count;
+    /* A Scroll's fade on each edge: as far as it's scrolled past it, up to
+       fade, so it comes in as the content starts to go under. */
+    float fade_top = 0, fade_bottom = 0;
+    if (node->kind == NODE_SCROLL && node->fade > 0 && node->clip) {
+        float past = node->content_h - node->h - node->scroll_y;
+        fade_top = fminf(node->fade, fmaxf(0, node->scroll_y)) * (float)draw->scale;
+        fade_bottom = fminf(node->fade, fmaxf(0, past)) * (float)draw->scale;
+        fade_top = fminf(fade_top, r.h / 2), fade_bottom = fminf(fade_bottom, r.h / 2);
+    }
+    bool fading = fade_top > 0.25f || fade_bottom > 0.25f;
     bool shaping = node->reveal < 1 || (node->clip && node->child_count > 0 &&
-                                        (draw->transformed || node->radius[0] > 0 || node->radius[1] > 0 ||
+                                        (fading || draw->transformed || node->radius[0] > 0 || node->radius[1] > 0 ||
                                          node->radius[2] > 0 || node->radius[3] > 0));
     if (shaping)
         memcpy(saved_shaped, draw->shaped, sizeof saved_shaped);
@@ -2809,7 +2829,7 @@ static void draw_node(const Node *node, struct draw *draw, float opacity)
         if (shaping) {
             /* Rounded corners, or a turned box the scissor can't follow. */
             struct shaped_clip shape = {.inverse = inverse(draw->matrix), .rect = {r.x, r.y, r.w, r.h},
-                                        .circle = {0, 0, -1}};
+                                        .circle = {0, 0, -1}, .fade = {fade_top, fade_bottom}};
             for (int i = 0; i < 4; ++i)
                 shape.radius[i] = (float)(node->radius[i] * draw->scale);
             push_shaped(draw, shape);
@@ -2817,8 +2837,14 @@ static void draw_node(const Node *node, struct draw *draw, float opacity)
     }
     for (int i = 0; i < node->child_count; ++i)
         draw_node(node->children[i], draw, opacity);
-    if (node->kind == NODE_SCROLL)
+    if (node->kind == NODE_SCROLL) {
+        if (fading && draw->shaped_count > 0) {
+            /* The scrollbar itself doesn't fade. */
+            draw->shaped[draw->shaped_count - 1].fade[0] = draw->shaped[draw->shaped_count - 1].fade[1] = 0;
+            set_clips(draw);
+        }
         draw_scrollbar(node, r, draw->scale, opacity);
+    }
     if (node->clip) {
         memcpy(draw->clip, saved, sizeof saved);
         set_scissor(draw->clip);

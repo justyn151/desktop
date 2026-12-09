@@ -161,6 +161,7 @@ function Wave(t) end
 --- Scroll
 ---@field follow? string|integer|fun(): string|integer? Keep the widget with this id in view; with items, row i
 ---@field scrollbar? callia.Color|false|fun(): (callia.Color|false)
+---@field fade? number|fun(): number Pixels the top and bottom edges fade over where there's more past them (style.edge_fade)
 ---@field items? any[]|fun(): any[] A Scroll of items: only the rows near what shows are built
 ---@field row? fun(item: any, i: integer): callia.Widget
 ---@field row_height? number

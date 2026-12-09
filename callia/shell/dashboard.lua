@@ -297,7 +297,7 @@ end
 
 local function list_box(id, rows, empty)
   if #rows == 0 then return empty end
-  return Scroll { id = id, max_height = 360, self = "stretch", Column { gap = 2, align = "stretch", rows } }
+  return Scroll { id = id, max_height = 360, fade = style.edge_fade, self = "stretch", Column { gap = 2, align = "stretch", rows } }
 end
 
 local function wifi_sheet()
@@ -394,7 +394,7 @@ local function sound_sheet()
     gap = 12, self = "stretch",
     sheet_header("Sound"),
     Scroll {
-      id = "sound-list", max_height = 400, self = "stretch",
+      id = "sound-list", max_height = 400, fade = style.edge_fade, self = "stretch",
       Column {
         gap = 14, align = "stretch",
         #outputs + #inputs == 0 and ui.empty { icon = icons.volume_off, title = "No sound devices" } or false,

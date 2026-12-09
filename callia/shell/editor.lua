@@ -614,7 +614,7 @@ local function wallpaper_panel()
       ui.text(#list .. " wallpapers", { size = 13, weight = "semibold", color = style.primary, grow = 1 }),
       ui.button { "Browse", icon = "photo_library", size = "small",
                   on_click = function() close() callia.send("wallpapers", "show") end } },
-    #list > 0 and Scroll { id = "walls", grow = 1, height = 0, self = "stretch", gap = 8, items = pairs_, row = wall_row, row_height = 96,
+    #list > 0 and Scroll { id = "walls", grow = 1, fade = style.edge_fade, height = 0, self = "stretch", gap = 8, items = pairs_, row = wall_row, row_height = 96,
                            key = function(p) return p.key end }
       or ui.text("No wallpapers in wall.conf's folders", { size = 13, color = style.on_variant }),
   }
@@ -765,7 +765,7 @@ local function panel(g, output)
       ui.text(head[1], { size = 22, weight = "bold", grow = 1 }),
       ui.icon_button { "close", id = "panel:close", size = 36, on_click = function() tab.value = nil end } },
     ui.text(head[3], { size = 13, color = style.on_variant, wrap = true, max_width = PANEL - 36 }),
-    scrolls and Scroll { grow = 1, height = 0, self = "stretch", Column(content) } or Column(content),
+    scrolls and Scroll { grow = 1, fade = style.edge_fade, height = 0, self = "stretch", Column(content) } or Column(content),
   }
 end
 

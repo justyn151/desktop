@@ -164,7 +164,7 @@ local function results()
   for i, entry in ipairs(list) do items[i] = row(entry, i) end
   local chosen = list[selected.value]
   return Scroll {
-    id = "results",
+    id = "results", fade = style.edge_fade,
     max_height = rows * row_height + (rows - 1) * 2,
     follow = chosen and ("e" .. chosen.id) or nil,
     List { gap = 2, padding = #list > rows and { 0, 12, 0, 0 } or 0, items },

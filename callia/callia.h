@@ -281,6 +281,7 @@ struct Node {
     /* Scroll */
     float scroll_y;          /* How far the content is scrolled. */
     float content_h;         /* The content's height, after layout. */
+    float fade;              /* Its top and bottom edges fade over this many px where there's more past them. */
     const char *follow;      /* A descendant's id to keep in view. */
     int virtual_rows;        /* A Scroll of items: how many rows in all, of which only those near the view are built. */
     float row_height;        /* ... each this high, gap between. */

@@ -619,7 +619,11 @@ select all; a click puts the cursor there.
 
 `Scroll`: `follow = "id"` (keep the widget with this `id` in view: the
 selected row), `scrollbar` (a color, default the foreground at 28%, or
-`false`). Its height comes from `height` or `max_height`; when the content
+`false`), `fade` (pixels, 0 by default: the top and bottom edges thin the
+content out to nothing where there's more past them, each edge's fade as
+deep as it's scrolled past it up to `fade`, so it comes in as the content
+starts to go under; the scrollbar doesn't fade; the shipped components use
+`style.edge_fade`, 28). Its height comes from `height` or `max_height`; when the content
 is taller it scrolls with a spring, and a touchpad's fling coasts. `List`
 is a `Column` whose children animate by default: `animate.position`
 (below), `enter = { opacity = 0, translate_y = -6 }` and

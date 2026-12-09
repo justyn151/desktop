@@ -277,7 +277,7 @@ local function lists()
   if #list == 0 then return empty("No networks found", icons.wifi[1]) end
   local rows = {}
   for i, n in ipairs(list) do rows[i] = network_row(n) end
-  return Scroll { id = "lists", max_height = 440, List { gap = 2, rows } }
+  return Scroll { id = "lists", max_height = 440, fade = style.edge_fade, List { gap = 2, rows } }
 end
 
 -- The panel

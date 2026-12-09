@@ -2022,7 +2022,7 @@ static const char *const image_keys[] = {"path", "fit", "previous", "map", "prog
 static const char *const input_keys[] = {"value", "placeholder", "font", "size", "color", "placeholder_color",
                                          "selection_color", "cursor_color", "on_change", "on_submit", "focus",
                                          "secret", NULL};
-static const char *const scroll_keys[] = {"follow", "scrollbar", "items", "row", "key", "row_height", "start", NULL};
+static const char *const scroll_keys[] = {"follow", "scrollbar", "items", "row", "key", "row_height", "start", "fade", NULL};
 static const char *const popup_keys[] = {"place", "offset", "on_close", "passive", NULL};
 static const char *const arc_keys[] = {"from", "to", "thickness", "color", "track", "amplitude", "waves", "speed", NULL};
 static const char *const wave_keys[] = {"progress", "thickness", "color", "track", "amplitude", "wavelength", "speed", NULL};
@@ -3327,6 +3327,7 @@ static Node *read_node(Script *script, int t, uint64_t parent_key, int index)
             node->scrollbar = theme_color(theme, "on_surface");
             node->scrollbar.a *= 0.28f;
             color_field(script, t, "scrollbar", &node->scrollbar);
+            node->fade = number_field(script, t, "fade", 0, 0, 256);
         } else if (strcmp(name, "List") == 0) {
             list_defaults(script, node);
         }
