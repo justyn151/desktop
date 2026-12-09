@@ -1,10 +1,7 @@
 # Application binaries and build products
 /dwl/dwl
-/legacy/bar/bar
-/legacy/run/run
 /apps/wall/wall
 /apps/clip/clip
-/legacy/net/net
 /apps/deal/deal
 /apps/shot/shot
 /apps/view/view
@@ -12,8 +9,6 @@
 /apps/notify/notify
 /apps/files/files
 /apps/mark/mark
-/apps/vol/vol
-/legacy/blue/blue
 /callia/callia
 /livia/livia
 /apps/lead/editor

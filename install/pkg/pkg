@@ -187,7 +187,7 @@ extract() {
 #
 # A sources line is one of
 #   URL SHA256 [DEST]   downloaded (or found in PKG_SOURCE_PATH), checked
-#   repo DIR [DEST]     a directory of this repo, such as the desktop's own bar/
+#   repo DIR [DEST]     a directory of this repo, such as the desktop's own apps/files/
 #   FILE [DEST]         a file in the recipe's directory
 prepare() {
 	pass=check
