@@ -21,6 +21,7 @@
      calendar.save{...}              made or changed; returns its uid
      calendar.delete(uid)
      calendar.done(uid, done)
+     calendar.collection{id, name, color, holds}  one made, or its conf changed
    An instance or item: uid, collection, kind ("event" or "task"), summary,
    start, finish, all_day, location, notes, rrule, recurring, done, due,
    priority, order, categories. What the file has beyond these is kept when
@@ -1167,6 +1168,48 @@ static int calendar_done(lua_State *L)
     return calendar_save(L);
 }
 
+/* calendar.collection{ id, name, color, holds }: a collection made, or its
+   collection.conf written again with what's given (the rest kept). */
+static int calendar_collection(lua_State *L)
+{
+    script_no_binding(L, "calendar.collection()");
+    luaL_checktype(L, 1, LUA_TTABLE);
+    ensure();
+    lua_getfield(L, 1, "id");
+    const char *id = luaL_checkstring(L, -1);
+    char *folder = collection_path(id);
+    if (!folder)
+        return luaL_error(L, "calendar.collection: %s isn't a folder's name", id);
+    const struct collection *old = NULL;
+    for (size_t i = 0; i < cal.collection_count; ++i)
+        if (strcmp(cal.collections[i].id, id) == 0)
+            old = &cal.collections[i];
+    lua_getfield(L, 1, "name");
+    lua_getfield(L, 1, "color");
+    lua_getfield(L, 1, "holds");
+    const char *name = lua_isstring(L, -3) ? lua_tostring(L, -3) : old ? old->name : id;
+    const char *color = lua_isstring(L, -2) ? lua_tostring(L, -2) : old ? old->color : default_color(id);
+    const char *holds = lua_isstring(L, -1) ? lua_tostring(L, -1)
+                        : old ? (old->events && old->tasks ? "both" : old->tasks ? "tasks" : "events")
+                              : "both";
+    char *path = joined(folder, "collection.conf");
+    free(folder);
+    DeskAtomic atomic;
+    int e = path ? desk_atomic_open(&atomic, path, 0600) : ENOMEM;
+    if (e == 0) {
+        fprintf(atomic.file, "# A collection of cal and todo's: its name, colour and what it holds\n"
+                             "# (events, tasks or both).\nname = %s\ncolor = %s\nholds = %s\n", name, color, holds);
+        e = desk_atomic_commit(&atomic, true);
+        desk_atomic_abort(&atomic);
+    }
+    free(path);
+    if (e)
+        return luaL_error(L, "calendar.collection: %s", strerror(e));
+    if (rescan())
+        services_changed(WATCH_CALENDAR);
+    return 0;
+}
+
 static int calendar_index(lua_State *L)
 {
     const char *key = luaL_checkstring(L, 2);
@@ -1176,7 +1219,7 @@ static int calendar_index(lua_State *L)
         lua_CFunction function;
     } functions[] = {{"range", calendar_range}, {"tasks", calendar_tasks}, {"item", calendar_item},
                      {"save", calendar_save},   {"delete", calendar_delete}, {"done", calendar_done},
-                     {"file", calendar_file}};
+                     {"file", calendar_file}, {"collection", calendar_collection}};
     for (size_t i = 0; i < sizeof functions / sizeof *functions; ++i) {
         if (strcmp(key, functions[i].name) == 0) {
             lua_pushcfunction(L, functions[i].function);
@@ -1203,7 +1246,7 @@ static int calendar_index(lua_State *L)
         }
         return 1;
     }
-    return luaL_error(L, "calendar has collections, range, file, tasks, item, save, delete and done, not %s", key);
+    return luaL_error(L, "calendar has collections, collection, range, file, tasks, item, save, delete and done, not %s", key);
 }
 
 void calendar_lua(lua_State *L)

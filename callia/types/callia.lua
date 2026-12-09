@@ -939,3 +939,5 @@ function calendar.done(uid, done) end
 ---@param uid string
 ---@return boolean
 function calendar.delete(uid) end
+---@param t { id: string, name?: string, color?: string, holds?: "events"|"tasks"|"both" }
+function calendar.collection(t) end

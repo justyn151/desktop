@@ -412,6 +412,18 @@ to today. `callia app cal FILE.ics` shows a file's events alone, read only,
 at its first one. `callia.conf`'s `[calendar]`: `week_start` (`monday`, or
 `sunday`) and `clock` (`24`, or `12`).
 
+**Tasks** (`callia app todo`, or "Tasks" in the launcher) keeps to-do lists
+in the same store: each list a collection that holds tasks (those that
+hold only tasks first, then calendars that take both), with how many are
+left in the sidebar and New list to make one. The field at the top adds
+(Return adds and keeps it; Ctrl+N goes to it). A task's box ticks it, and
+done ones fold under Done, which Clear empties (a second click sure, then
+Undo). A click selects a task: its title turns into a field in place
+(Return keeps it), and a pane beside the list has its notes, its list as
+chips, Done and Delete (with Undo). Its handle drags it: up and down to
+order the list (`X-DESK-ORDER`), onto another list in the sidebar to move
+it there. A task with a due date shows on the calendar too.
+
 callia also ships **Settings** (`callia app settings`, or
 "Settings" in the launcher), a page for each part of the desktop, and a
 search over all of them at the top of its sidebar (Ctrl+F): every setting's
@@ -844,6 +856,7 @@ Read in a binding, these build the component again when they change.
 | `calendar.range(from, to)` | Instances (seconds since the epoch, as `os.time`) starting before `to` and ending after `from`: events, repeating ones expanded with their overrides in place, and tasks with a due date, by start: `{ uid, collection, color, kind, summary, start, finish, all_day, location, notes, rrule, recurring, done, due, priority, order, categories }` |
 | `calendar.tasks { collection = id, done = b }` | Tasks, both filters optional, by `order` (`X-DESK-ORDER`), then due date, then title |
 | `calendar.item(uid)` | One item's fields, or `nil` |
+| `calendar.collection { id, name, color, holds }` | Make a collection (its folder and `collection.conf`), or change its conf; what's left out is kept. Not in bindings |
 | `calendar.file(path, from, to)` | A `.ics` outside the collections, its instances as `range` gives them, read only; `nil` and why when it won't read |
 | `calendar.save { ... }`, `calendar.done(uid, b)`, `calendar.delete(uid)` | Make an item (no `uid`: a new one, in `collection` or the first that holds its `kind`, else `personal` or `todo`) or change one; a field left out stays as it was, `false` clears it; returns the uid. A time keeps its form (its `TZID`'s zone, UTC); new ones are floating local, `VALUE=DATE` with `all_day`. Everything else in the file is written back as it was. Not in bindings |
 | `wallpaper.list()` | The wallpapers in wall.conf's `[browser] directories` (recursive unless `recursive = false`), by name: `{ path, name, hue, neutral, width, height }`. `hue` (degrees, in 30° steps) is the colour most of the picture shares, `neutral` when it has little colour; `width` and `height` its thumbnail's size, which has its shape; all come as the worker gets to each one, once, then from the cache |

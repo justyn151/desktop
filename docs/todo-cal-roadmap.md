@@ -77,6 +77,8 @@ Done when the corpus round-trips and every recurrence matches.
 - Renaming in place, dragging to reorder (kept in `X-DESK-ORDER`, an extension property other apps ignore) and to move between lists.
 - Notes on a task in a side pane, once callia has multi-line fields; until then, one line.
 
+- Done (2026-12-10): `apps/todo.lua`. Lists in the sidebar (task-only collections first, then calendars that also take tasks), each with how many are left, and New list (`calendar.collection`, a folder and its `collection.conf`); an empty store offers to make "Tasks". The add field keeps its place and focus after Return. Ticking a task writes `STATUS:COMPLETED`, `COMPLETED` and `PERCENT-COMPLETE`; done ones fold under "Done · N" with Clear, which asks with a second click and offers Undo. Renaming in place: the selected task's title becomes an `Input` (Return saves). A pane beside the list holds the notes (one line), the list as chips, Done and Delete with Undo (the task saved back under its uid). Dragging by a handle: the other rows slide aside by the row pitch while it moves, Escape drops it back, a drop orders the list (only changed `X-DESK-ORDER`s are written), and a drop on another list in the sidebar moves it there. `callia-todo.desktop`. Checked headless on livia: add, tick, reorder, move to another list, rename, delete and Undo, Clear, New list. Note: `callia.bounds` gives nothing for an app's widgets, so the drag works from the row pitch and the sidebar's known places.
+
 ## todo 0.2: Dates, priority and tags
 
 - A due date and optional time, typed in plain words in the add field (`buy milk tomorrow 17:00`, `report fri`, `#work`), parsed in C, the parsed part highlighted as you type so it's clear what it took.
