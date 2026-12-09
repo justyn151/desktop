@@ -381,7 +381,7 @@ local function colours_pane()
   local inner = width - 40
   local chosen = current_variant()
   local shown = variant_hover.value or chosen
-  local seed = get("colors", "scheme", "seed", theme.accent)
+  local seed = get("colors", "scheme", "seed", style.primary)
   local mode = get("callia", "style", "mode", "dark")
   local said
   if variant_hover.value and variant_named[variant_hover.value] then
@@ -1456,7 +1456,7 @@ local function draw_next()
   drawn = drawn + 1
   local out = login_cache .. "/preview-" .. name .. "-" .. drawn .. ".png"
   exec.run("LOGIN_CONF=" .. quote(stage_conf) .. " callia greeter --check -t " .. quote(name) ..
-           " -o " .. quote(out) .. " -w 640 -H 400 2>&1", function(output, status)
+           " -o " .. quote(out) .. " -w 960 -H 600 2>&1", function(output, status)
     drawing = false
     local said = {}
     for line in output:gmatch("[^\n]+") do
@@ -1862,81 +1862,138 @@ local function option_row(name, section, item)
   end
 end
 
-local function theme_tile(t)
-  return function()
-    local chosen = login_value("theme", "callia") == t.name
+-- The theme under the pointer: the hero tries it on.
+local login_hover = state(nil)
+
+local function theme_title(name)
+  for _, t in ipairs(themes.value or {}) do if t.name == name then return t.title, t.about end end
+  return name
+end
+
+-- The hero: the login screen as Apply would leave it, drawn by the greeter
+-- itself from the copies (or the theme under the pointer, tried on), at
+-- 16:10 and as large as the page allows; what's in use or waiting, Revert,
+-- Try it and Apply on it.
+local function login_hero()
+  local width = page_width()
+  local chosen = login_value("theme", "callia")
+  local trying = login_hover.value and login_hover.value ~= chosen and login_hover.value or nil
+  local name = trying or chosen
+  local preview = previews[name] and previews[name].value
+  local height = math.floor(math.min(460, width * 0.625))
+  local w = math.min(width, math.floor(height / 0.625))
+  local dirty = changed()
+  local busy = applying.value == "busy"
+  local status = busy and { "hourglass_top", "Applying…" } or trying and { "visibility", "Trying it on" }
+    or dirty and { "edit", "Not applied yet" } or { "check", "In use" }
+  -- The picture alone: the screen's own corners hold its own controls, so
+  -- the hero's go in a row under it.
+  local picture = Box {
+    id = "login-hero", width = w, height = height, radius = style.round(32), clip = true,
+    background = style.container,
+    preview and Image { preview, id = "login-hero:" .. preview, self = "stretch", fit = "cover",
+                        enter = { opacity = 0 }, animate = { opacity = style.soft } }
+      or Column { self = "stretch", gap = 10, justify = "center", align = "center",
+                  Icon { icons.login, size = 48, color = style.on_variant },
+                  ui.text(themes.value and "Drawing it…" or "Looking for themes…", { color = style.on_variant }) },
+  }
+  local narrow = w < 520
+  return Column {
+    gap = 12, self = "center", align = "stretch",
+    picture,
+    Row { align = "center", gap = 8,
+          pill { id = "login-hero:status", icon = status[1], text = not narrow and status[2] or nil,
+                 background = (trying or dirty or busy) and style.secondary_container or style.container,
+                 color = (trying or dirty or busy) and style.on_secondary_container or style.on_surface },
+          pill { id = "login-hero:name", icon = "brush", text = theme_title(name), background = style.container,
+                 max_width = math.max(80, w - (narrow and 260 or 460)) },
+          Spacer {},
+          dirty and not busy and pill { id = "login-hero:revert", icon = icons.reset, text = not narrow and "Revert" or nil,
+                                        background = style.container, on_click = revert } or nil,
+          pill { id = "login-hero:try", icon = icons.play, text = not narrow and "Try it" or nil, background = style.container,
+                 on_click = function()
+                   exec.run("LOGIN_CONF=" .. quote(stage_conf) .. " login-theme test " .. quote(chosen))
+                 end },
+          pill { id = "login-hero:apply", icon = icons.check, text = "Apply",
+                 background = dirty and style.primary or style.container,
+                 color = dirty and style.on_primary or style.on_variant,
+                 on_click = function() if dirty and not busy then apply() end end } },
+  }
+end
+
+-- The installed themes as cards: the chosen one filled and ringed; the
+-- one under the pointer tried on in the hero, and named in the subtitle.
+local function themes_pane()
+  local list = themes.value or {}
+  local chosen = login_value("theme", "callia")
+  local inner = page_width() - 40
+  local gap = 10
+  local cols = ui.columns(#list, inner, 180, gap)
+  local cell_w = math.floor((inner - gap * (cols - 1)) / cols)
+  local thumb_h = math.floor((cell_w - 16) * 0.625)
+  local cells = {}
+  for _, t in ipairs(list) do
+    local on = t.name == chosen
+    local ink = on and style.on_secondary_container or style.on_surface
     local preview = previews[t.name] and previews[t.name].value
-    return Column {
-      id = "theme:" .. t.name, gap = 8, padding = 6, radius = style.round(18), cursor = "pointer", align = "center",
-      background = chosen and callia.alpha(style.primary, 0.16) or style.clear,
-      hovered = not chosen and { background = callia.alpha(style.on_surface, 0.06) } or nil,
-      animate = { background = style.soft },
+    cells[#cells + 1] = Column {
+      id = "theme:" .. t.name, width = cell_w, padding = 8, gap = 8, radius = style.round(23), cursor = "pointer",
+      background = on and style.secondary_container or style.container_high, ring = on and 2.5 or 0,
+      hovered = { background = style.hover(on and style.secondary_container or style.container_high, ink) },
+      pressed = style.squeeze(23), animate = { background = style.soft, ring = style.soft, scale = style.quick, radius = style.quick },
+      on_hover = function(inside)
+        if inside then login_hover.value = t.name
+        elseif login_hover.value == t.name then login_hover.value = nil end
+      end,
       on_click = function() login_set("theme", t.name) end,
-      Box {
-        width = 160, height = 100, radius = style.round(12), background = style.container_high,
-        preview and Image { preview, width = 160, height = 100, fit = "cover", radius = style.round(12) }
-          or ui.text("…", { color = style.on_variant }),
-      },
-      ui.text(t.title, { size = 13, weight = "semibold", color = chosen and style.primary or style.on_surface }),
+      Box { height = thumb_h, radius = style.round(16), clip = true, background = style.container,
+            justify = "center", align = "center",
+            preview and Image { preview, self = "stretch", fit = "cover", enter = { opacity = 0 },
+                                animate = { opacity = style.soft } }
+              or Icon { icons.login, size = 24, color = style.on_variant } },
+      Row { padding = { 0, 6, 4, 6 }, gap = 6, align = "center",
+            ui.text(t.title, { size = 14, weight = "bold", round = 100, color = ink }),
+            Spacer {},
+            problems[t.name] and problems[t.name].value and Icon { icons.warning, size = 16, color = style.danger } or nil },
     }
   end
+  local hovered = login_hover.value
+  local title, about = theme_title(hovered or chosen)
+  local said = (about and about ~= "") and (title .. ": " .. about) or title
+  if not hovered and themes.value then said = said .. " · " .. #list .. (#list == 1 and " theme" or " themes") end
+  return ui.pane {
+    id = "themes-pane", title = "Themes", icon = "brush", shape = "flower", subtitle = said,
+    #cells > 0 and grid_of(cells, cols, gap)
+      or ui.text(themes.value and "No themes in " .. login.themes or "Looking for themes…", { color = style.on_variant }),
+  }
 end
 
 local function login_page()
   return {
-    -- Applying, or why it didn't (Apply is under the preview).
+    -- Why Apply didn't (Apply is on the hero, which says it's applying).
     function()
-      local busy = applying.value == "busy"
-      local problem = not busy and applying.value
-      if not busy and not problem then return Box { height = 0 } end
+      local problem = applying.value ~= "busy" and applying.value
+      if not problem then return nil end
       return Row {
-        id = "apply", gap = 12, padding = { 12, 16 }, radius = style.round(20),
-        background = problem and callia.alpha(style.danger, 0.16) or callia.alpha(style.primary, 0.14),
+        id = "apply", gap = 12, padding = { 12, 16 }, radius = style.round(20), background = style.danger_container,
         enter = { opacity = 0, translate_y = -6 }, animate = { opacity = style.soft, translate_y = style.quick },
-        Icon { problem and icons.warning or icons.login, size = 20, color = problem and style.danger or style.primary },
-        ui.text(busy and "Applying…" or problem, { size = 13, grow = 1, wrap = true, max_width = 480 }),
+        Icon { icons.warning, size = 20, color = style.on_danger_container },
+        ui.text(problem, { size = 13, grow = 1, wrap = true, max_width = page_width() - 80,
+                           color = style.on_danger_container }),
       }
     end,
-    ui.section { "Theme", icon = "brush",
-      function()
-        local name = login_value("theme", "callia")
-        local preview = previews[name] and previews[name].value
-        local said = problems[name] and problems[name].value
-        return Column {
-          padding = 10, gap = 12, align = "stretch",
-          Box {
-            height = 300, radius = style.round(16), background = style.container_high,
-            preview and Image { preview, width = 480, height = 300, fit = "contain", radius = style.round(16) }
-              or ui.text(themes.value and "Drawing it…" or "Looking for themes…", { color = style.on_variant }),
-          },
-          -- What --check found wrong with it, only when it found something.
-          said and ui.text(said[1], { size = 12, wrap = true, max_width = 480, color = style.danger, self = "center" })
-            or Box { height = 0 },
-          -- Apply is filled while there's something to apply; it asks for the password.
-          Row {
-            gap = 8, self = "center",
-            ui.button { "Try it", icon = icons.play, on_click = function()
-              exec.run("LOGIN_CONF=" .. quote(stage_conf) .. " login-theme test " .. quote(name))
-            end },
-            ui.button { "Apply", icon = icons.check, kind = changed() and "filled" or "tonal",
-                        on_click = function()
-                          if changed() and applying.value ~= "busy" then apply() end
-                        end },
-            changed() and ui.button { "Revert", kind = "text", on_click = revert } or nil, -- Last: nil ends the list.
-          },
-        }
-      end,
-      function()
-        local list = themes.value or {}
-        local rows, row = { gap = 4, align = "start" }, nil
-        for i, t in ipairs(list) do
-          if (i - 1) % 3 == 0 then row = { gap = 4 } rows[#rows + 1] = row end
-          row[#row + 1] = theme_tile(t)
-        end
-        for i, r in ipairs(rows) do rows[i] = Row(r) end
-        return Column(rows)
-      end,
-    },
+    login_hero,
+    -- What --check found wrong with the chosen theme, only when it found something.
+    function()
+      local said = problems[login_value("theme", "callia")]
+      said = said and said.value
+      if not said then return nil end
+      return Row { gap = 12, padding = { 12, 16 }, radius = style.round(20), background = style.danger_container,
+                   Icon { icons.warning, size = 20, color = style.on_danger_container },
+                   ui.text(said[1], { size = 13, grow = 1, wrap = true, max_width = page_width() - 80,
+                                      color = style.on_danger_container }) }
+    end,
+    themes_pane,
     -- The chosen theme's options, a section for each of theme.conf's.
     function()
       local name = login_value("theme", "callia")

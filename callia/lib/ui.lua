@@ -1146,8 +1146,9 @@ function ui.pane(t)
       Column {
         grow = 1, width = 0, gap = 2, align = "start",
         ui.text(t.title, { size = 22, weight = "bold", round = 100, color = style.on_surface }),
-        t.subtitle and ui.fade_text(t.subtitle, { id = (t.id or "pane") .. ":subtitle", size = 13,
-                                                  color = style.on_variant }) or nil,
+        -- Wrapped, it gives way to the width it has: two lines at most.
+        t.subtitle and ui.fade_text(t.subtitle, { id = (t.id or "pane") .. ":subtitle", size = 13, wrap = true,
+                                                  max_lines = 2, color = style.on_variant }) or nil,
       },
       t.trailing,
     },

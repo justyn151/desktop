@@ -381,13 +381,16 @@ callia ships one app so far, **Settings** (`callia app settings`, or
   in `callia.conf`).
 - **Windows:** gaps, smart gaps, border width and whether borders take the
   wallpaper's colours (`dwl.conf`, which dwl reads again on save).
-- **Login screen:** the installed themes with their previews, the chosen
-  one's options as fields (read from the comments in its `theme.conf`),
-  who's listed, the session, autologin and Num Lock. These are changed in
-  copies, and the preview is drawn from them. Apply, beside "Try it" under the preview, puts them in `/etc`
-  through `login-theme apply` and asks for the password once. Sharing your
-  wallpaper and colours, and your picture, need no password: they're
-  `callia.conf` and your folder in `/var/lib/login`.
+- **Login screen:** the chosen theme as the page's hero, drawn by the
+  greeter itself (`callia greeter --check`) from copies of what Apply
+  writes, with what's in use or waiting, Revert, "Try it" and Apply in the
+  row under it; the installed themes as cards, the one under the pointer
+  tried on in the hero; the chosen one's options as fields (read from the
+  comments in its `theme.conf`), who's listed, the session, autologin and
+  Num Lock. Apply puts them in `/etc` through `login-theme apply` and asks
+  for the password once. Sharing your wallpaper and colours, and your
+  picture, need no password: they're `callia.conf` and your folder in
+  `/var/lib/login`.
 - **Screenshots:** the folder, the clipboard, the notification, opening
   each one, the pointer (`shot.conf`).
 - **Devices:** the sound, Bluetooth and Wi-Fi panels.
