@@ -26,6 +26,8 @@
 --   ui.card { kind, on_click, padding, gap, ...children }    kind: filled, elevated, outlined
 --   ui.stat { value, unit, label, icon, progress, kind }     a big number in a tile
 --   ui.empty { icon, title, text, action }           what shows where there's nothing
+--   ui.pane { title, subtitle, icon, shape, trailing, ...children }   a page's main control on a slab, its header saying the value
+--   ui.columns(n, width, min, gap)                   columns for n cells of at least min, balanced over the rows
 --   ui.rail { items = { { value, icon, "Label", badge } }, value, on_change, top }
 --   ui.nav_bar { items, value, on_change }           the rail as a row, at a narrow window's foot
 --   ui.roll { "12:45", id, font, size, weight, stretch, round, color, direction }   numbers that roll
@@ -1127,6 +1129,46 @@ end
 
 -- An empty state: an icon in a soft circle, a title, a line under it, and
 -- an action (a widget, a button) to fill it.
+-- A settings page's main pane (Material 3 Expressive's): a slab one step up
+-- from the page, its header an icon in a Material shape, the title in the
+-- rounded face and a subtitle that says the current value (or what the
+-- pointer is over), trailing beside the title; then the children.
+function ui.pane(t)
+  local column = {
+    id = t.id, width = t.width, padding = 20, gap = 16, radius = style.round(32), align = "stretch",
+    background = style.container,
+    Row {
+      gap = 14, align = "center",
+      Box { width = 48, height = 48, shape = t.shape or "cookie9", justify = "center", align = "center",
+            background = style.primary_container, animate = { shape = style.morph },
+            Icon { t.icon or "tune", size = 24, color = style.on_primary_container } },
+      Column {
+        grow = 1, width = 0, gap = 2, align = "start",
+        ui.text(t.title, { size = 22, weight = "bold", round = 100, color = style.on_surface }),
+        t.subtitle and ui.fade_text(t.subtitle, { id = (t.id or "pane") .. ":subtitle", size = 13,
+                                                  color = style.on_variant }) or nil,
+      },
+      t.trailing,
+    },
+  }
+  for i = 1, #t do column[#column + 1] = t[i] end
+  return Column(column)
+end
+
+-- Columns for n cells at least min wide in width: as many as fit, then
+-- balanced over the rows that needs, so no row ends with one alone.
+function ui.columns(n, width, min, gap)
+  gap = gap or 8
+  local most = math.max(1, math.floor((width + gap) / (min + gap)))
+  local balanced = math.max(1, math.ceil(n / math.ceil(math.max(n, 1) / most)))
+  -- Fewer columns where the last row would be less than half full.
+  for cols = balanced, math.max(1, math.ceil(balanced / 2)), -1 do
+    local last = n % cols
+    if last == 0 or last >= cols / 2 then return cols end
+  end
+  return balanced
+end
+
 function ui.empty(t)
   return Column {
     id = t.id, gap = 10, padding = { 28, 16 }, align = "center", self = "stretch", grow = t.grow, justify = "center",

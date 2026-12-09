@@ -647,13 +647,15 @@ static AnimStore *surface_anims(struct surface *surface)
 static void set_error(struct component *component, const char *message, bool runtime);
 
 /* On no output of its own (focused), anchored to every edge and configured:
-   its size is the output's. */
+   its size is the output's. An app's window too: its screen is the window,
+   so a page can lay itself out by the window's width. */
 static bool surface_fills(const struct surface *surface)
 {
     uint32_t all = ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM |
                    ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT | ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT;
+    const Tree *tree = surface_tree((struct surface *)surface);
     return !surface->output && !surface->parent && surface->window.configured && surface->window.width > 0 &&
-           surface->window.height > 0 && (surface_tree((struct surface *)surface)->layer.anchor & all) == all;
+           surface->window.height > 0 && (tree->layer.window || (tree->layer.anchor & all) == all);
 }
 
 /* Lay the tree out where the next frame will draw it, now rather than at
@@ -4103,6 +4105,9 @@ static int snapshot(const char *path, const char *png, int width, int height, do
     }
     const char *slash = strrchr(path, '/');
     const char *name = slash ? slash + 1 : path;
+    /* A file in apps/ is an app's: a Window, its screen the window's size. */
+    if (slash && slash - path >= 4 && strncmp(slash - 4, "apps", 4) == 0 && (slash - path == 4 || slash[-5] == '/'))
+        callia_app = true;
     size_t length;
     char reason[1024];
     KeepStore *keep = keep_new();
@@ -4115,6 +4120,8 @@ static int snapshot(const char *path, const char *png, int width, int height, do
     free(source);
     Tree tree = {0};
     BuildContext context = {.first = true, .covered = -1};
+    if (callia_app && width > 0 && height > 0)
+        context.screen_width = context.output_width = width, context.screen_height = context.output_height = height;
     if (!script || !script_build(script, &tree, &context, error, sizeof error)) {
         fprintf(stderr, "callia: %s\n", error);
         script_close(script);
@@ -4612,6 +4619,10 @@ int main(int argc, char **argv)
         if (argc - optind != 2) {
             usage(stderr);
             return 2;
+        }
+        if (directory) { /* -d: the component sees that directory as its own (an app's callia.conf). */
+            callia.directory = strdup(directory);
+            callia_config_directory = callia.directory;
         }
         return snapshot(argv[optind], argv[optind + 1], width, height, scale);
     }

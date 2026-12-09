@@ -333,12 +333,15 @@ it found something, so it can run before a commit.
 `--snapshot` draws one component offscreen into a PNG, without a compositor
 (through Mesa's surfaceless EGL), and exits: for checking a component, or
 callia itself, without touching the screen. A bar anchored on both sides is
-drawn 1280 wide unless `-w` says otherwise.
+drawn 1280 wide unless `-w` says otherwise. A file in an `apps/` directory is drawn as
+an app (its `Window` at `-w` by `-H`, which is also its `screen`), and `-d`
+gives it a directory of its own to read `callia.conf` from.
 
 ### Apps
 
 `callia app NAME` runs `~/.config/callia/apps/NAME.lua` as an app: a window
-of its own, in a process of its own, beside the shell. Its file returns a
+of its own, in a process of its own, beside the shell. In an app, `screen.width` and
+`.height` are its window's, so a page can lay itself out by them. Its file returns a
 `Window` where a component returns a `Layer`, and everything else is the
 same: widgets, states, services, `style`, reloading on save.
 
@@ -363,11 +366,15 @@ callia ships one app so far, **Settings** (`callia app settings`, or
   (`callia.conf`'s `[bar]` and `[dock]`).
 - **Notifications:** do not disturb, how long cards stay, how many show at
   once, how much the history keeps (`[notifications]`).
-- **Wallpaper:** the picker, how the wallpaper meets the screen, how the
-  next one comes in (any transition, the subject's, the simple ones or sand,
-  which one and how long, with a preview playing it over and over), the background around it, the picker's style
-  (accordion, wall, depth or sand) and folders (wall's selection and `wall.conf`; the
-  transition and the style in `callia.conf`).
+- **Wallpaper:** the wallpaper itself as the page's hero (its fit, its
+  colours, Choose to open the picker; the next few in the folder beside it,
+  a click away), then how the next one comes in as a pane (any, the
+  subject's, the simple ones or sand as chips, each one as a grid that
+  names what it does under the pointer, a preview playing it over and over,
+  and the length), the picker's style as four cards (accordion, wall, depth
+  or sand), and the rest as rows: the fit, the background around it, the
+  folders (wall's selection and `wall.conf`; the transition and the style
+  in `callia.conf`).
 - **Windows:** gaps, smart gaps, border width and whether borders take the
   wallpaper's colours (`dwl.conf`, which dwl reads again on save).
 - **Login screen:** the installed themes with their previews, the chosen

@@ -149,6 +149,10 @@ local function stepper_row(t)
   end
 end
 
+-- The page's width: the window's less the sidebar and the page's margins.
+-- Pages lay themselves out by it, so they rebuild on a resize.
+local function page_width() return math.max(360, (screen.width or 880) - 288) end
+
 -- A row with a text field, written on Enter.
 local function field_row(t)
   return function()
@@ -156,7 +160,9 @@ local function field_row(t)
       id = t.id, title = t.title, leading = t.icon, subtitle = t.subtitle,
       trailing = Row {
         gap = 6,
-        ui.field { id = t.id .. ":field", width = t.width or 260, value = t.value(),
+        -- Narrower on a narrow page, so the row's title keeps its room.
+        ui.field { id = t.id .. ":field", width = math.min(t.width or 260, math.max(120, page_width() - 250)),
+                   value = t.value(),
                    placeholder = t.placeholder, on_submit = t.set },
         t.extra,
       },
@@ -752,8 +758,6 @@ local function selection()
   return { mode = fields[3], path = fields[4] }
 end
 
-local wallpaper_menu = state(false)
-local transition_menu = state(false)
 
 -- The transition's preview: the chosen one (or another of the family each
 -- time) played over and over while the page shows, from another wallpaper's
@@ -772,16 +776,18 @@ local function play_next()
 end
 callia.after(0.5, play_next)
 
-local function transition_preview()
+-- What the transition pane's options name while the pointer is over one.
+local transition_hover = state(nil)
+
+local function transition_preview(width)
   local n = plays.value
-  local width, height = 320, 180
+  local height = math.floor(width * 9 / 16)
   local new = wallpaper.path and wallpaper.thumbnail(wallpaper.path)
   local others = {}
   for _, w in ipairs(wallpaper.list()) do
     if w.path ~= wallpaper.path then others[#others + 1] = w end
   end
   local before = #others > 0 and wallpaper.thumbnail(others[n % #others + 1].path)
-  local t = transitions.by_name[playing]
   local picture
   if new and before then
     picture = Image { new, id = "transition-preview:" .. n, fit = "cover", self = "stretch",
@@ -792,38 +798,280 @@ local function transition_preview()
     picture = Box { self = "stretch", justify = "center", align = "center",
                     Icon { icons.image, size = 32, color = style.on_variant } }
   end
-  return Column {
-    gap = 8, align = "center", padding = { 4, 0, 10, 0 },
-    Box { width = width, height = height, radius = style.round(18), clip = true,
-          background = style.container_high, picture },
-    ui.text(t and (t.label .. string.format(" · %.1f s", play_seconds())) or "",
-            { size = 12, color = style.on_variant }),
+  local t = transitions.by_name[playing]
+  return Box {
+    width = width, height = height, radius = style.round(23), clip = true, background = style.container_high,
+    picture,
+    -- What's playing, as a pill on the picture's bottom left.
+    t and Column { self = "stretch", padding = 10, justify = "end", align = "start",
+      Row { height = 28, radius = style.round(14), padding = { 0, 12, 0, 10 }, gap = 6, align = "center",
+            background = style.container_high,
+            Icon { t.icon, size = 16, color = style.on_surface },
+            ui.fade_text(t.label .. string.format(" · %.1f s", play_seconds()),
+                         { id = "transition-preview:label", size = 12, weight = "semibold", color = style.on_surface }) },
+    } or nil,
+  }
+end
+
+-- A pill on a picture: opaque, one height along an edge.
+local function pill(t)
+  return Row {
+    id = t.id, height = t.height or 40, radius = style.round((t.height or 40) / 2), gap = 8, align = "center",
+    padding = { 0, t.text and 16 or 0, 0, t.text and (t.icon and 12 or 16) or 0 },
+    width = not t.text and (t.height or 40) or nil, justify = not t.text and "center" or nil,
+    background = t.background or style.container_high, cursor = t.on_click and "pointer" or nil,
+    hovered = t.on_click and { background = style.hover(t.background or style.container_high, t.color or style.on_surface) } or nil,
+    pressed = t.on_click and style.squeeze((t.height or 40) / 2) or nil,
+    animate = { background = style.soft, scale = style.quick, radius = style.quick },
+    on_click = t.on_click,
+    t.icon and Icon { t.icon, size = 18, color = t.color or style.on_surface } or nil,
+    t.text and ui.text(t.text, { size = 14, weight = "semibold", color = t.color or style.on_surface,
+                                 max_width = t.max_width, wrap = t.max_width and true or nil, max_lines = 1 }) or nil,
+  }
+end
+
+local function open_picker() exec.run("callia msg wallpapers show") end
+local function set_wallpaper(path, mode)
+  exec.run("wall --set " .. quote(path) .. (mode and (" --mode " .. mode) or ""))
+end
+
+-- The wallpaper's own picture, as large as the page allows: the thumbnail
+-- when there is one, else the file.
+local function picture_of(path, size)
+  return path and (wallpaper.thumbnail(path, size) or path) or nil
+end
+
+-- The hero: the wallpaper itself, its name, its colours and Choose on it;
+-- beside it (or under it, on a narrow page) the next few in the folder,
+-- a click away.
+local hero_hovered = state(false)
+local function wallpaper_hero()
+  local width = page_width()
+  local current = selection()
+  local path = current and current.path ~= "" and current.path or nil
+  local wide = width >= 620
+  local side = wide and math.floor(math.max(200, math.min(320, width * 0.3))) or width
+  local main = wide and width - side - 12 or width
+  local height = math.floor(math.max(220, math.min(460, main / 1.7)))
+
+  local list, at = wallpaper.list(), 0
+  for i, w in ipairs(list) do if w.path == path then at = i end end
+  local next_ones = {}
+  for k = 1, math.min(3, #list - (at > 0 and 1 or 0)) do
+    next_ones[#next_ones + 1] = list[(at + k - 1) % #list + 1]
+  end
+
+  local scheme = { style.primary, style.secondary, style.tertiary, style.primary_container, style.tertiary_container }
+  local dots = { id = "hero:colours", height = 32, radius = style.round(16), padding = { 0, 8 }, gap = 4,
+                 align = "center", background = style.container_high }
+  for i, colour in ipairs(scheme) do
+    dots[#dots + 1] = Box { id = "hero:colour" .. i, width = 18, height = 18, shape = "circle", background = colour,
+                            animate = { background = style.soft } }
+  end
+  local name = path and path:match("([^/]+)$") or "No wallpaper"
+  local mode = current and current.mode
+  local hero = Box {
+    id = "hero", width = main, height = height, radius = style.round(32), clip = true,
+    background = style.container, cursor = "pointer",
+    on_click = open_picker, on_hover = function(inside) hero_hovered.value = inside end,
+    path and Image { picture_of(path), id = "hero:picture:" .. path, self = "stretch", fit = "cover",
+                     enter = { opacity = 0 }, animate = { opacity = style.soft } }
+      or Box { self = "stretch", justify = "center", align = "center",
+               Icon { icons.image, size = 48, color = style.on_variant } },
+    -- A scrim while hovered: the whole picture is the button.
+    Box { self = "stretch", background = callia.alpha(style.scrim, hero_hovered.value and 0.35 or 0),
+          animate = { background = style.soft } },
+    Column {
+      self = "stretch", padding = 14, justify = "between",
+      Row { align = "center", gap = 8,
+            mode and pill { id = "hero:mode", height = 32, icon = icons.fit,
+                            text = (mode:gsub("^%l", string.upper)) } or nil,
+            Spacer {}, dots },
+      Row { align = "center", gap = 8,
+            pill { id = "hero:name", icon = icons.image, text = name, max_width = math.max(80, main - 250) },
+            Spacer {},
+            pill { id = "hero:choose", icon = icons.wallpaper, text = main >= 420 and "Choose" or nil,
+                   background = style.primary, color = style.on_primary, on_click = open_picker } },
+    },
+  }
+
+  local cards = { gap = 12, align = "stretch" }
+  local n = #next_ones
+  local card_w = wide and side or math.floor((width - 12 * (n - 1)) / math.max(n, 1))
+  local card_h = wide and math.floor((height - 12 * (n - 1)) / math.max(n, 1)) or 120
+  for i, w in ipairs(next_ones) do
+    cards[#cards + 1] = Box {
+      id = "hero:next:" .. w.path, width = card_w, height = card_h, radius = style.round(23), clip = true,
+      background = style.container, cursor = "pointer",
+      hovered = { scale = 1.02 }, pressed = { scale = 0.95 }, animate = { scale = style.quick },
+      enter = { opacity = 0 },
+      on_click = function() set_wallpaper(w.path, mode) end,
+      Image { picture_of(w.path, "tile"), self = "stretch", fit = "cover", enter = { opacity = 0 },
+              animate = { opacity = style.soft } },
+      i == 1 and Column { self = "stretch", padding = 8, justify = "end", align = "start",
+                          pill { height = 28, icon = "skip_next", text = "Next" } } or nil,
+    }
+  end
+  if n == 0 then return hero end
+  if wide then return Row { gap = 12, align = "start", hero, Column(cards) } end
+  return Column { gap = 12, align = "start", hero, Row(cards) }
+end
+
+-- Cells into rows of cols.
+local function grid_of(cells, cols, gap)
+  local rows, row = { gap = gap, align = "start" }, nil
+  for i, cell in ipairs(cells) do
+    if (i - 1) % cols == 0 then row = { gap = gap, align = "stretch" }; rows[#rows + 1] = row end
+    row[#row + 1] = cell
+  end
+  for i, r in ipairs(rows) do rows[i] = Row(r) end
+  return Column(rows)
+end
+
+-- The main pane: how the next wallpaper comes in. The family as filter
+-- chips, its transitions as a grid (another each time first), the
+-- preview playing the chosen one, and the length.
+local function transition_pane()
+  local width = page_width()
+  local value = get("callia", "wallpaper", "transition", "random")
+  local family = transitions.family(value)
+  local one = transitions.by_name[value]
+  local length = tostring(get("callia", "wallpaper", "length", "own"))
+  local lengths = {}
+  for _, o in ipairs(transitions.lengths) do
+    lengths[o[1]] = o[2]
+    if tonumber(o[1]) and tonumber(o[1]) == tonumber(length) then length = o[1] end
+  end
+
+  local families = { { "random", "Any", "shuffle" }, { "subject", "Subject", "person" },
+                     { "simple", "Simple", "gradient" }, { "sand", "Sand", "grain" } }
+  local said
+  local hovered = transition_hover.value
+  if hovered and transitions.by_name[hovered] then
+    local t = transitions.by_name[hovered]
+    said = t.label .. ": " .. t.what
+  elseif hovered == "family" then
+    said = "Another " .. (family == "random" and "of any" or "of these") .. " each time"
+  else
+    local label = family == "random" and "Any, another each time"
+      or (one and (one.label .. " · " .. family:gsub("^%l", string.upper)))
+      or (family:gsub("^%l", string.upper) .. ", another each time")
+    said = label .. " · " .. (lengths[length] or (length .. " s"))
+  end
+
+  local chips = { gap = 8, align = "center" }
+  for _, f in ipairs(families) do
+    chips[#chips + 1] = ui.chip { f[2], id = "transition:family:" .. f[1], selected = family == f[1],
+                                  count = width >= 560 and transitions[f[1]] and #transitions[f[1]] or nil,
+                                  on_click = function() set("callia", "wallpaper", "transition", f[1]) end }
+  end
+
+  -- The preview beside the grid when there's room, else above it.
+  local inner = width - 40
+  local beside = inner >= 640
+  local preview_w = beside and math.floor(math.min(360, inner * 0.42)) or math.min(inner, 420)
+  local grid_w = beside and inner - preview_w - 16 or inner
+
+  local grid
+  if family ~= "random" then
+    local options = { { family, "Each time", "shuffle", "family" } }
+    for _, t in ipairs(transitions[family]) do options[#options + 1] = { t[1], t[2], t[3], t[1] } end
+    local gap = 8
+    local cols = ui.columns(#options, grid_w, 96, gap)
+    local cell_w = math.floor((grid_w - gap * (cols - 1)) / cols)
+    local cell_h = math.floor(math.max(64, math.min(80, cell_w * 0.6)))
+    local cells = {}
+    for _, o in ipairs(options) do
+      local chosen = (o[1] == value)
+      cells[#cells + 1] = Column {
+        id = "transition:option:" .. o[1], width = cell_w, height = cell_h, radius = style.round(17),
+        padding = { 10, 8 }, gap = 4, align = "center", justify = "center", cursor = "pointer",
+        background = chosen and style.secondary_container or style.container_high,
+        ring = chosen and 2.5 or 0,
+        hovered = { background = style.hover(chosen and style.secondary_container or style.container_high,
+                                             chosen and style.on_secondary_container or style.on_surface) },
+        pressed = style.squeeze(17), animate = { background = style.soft, ring = style.soft, scale = style.quick, radius = style.quick },
+        on_hover = function(inside)
+          if inside then transition_hover.value = o[4]
+          elseif transition_hover.value == o[4] then transition_hover.value = nil end
+        end,
+        on_click = function() set("callia", "wallpaper", "transition", o[1]) end,
+        Icon { o[3], size = 22, fill = chosen and 1 or 0, animate = { fill = style.soft },
+               color = chosen and style.on_secondary_container or style.on_surface },
+        ui.text(o[2], { size = 12, weight = "semibold", max_width = cell_w - 16, wrap = true, max_lines = 1,
+                        color = chosen and style.on_secondary_container or style.on_surface }),
+      }
+    end
+    grid = grid_of(cells, cols, gap)
+  else
+    grid = Column { width = grid_w, gap = 6, padding = { 8, 4 },
+      ui.text("Any of the " .. (#transitions.subject + #transitions.simple + #transitions.sand)
+              .. " transitions, another each time.", { size = 14, color = style.on_surface, max_width = grid_w, wrap = true }),
+      ui.text("Pick a family above to choose one, or to keep to one kind.",
+              { size = 13, color = style.on_variant, max_width = grid_w, wrap = true }) }
+  end
+
+  local body = beside and Row { gap = 16, align = "start", grid, transition_preview(preview_w) }
+    or Column { gap = 16, align = "center", transition_preview(preview_w), grid }
+
+  return ui.pane {
+    id = "transition-pane", title = "Changing it", icon = icons.transition,
+    shape = family == "random" and "cookie9" or family == "subject" and "flower"
+      or family == "sand" and "soft_burst" or "clover4",
+    subtitle = said,
+    Row { gap = 8, align = "center", chips },
+    body,
+    (inner >= 520 and Row or Column) { align = inner >= 520 and "center" or "start", gap = 12,
+          ui.text("Length", { size = 14, weight = "semibold", color = style.on_surface }),
+          inner >= 520 and Spacer {} or nil,
+          ui.segmented { id = "transition:length", value = length, options = transitions.lengths, small = true,
+                         on_change = function(v) set("callia", "wallpaper", "length", v) end } },
+  }
+end
+
+-- The picker's style: four cards, each saying how Super+W lays them out.
+local picker_styles = {
+  { "accordion", "Accordion", "view_week", "Each a strip, the chosen open in the middle" },
+  { "wall", "Wall", "view_quilt", "Rows of tiles at their own shapes; for big folders" },
+  { "depth", "Depth", "stacks", "A stack into the screen, the chosen in front" },
+  { "sand", "Sand", "grain", "One large card, changing in sand" },
+}
+local function picker_pane()
+  local width = page_width() - 40
+  local chosen_style = get("callia", "wallpapers", "style", "accordion")
+  local gap = 8
+  local cols = ui.columns(#picker_styles, width, 160, gap)
+  local cell_w = math.floor((width - gap * (cols - 1)) / cols)
+  local cells = {}
+  for _, p in ipairs(picker_styles) do
+    local on = p[1] == chosen_style
+    local ink = on and style.on_secondary_container or style.on_surface
+    cells[#cells + 1] = Column {
+      id = "picker:" .. p[1], width = cell_w, radius = style.round(23), padding = 16, gap = 10, cursor = "pointer",
+      background = on and style.secondary_container or style.container_high, ring = on and 2.5 or 0,
+      hovered = { background = style.hover(on and style.secondary_container or style.container_high, ink) },
+      pressed = style.squeeze(23), animate = { background = style.soft, ring = style.soft, scale = style.quick, radius = style.quick },
+      on_click = function() set("callia", "wallpapers", "style", p[1]) end,
+      Box { width = 40, height = 40, shape = on and "cookie9" or "circle", justify = "center", align = "center",
+            background = on and style.primary or style.container, animate = { shape = style.morph, background = style.soft },
+            Icon { p[3], size = 20, color = on and style.on_primary or style.on_surface } },
+      ui.text(p[2], { size = 16, weight = "bold", round = 100, color = ink }),
+      ui.text(p[4], { size = 12, color = on and ink or style.on_variant, max_width = cell_w - 32, wrap = true, max_lines = 2 }),
+    }
+  end
+  return ui.pane {
+    id = "picker-pane", title = "The picker", icon = "grid_view", shape = "clover4",
+    subtitle = (function() for _, p in ipairs(picker_styles) do if p[1] == chosen_style then return p[2] .. " · Super+W" end end return "Super+W" end)(),
+    grid_of(cells, cols, gap),
   }
 end
 
 local function wallpaper_page()
   return {
-    ui.section { "Wallpaper", icon = "wallpaper",
-      function()
-        local current = selection()
-        local name = current and current.path and current.path:match("([^/]+)$")
-        return ui.row {
-          id = "choose", title = "Wallpaper", leading = icons.image,
-          subtitle = (name and name .. ". " or "") .. "The colours follow it (Super+W)",
-          -- Choose opens the picker; the chevron, the rest.
-          trailing = ui.split_button {
-            "Choose", id = "choose:split", icon = icons.wallpaper, open = wallpaper_menu,
-            on_click = function() exec.run("callia msg wallpapers show") end,
-            items = {
-              { "Draw it again", icon = icons.reset, on_click = function() exec.run("wall --reload") end },
-              { "Open its folder", icon = icons.folder, disabled = not (current and current.path),
-                on_click = function()
-                  exec.run("xdg-open " .. quote(current.path:match("^(.*)/[^/]*$") or current.path))
-                end },
-            },
-          },
-        }
-      end,
+    wallpaper_hero,
+    transition_pane,
+    picker_pane,
+    ui.section { "More", icon = "tune",
       function()
         local current = selection()
         if not current or not current.path or current.path == "" then return nil end
@@ -832,47 +1080,10 @@ local function wallpaper_page()
           subtitle = "How it meets the screen",
           trailing = ui.segmented {
             id = "mode:choice", value = current.mode, options = modes,
-            on_change = function(v) exec.run("wall --set " .. quote(current.path) .. " --mode " .. v) end,
+            on_change = function(v) set_wallpaper(current.path, v) end,
           },
         }
       end,
-      choice_row { id = "transition", title = "Changing it", icon = icons.transition,
-                   info = "How one wallpaper becomes the next when both fill the screen. The ones from the subject start from the new wallpaper's subject (cut out by rembg when it's installed, or the middle) and play in phases over about three seconds. The simple ones use the two pictures alone and take about a second. Sand turns the picture into grains that fly into a shape and land as the new one, over about three seconds. Any, or a family, takes another each time; the next row picks one.",
-                   subtitle = "How the next one comes in",
-                   options = { { "random", "Any" }, { "subject", "Subject" }, { "simple", "Simple" }, { "sand", "Sand" } },
-                   value = function() return transitions.family(get("callia", "wallpaper", "transition", "random")) end,
-                   set = function(v) set("callia", "wallpaper", "transition", v) end },
-      function()
-        local value = get("callia", "wallpaper", "transition", "random")
-        local family = transitions.family(value)
-        if family == "random" then return nil end
-        local one = transitions.by_name[value]
-        local items = { { "Another each time", icon = "shuffle", selected = not one,
-                          on_click = function() set("callia", "wallpaper", "transition", family) end }, "-" }
-        for _, t in ipairs(transitions[family]) do
-          items[#items + 1] = { t[2], icon = t[3], selected = one and one.name == t[1],
-                                trailing = string.format("%.1f s", t[4]),
-                                on_click = function() set("callia", "wallpaper", "transition", t[1]) end }
-        end
-        return ui.row {
-          id = "transition-one", title = "Which one", leading = one and one.icon or "shuffle",
-          subtitle = one and (one.label .. ": " .. one.what) or "Another of them each time",
-          trailing = ui.split_button { one and one.label or "Any of them", id = "transition-one:split",
-                                       open = transition_menu, menu_width = 240, items = items,
-                                       on_click = function() transition_menu.value = not transition_menu.value end },
-        }
-      end,
-      choice_row { id = "transition-length", title = "Length", icon = "timer",
-                   info = "How long the change plays. Its own: each as it was made (the subject's about three seconds, the simple ones about one). A number: every one that long, faster or slower but the same steps.",
-                   subtitle = "How long the change takes",
-                   options = transitions.lengths,
-                   value = function()
-                     local v = tostring(get("callia", "wallpaper", "length", "own"))
-                     for _, o in ipairs(transitions.lengths) do if tonumber(o[1]) and tonumber(o[1]) == tonumber(v) then return o[1] end end
-                     return v
-                   end,
-                   set = function(v) set("callia", "wallpaper", "length", v) end },
-      transition_preview,
       field_row { id = "background", title = "Background", icon = icons.colour, width = 120,
                   subtitle = "Around a fitted or centred one, as #353535",
                   value = function() return get("wall", "wallpaper", "background", "#353535") end,
@@ -881,14 +1092,6 @@ local function wallpaper_page()
                     set("wall", "wallpaper", "background", text)
                     exec.run("wall --reload")
                   end },
-    },
-    ui.section { "Picker", icon = "folder",
-      choice_row { id = "picker-style", title = "Style", icon = "grid_view",
-                   info = "Accordion: every wallpaper a thin strip, the chosen one open as a card in the middle. Wall: all of them as tiles in rows, each at its own shape, scrolling down; better for a big folder. Depth: a stack going back into the screen, the chosen one large in front. Sand: one large card over a strip of the rest, changing to the next in sand. The buttons at the end of the picker's header switch it too.",
-                   subtitle = "How Super+W shows them",
-                   options = { { "accordion", "Accordion" }, { "wall", "Wall" }, { "depth", "Depth" }, { "sand", "Sand" } },
-                   value = function() return get("callia", "wallpapers", "style", "accordion") end,
-                   set = function(v) set("callia", "wallpapers", "style", v) end },
       field_row { id = "folders", title = "Folders", icon = icons.folder, width = 280,
                   subtitle = "Where the picker looks; commas between them",
                   value = function() return get("wall", "browser", "directories", "~/Pictures/Wallpapers") end,
@@ -903,6 +1106,21 @@ local function wallpaper_page()
                      set("wall", "browser", "recursive", tostring(on))
                      exec.run("callia msg wallpapers rescan")
                    end },
+      function()
+        local current = selection()
+        return ui.row {
+          id = "more-actions", title = "Draw it again", leading = icons.reset,
+          subtitle = "Read the picture and its colours again",
+          trailing = Row { gap = 8,
+            ui.button { "Open its folder", kind = "text", size = "small", icon = icons.folder,
+                        disabled = not (current and current.path and current.path ~= ""),
+                        on_click = function()
+                          exec.run("xdg-open " .. quote(current.path:match("^(.*)/[^/]*$") or current.path))
+                        end },
+            ui.button { "Draw again", kind = "tonal", size = "small",
+                        on_click = function() exec.run("wall --reload") end } },
+        }
+      end,
     },
   }
 end
