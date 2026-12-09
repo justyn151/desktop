@@ -28,6 +28,7 @@
 --   ui.empty { icon, title, text, action }           what shows where there's nothing
 --   ui.pane { title, subtitle, icon, shape, trailing, ...children }   a page's main control on a slab, its header saying the value
 --   ui.columns(n, width, min, gap)                   columns for n cells of at least min, balanced over the rows
+--   ui.feature { title, summary, icon, shape, on, on_change, width, footer }   a feature as a tile: on fills it and morphs its icon
 --   ui.rail { items = { { value, icon, "Label", badge } }, value, on_change, top }
 --   ui.nav_bar { items, value, on_change }           the rail as a row, at a narrow window's foot
 --   ui.roll { "12:45", id, font, size, weight, stretch, round, color, direction }   numbers that roll
@@ -1153,6 +1154,41 @@ function ui.pane(t)
   }
   for i = 1, #t do column[#column + 1] = t[i] end
   return Column(column)
+end
+
+-- A feature as a tile rather than a switch row: off on a container with
+-- the icon in a circle, on in the primary container with the icon in its
+-- own shape on the primary. The summary says the live state; footer (a
+-- widget) goes under it. A click anywhere toggles it.
+function ui.feature(t)
+  local on = t.on
+  local ink = on and style.on_primary_container or style.on_surface
+  local background = on and style.primary_container or style.container
+  return Column {
+    id = t.id, width = t.width, height = t.height or 180, padding = { 18, 18, 18, 20 }, gap = 6,
+    radius = style.round(32), cursor = "pointer", background = background,
+    hovered = { background = style.hover(background, ink) }, pressed = style.squeeze(32, 0.98),
+    animate = { background = style.soft, scale = style.quick, radius = style.quick },
+    on_click = function() if t.on_change then t.on_change(not on) end end,
+    Row {
+      align = "center",
+      Box { width = 48, height = 48, shape = on and (t.shape or "cookie12") or "circle",
+            justify = "center", align = "center",
+            background = on and style.primary or style.secondary_container,
+            animate = { shape = style.morph, background = style.soft },
+            Icon { t.icon, size = 24, fill = on and 1 or 0, animate = { fill = style.soft },
+                   color = on and style.on_primary or style.on_secondary_container } },
+      Spacer {},
+      ui.switch { id = t.id and (t.id .. ":switch"), on = on, on_change = t.on_change },
+    },
+    Spacer {},
+    ui.text(t.title, { size = 18, weight = "bold", round = 100, color = ink }),
+    -- Two lines kept for the summary, so tiles in a row keep their titles level.
+    Column { height = 36, align = "start",
+             ui.text(t.summary or "", { size = 13, color = ink, opacity = 0.8, wrap = true, max_lines = 2,
+                                        max_width = t.width and (t.width - 38) or nil }) },
+    t.footer,
+  }
 end
 
 -- Columns for n cells at least min wide in width: as many as fit, then

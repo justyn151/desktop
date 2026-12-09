@@ -24,6 +24,7 @@ local function xdg(variable, fallback)
 end
 local config_home = xdg("XDG_CONFIG_HOME", ".config")
 local state_home = xdg("XDG_STATE_HOME", ".local/state")
+local cache_home = xdg("XDG_CACHE_HOME", ".cache")
 
 local paths = {
   callia = conf.path,
@@ -32,6 +33,7 @@ local paths = {
   shot = config_home .. "/shot/shot.conf",
   dnd = state_home .. "/callia/notifications",       -- Do not disturb, as callia keeps it.
   selection = state_home .. "/wall/selection",      -- The wallpaper and its mode, as wall keeps them.
+  colors = cache_home .. "/wall/colors.conf",       -- The palette wall made: its seed and variant.
 }
 
 -- Each file as a state: a binding that reads one builds again when it changes.
@@ -152,6 +154,17 @@ end
 -- The page's width: the window's less the sidebar and the page's margins.
 -- Pages lay themselves out by it, so they rebuild on a resize.
 local function page_width() return math.max(360, (screen.width or 880) - 288) end
+
+-- Cells into rows of cols.
+local function grid_of(cells, cols, gap)
+  local rows, row = { gap = gap, align = "start" }, nil
+  for i, cell in ipairs(cells) do
+    if (i - 1) % cols == 0 then row = { gap = gap, align = "stretch" }; rows[#rows + 1] = row end
+    row[#row + 1] = cell
+  end
+  for i, r in ipairs(rows) do rows[i] = Row(r) end
+  return Column(rows)
+end
 
 -- A row with a text field, written on Enter.
 local function field_row(t)
@@ -301,34 +314,174 @@ local function font_row(t)
   }
 end
 
+-- Appearance: the colours lead, as a pane whose preview tries on the
+-- variant under the pointer; frosted glass and reduced motion are tiles;
+-- the rest are rows.
+
+local variants = {
+  { "tonal_spot", "Tonal spot", "The wallpaper's colour, calmed" },
+  { "vibrant", "Vibrant", "The colour at full strength" },
+  { "expressive", "Expressive", "Hues turned from the wallpaper's for contrast" },
+  { "neutral", "Neutral", "Nearly grey, a hint of the colour" },
+  { "monochrome", "Monochrome", "Greys only" },
+}
+local variant_named = {}
+for _, v in ipairs(variants) do variant_named[v[1]] = v end
+local variant_hover = state(nil)
+
+local function current_variant()
+  return get("wall", "colors", "variant", get("colors", "scheme", "variant", "tonal_spot"))
+end
+
+-- A small window drawn in scheme s: what a variant looks like on the
+-- desktop, before it's chosen.
+local function scheme_preview(s, width, height)
+  local function dot(c) return Box { width = 10, height = 10, shape = "circle", background = c } end
+  return Column {
+    id = "scheme-preview", width = width, height = height, radius = style.round(23), clip = true, padding = 14, gap = 10,
+    background = s.surface, animate = { background = style.soft }, align = "stretch",
+    Row { height = 30, radius = style.round(15), padding = { 0, 12 }, gap = 6, align = "center",
+          background = s.surface_container, animate = { background = style.soft },
+          dot(s.primary), dot(s.on_surface_variant), dot(s.on_surface_variant), Spacer {},
+          Text { "12:40", font = style.font .. ":bold", size = 12, color = s.on_surface } },
+    Row { grow = 1, gap = 10, align = "stretch",
+      Column { grow = 1, width = 0, radius = style.round(17), padding = 12, gap = 8,
+               background = s.surface_container_high, animate = { background = style.soft },
+               Text { "Good evening", font = style.font .. ":bold", size = 15, color = s.on_surface },
+               Text { "Three notifications", font = style.font, size = 12, color = s.on_surface_variant },
+               Spacer {},
+               Row { gap = 6, align = "center",
+                     Box { height = 28, radius = style.round(14), padding = { 0, 12 }, justify = "center", align = "center",
+                           background = s.primary, animate = { background = style.soft },
+                           Text { "Open", font = style.font .. ":semibold", size = 12, color = s.on_primary } },
+                     Box { height = 28, radius = style.round(14), padding = { 0, 12 }, justify = "center", align = "center",
+                           background = s.secondary_container, animate = { background = style.soft },
+                           Text { "Later", font = style.font .. ":semibold", size = 12, color = s.on_secondary_container } } } },
+      Column { width = math.floor(width * 0.3), gap = 10, align = "stretch",
+               Box { grow = 1, radius = style.round(17), justify = "center", align = "center",
+                     background = s.tertiary_container, animate = { background = style.soft },
+                     Icon { "music_note", size = 22, color = s.on_tertiary_container } },
+               Box { grow = 1, radius = style.round(17), justify = "center", align = "center",
+                     background = s.primary_container, animate = { background = style.soft },
+                     Icon { "wifi", size = 22, color = s.on_primary_container } } },
+    },
+  }
+end
+
+local function mode_control(width)
+  return ui.segmented {
+    id = "mode:choice", value = get("callia", "style", "mode", "dark"),
+    options = { { "dark", "Dark", "dark_mode" }, { "light", "Light", "light_mode" }, { "auto", "Auto", "brightness_auto" } },
+    on_change = function(v) set("callia", "style", "mode", v) end,
+  }
+end
+
+local function colours_pane()
+  local width = page_width()
+  local inner = width - 40
+  local chosen = current_variant()
+  local shown = variant_hover.value or chosen
+  local seed = get("colors", "scheme", "seed", theme.accent)
+  local mode = get("callia", "style", "mode", "dark")
+  local said
+  if variant_hover.value and variant_named[variant_hover.value] then
+    local v = variant_named[variant_hover.value]
+    said = v[2] .. ": " .. v[3]
+  else
+    local v = variant_named[chosen] or variants[1]
+    said = v[2] .. " · from your wallpaper · "
+      .. (mode == "auto" and ("light from " .. theme.light_at .. " to " .. theme.dark_at .. ", " .. theme.mode .. " now")
+          or theme.mode)
+  end
+
+  local beside = inner >= 600
+  local preview_w = beside and math.floor(math.min(340, inner * 0.45)) or inner
+  local grid_w = beside and inner - preview_w - 16 or inner
+  local gap = 8
+  local cols = ui.columns(#variants, grid_w, 120, gap)
+  local cell_w = math.floor((grid_w - gap * (cols - 1)) / cols)
+  local cells = {}
+  for _, v in ipairs(variants) do
+    local s = callia.scheme(seed, theme.dark, v[1])
+    local on = v[1] == chosen
+    local ink = on and style.on_secondary_container or style.on_surface
+    local swatch = { gap = 4 }
+    for _, role in ipairs { "primary", "secondary", "tertiary", "primary_container" } do
+      swatch[#swatch + 1] = Box { width = 18, height = 18, shape = "circle", background = s[role] }
+    end
+    cells[#cells + 1] = Column {
+      id = "variant:" .. v[1], width = cell_w, height = 76, radius = style.round(17), padding = { 12, 12 }, gap = 8,
+      justify = "center", cursor = "pointer",
+      background = on and style.secondary_container or style.container_high, ring = on and 2.5 or 0,
+      hovered = { background = style.hover(on and style.secondary_container or style.container_high, ink) },
+      pressed = style.squeeze(17), animate = { background = style.soft, ring = style.soft, scale = style.quick, radius = style.quick },
+      on_hover = function(inside)
+        if inside then variant_hover.value = v[1]
+        elseif variant_hover.value == v[1] then variant_hover.value = nil end
+      end,
+      on_click = function()
+        set("wall", "colors", "variant", v[1])
+        exec.run("wall --reload")
+      end,
+      Row(swatch),
+      ui.text(v[2], { size = 13, weight = "semibold", color = ink }),
+    }
+  end
+  local preview = scheme_preview(callia.scheme(seed, theme.dark, shown), preview_w, beside and 200 or 180)
+  local grid = grid_of(cells, cols, gap)
+  local narrow_header = inner < 560
+  return ui.pane {
+    id = "colours-pane", title = "Colours", icon = icons.appearance,
+    shape = theme.dark and "cookie9" or "sunny", subtitle = said,
+    trailing = not narrow_header and mode_control() or nil,
+    narrow_header and mode_control() or nil,
+    beside and Row { gap = 16, align = "start", preview, grid } or Column { gap = 16, align = "stretch", preview, grid },
+  }
+end
+
+local function percent_of(v) return math.floor(v * 100 + 0.5) .. "%" end
+
+local function feature_tiles()
+  local width = page_width()
+  local gap = 12
+  local cols = width >= 2 * 300 + gap and 2 or 1
+  local tile_w = math.floor((width - gap * (cols - 1)) / cols)
+  local reduced = get("callia", "style", "reduced_motion", false)
+  reduced = reduced == true or reduced == "true"
+  local cells = {
+    ui.feature { id = "feature:glass", width = tile_w, title = "Frosted glass", icon = icons.glass, shape = "flower",
+                 on = theme.glass,
+                 summary = theme.glass and ("Tint " .. percent_of(theme.tint) .. " · blur " .. percent_of(theme.blur)
+                                            .. " · of the wallpaper behind the bar and panels")
+                   or "The bar and panels solid; on, they show the wallpaper behind them, blurred",
+                 on_change = function(on) set("callia", "style", "glass", tostring(on)) end },
+    ui.feature { id = "feature:reduced", width = tile_w, title = "Reduced motion", icon = icons.motion, shape = "soft_burst",
+                 on = reduced,
+                 summary = reduced and "Things fade instead of moving; no waves, no springs"
+                   or "Off: panels grow, selections travel, shapes morph",
+                 on_change = function(on) set("callia", "style", "reduced_motion", tostring(on)) end },
+  }
+  return grid_of(cells, cols, gap)
+end
+
 local function appearance()
+  -- The glass's own rows, made once and shown while it's on.
+  local tint = style_slider { id = "tint", bubble = percent, title = "Tint", icon = icons.tint, low = 0, high = 1,
+                              describe = function(v)
+                                return percent(v) .. (v < 0.2 and ", very clear" or v > 0.7 and ", nearly solid" or "")
+                              end }
+  local blur = style_slider { id = "blur", bubble = percent, title = "Blur", icon = icons.blur, low = 0, high = 1,
+                              describe = function(v)
+                                return percent(v) .. (v < 0.1 and ", nearly sharp" or v > 0.75 and ", only colour shows" or "")
+                              end }
   return {
-    ui.section { "Look", icon = "palette",
-      choice_row { id = "mode", title = "Mode", icon = icons.mode,
-                   subtitle = function()
-                     local mode = get("callia", "style", "mode", "dark")
-                     if mode ~= "auto" then return "Apps that follow the system's preference follow it too" end
-                     local sun = get("callia", "style", "light", "") == "" and get("callia", "style", "dark", "") == ""
-                     return "Light from " .. theme.light_at .. " to " .. theme.dark_at
-                       .. (sun and " (sunrise and sunset here)" or "") .. ", " .. theme.mode .. " now"
-                   end,
-                   options = { { "dark", "Dark" }, { "light", "Light" }, { "auto", "Auto" } },
-                   value = function() return get("callia", "style", "mode", "dark") end,
-                   set = function(v) set("callia", "style", "mode", v) end },
-      switch_row { id = "glass", title = "Frosted glass", info = "The blur is of the wallpaper callia draws, not of the windows behind; Panel opacity sets how much of it shows.", icon = icons.glass,
-                   subtitle = "The bar shows the wallpaper behind it, blurred",
-                   on = function() return theme.glass end,
-                   set = function(on) set("callia", "style", "glass", tostring(on)) end },
-      style_slider { id = "tint", bubble = percent, title = "Glass tint", icon = icons.tint, low = 0, high = 1,
-                     describe = function(v)
-                       if not theme.glass then return percent(v) .. ", used when frosted glass is on" end
-                       return percent(v) .. (v < 0.2 and ", very clear" or v > 0.7 and ", nearly solid" or "")
-                     end },
-      style_slider { id = "blur", bubble = percent, title = "Glass blur", icon = icons.blur, low = 0, high = 1,
-                     describe = function(v)
-                       if not theme.glass then return percent(v) .. ", used when frosted glass is on" end
-                       return percent(v) .. (v < 0.1 and ", nearly sharp" or v > 0.75 and ", only colour shows" or "")
-                     end },
+    colours_pane,
+    feature_tiles,
+    function()
+      if not theme.glass then return nil end
+      return ui.section { "Glass", icon = "blur_on", tint, blur }
+    end,
+    ui.section { "Surfaces", icon = "layers",
       style_slider { id = "opacity", bubble = percent, title = "Panel opacity", icon = icons.opacity, low = 0.5, high = 1,
                      describe = function(v) return percent(v) .. " for panels, cards, the launcher and the OSD" end },
       style_slider { id = "roundness", title = "Corners", icon = icons.corners, low = 0, high = 2, step = 0.05,
@@ -915,17 +1068,6 @@ local function wallpaper_hero()
   if n == 0 then return hero end
   if wide then return Row { gap = 12, align = "start", hero, Column(cards) } end
   return Column { gap = 12, align = "start", hero, Row(cards) }
-end
-
--- Cells into rows of cols.
-local function grid_of(cells, cols, gap)
-  local rows, row = { gap = gap, align = "start" }, nil
-  for i, cell in ipairs(cells) do
-    if (i - 1) % cols == 0 then row = { gap = gap, align = "stretch" }; rows[#rows + 1] = row end
-    row[#row + 1] = cell
-  end
-  for i, r in ipairs(rows) do rows[i] = Row(r) end
-  return Column(rows)
 end
 
 -- The main pane: how the next wallpaper comes in. The family as filter

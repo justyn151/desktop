@@ -358,8 +358,12 @@ return Window {
 callia ships one app so far, **Settings** (`callia app settings`, or
 "Settings" in the launcher), a page for each part of the desktop:
 
-- **Appearance:** frosted glass, its tint and blur, panel opacity, corners,
-  the fonts, animations and their speed (`callia.conf`).
+- **Appearance:** the colours as the page's pane (dark, light or auto;
+  the scheme's variant, tonal spot, vibrant, expressive, neutral or
+  monochrome, from wall.conf, each with its colours, and a small window
+  drawn in the one under the pointer to try it on), frosted glass and
+  reduced motion as tiles, the glass's tint and blur while it's on, panel
+  opacity, corners and the fonts (`callia.conf`).
 - **Bar and dock:** the bar's style (floating, island, latch), its edge,
   what's in each section and which modules share a capsule, its sizes and
   background, workspace numbers, the clock's hours and seconds; the dock
