@@ -1,11 +1,16 @@
 /* xprobe: an X11 client for livia's checks, through XWayland. It prints what
    it sees, a line each, "NAME EVENT ...":
 
-   xprobe NAME W H [nodeco] [menu]
+   xprobe NAME W H [nodeco] [menu] [fullscreen]
      A window titled and classed NAME, W by H. nodeco asks for no
      decorations (Motif hints), as Steam and games do. menu opens an
      override-redirect window, 120 by 80, at the pointer on each left click,
-     printed as "NAME-menu ..."; a click on the menu closes it.
+     printed as "NAME-menu ..."; a click on the menu closes it. fullscreen
+     maps it fullscreen (_NET_WM_STATE), as games do.
+
+   Lines on its input, as a game changing modes: "windowed W H" asks for W
+   by H, then to leave fullscreen; "fullscreen" asks for it; "remap W H"
+   unmaps, takes fullscreen off its state, sizes itself and maps again.
 
    Prints: mapped, configure X Y W H (root coordinates of the window's
    inside), focus, unfocus, pointer (entered), key CODE, button N X Y,
@@ -15,7 +20,9 @@
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <poll.h>
 #include <string.h>
+#include <unistd.h>
 #include <xcb/xcb.h>
 
 static xcb_connection_t *c;
@@ -71,6 +78,42 @@ static void report_geometry(xcb_window_t from)
     free(t);
 }
 
+static xcb_atom_t net_wm_state, state_fullscreen;
+
+/* _NET_WM_STATE's fullscreen, asked of the window manager while mapped. */
+static void ask_fullscreen(xcb_screen_t *screen, bool on)
+{
+    xcb_client_message_event_t message = {
+        .response_type = XCB_CLIENT_MESSAGE, .format = 32, .window = window, .type = net_wm_state,
+        .data.data32 = {on ? 1 : 0, state_fullscreen, 0, 1, 0},
+    };
+    xcb_send_event(c, 0, screen->root,
+                   XCB_EVENT_MASK_SUBSTRUCTURE_REDIRECT | XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY, (const char *)&message);
+}
+
+static void resize(int w, int h)
+{
+    uint32_t size[] = {(uint32_t)w, (uint32_t)h};
+    xcb_configure_window(c, window, XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT, size);
+}
+
+static void command(xcb_screen_t *screen, const char *line)
+{
+    int w, h;
+    if (sscanf(line, "windowed %d %d", &w, &h) == 2) {
+        resize(w, h);
+        ask_fullscreen(screen, false);
+    } else if (strncmp(line, "fullscreen", 10) == 0) {
+        ask_fullscreen(screen, true);
+    } else if (sscanf(line, "remap %d %d", &w, &h) == 2) {
+        xcb_unmap_window(c, window);
+        xcb_delete_property(c, window, net_wm_state);
+        resize(w, h);
+        xcb_map_window(c, window);
+    }
+    xcb_flush(c);
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 4) {
@@ -78,10 +121,11 @@ int main(int argc, char **argv)
         return 2;
     }
     name = argv[1];
-    bool nodeco = false, with_menu = false;
+    bool nodeco = false, with_menu = false, fullscreen = false;
     for (int i = 4; i < argc; ++i) {
         nodeco |= strcmp(argv[i], "nodeco") == 0;
         with_menu |= strcmp(argv[i], "menu") == 0;
+        fullscreen |= strcmp(argv[i], "fullscreen") == 0;
     }
     c = xcb_connect(NULL, NULL);
     if (xcb_connection_has_error(c)) {
@@ -104,12 +148,45 @@ int main(int argc, char **argv)
         uint32_t hints[5] = {2, 0, 0, 0, 0}; /* Decorations given, none. */
         xcb_change_property(c, XCB_PROP_MODE_REPLACE, window, motif, motif, 32, 5, hints);
     }
+    net_wm_state = atom("_NET_WM_STATE"), state_fullscreen = atom("_NET_WM_STATE_FULLSCREEN");
+    if (fullscreen)
+        xcb_change_property(c, XCB_PROP_MODE_REPLACE, window, net_wm_state, XCB_ATOM_ATOM, 32, 1, &state_fullscreen);
     xcb_map_window(c, window);
     xcb_flush(c);
 
     int last[4] = {-1, -1, -1, -1};
-    xcb_generic_event_t *event;
-    while ((event = xcb_wait_for_event(c))) {
+    char line[256];
+    size_t used = 0;
+    struct pollfd fds[2] = {{xcb_get_file_descriptor(c), POLLIN, 0}, {STDIN_FILENO, POLLIN, 0}};
+    for (;;) {
+        xcb_generic_event_t *event = xcb_poll_for_event(c);
+        if (!event) {
+            if (xcb_connection_has_error(c))
+                break;
+            if (poll(fds, 2, -1) < 0)
+                break;
+            if (fds[1].revents & POLLIN) {
+                ssize_t n = read(STDIN_FILENO, line + used, sizeof line - 1 - used);
+                if (n <= 0) {
+                    fds[1].fd = -1; /* No more input: events only. */
+                    continue;
+                }
+                used += (size_t)n;
+                line[used] = 0;
+                char *end;
+                while ((end = strchr(line, '\n'))) {
+                    *end = 0;
+                    command(screen, line);
+                    used -= (size_t)(end + 1 - line);
+                    memmove(line, end + 1, used + 1);
+                }
+                if (used == sizeof line - 1)
+                    used = 0;
+            } else if (fds[1].revents & (POLLHUP | POLLERR)) {
+                fds[1].fd = -1;
+            }
+            continue;
+        }
         switch (event->response_type & 0x7f) {
         case XCB_MAP_NOTIFY: {
             xcb_map_notify_event_t *e = (void *)event;

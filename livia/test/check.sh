@@ -706,6 +706,46 @@ check "XB has the focus back" "$D/XB.log" "XB focus"
 send "move 640 360"; send "click right"
 send "key super+q"
 check "XB closes too" "$D/XB.log" "XB close"
+
+# A game: mapped fullscreen, going windowed and back as its settings do.
+mkfifo "$D/XF.in"
+"$XPROBE" XF 800 600 nodeco fullscreen < "$D/XF.in" > "$D/XF.log" 2>&1 &
+pids="$pids $!"
+exec 4> "$D/XF.in"
+check "a game mapped fullscreen gets all of the output" "$D/XF.log" "XF configure 0 0 $W $H"
+check "and the focus" "$D/XF.log" "XF focus"
+# Another window focused (Alt+Tab, or one opening) shows over it.
+"$XPROBE" XG 300 200 nodeco > "$D/XG.log" 2>&1 &
+pids="$pids $!"
+check "a window opening over a fullscreen game is focused" "$D/XG.log" "XG focus"
+m=$(mark "$D/XG.log")
+send "move $cx $cy"; send "click left"
+check_since "and shown over it: the click is its" "$D/XG.log" "$m" "XG button"
+send "key super+q"
+check "it closes" "$D/XG.log" "XG close"
+check "the game has the focus back" "$D/XF.log" "XF focus"
+m=$(mark "$D/XF.log")
+send "move 1 1"; send "move $cx $cy"; send "click left"
+check_since "and is over everything again" "$D/XF.log" "$m" "XF button"
+# Its size asked for while fullscreen, then leaving it: that size.
+m=$(mark "$D/XF.log")
+echo "windowed 640 480" >&4
+check_since "windowed: the size it asked for while fullscreen" "$D/XF.log" "$m" "XF configure [0-9]* [0-9]* 640 480"
+m=$(mark "$D/XF.log")
+echo "fullscreen" >&4
+check_since "fullscreen again" "$D/XF.log" "$m" "XF configure 0 0 $W $H"
+# Unmapped, sized and mapped again windowed: its own size, not its last place.
+m=$(mark "$D/XF.log")
+echo "remap 500 400" >&4
+check_since "mapped again windowed" "$D/XF.log" "$m" "XF mapped"
+sleep 0.5
+grep "XF configure" "$D/XF.log" | tail -n 1 | grep -q " 500 400$" &&
+    pass "at the size it gave itself, not its last place's" ||
+    fail "at the size it gave itself, not its last place's ($D/XF.log: $(grep "XF configure" "$D/XF.log" | tail -n 1))"
+exec 4>&-
+send "move $cx $cy"; send "click left"
+send "key super+q"
+check "the game closes" "$D/XF.log" "XF close"
 fi
 
 # Games: the pointer locked, its motion as it is.

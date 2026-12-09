@@ -142,6 +142,7 @@ struct window {
     uint32_t snap;
     uint32_t tags;
     bool placed; /* Its box came from the remembered places. */
+    bool mapped_before; /* X11: mapped again (a game changing modes), it keeps the size it chose. */
     bool no_title_bar; /* A rule's title_bar = false. */
     bool minimized;
     unsigned minimized_order; /* Higher for the more recently minimized. */

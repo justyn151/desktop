@@ -152,16 +152,25 @@ static void window_layout_or(struct window *window);
 
 static bool keep_stack; /* Focus following the pointer raises nothing. */
 
-/* Raise it, activate it and give it the keyboard; NULL takes focus away. */
+static struct wlr_output *window_output(const struct window *window);
+static void window_restack(struct window *window);
+
+/* Raise it, activate it and give it the keyboard; NULL takes focus away. A
+   fullscreen window goes under the one focused after it (Alt+Tab out of a
+   game), and back over everything when it's focused again. */
 void window_focus(struct window *window)
 {
     struct window *previous = window_focused();
     if (window) {
-        if (!keep_stack)
-            wlr_scene_node_raise_to_top(&window->tree->node);
         wl_list_remove(&window->link);
         wl_list_insert(&livia.windows, &window->link);
     }
+    struct window *other;
+    wl_list_for_each(other, &livia.windows, link)
+        if (other->mapped && other->fullscreen)
+            window_restack(other);
+    if (window && !keep_stack)
+        wlr_scene_node_raise_to_top(&window->tree->node);
     livia.focused = window;
     if (previous != window) {
         workspaces_changed();
@@ -326,12 +335,31 @@ void window_position(struct window *window)
         wlr_xwayland_surface_configure(x, (int16_t)left, (int16_t)y, x->width, x->height);
 }
 
+/* Fullscreen and over the bar and the other windows: while no window shown
+   on its output has been focused since it was. */
+static bool fullscreen_over(const struct window *window)
+{
+    if (!window->fullscreen)
+        return false;
+    struct wlr_output *output = window_output(window);
+    const struct window *other;
+    wl_list_for_each(other, &livia.windows, link) {
+        if (other == window)
+            return true;
+        if (window_visible(other) && window_output(other) == output)
+            return false;
+    }
+    return true;
+}
+
 static void window_restack(struct window *window)
 {
-    enum layer layer = window->fullscreen                 ? LAYER_FULLSCREEN
-                       : window->on_top                   ? LAYER_ON_TOP
+    /* Fullscreen under another, with the tiles: those focused go over it. */
+    enum layer layer = fullscreen_over(window)                ? LAYER_FULLSCREEN
+                       : window->fullscreen                   ? LAYER_NORMAL
+                       : window->on_top                       ? LAYER_ON_TOP
                        : livia.tiling && !window_tiled(window) ? LAYER_FLOAT
-                                                          : LAYER_NORMAL;
+                                                              : LAYER_NORMAL;
     if (window->tree->node.parent != livia.layers[layer]) {
         wlr_scene_node_reparent(&window->tree->node, livia.layers[layer]);
         wlr_scene_node_raise_to_top(&window->tree->node);

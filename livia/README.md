@@ -92,7 +92,10 @@ parent. A click focuses and raises a window (the click goes to it too).
 mod + left drag moves a window and mod + right drag resizes it from the
 nearest corner, down to its minimum; an app's own title bar does the same.
 Windows maximize and go fullscreen and come back to their box; dragging a
-maximized one puts it back under the pointer. Nine tags work like virtual
+maximized one puts it back under the pointer. A fullscreen window is over
+the bar and the other windows until another on its output is focused
+(Alt+Tab out of a game), and over them again when it's focused. An X11 game
+going windowed gets the size it asked for. Nine tags work like virtual
 desktops, one view for the whole desktop. A window can be kept always on
 top, or sticky (on every tag). Focus and swap go by direction. Keys come
 from `livia.conf`, read again whenever it's saved.
@@ -286,7 +289,10 @@ xcb: XWayland started only for the first X11 app; X11 windows placed under
 a title bar or without one, as they ask, focused by a click on the bar,
 dragged with X told where they went, clicked inside, maximized, fullscreen,
 snapped and closed; an override-redirect menu where X put it, over the
-window, with the pointer and the click. And a Wayland window's pointer lock,
+window, with the pointer and the click; a game mapped fullscreen, under a
+window focused after it and over everything once focused again, going
+windowed at the size it asked for while fullscreen, and mapped again at its
+own size, not its last place's. And a Wayland window's pointer lock,
 holding against the mouse with the motion sent as it is. For 0.5: every protocol the desktop uses
 offered; layer surfaces in each layer, exclusive zones shrinking what
 maximize and snapping use and given back when they go, exclusive and

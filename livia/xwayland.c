@@ -54,8 +54,9 @@ static void x_map(struct wl_listener *listener, void *data)
     int width = xsurface->width, height = xsurface->height;
     /* Its last place, when the app has one; X11 apps don't ask for a size
        before mapping, so it's given now. */
-    window->placed = !parent && xsurface->class && places_find(xsurface->class, &window->box) &&
-                     window->box.height > window_box_title(window);
+    window->placed = !parent && !window->mapped_before && xsurface->class &&
+                     places_find(xsurface->class, &window->box) && window->box.height > window_box_title(window);
+    window->mapped_before = true;
     if (window->placed)
         width = window->box.width, height = window->box.height - window_box_title(window);
     window_show(window, parent, width, height, xsurface->maximized_vert && xsurface->maximized_horz,
@@ -109,6 +110,16 @@ static void x_request_configure(struct wl_listener *listener, void *data)
         return;
     }
     if (window->maximized || window->fullscreen || window->snap) {
+        /* A size other than the one it's shown at is the one it wants once
+           let go: a game going windowed asks for it before it leaves
+           fullscreen. The box keeps its centre, so its output. */
+        struct wlr_xwayland_surface *xs = window->xsurface;
+        if (event->width != xs->width || event->height != xs->height) {
+            int title = window_box_title(window), cx = window->box.x + window->box.width / 2,
+                cy = window->box.y + window->box.height / 2;
+            window->box.width = event->width, window->box.height = event->height + title;
+            window->box.x = cx - window->box.width / 2, window->box.y = cy - window->box.height / 2;
+        }
         window_arrange(window);
         return;
     }
