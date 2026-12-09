@@ -140,6 +140,7 @@ struct wlr_output *output_at(double lx, double ly)
 static void output_frame(struct wl_listener *listener, void *data)
 {
     struct output *output = wl_container_of(listener, output, frame);
+    blur_frame(output);
     if (!games_tearing(output->wlr_output)) {
         wlr_scene_output_commit(output->scene_output, NULL);
     } else if (wlr_scene_output_needs_frame(output->scene_output)) {
@@ -173,6 +174,7 @@ static void output_destroy(struct wl_listener *listener, void *data)
 {
     struct output *output = wl_container_of(listener, output, destroy);
     layers_close(output);
+    blur_output_destroy(output);
     workspaces_output_gone(output->wlr_output);
     toplevels_output_gone(output->wlr_output);
     output->wlr_output->data = NULL;

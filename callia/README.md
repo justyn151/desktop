@@ -218,6 +218,13 @@ already has the session, callia says so on stderr and leaves it be;
   # login screen (when that folder is yours). false empties it.
   share = true
 
+  [style]
+  # livia blurs what's behind callia's surfaces (livia.conf's [effects]
+  # blur = callia): glass then shows the windows behind it, not the
+  # wallpaper blurred ahead of time, and the launcher, dashboard, clipboard
+  # and cheatsheet turn glass too.
+  compositor_blur = false
+
   [bar]
   # floating (one bar along the edge, a gap from it), island (each capsule
   # apart, the wallpaper between them) or latch (against the edge, the full

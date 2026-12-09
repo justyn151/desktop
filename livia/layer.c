@@ -26,6 +26,7 @@ struct layer_surface {
     struct wlr_scene_tree *popups; /* Above the windows, whatever the layer. */
     struct output *output; /* NULL once its output is gone. */
     bool mapped;
+    struct blur_surface *blur; /* The blur under it, blur.c's. */
     struct wl_listener commit, unmap, destroy;
 };
 
@@ -245,6 +246,7 @@ static void layer_destroy(struct wl_listener *listener, void *data)
     wl_list_remove(&layer->unmap.link);
     wl_list_remove(&layer->destroy.link);
     wlr_scene_node_destroy(&layer->popups->node);
+    blur_surface_free(&layer->blur);
     layer->surface->data = NULL;
     struct output *output = layer->output;
     free(layer);
@@ -281,6 +283,25 @@ void layer_new(struct wl_listener *listener, void *data)
     LISTEN(&surface->surface->events.unmap, &layer->unmap, layer_unmap);
     LISTEN(&surface->events.destroy, &layer->destroy, layer_destroy);
     wlr_log(WLR_DEBUG, "livia: layer surface %s on %s", surface->namespace, surface->output->name);
+}
+
+/* Blur: whether a surface on the output wants it, and each one's turn. */
+bool layers_blurred(struct output *output)
+{
+    struct layer_surface *layer;
+    wl_list_for_each(layer, &output->layers, link) {
+        if (layer->mapped && layer->surface->current.layer >= ZWLR_LAYER_SHELL_V1_LAYER_TOP &&
+            blur_wants(layer->surface->namespace))
+            return true;
+    }
+    return false;
+}
+
+void layers_blur(struct output *output, blur_layer_fn fn, void *data)
+{
+    struct layer_surface *layer;
+    wl_list_for_each(layer, &output->layers, link)
+        fn(data, layer->surface, layer->scene->tree, layer->mapped && layer->scene->tree->node.enabled, &layer->blur);
 }
 
 /* An output going: its layer surfaces are closed. */

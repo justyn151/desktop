@@ -1016,6 +1016,8 @@ static int theme_index(lua_State *L)
         lua_pushstring(L, theme->icon_font);
     else if (strcmp(key, "glass") == 0)
         lua_pushboolean(L, theme->glass);
+    else if (strcmp(key, "compositor_blur") == 0)
+        lua_pushboolean(L, theme->compositor_blur);
     else if (strcmp(key, "reduced_motion") == 0)
         lua_pushboolean(L, theme->reduced_motion);
     else if (strcmp(key, "tint") == 0)

@@ -724,7 +724,7 @@ return Layer {
       width = width, padding = pad, gap = 10, radius = style.round(32),
       align = "start", -- While it's narrower than its content, the content's corner shows.
       -- The surface, its top tinted with the primary, so the panel has light.
-      background = style.surface,
+      background = style.panel,
       gradient = { callia.mix(style.surface, style.primary, 0.12), style.surface, angle = 90 },
       shadow = style.shadow_high,
       clip = true,

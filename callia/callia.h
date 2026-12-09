@@ -358,6 +358,7 @@ typedef struct {
     const char *icon_font;
     /* callia.conf's [style], which the built-in `style` turns into the look. */
     bool glass;      /* Frosted glass where only the wallpaper is behind. */
+    bool compositor_blur; /* [style] compositor_blur: the compositor blurs what's behind, windows too. */
     bool reduced_motion; /* [style] reduced_motion: no bounce, fades for shapes and panels. */
     float tint;      /* The glass's tint, 0 clear to 1 solid. */
     float blur;      /* How blurred the wallpaper behind the glass is, 0 to 1. */

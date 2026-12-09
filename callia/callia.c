@@ -202,6 +202,7 @@ static struct {
     } fonts;
     struct look {
         bool glass;
+        bool compositor_blur; /* The compositor blurs behind callia's surfaces (livia's [effects] blur). */
         bool reduced_motion; /* Movement without bounce; shapes and panels fade instead. */
         float tint, blur, opacity, roundness;
         uint32_t danger;
@@ -413,6 +414,7 @@ static void theme_load(void)
     snprintf(callia.theme.dark_at, sizeof callia.theme.dark_at, "%02d:%02d", dark_at / 60 % 24, dark_at % 60);
     mode_announce(dark);
     callia.theme.glass = callia.look.glass;
+    callia.theme.compositor_blur = callia.look.compositor_blur;
     callia.theme.reduced_motion = callia.look.reduced_motion;
     callia.theme.tint = callia.look.tint;
     callia.theme.blur = callia.look.blur;
@@ -519,6 +521,9 @@ static void config_line(void *data, const char *section, const char *key, const 
     } else if (strcmp(section, "style") == 0 && strcmp(key, "reduced_motion") == 0) {
         if (!desk_parse_bool(value, &config->look.reduced_motion))
             fprintf(stderr, "callia: callia.conf:%d: reduced_motion is true or false\n", line);
+    } else if (strcmp(section, "style") == 0 && strcmp(key, "compositor_blur") == 0) {
+        if (!desk_parse_bool(value, &config->look.compositor_blur))
+            fprintf(stderr, "callia: callia.conf:%d: compositor_blur is true or false\n", line);
     } else if (strcmp(section, "style") == 0 && strcmp(key, "glass") == 0) {
         if (!desk_parse_bool(value, &config->look.glass))
             fprintf(stderr, "callia: callia.conf:%d: glass is true or false\n", line);

@@ -490,6 +490,10 @@ static void parse_setting(struct parse *parse, const char *section, const char *
     } else if (strcmp(section, "appearance") == 0 && strcmp(key, "cursor_size") == 0) {
         if (!parse_int(parse, value, line, 8, 256, &config->cursor_size, "a size in pixels"))
             config->cursor_size = old->cursor_size;
+    } else if (strcmp(section, "effects") == 0 && strcmp(key, "blur") == 0) {
+        /* Namespace prefixes, separated by spaces; empty, false or none: no blur. */
+        free(config->blur);
+        config->blur = *value && strcmp(value, "false") != 0 && strcmp(value, "none") != 0 ? strdup(value) : NULL;
     } else if (strcmp(section, "appearance") == 0 && strcmp(key, "title_bar_height") == 0) {
         if (!parse_int(parse, value, line, 16, 96, &config->title_height, "a height in pixels"))
             config->title_height = old->title_height;
@@ -578,7 +582,7 @@ static void parse_line(void *data, const char *section, const char *key, const c
         parse_input(parse, key, value, line);
         return;
     }
-    static const char *const sections[] = {"mode", "gaps", "appearance"};
+    static const char *const sections[] = {"mode", "gaps", "appearance", "effects"};
     for (size_t i = 0; i < sizeof sections / sizeof *sections; ++i) {
         if (strcmp(section, sections[i]) == 0) {
             parse_setting(parse, section, key, value, line);
@@ -626,6 +630,7 @@ static void config_free(struct config *config)
         free(config->monitors[i].name);
     free(config->monitors);
     free(config->cursor_theme);
+    free(config->blur);
     free(config->input.layout);
     free(config->input.variant);
     free(config->input.options);

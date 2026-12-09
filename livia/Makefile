@@ -5,7 +5,7 @@ DATADIR ?= $(PREFIX)/share
 PKG_CONFIG ?= pkg-config
 
 CFLAGS ?= -O2 -g
-PKGS = wlroots-0.20 wayland-server xkbcommon libinput libdrm freetype2 fontconfig xcb xcb-icccm
+PKGS = wlroots-0.20 egl glesv2 wayland-server xkbcommon libinput libdrm freetype2 fontconfig xcb xcb-icccm
 LIVIA_CFLAGS = -std=c11 -Wall -Wextra -Wpedantic -Wno-unused-parameter -Wshadow \
 	-DWLR_USE_UNSTABLE -D_POSIX_C_SOURCE=200809L -DDESK_FONT -I$(BUILD) -I$(DESK) \
 	`$(PKG_CONFIG) --cflags $(PKGS)`
@@ -15,7 +15,7 @@ LDLIBS = `$(PKG_CONFIG) --libs $(PKGS)`
 # canvas) and its fonts, for the title bars.
 DESK = ../desk
 BUILD = .build
-SOURCES = livia.c window.c input.c config.c places.c decoration.c title.c layer.c protocols.c lock.c workspaces.c xwayland.c games.c mode.c toplevels.c
+SOURCES = livia.c blur.c window.c input.c config.c places.c decoration.c title.c layer.c protocols.c lock.c workspaces.c xwayland.c games.c mode.c toplevels.c
 OBJECTS = $(SOURCES:%.c=$(BUILD)/%.o) $(BUILD)/desk.o $(BUILD)/dwl-ipc-unstable-v2-protocol.o \
 	$(BUILD)/livia-mode-v1-protocol.o $(BUILD)/wlr-foreign-toplevel-management-unstable-v1-protocol.o
 

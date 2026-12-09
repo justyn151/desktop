@@ -101,6 +101,7 @@ struct config {
     int title_height; /* livia's title bars', in logical pixels. */
     char *cursor_theme; /* [appearance] cursor_theme: an XCursor theme's name; NULL, the default. */
     int cursor_size;    /* [appearance] cursor_size, in logical pixels. */
+    char *blur; /* [effects] blur: the layer namespaces blurred behind, prefixes; NULL, none. */
     struct rule *rules;
     size_t rule_count;
     struct monitor_rule *monitors;
@@ -439,7 +440,18 @@ bool lock_setup(void);
 void lock_finish(void);
 void lock_arrange(void);
 
+/* blur.c: blur behind layer surfaces. */
+struct blur_surface;
+typedef void (*blur_layer_fn)(void *data, struct wlr_layer_surface_v1 *layer, struct wlr_scene_tree *tree, bool shown,
+                              struct blur_surface **slot);
+void blur_frame(struct output *output);
+void blur_output_destroy(struct output *output);
+void blur_surface_free(struct blur_surface **surface);
+bool blur_wants(const char *namespace);
+
 /* layer.c: the layer shell. */
+bool layers_blurred(struct output *output);
+void layers_blur(struct output *output, blur_layer_fn fn, void *data);
 void layer_new(struct wl_listener *listener, void *data);
 void layers_arrange(struct output *output);
 void layers_close(struct output *output);

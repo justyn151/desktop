@@ -53,6 +53,10 @@ style = {
 
   -- Glass: the bar's surface when it's on.
   glass = theme.glass,
+  -- The compositor blurs behind callia's surfaces (livia's [effects] blur =
+  -- callia): glass shows what's really behind, windows too, not the
+  -- wallpaper blurred ahead of time.
+  compositor_blur = theme.compositor_blur,
   glass_tint = callia.alpha(theme.surface_container_low, theme.tint),
 
   -- Shadows: under a surface on the screen, and under one that floats high.
@@ -182,6 +186,11 @@ end
 local frost_from, frost_done
 function style.frost(radius)
   if not style.glass then return nil end
+  if style.compositor_blur then
+    -- The tint alone, firm enough that livia counts it as the surface.
+    return Box { self = "stretch", radius = style.round(radius),
+                 background = callia.alpha(theme.surface_container_low, math.max(theme.tint, 0.62)) }
+  end
   if not frost_from then
     frost_from = state(nil)
     callia.on_change(function() return wallpaper.soft or "" end, function(_, before)
@@ -271,3 +280,6 @@ function style.text(kind, t)
   if t.font == nil then t.font = style.font end
   return Text(t)
 end
+
+-- A panel's surface: solid, or glass when the compositor blurs behind it.
+style.panel = (style.glass and style.compositor_blur) and callia.alpha(style.surface, 0.74) or style.surface
