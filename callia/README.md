@@ -18,7 +18,9 @@ wall's control socket, so `wall --set` changes it, and Super+W opens its
 picker ([shell/wallpapers.lua](shell/wallpapers.lua)), as an accordion of
 strips, a wall of tiles or a stack going back into the screen
 (`[wallpapers] style = accordion | wall | depth` in callia.conf, or the
-buttons at the end of its header). Super+V opens
+buttons at the end of its header); Ctrl+I, a right-click or the (i) on
+the chosen one turns it over to its size, file, folder, date and colours.
+Super+V opens
 the clipboard's history ([shell/clipboard.lua](shell/clipboard.lua)),
 which clip keeps; the component keeps clip's daemon running
 (`clip follow`). The dashboard ([shell/dashboard.lua](shell/dashboard.lua))
@@ -537,7 +539,7 @@ Every widget:
 | `scale`, `rotation` | Drawn scaled, and turned by degrees, about the widget's center; children follow |
 | `origin_x`, `origin_y` | What `scale`, `rotation`, the skews and `tilt` turn about, as fractions of the widget: 0.5 and 0.5 (the center) by default; `origin_x = 1, origin_y = 0` grows a dropdown out of its top-right corner |
 | `skew_x`, `skew_y` | Slanted by degrees (±80): `skew_x = -12` makes a parallelogram |
-| `tilt`, `perspective` | Turned by degrees (±85) about the vertical axis, in perspective: the near edge grows. `perspective` is the eye's distance, 1000 by default |
+| `tilt`, `perspective` | Turned by degrees (±90; at 90 edge on, gone) about the vertical axis, in perspective: the near edge grows. `perspective` is the eye's distance, 1000 by default |
 | `reveal`, `reveal_x`, `reveal_y` | 0 to 1: shows only a circle that grows from (`reveal_x`, `reveal_y`), fractions of the widget (the center by default), until at 1 it covers it; with `enter = { reveal = 0 }` it opens as a growing circle |
 | `id` | A name that keeps a widget's animation when its place changes, as in a list |
 | `travel` | A name that makes the widget one thing wherever a build puts it: when the widget of that name was drawn elsewhere (in another parent, at another size), its edges spring from there. See [Animation](#animation) |
@@ -747,6 +749,7 @@ Read in a binding, these build the component again when they change.
 | `wallpaper.image` | The wallpaper decoded (on a worker thread, so a change never holds the surfaces), for `Image`; `nil` until it's ready and in `solid` mode |
 | `wallpaper.list()` | The wallpapers in wall.conf's `[browser] directories` (recursive unless `recursive = false`), by name: `{ path, name, hue, neutral, width, height }`. `hue` (degrees, in 30° steps) is the colour most of the picture shares, `neutral` when it has little colour; `width` and `height` its thumbnail's size, which has its shape; all come as the worker gets to each one, once, then from the cache |
 | `wallpaper.thumbnail(path [, soft])` | Its thumbnail (up to 1280×800), or with `soft` a tiny blurred one to stretch as a backdrop, or with `"tile"` a small one (up to 480×300) for a wall of many; `nil` while the worker makes it. Kept in `~/.cache/callia/wallpapers`; the 40 thumbnails and 200 tiles used last stay in memory, and those not drawn for a minute go. `wallpaper.rescan()` looks again |
+| `wallpaper.info(path)` | One wallpaper's file: `{ bytes, modified, width, height }`, `modified` in seconds since 1970, `width` and `height` the picture's own from its header (PNG, JPEG, WebP; none for an SVG); `nil` when it can't be read. Read each call, for one at a time |
 | `wallpaper.sample(x, y, w, h, output_w, output_h)` | The shown wallpaper under a box of an output it fills: `{ color = "#rrggbb", luma, busy }`, luma and busy (how much its lightness varies) from 0 to 1; `nil` before one is shown. The desktop's widgets take their colours from it |
 | `wallpaper.path`, `.mode`, `.background`, `.owned` | The wallpaper (`nil` in `solid` mode or with none), its mode as wall.conf names it (`fill`, `fit`, `stretch`, `center`, `solid`), the background color from wall.conf, and whether callia draws it (it holds wall's lock) |
 | `wallpaper.set(path [, mode])` | Change it, as `wall --set` does: saved for the next start, and the palette regenerated when wall.conf's `[colors]` is on. Returns true, or false and why |

@@ -116,6 +116,16 @@ style.morph = style.animation.morph and style.motion.default_spatial or false --
 style.fade = ease { duration = 0.2, curve = "out" } -- Opacity: things appearing and going.
 style.fade_late = ease { duration = 0.22, curve = "in" } -- Opacity that holds, then goes: a panel shrinking away.
 style.spin = ease { duration = 1, curve = "linear" } -- A spinner's turn, at a steady pace.
+-- A card turning over (tilt 0 to 90, then the other face -90 to 0): half
+-- the turn each, the face going first (going true), the one coming after
+-- it; and the swap of their opacities at the middle. With reduced motion
+-- the faces cross-fade, unturned.
+style.turn_half = 0.17
+function style.turn(going)
+  if theme.reduced_motion then return false end
+  return ease { duration = style.turn_half, curve = going and "in" or "out", delay = going and 0 or style.turn_half }
+end
+style.turn_swap = theme.reduced_motion and style.fade or ease { duration = 0.01, delay = style.turn_half }
 
 -- A list's or grid's items coming in one after another: give the i-th
 -- enter = style.stagger_from and animate = style.stagger(i), or

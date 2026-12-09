@@ -90,7 +90,7 @@ function Wave(t) end
 ---@field origin_y? number|fun(): number
 ---@field skew_x? number|fun(): number Degrees, ±80
 ---@field skew_y? number|fun(): number
----@field tilt? number|fun(): number Degrees, ±85, about the vertical axis in perspective
+---@field tilt? number|fun(): number Degrees, ±90, about the vertical axis in perspective
 ---@field perspective? number|fun(): number The eye's distance, 1000 by default
 ---@field reveal? number|fun(): number 0 to 1: a circle growing from (reveal_x, reveal_y)
 ---@field reveal_x? number|fun(): number
@@ -831,6 +831,10 @@ function wallpaper.list() end
 ---@return string?
 function wallpaper.thumbnail(path, soft) end
 function wallpaper.rescan() end
+---One wallpaper's file: its size in bytes, when it changed, and the picture's own size from its header.
+---@param path string
+---@return { bytes: integer, modified: integer, width?: integer, height?: integer }?
+function wallpaper.info(path) end
 ---The shown wallpaper under a box of an output it fills (cropped to cover it).
 ---@return { color: string, luma: number, busy: number }?
 function wallpaper.sample(x, y, w, h, output_w, output_h) end

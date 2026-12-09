@@ -1415,6 +1415,93 @@ static int gallery_thumbnail(lua_State *L)
     return 0;
 }
 
+/* An image's size from its header: a PNG's IHDR, a JPEG's first frame,
+   a WebP's VP8, VP8L or VP8X chunk. False when it isn't one of them. */
+static bool header_size(FILE *file, int *width, int *height)
+{
+    unsigned char h[32];
+    size_t got = fread(h, 1, sizeof h, file);
+    if (got >= 24 && memcmp(h, "\x89PNG\r\n\x1a\n", 8) == 0) {
+        *width = h[16] << 24 | h[17] << 16 | h[18] << 8 | h[19];
+        *height = h[20] << 24 | h[21] << 16 | h[22] << 8 | h[23];
+        return true;
+    }
+    if (got >= 30 && memcmp(h, "RIFF", 4) == 0 && memcmp(h + 8, "WEBP", 4) == 0) {
+        if (memcmp(h + 12, "VP8 ", 4) == 0) {
+            *width = (h[26] | h[27] << 8) & 0x3fff;
+            *height = (h[28] | h[29] << 8) & 0x3fff;
+            return true;
+        }
+        if (memcmp(h + 12, "VP8L", 4) == 0) {
+            uint32_t b = h[21] | h[22] << 8 | h[23] << 16 | (uint32_t)h[24] << 24;
+            *width = (int)(b & 0x3fff) + 1;
+            *height = (int)(b >> 14 & 0x3fff) + 1;
+            return true;
+        }
+        if (memcmp(h + 12, "VP8X", 4) == 0) {
+            *width = (h[24] | h[25] << 8 | h[26] << 16) + 1;
+            *height = (h[27] | h[28] << 8 | h[29] << 16) + 1;
+            return true;
+        }
+        return false;
+    }
+    if (got >= 4 && h[0] == 0xff && h[1] == 0xd8) {
+        /* Marker by marker to the first start of frame. */
+        if (fseek(file, 2, SEEK_SET) != 0)
+            return false;
+        for (int n = 0; n < 512; ++n) {
+            int c = fgetc(file);
+            while (c == 0xff)
+                c = fgetc(file);
+            if (c == EOF)
+                return false;
+            if (c == 0xd8 || c == 0x01 || (c >= 0xd0 && c <= 0xd7))
+                continue;
+            unsigned char m[7];
+            if (fread(m, 1, 2, file) != 2)
+                return false;
+            int length = m[0] << 8 | m[1];
+            if (c >= 0xc0 && c <= 0xcf && c != 0xc4 && c != 0xc8 && c != 0xcc) {
+                if (fread(m, 1, 5, file) != 5)
+                    return false;
+                *height = m[1] << 8 | m[2];
+                *width = m[3] << 8 | m[4];
+                return true;
+            }
+            if (length < 2 || fseek(file, length - 2, SEEK_CUR) != 0)
+                return false;
+        }
+    }
+    return false;
+}
+
+/* info(path): { bytes, modified (seconds since 1970), width, height (the
+   picture's own, from its header; not for SVGs) }, or nil when it can't be
+   read. Read from the file each call: for one wallpaper, not a list. */
+static int gallery_info(lua_State *L)
+{
+    const char *path = luaL_checkstring(L, 1);
+    struct stat st;
+    if (stat(path, &st) != 0)
+        return 0;
+    lua_createtable(L, 0, 4);
+    lua_pushinteger(L, (lua_Integer)st.st_size);
+    lua_setfield(L, -2, "bytes");
+    lua_pushinteger(L, (lua_Integer)st.st_mtime);
+    lua_setfield(L, -2, "modified");
+    FILE *file = fopen(path, "rb");
+    int width = 0, height = 0;
+    if (file && header_size(file, &width, &height) && width > 0 && height > 0) {
+        lua_pushinteger(L, width);
+        lua_setfield(L, -2, "width");
+        lua_pushinteger(L, height);
+        lua_setfield(L, -2, "height");
+    }
+    if (file)
+        fclose(file);
+    return 1;
+}
+
 static int gallery_rescan(lua_State *L)
 {
     (void)L;
@@ -1477,7 +1564,7 @@ void gallery_lua(lua_State *L)
 {
     static const luaL_Reg functions[] = {
         {"list", gallery_list}, {"thumbnail", gallery_thumbnail}, {"rescan", gallery_rescan},
-        {"sample", gallery_sample}, {NULL, NULL},
+        {"sample", gallery_sample}, {"info", gallery_info}, {NULL, NULL},
     };
     luaL_setfuncs(L, functions, 0);
 }

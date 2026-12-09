@@ -2491,7 +2491,7 @@ static void read_common(Script *script, int t, Node *node)
     node->rotation = number_field(script, t, "rotation", 0, -36000, 36000);
     node->skew_x = number_field(script, t, "skew_x", 0, -80, 80);
     node->skew_y = number_field(script, t, "skew_y", 0, -80, 80);
-    node->tilt = number_field(script, t, "tilt", 0, -85, 85);
+    node->tilt = number_field(script, t, "tilt", 0, -90, 90);
     node->perspective = number_field(script, t, "perspective", 1000, 50, 100000);
     node->reveal = number_field(script, t, "reveal", 1, 0, 1);
     node->reveal_x = number_field(script, t, "reveal_x", 0.5, -10, 10);

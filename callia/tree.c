@@ -493,7 +493,7 @@ void node_prop_write(Node *node, int prop, const float v[4])
     case PROP_BORDER_COLOR: node->border_color = color_in(v); break;
     case PROP_SKEW_X: node->skew_x = fmaxf(-80, fminf(80, v[0])); break;
     case PROP_SKEW_Y: node->skew_y = fmaxf(-80, fminf(80, v[0])); break;
-    case PROP_TILT: node->tilt = fmaxf(-85, fminf(85, v[0])); break;
+    case PROP_TILT: node->tilt = fmaxf(-90, fminf(90, v[0])); break;
     case PROP_REVEAL: node->reveal = fmaxf(0, fminf(1, v[0])); break;
     case PROP_FROM: node->arc_from = v[0]; break;
     case PROP_TO: node->arc_to = v[0]; break;
