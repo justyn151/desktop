@@ -105,9 +105,16 @@ local flash = state(nil)
 local function flashed(id) return id ~= nil and flash.value == id end
 
 -- ui.section's headings, as the pages make them.
+-- The rows made since the last section are its own: in a collapsible one
+-- a result opens it first.
 local plain_section = ui.section
+local sectioned = 0
 ui.section = function(t)
+  if t.collapsible then
+    for i = sectioned + 1, #index do index[i].fold = t.id or t[1] end
+  end
   index_add(t[1], t.id)
+  sectioned = #index
   return plain_section(t)
 end
 
@@ -1267,7 +1274,8 @@ local function wallpaper_page()
     wallpaper_hero,
     transition_pane,
     picker_pane,
-    ui.section { "More", icon = "tune",
+    ui.section { "More", icon = "tune", id = "wallpaper-more", collapsible = true, open = false,
+      summary = "Fit, background, folders",
       function()
         local current = selection()
         if not current or not current.path or current.path == "" then return nil end
@@ -2326,6 +2334,7 @@ end
 local function go_to(e)
   query.value = ""
   current.value = e.page
+  if e.fold then ui.fold(e.fold, true) end
   if e.id then
     flash.value = e.id
     callia.show(e.id)

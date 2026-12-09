@@ -21,6 +21,8 @@
 --   ui.time_picker { value = { hour, minute }, on_change, twelve, step, id }
 --   ui.row { title, subtitle, leading, trailing, selected, on_click, id }
 --   ui.section { "Title", ...rows }                  a heading over a grouped list, each row a segment
+--   ui.section { "Title", ...rows, collapsible = true, id, open, summary }   one whose heading folds it
+--   ui.fold(id, open)                               opens or folds that collapsible section
 --   ui.nav { icon, "Label", selected, badge, on_click, group, id }   a sidebar's entry; one indicator travels per group
 --   ui.indicator(name, radius, color)                a selection indicator that travels between a group's items
 --   ui.card { kind, on_click, padding, gap, ...children }    kind: filled, elevated, outlined
@@ -90,6 +92,7 @@ local stack = { "surface" }
 local tip_shown = state(nil)
 local fab_over = state(nil)
 local picker_months = state({})
+local folded = state({}) -- ui.section { collapsible }: the ids folded or opened by hand.
 
 -- The colours for a kind of surface, or the one being built on.
 function ui.colors(kind)
@@ -1154,6 +1157,71 @@ function ui.nav(t)
   }
 end
 
+-- A section that folds: its heading a button the width of the section,
+-- the chevron turning; folded, the rows leave fading while the section
+-- closes over them (a height from the content animates), and the heading
+-- says summary (a string or a function) where it was. open: the first
+-- state (true); the reader's choice is kept by id while callia runs.
+local function collapsible(t, segments)
+  local key = tostring(t.id or t[1])
+  local function is_open()
+    local v = folded.value[key]
+    if v == nil then v = t.open ~= false end
+    return v
+  end
+  local function toggle()
+    local now = {}
+    for k, v in pairs(folded.value) do now[k] = v end
+    now[key] = not is_open()
+    folded.value = now
+  end
+  return function()
+    local open = is_open()
+    local summary = t.summary
+    if type(summary) == "function" then summary = summary() end
+    local body = { gap = 2, align = "stretch" }
+    if open then
+      for i, segment in ipairs(segments) do
+        segment.id = segment.id or (key .. ":segment:" .. i)
+        segment.enter = segment.enter or { opacity = 0, translate_y = -8 }
+        segment.exit = segment.exit or { opacity = 0 }
+        segment.animate = segment.animate or { opacity = style.fade, translate_y = style.slide }
+        body[#body + 1] = segment
+      end
+    end
+    return Column {
+      id = t.id, align = "stretch",
+      Row {
+        id = key .. ":heading", padding = { 6, 8, 6, 8 }, gap = 8, align = "center", self = "stretch",
+        radius = style.round(14), cursor = "pointer", background = style.clear,
+        hovered = { background = style.hover(style.surface, style.on_surface) },
+        pressed = style.squeeze(14, 0.98),
+        animate = { background = style.soft, scale = style.quick },
+        on_click = toggle,
+        t.icon and Icon { t.icon, size = 18, fill = 1, color = style.primary } or false,
+        ui.text(t[1], { size = 13, weight = "semibold", color = style.primary }),
+        Spacer {},
+        not open and summary and ui.text(summary, { size = 12, color = style.on_variant,
+                                                    enter = { opacity = 0 }, exit = { opacity = 0 },
+                                                    animate = { opacity = style.fade } }) or false,
+        Icon { "expand_more", size = 20, color = style.on_variant,
+               rotation = open and 180 or 0, animate = { rotation = style.slide } },
+      },
+      Column { id = key .. ":body", clip = true, align = "stretch", animate = { height = style.slide },
+               Box { height = open and 8 or 0 }, Column(body) },
+    }
+  end
+end
+
+-- Opens (true) or folds (false) the collapsible section of that id: for
+-- a search result inside a folded one.
+function ui.fold(id, open)
+  local now = {}
+  for k, v in pairs(folded.value) do now[k] = v end
+  now[tostring(id)] = open
+  folded.value = now
+end
+
 -- Material 3 Expressive's grouped list: a heading over rows, each in a
 -- segment of its own a little apart, the group's outer corners round and
 -- the inner ones tight. The rows can be functions (bindings), as anywhere
@@ -1187,6 +1255,7 @@ function ui.section(t)
       }
     end
   end
+  if t.collapsible then return collapsible(t, segments) end
   return Column {
     id = t.id, gap = 8, align = "stretch",
     -- icon: a Material Symbol before the heading.
