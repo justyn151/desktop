@@ -140,6 +140,7 @@ struct wlr_output *output_at(double lx, double ly)
 static void output_frame(struct wl_listener *listener, void *data)
 {
     struct output *output = wl_container_of(listener, output, frame);
+    overview_frame(output);
     blur_frame(output);
     if (!games_tearing(output->wlr_output)) {
         wlr_scene_output_commit(output->scene_output, NULL);

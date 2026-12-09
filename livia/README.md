@@ -185,6 +185,7 @@ don't reach the window. Ctrl+Alt+F1 to F12 change VT on a real session.
 |---|---|
 | `spawn COMMAND` | Runs COMMAND through `sh -c` |
 | `close`, `quit` | Closes the focused window; quits livia |
+| `overview` | Every window in view on the output under the pointer, zoomed out into a grid over the dimmed desktop and live (Super + Tab); a click, or the arrows and Return, brings one forward; Escape or the binding again leaves |
 | `view N`, `tag N` | Shows tag N (1 to 9); sends the focused window there |
 | `minimize`, `restore` | Hides the focused window; brings back the one minimized last |
 | `snap DIR` | `left` or `right`: that half of the screen; `up` maximizes, `down` puts it back |

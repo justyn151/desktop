@@ -232,14 +232,11 @@ static void target_free(struct target *t)
     *t = (struct target){0};
 }
 
-/* A buffer of width × height, drawn into by GL and read as a texture. */
-static bool target_make(struct target *t, int width, int height, bool texture)
+/* A buffer of livia's own, ARGB8888 in a layout the renderer can both draw
+   into and sample: its render formats and its texture formats both (the
+   overview's windows use it too). NULL when there's none. */
+struct wlr_buffer *blur_buffer_create(int width, int height)
 {
-    if (t->buffer && t->width == width && t->height == height)
-        return true;
-    target_free(t);
-    /* ARGB8888 in a layout the renderer can both draw into and sample:
-       its render formats and its texture formats both. */
     const struct wlr_drm_format_set *render = wlr_renderer_get_render_formats(livia.renderer);
     const struct wlr_drm_format_set *sampled = wlr_renderer_get_texture_formats(livia.renderer, WLR_BUFFER_CAP_DMABUF);
     struct wlr_drm_format_set both = {0}, only = {0};
@@ -256,9 +253,19 @@ static bool target_make(struct target *t, int width, int height, bool texture)
     }
     if (!format)
         format = wlr_drm_format_set_get(&only, DRM_FORMAT_ARGB8888);
-    t->buffer = format ? wlr_allocator_create_buffer(livia.allocator, width, height, format) : NULL;
+    struct wlr_buffer *buffer = format ? wlr_allocator_create_buffer(livia.allocator, width, height, format) : NULL;
     wlr_drm_format_set_finish(&both);
     wlr_drm_format_set_finish(&only);
+    return buffer;
+}
+
+/* A buffer of width × height, drawn into by GL and read as a texture. */
+static bool target_make(struct target *t, int width, int height, bool texture)
+{
+    if (t->buffer && t->width == width && t->height == height)
+        return true;
+    target_free(t);
+    t->buffer = blur_buffer_create(width, height);
     if (!t->buffer) {
         wlr_log(WLR_ERROR, "livia: no buffer for the blur (%d×%d)", width, height);
         broken = true;

@@ -29,7 +29,7 @@ enum action {
     ACTION_SPAWN, ACTION_CLOSE, ACTION_QUIT, ACTION_VIEW, ACTION_TAG, ACTION_FOCUS, ACTION_SWAP,
     ACTION_FULLSCREEN, ACTION_MAXIMIZE, ACTION_ON_TOP, ACTION_STICKY, ACTION_BRIGHTNESS, ACTION_SNAP, ACTION_MINIMIZE,
     ACTION_RESTORE, ACTION_TOGGLE_MODE, ACTION_TOGGLE_FLOATING, ACTION_GAPS, ACTION_TOGGLE_GAPS,
-    ACTION_TOGGLE_SPLIT,
+    ACTION_TOGGLE_SPLIT, ACTION_OVERVIEW,
 };
 
 enum direction { DIRECTION_LEFT, DIRECTION_RIGHT, DIRECTION_UP, DIRECTION_DOWN };
@@ -448,6 +448,16 @@ void blur_frame(struct output *output);
 void blur_output_destroy(struct output *output);
 void blur_surface_free(struct blur_surface **surface);
 bool blur_wants(const char *namespace);
+struct wlr_buffer *blur_buffer_create(int width, int height);
+
+/* overview.c: Super + Tab's zoomed-out windows. */
+bool overview_open(void);
+void overview_toggle(void);
+void overview_close(struct window *chosen);
+void overview_frame(struct output *output);
+bool overview_motion(double x, double y);
+bool overview_click(double x, double y);
+bool overview_key(uint32_t sym);
 
 /* layer.c: the layer shell. */
 bool layers_blurred(struct output *output);

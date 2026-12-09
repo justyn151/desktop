@@ -15,7 +15,7 @@ LDLIBS = `$(PKG_CONFIG) --libs $(PKGS)`
 # canvas) and its fonts, for the title bars.
 DESK = ../desk
 BUILD = .build
-SOURCES = livia.c blur.c window.c input.c config.c places.c decoration.c title.c layer.c protocols.c lock.c workspaces.c xwayland.c games.c mode.c toplevels.c
+SOURCES = livia.c blur.c overview.c window.c input.c config.c places.c decoration.c title.c layer.c protocols.c lock.c workspaces.c xwayland.c games.c mode.c toplevels.c
 OBJECTS = $(SOURCES:%.c=$(BUILD)/%.o) $(BUILD)/desk.o $(BUILD)/dwl-ipc-unstable-v2-protocol.o \
 	$(BUILD)/livia-mode-v1-protocol.o $(BUILD)/wlr-foreign-toplevel-management-unstable-v1-protocol.o
 

@@ -50,6 +50,7 @@ static bool run_binding(const struct binding *binding)
     case ACTION_GAPS: window_gaps(binding->argument); return true;
     case ACTION_TOGGLE_GAPS: window_toggle_gaps(); return true;
     case ACTION_TOGGLE_SPLIT: window_toggle_split(); return true;
+    case ACTION_OVERVIEW: overview_toggle(); return true;
     default: break;
     }
     if (!window || livia.grab.window == window)
@@ -145,7 +146,9 @@ static void keyboard_key(struct wlr_keyboard *keyboard, struct wlr_keyboard_key_
     tap_key(keyboard, event);
     /* Locked, only VT switching: no binding reaches past the locker. */
     if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED &&
-        (livia.locked ? vt_binding(keyboard, code + 8) : handle_binding(keyboard, code + 8))) {
+        (livia.locked ? vt_binding(keyboard, code + 8)
+                      : handle_binding(keyboard, code + 8) ||
+                            overview_key(xkb_state_key_get_one_sym(keyboard->xkb_state, code + 8)))) {
         if (code < sizeof consumed)
             consumed[code] = true;
         return;
@@ -440,6 +443,8 @@ static void cursor_moved(uint32_t time)
 {
     protocols_activity();
     workspaces_pointer_moved();
+    if (overview_motion(livia.cursor->x, livia.cursor->y))
+        return;
     if (livia.grab.mode != GRAB_NONE)
         grab_motion();
     else
@@ -530,6 +535,10 @@ static void cursor_button(struct wl_listener *listener, void *data)
         window_at(livia.cursor->x, livia.cursor->y, &hit);
         if (decoration_release(&hit))
             return;
+    } else if (overview_open()) {
+        if (event->state == WL_POINTER_BUTTON_STATE_PRESSED)
+            overview_click(livia.cursor->x, livia.cursor->y);
+        return;
     } else if (event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
         /* Click to focus and raise: the click goes to the window as well,
            unless it's on livia's title bar. */
