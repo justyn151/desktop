@@ -41,8 +41,7 @@ floating and tiling as Hyprland's dwindle: a new window splits the focused
 one's space in half along its longer side (mod + right drag moves a split,
 mod + o turns it), gaps between, focus following the pointer, borders in wall's
 palette and no title bars. Dialogs, windows of one size and the apps a
-`[rule]` names (dwl's: net, blue, vol, view, page, wall's browser, the file
-picker) float over the tiles; mod + middle click floats or tiles one.
+`[rule]` names (view, page, the file picker) float over the tiles; mod + middle click floats or tiles one.
 Switching back puts every window where it was. callia can follow and switch
 the mode through `livia-mode-v1` (`compositor.mode()`).
 
@@ -76,8 +75,8 @@ cursor shapes, activation, fractional scale, presentation time).
 gets livia's: its title, then minimize, maximize and close, in wall's
 palette (read again when the wallpaper changes), the focused window's
 tinted with the accent. Drag it to move the window (and snap it), double
-click it to maximize; the edges around it resize. deal, files, view, page
-and vol ask for one; GTK apps, Helium and others that draw their own don't
+click it to maximize; the edges around it resize. deal, files, view and
+page ask for one; GTK apps, Helium and others that draw their own don't
 get a second.
 
 0.3 brought snapping. A window dragged to the left or right edge of the
@@ -201,7 +200,7 @@ don't reach the window. Ctrl+Alt+F1 to F12 change VT on a real session.
 | mod + `t`, mod + `s` | Always on top; sticky |
 | mod + `m`, mod + Shift + `m` | Minimize; restore |
 | mod + 1 to 9, mod + Shift + 1 to 9 | Show a tag; send the window to it |
-| Volume and brightness keys | vol; the backlight |
+| Volume and brightness keys | `wpctl`; the backlight |
 | mod + left drag, mod + right drag | Move (to an edge or corner to snap); resize from the nearest corner |
 
 A button pressed on a surface keeps the pointer there, outside it too,
