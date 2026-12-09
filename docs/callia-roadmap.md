@@ -707,6 +707,29 @@ callia draws the wallpaper, serves wall's socket and has the picker, but each wa
 - **Then wall goes:** tag `wall-last`, remove `apps/wall`, its recipe and `wall_program()`, and the renderer fallback with it, so callia is the only wallpaper program. The socket wall's CLI used can go too, once nothing sends to it. dwl starts wall's renderer and has `DWL_WALL`; both go with dwl (restructure step 7), or dwl starts callia for the wallpaper like livia does.
 - **Done when:** a wallpaper change in the picker changes the shell's, deal's and livia's colours with no `wall` on the machine, and callia's binary has grown by no more than the palette code (a few tens of KB).
 
+### 1.7.5: Closer to ii-p3drovfx (asked 2026-12-09)
+
+Taken ahead of 1.7.4. A comparison with ii-p3drovfx as of its commit `3cf4bfe` (2026-12-09), against its `docs/design/material3-expressive.md` and `settings-expressive.md`: what callia already has that lacks the reference's polish, the widgets the library doesn't have, and the surfaces it doesn't draw. Still a reference, not a source. In this order:
+
+1. **The sweep**, mechanical and cheap:
+   - No outlines on surfaces: the 1 px edge goes from the panels and sheets (dashboard, mixer, history, launcher, Wi-Fi, Bluetooth, clipboard, the island, Settings' menus, the frost's edge); depth comes from the surface ladder and the shadow. Outlined buttons, fields, the checkbox and the radio keep M3's outline (they're controls, not surfaces); the dashed unselected chip stays.
+   - Selection as a ring standing off: a chosen card or swatch fills with the secondary container (where it has a fill) and gets a primary ring 2.5 px wide, 2 px out from it, instead of a border on the thing itself (the wallpaper picker's styles, Settings' swatches, the editor's chosen widget).
+   - Hover scale 1.02 and press 0.95 only: the 1.03 to 1.1 hovers in the picker, the mixer, the desktop menu and the editor come down.
+2. **Settings, rebuilt as pages rather than lists**, after the reference's settings pattern: a hero (the subject of the page, big), a main pane whose header states the current value and names the option under the pointer, feature tiles (on fills primary container and morphs the icon's shape; a summary that says the live state), then the grouped rows for what's left.
+   - Wallpaper: the wallpaper itself as the hero, the picker's style and the transition beside it.
+   - Appearance: mode as a connected group beside the title, the scheme's variants as a grid that tries itself on while hovered, glass and reduced motion as tiles.
+   - Login screen: the theme live as the hero, drawn by the real greeter component.
+   - Search across pages; the sidebar folding to a rail, and a narrow layout; editors as side sheets that push the page. Page changes: the old page fades out, the new one fades in rising 24 px.
+3. **Widgets the library lacks:** `ui.snackbar` (inverse surface, an Undo: clearing the history, removing a pin); a loading indicator (M3 Expressive's, a shape morphing as it turns) for the spinner; a shake for a wrong password (polkit); edge fades on a `Scroll` that overflows; marquee text for a long title; a collapsible section; actions revealed on hover (history rows); ornaments (a large clipped scalloped shape at about 8 % behind a hero tile).
+4. **The surfaces, again:**
+   - The OSD: the main slider stays on its edge and further sliders open inward from it (the microphone, the playing app's volume), with the output device to choose.
+   - The dashboard's tiles: small or wide, reordered by dragging, more than one page, chosen from a list.
+   - Notification cards dismissed by a swipe.
+   - The island's other states: a timer, recording, a device connecting, the camera or microphone in use, the keyboard layout, a progress, a copy.
+   - A cheatsheet of the key bindings.
+- Already elsewhere: the session screen is `power.lua` (after 1.5), the lock screen is project 10, the overview is 1.8.
+- **Done when:** no surface in `shell/` draws an outline, every selection is a ring standing off, no hover passes 1.02; each Settings page leads with a hero or a main pane; and the widgets above are in `ui` with `callia check` clean on every shipped component.
+
 ### 1.8: Glass, blur and the overview, with livia
 
 - Blur behind callia's surfaces in livia (dual Kawase, chosen by the layer's namespace or a protocol of livia's own), so the glass of 0.8's shared style can go on the cards, panels and launcher over windows. The bar's frost keeps working where livia doesn't blur.
