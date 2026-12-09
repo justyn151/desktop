@@ -46,7 +46,7 @@ const char *const prop_names[PROP_COUNT] = {
     "width", "height", "opacity", "translate_x", "translate_y", "scale",
     "rotation", "radius", "border", "background", "color", "border_color",
     "skew_x", "skew_y", "tilt", "reveal", "from", "to", "progress",
-    "weight", "stretch", "round", "fill", "shape", "amplitude",
+    "weight", "stretch", "round", "fill", "shape", "amplitude", "ring", "ring_color",
 };
 
 /* callia.keep */
@@ -1947,7 +1947,7 @@ static const char *const common_keys[] = {
     "shadow", "translate_x", "translate_y", "scale", "rotation", "skew_x", "skew_y", "tilt", "perspective",
     "reveal", "reveal_x", "reveal_y", "origin_x", "origin_y", "animate", "enter", "exit", "on_click",
     "on_scroll", "on_hover", "on_press", "on_release", "on_key", "on_mods", "on_drag", "cursor", "hovered", "pressed",
-    "shape", "border_dash", "travel", NULL};
+    "shape", "border_dash", "travel", "ring", "ring_color", NULL};
 static const char *const text_keys[] = {"text",   "font",  "size",      "color",      "bold",    "italic",
                                         "weight", "stretch", "round",   "axes",       "markup",     "wrap",    "max_lines",
                                         "link_color", "on_link", NULL};
@@ -2040,7 +2040,7 @@ static int prop_index(const char *name)
 
 static bool prop_is_color(int prop)
 {
-    return prop == PROP_BACKGROUND || prop == PROP_COLOR || prop == PROP_BORDER_COLOR;
+    return prop == PROP_BACKGROUND || prop == PROP_COLOR || prop == PROP_BORDER_COLOR || prop == PROP_RING_COLOR;
 }
 
 /* The cubic-bezier control points of the named curves. */
@@ -2222,7 +2222,7 @@ static void read_anim(Script *script, int t, Node *node)
             if (prop < 0)
                 fail(script, "animate", "%s isn't something that animates: %s", name ? name : "a number",
                      "position, travel, width, height, opacity, translate_x, translate_y, scale, rotation, skew_x, skew_y, "
-                     "tilt, reveal, radius, border, background, color, border_color, and an Arc's from and to");
+                     "tilt, reveal, radius, border, ring, background, color, border_color, ring_color, and an Arc's from and to");
             anim->spec[prop] = spec_value(script, "animate");
             lua_pop(L, 1);
         }
@@ -2312,8 +2312,8 @@ static void read_style(Script *script, int t, Node *node, const char *key, bool 
             int prop = name ? prop_index(name) : -1;
             if (prop < 0)
                 fail(script, key, "%s can't change on hover: width, height, opacity, translate_x, translate_y, scale, "
-                                  "rotation, skew_x, skew_y, tilt, reveal, radius, border, background, color, "
-                                  "border_color, from, to",
+                                  "rotation, skew_x, skew_y, tilt, reveal, radius, border, ring, background, color, "
+                                  "border_color, ring_color, from, to",
                      name ? name : "a number");
             if (lua_type(L, -1) == LUA_TFUNCTION)
                 lua_call(L, 0, 1);
@@ -2347,8 +2347,8 @@ static bool style_scan(Script *script, int t, const char *key, StyleValue *value
         int prop = name ? prop_index(name) : -1;
         if (prop < 0)
             fail(script, key, "%s can't change on hover: width, height, opacity, translate_x, translate_y, scale, "
-                              "rotation, skew_x, skew_y, tilt, reveal, radius, border, background, color, "
-                              "border_color, from, to",
+                              "rotation, skew_x, skew_y, tilt, reveal, radius, border, ring, background, color, "
+                              "border_color, ring_color, from, to",
                  name ? name : "a number");
         if (lua_type(L, -1) == LUA_TFUNCTION) {
             plain = false;
@@ -2483,6 +2483,9 @@ static void read_common(Script *script, int t, Node *node)
     node->border = number_field(script, t, "border", 0, 0, 1024);
     node->border_color = theme_color(script->theme, "outline_variant");
     color_field(script, t, "border_color", &node->border_color);
+    node->ring_width = number_field(script, t, "ring", 0, 0, 64);
+    node->ring_color = theme_color(script->theme, "primary");
+    color_field(script, t, "ring_color", &node->ring_color);
     node->opacity = number_field(script, t, "opacity", 1, 0, 1);
     node->clip = bool_field(script, t, "clip", node->kind == NODE_SCROLL);
     node->translate_x = number_field(script, t, "translate_x", 0, -16384, 16384);

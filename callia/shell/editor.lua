@@ -196,8 +196,7 @@ local function cells(g)
     for _ = 1, g.cols do
       row[#row + 1] = Box { width = 0, grow = 1, height = g.ch, padding = layout.GAP,
                             Box { self = "stretch", radius = style.round(22),
-                                  background = callia.alpha(style.on_surface, 0.06),
-                                  border = 1, border_color = callia.alpha(style.on_surface, 0.1) } }
+                                  background = callia.alpha(style.on_surface, 0.06) } }
     end
     rows[#rows + 1] = Row(row)
   end
@@ -560,8 +559,8 @@ local function wall_tile(w)
   return Box {
     id = "wt:" .. w.path, width = 0, grow = 1, height = 96, radius = style.round(16), clip = true,
     cursor = "pointer", background = style.container,
-    border = current and 3 or 0, border_color = style.primary,
-    hovered = { scale = 1.03 }, pressed = { scale = 0.97 }, animate = { scale = style.quick, border = style.soft },
+    ring = current and 2.5 or 0,
+    hovered = { scale = 1.02 }, pressed = { scale = 0.95 }, animate = { scale = style.quick, ring = style.soft },
     on_click = function() if not current then set_wallpaper(w.path, wallpaper.mode) end end,
     thumb and Image { thumb, self = "stretch", fit = "cover", enter = { opacity = 0 },
                       animate = { opacity = style.soft } } or false,
@@ -661,8 +660,8 @@ local function preset_tile(p)
   return Box {
     id = "preset:" .. p.name, width = 0, grow = 1, height = 84, radius = style.round(16), clip = true,
     cursor = "pointer", background = style.container_high,
-    border = current and 3 or 0, border_color = style.primary,
-    hovered = { scale = 1.03 }, pressed = { scale = 0.97 }, animate = { scale = style.quick, border = style.soft },
+    ring = current and 2.5 or 0,
+    hovered = { scale = 1.02 }, pressed = { scale = 0.95 }, animate = { scale = style.quick, ring = style.soft },
     on_click = function()
       if current then return end
       record("preset:" .. p.name)

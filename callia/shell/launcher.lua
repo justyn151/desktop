@@ -703,7 +703,6 @@ return Layer {
       cursor = "default",
       width = width, padding = 12, gap = 8, radius = style.round(32),
       background = style.surface,
-      border = 1, border_color = style.outline,
       shadow = style.shadow_high,
       clip = true,
       -- Grows from its top edge on opening, and shrinks back on closing; from

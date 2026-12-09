@@ -123,7 +123,7 @@ local function badge_button(icon, on, click, image)
   return Box {
     width = badge, height = badge, radius = style.round(badge / 2),
     background = on and primary or container_high,
-    hovered = { scale = 1.06 }, pressed = style.squeeze(badge / 2, 0.94),
+    hovered = { scale = 1.02 }, pressed = style.squeeze(badge / 2),
     animate = { radius = style.quick, background = soft, scale = quick },
     on_click = click,
     image and Image { image, width = 24, height = 24 }
@@ -409,7 +409,6 @@ return Layer {
       width = width, padding = pad, gap = 14, radius = style.round(28),
       align = "start", -- While it's narrower than its content, the content's corner shows.
       background = surface,
-      border = 1, border_color = style.outline,
       shadow = style.shadow_high,
       clip = true,
       on_click = function() end, -- Clicks on the card stay on it.

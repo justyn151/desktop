@@ -66,7 +66,6 @@ local function island()
     id = "island",
     radius = style.round(open and 28 or compact_height / 2),
     background = c.background, clip = true,
-    border = 1, border_color = callia.alpha(c.ink, 0.08),
     shadow = open and style.shadow_high or style.shadow,
     origin_y = 0,
     enter = { opacity = 0, scale = 0.6, translate_y = -12 }, exit = { opacity = 0, scale = 0.6, translate_y = -12 },

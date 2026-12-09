@@ -282,13 +282,13 @@ function layout.card(t)
   local card = {
     id = "w:" .. item.id, self = "start", width = t.w, height = t.h, radius = style.round(26), clip = true,
     background = framed and callia.alpha(c.card, k.frame == false and 0.5 or 0.86) or nil,
-    border = t.border and 2 or 0, border_color = style.primary,
+    ring = t.border and 2.5 or 0,
     shadow = t.lifted and style.shadow_high or nil,
     scale = t.lifted and 1.03 or 1, opacity = t.lifted and 0.94 or 1,
     enter = not t.still and { opacity = 0, scale = 0.9 } or nil,
     exit = not t.still and { opacity = 0, scale = 0.9 } or nil,
     animate = { opacity = style.fade, scale = style.quick, width = style.slide, height = style.slide,
-                border = style.soft, background = style.soft },
+                ring = style.soft, background = style.soft },
     on_click = t.on_click,
     Column {
       self = "stretch", padding = pad, align = "stretch",

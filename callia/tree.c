@@ -457,6 +457,8 @@ void node_prop_get(const Node *node, int prop, float v[4])
     case PROP_BACKGROUND: color_out(node->background, v); break;
     case PROP_COLOR: color_out(node->color, v); break;
     case PROP_BORDER_COLOR: color_out(node->border_color, v); break;
+    case PROP_RING: v[0] = node->ring_width; break;
+    case PROP_RING_COLOR: color_out(node->ring_color, v); break;
     case PROP_SKEW_X: v[0] = node->skew_x; break;
     case PROP_SKEW_Y: v[0] = node->skew_y; break;
     case PROP_TILT: v[0] = node->tilt; break;
@@ -491,6 +493,8 @@ void node_prop_write(Node *node, int prop, const float v[4])
     case PROP_BACKGROUND: node->background = color_in(v); break;
     case PROP_COLOR: node->color = color_in(v); break;
     case PROP_BORDER_COLOR: node->border_color = color_in(v); break;
+    case PROP_RING: node->ring_width = fmaxf(0, v[0]); break;
+    case PROP_RING_COLOR: node->ring_color = color_in(v); break;
     case PROP_SKEW_X: node->skew_x = fmaxf(-80, fminf(80, v[0])); break;
     case PROP_SKEW_Y: node->skew_y = fmaxf(-80, fminf(80, v[0])); break;
     case PROP_TILT: node->tilt = fmaxf(-90, fminf(90, v[0])); break;

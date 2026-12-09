@@ -251,7 +251,7 @@ local function font_picker(key)
         id = "font-picker:" .. key, place = "below",
         on_close = function() picking.value = nil end,
         width = 320, padding = 8, gap = 6, radius = style.round(18), align = "stretch",
-        background = style.container_high, border = 1, border_color = style.outline,
+        background = style.container_high, shadow = style.shadow,
         origin_y = 0,
         enter = { opacity = 0, scale = 0.96, translate_y = -4 },
         exit = { opacity = 0 },
@@ -1393,7 +1393,7 @@ local function colour_control(id, value, set_value)
         return Box {
           id = id .. ":swatch", width = 36, height = 36, radius = style.round(18), cursor = "pointer",
           background = value ~= "" and value or style.container_high,
-          border = 2, border_color = open and style.primary or style.outline,
+          ring = open and 2.5 or 0, animate = { ring = style.soft },
           on_click = function() menu.value = not open and id or nil end,
           value == "" and Icon { icons.palette, size = 16, color = style.on_variant } or nil,
         }
@@ -1404,16 +1404,15 @@ local function colour_control(id, value, set_value)
         for i, color in ipairs(palette()) do
           swatches[#swatches + 1] = Box {
             id = id .. ":colour" .. i, width = 30, height = 30, radius = style.round(15), cursor = "pointer",
-            background = color, border = color == value and 3 or 1,
-            border_color = color == value and style.primary or style.outline,
-            hovered = { scale = 1.1 }, animate = { scale = style.quick },
+            background = color, ring = color == value and 2.5 or 0,
+            hovered = { scale = 1.02 }, pressed = { scale = 0.95 }, animate = { scale = style.quick, ring = style.soft },
             on_click = function() menu.value = nil set_value(color) end,
           }
         end
         return Popup {
           place = "below", id = id .. ":palette", on_close = function() menu.value = nil end,
           padding = 12, gap = 10, radius = style.round(18), align = "stretch",
-          background = style.container_high, border = 1, border_color = style.outline,
+          background = style.container_high, shadow = style.shadow,
           enter = { opacity = 0, translate_y = -4 }, animate = { opacity = style.quick, translate_y = style.quick },
           ui.text("Your palette", { size = 12, weight = "semibold", color = style.on_variant }),
           Row(swatches),

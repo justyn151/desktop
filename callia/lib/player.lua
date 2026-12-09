@@ -288,7 +288,6 @@ function player.compact(t)
   return Box {
     id = t.id, height = h, clip = true, radius = style.round(h / 2),
     background = t.pill and c.background or nil,
-    border = t.pill and 1 or 0, border_color = t.pill and callia.alpha(c.ink, 0.08) or nil,
     animate = { background = style.soft, width = style.slide },
     fill or nil,
     content,

@@ -532,6 +532,7 @@ Every widget:
 | `radius` | Corner radius: a number or `{ top-left, top-right, bottom-right, bottom-left }` |
 | `shape` | One of Material 3 Expressive's shapes in place of the rounded rectangle, filling the square of the widget's shorter side: `circle`, `pill`, `square`, `diamond`, `triangle`, `pentagon`, `hexagon`, `cookie4`, `cookie6`, `cookie7`, `cookie9`, `cookie12`, `clover4`, `clover8`, `flower`, `sunny`, `very_sunny`, `burst`, `soft_burst`, or `rect` (the rectangle `radius` makes). Drawn by distance, with its border and shadow. With `animate = { shape = … }` a change morphs from one to the other, `rect` included; a change during a morph starts from the nearer of the two |
 | `border`, `border_color` | Width inside the edge, and its color (the palette's `border_active` by default) |
+| `ring`, `ring_color` | Selection: a ring this wide standing 2 pixels outside the edge, following the corners and the shape; primary by default. `ring = 2.5` is the chosen card or swatch |
 | `border_dash` | A dashed border: `6` for dashes and gaps of 6, or `{ dash, gap }`; the dashes are spaced evenly, a whole number to each quarter |
 | `opacity` | 0 to 1, multiplied down the tree |
 | `clip` | `true` cuts the children to this widget's shape: its rounded corners, through its transform (two nested shaped clips at most; one further out cuts to its box) |
@@ -941,8 +942,8 @@ Box {
 | `true` | `spring {}` |
 
 What animates: `width`, `height`, `opacity`, `translate_x`, `translate_y`, `shape`, `amplitude`,
-`scale`, `rotation`, `radius`, `border`, `background`, `color`,
-`border_color`, an Icon's `fill` and `weight`, and a Text's `weight`, `stretch` and `round` (give it a
+`scale`, `rotation`, `radius`, `border`, `ring`, `background`, `color`,
+`border_color`, `ring_color`, an Icon's `fill` and `weight`, and a Text's `weight`, `stretch` and `round` (give it a
 `weight` to animate from: without one it's the font's own). A `width` or `height` from the content animates too, as the
 content changes. A widget with `enter` and no `animate` eases in over 0.25 s.
 A widget is followed across builds by its place in the tree, or by its `id`:

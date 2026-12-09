@@ -470,7 +470,7 @@ return Layer {
       -- The surface, its top tinted with the primary, so the panel has light.
       background = style.surface,
       gradient = { callia.mix(style.surface, style.primary, 0.12), style.surface, angle = 90 },
-      border = 1, border_color = style.outline, shadow = style.shadow_high,
+      shadow = style.shadow_high,
       clip = true,
       on_click = function() end,
       -- The content at its own width, so it doesn't reflow as the card

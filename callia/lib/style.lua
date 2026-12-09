@@ -151,7 +151,7 @@ function style.round(radius) return radius * roundness end
 -- widget animates radius and scale. radius is its resting one, before
 -- style.round.
 function style.squeeze(radius, give)
-  return { radius = style.round(radius * 0.55), scale = give or 0.96 }
+  return { radius = style.round(radius * 0.55), scale = give or 0.95 }
 end
 
 -- A button's colours by kind: "filled" (primary), "tonal" (the secondary
@@ -203,7 +203,6 @@ function style.frost(radius)
     end,
     Box {
       self = "stretch", radius = radius, background = style.glass_tint,
-      border = 1, border_color = callia.alpha(style.on_surface, 0.08),
     },
   }
 end

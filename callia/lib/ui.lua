@@ -619,7 +619,7 @@ function ui.split_button(t)
       id = id .. ":more", width = h - 4, height = h, justify = "center", align = "center", cursor = "pointer",
       -- Open, it's fully round, as a toggled button is.
       radius = open and { round, round, round, round } or { tight, round, round, tight },
-      background = kind.background, hovered = { background = kind.hovered }, pressed = { scale = 0.94 },
+      background = kind.background, hovered = { background = kind.hovered }, pressed = { scale = 0.95 },
       animate = { background = style.soft, scale = style.quick, radius = style.quick },
       on_click = function() t.open.value = not t.open.value end,
       Icon { "keyboard_arrow_down", id = id .. ":chevron", size = 20, color = kind.text,

@@ -355,7 +355,6 @@ return Layer {
       id = "card", align = "start", -- While it grows, the content's corner shows.
       width = width, padding = pad, gap = 12, radius = style.round(28),
       background = surface,
-      border = 1, border_color = style.outline,
       shadow = style.shadow_high,
       clip = true,
       on_click = function() end,

@@ -100,6 +100,8 @@ enum prop {
     PROP_FILL,     /* An Icon's FILL, 0 outlined to 1 filled. */
     PROP_SHAPE,    /* The shape it's morphing from, to, and how far: (from, to, 0..1). */
     PROP_AMPLITUDE, /* A Wave's or an Arc's wave height, pixels. */
+    PROP_RING,      /* The selection ring's width, standing off the edge. */
+    PROP_RING_COLOR,
     PROP_COUNT,
 };
 
@@ -201,6 +203,8 @@ struct Node {
     float radius[4];         /* Top-left, top-right, bottom-right, bottom-left. */
     float border;
     Color border_color;
+    float ring_width;        /* ring: 2 pixels outside the edge, this wide; selection. */
+    Color ring_color;
     float opacity;           /* Multiplies down the tree. */
     bool clip;               /* Cut children to this box (its rectangle). */
     Shadow shadow;           /* Drawn when its color has alpha. */

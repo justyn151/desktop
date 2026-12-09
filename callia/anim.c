@@ -57,9 +57,10 @@ void anim_reset(AnimStore *store)
 
 static int channels(int prop)
 {
-    return prop == PROP_RADIUS || prop == PROP_BACKGROUND || prop == PROP_COLOR || prop == PROP_BORDER_COLOR ? 4
-           : prop == PROP_SHAPE                                                                             ? 3
-                                                                                                            : 1;
+    if (prop == PROP_RADIUS || prop == PROP_BACKGROUND || prop == PROP_COLOR || prop == PROP_BORDER_COLOR ||
+        prop == PROP_RING_COLOR)
+        return 4;
+    return prop == PROP_SHAPE ? 3 : 1;
 }
 
 /* How close is done. */

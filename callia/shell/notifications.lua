@@ -115,12 +115,11 @@ local function card(n)
                                         kind = a.key == "delete" and "danger" or "tonal",
                                         on_click = function() notifications.invoke(n.id, a.key) end }
   end
-  local background = critical and callia.mix(style.container, style.danger_container, 0.35) or style.container
+  local background = critical and callia.mix(style.container, style.danger_container, 0.5) or style.container
   return Column {
     id = "n" .. n.id,
     width = width, padding = pad, gap = 12, radius = style.round(28),
     background = background,
-    border = critical and 1.5 or 0, border_color = critical and callia.alpha(danger, 0.6) or nil,
     shadow = style.shadow_high,
     clip = true,
     hovered = { background = style.hover(background, on_surface) },

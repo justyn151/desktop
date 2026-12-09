@@ -214,7 +214,7 @@ return Layer {
       on_click = function() end,
       cursor = "default",
       width = 600, padding = 12, gap = 8, radius = style.round(28),
-      background = style.surface, border = 1, border_color = style.outline, shadow = style.shadow_high,
+      background = style.surface, shadow = style.shadow_high,
       clip = true, origin_y = 0,
       enter = modal.enter, exit = modal.exit, animate = modal.animate,
       Row { gap = 10, padding = { 4, 6, 0, 6 }, align = "center",

@@ -73,8 +73,8 @@ function deskmenu.new()
       tiles[#tiles + 1] = Box {
         id = "dm:wall:" .. w.path, width = i == 1 and THUMB_W + 8 or THUMB_W - 20, height = THUMB_H,
         radius = style.round(12), clip = true, cursor = "pointer", background = style.container_high,
-        border = current and 2 or 0, border_color = style.primary,
-        hovered = { scale = 1.04 }, pressed = { scale = 0.96 }, animate = { scale = style.quick },
+        ring = current and 2.5 or 0,
+        hovered = { scale = 1.02 }, pressed = { scale = 0.95 }, animate = { scale = style.quick },
         on_click = function() if not current then wallpaper.set(w.path) end close() end,
         thumb and Image { thumb, self = "stretch", fit = "cover", enter = { opacity = 0 },
                           animate = { opacity = style.soft } } or false,

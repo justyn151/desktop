@@ -388,8 +388,7 @@ local function swatches(w, size)
   local scheme = callia.scheme(seed, true, w.neutral and "monochrome" or "tonal_spot")
   local row = { gap = 6 }
   for _, role in ipairs { "primary", "secondary", "tertiary", "primary_container", "surface_container_high" } do
-    row[#row + 1] = Box { width = size, height = size, shape = "circle", background = scheme[role],
-                          border = 1, border_color = callia.alpha(on_surface, 0.18) }
+    row[#row + 1] = Box { width = size, height = size, shape = "circle", background = scheme[role] }
   end
   return Row(row)
 end
@@ -440,7 +439,7 @@ local function flip_button(w, small)
     Box {
       id = "flip:" .. w.path, width = size, height = size, shape = "circle", justify = "center", align = "center",
       background = callia.alpha(style.inverse, 0.75), cursor = "pointer",
-      hovered = { scale = 1.1, background = style.inverse }, pressed = { scale = 0.9 },
+      hovered = { scale = 1.02, background = style.inverse }, pressed = { scale = 0.95 },
       animate = { scale = style.quick, background = soft },
       enter = { opacity = 0, scale = 0.6 }, exit = { opacity = 0, scale = 0.6 },
       on_click = function() flip(w) end,
@@ -478,9 +477,9 @@ local function item(w, offset, index)
     },
     face(on, true, {
     radius = radius, clip = true, background = container,
-    border = chosen and 2 or 0, border_color = callia.alpha(on_surface, 0.85),
+    ring = chosen and 2.5 or 0, ring_color = primary,
     shadow = chosen and style.shadow_high or style.shadow,
-    animate = { radius = slide, border = soft },
+    animate = { radius = slide, ring = soft },
     thumb and Image { thumb, self = "stretch", fit = "cover", enter = { opacity = 0 }, animate = { opacity = soft } }
       or Icon { icons.image, size = chosen and 40 or 18, color = on_variant },
     -- The one that's on now.
@@ -498,7 +497,7 @@ local function item(w, offset, index)
     }),
     chosen and face(on, false, {
       radius = radius, clip = true, background = container, shadow = style.shadow_high,
-      border = 2, border_color = callia.alpha(on_surface, 0.85),
+      ring = 2.5, ring_color = primary,
       back(w, card_w, card_h),
     }) or nil,
   }
@@ -543,7 +542,7 @@ local function tile(w, index, width, chosen)
   local thumb = wallpaper.thumbnail(w.path, "tile")
   return Box {
     id = "tile:" .. w.path, width = width, height = wall_height, cursor = "pointer",
-    hovered = { scale = 1.03 }, pressed = { scale = 0.97 },
+    hovered = { scale = 1.02 }, pressed = { scale = 0.95 },
     animate = { scale = style.quick },
     on_click = function(b)
       if chosen and b == "right" then flip(w)
@@ -565,8 +564,8 @@ local function tile(w, index, width, chosen)
       radius = tile_radius, clip = true, background = container,
       back(w, width, wall_height),
     }) or nil,
-    chosen and Box { travel = "wallpapers:ring", self = "stretch", radius = tile_radius, border = 3,
-                     border_color = primary } or nil,
+    chosen and Box { travel = "wallpapers:ring", self = "stretch", radius = tile_radius, ring = 2.5,
+                     ring_color = primary } or nil,
   }
 end
 
@@ -643,9 +642,9 @@ local function depth_card(w, index, k, cw, ch, rise)
                 opacity = k < 0 and ease { duration = 0.16, curve = "out" } or soft },
     face(on, true, {
     radius = radius, clip = true, background = container,
-    border = front and 2 or 0, border_color = callia.alpha(on_surface, 0.85),
+    ring = front and 2.5 or 0, ring_color = primary,
     shadow = front and style.shadow_high or style.shadow,
-    animate = { border = soft, radius = slide },
+    animate = { ring = soft, radius = slide },
     thumb and Image { thumb, self = "stretch", fit = "cover", enter = { opacity = 0 }, animate = { opacity = soft } }
       or Icon { icons.image, size = 40, color = on_variant },
     -- Behind: darker the further back.
@@ -665,7 +664,7 @@ local function depth_card(w, index, k, cw, ch, rise)
     }),
     front and face(on, false, {
       radius = radius, clip = true, background = container, shadow = style.shadow_high,
-      border = 2, border_color = callia.alpha(on_surface, 0.85),
+      ring = 2.5, ring_color = primary,
       back(w, cw, ch),
     }) or nil,
   }
@@ -714,7 +713,7 @@ local function sand_tile(w, index, chosen, tw, th)
   return Box {
     id = "sand-tile:" .. w.path, width = tw, height = th, cursor = "pointer",
     opacity = chosen and 1 or 0.7,
-    hovered = { scale = 1.06, opacity = 1 }, pressed = { scale = 0.95 },
+    hovered = { scale = 1.02, opacity = 1 }, pressed = { scale = 0.95 },
     enter = { opacity = 0, scale = 0.8 }, exit = { opacity = 0, scale = 0.8 },
     animate = { scale = style.quick, opacity = soft, position = slide },
     on_click = function() if chosen then apply(w) else selected.value = index end end,
@@ -724,8 +723,8 @@ local function sand_tile(w, index, chosen, tw, th)
       thumb and Image { thumb, self = "stretch", fit = "cover", enter = { opacity = 0 }, animate = { opacity = soft } }
         or Icon { icons.image, size = 18, color = on_variant },
     },
-    chosen and Box { travel = "wallpapers:sand-ring", self = "stretch", radius = style.round(12), border = 3,
-                     border_color = primary } or nil,
+    chosen and Box { travel = "wallpapers:sand-ring", self = "stretch", radius = style.round(12), ring = 2.5,
+                     ring_color = primary } or nil,
   }
 end
 
@@ -766,7 +765,7 @@ local function sand()
     on_click = function(b) if b == "right" then flip(w) else apply(w) end end,
     face(on, true, {
       radius = radius, clip = true, background = container,
-      border = 2, border_color = callia.alpha(on_surface, 0.85), shadow = style.shadow_high,
+      ring = 2.5, ring_color = primary, shadow = style.shadow_high,
       justify = "center", align = "center",
       picture,
       w.path == wallpaper.path and Column {
@@ -783,7 +782,7 @@ local function sand()
     }),
     face(on, false, {
       radius = radius, clip = true, background = container, shadow = style.shadow_high,
-      border = 2, border_color = callia.alpha(on_surface, 0.85),
+      ring = 2.5, ring_color = primary,
       back(w, cw, ch),
     }),
   }
@@ -809,9 +808,9 @@ local function dot(d)
   local on = colour.value == d[1]
   return Box {
     id = "dot-" .. d[1], width = 30, height = 30, justify = "center", align = "center",
-    shape = on and "cookie9" or "circle", border = on and 2 or 0, border_color = on_surface,
-    hovered = { scale = 1.12 }, pressed = { scale = 0.92 },
-    animate = { scale = slide, border = soft, shape = style.morph },
+    shape = on and "cookie9" or "circle", ring = on and 2.5 or 0, ring_color = primary,
+    hovered = { scale = 1.02 }, pressed = { scale = 0.95 },
+    animate = { scale = slide, ring = soft, shape = style.morph },
     cursor = "pointer",
     on_click = function() refilter(function() colour.value = (not on) and d[1] or nil end) end,
     Box { width = on and 20 or 18, height = on and 20 or 18, shape = on and "cookie9" or "circle",
@@ -827,7 +826,7 @@ local function style_button(name, label)
     justify = "center", align = "center", cursor = "pointer",
     background = on and style.secondary_container or style.clear,
     hovered = { background = on and style.secondary_container or callia.alpha(on_surface, 0.08) },
-    pressed = { scale = 0.92 },
+    pressed = { scale = 0.95 },
     animate = { background = soft, radius = style.quick, scale = style.quick },
     on_click = function() if not on then conf.set(conf.path, "wallpapers", "style", name) end end,
     ui.tooltip { label, Icon { icons[name], size = 20, fill = on and 1 or 0,

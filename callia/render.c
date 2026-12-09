@@ -2717,6 +2717,20 @@ static void draw_ring(const Node *node, Rect r, double scale, float opacity)
     draw_shape(&ring, (Rect){r.x - gap, r.y - gap, r.w + 2 * gap, r.h + 2 * gap}, scale, opacity);
 }
 
+/* ring: selection, a ring 2 pixels outside the widget and ring wide,
+   following its corners and its shape. */
+static void draw_selection(const Node *node, Rect r, double scale, float opacity)
+{
+    if (node->ring_width <= 0 || node->ring_color.a <= 0)
+        return;
+    float out = 2 + node->ring_width, gap = (float)(out * scale);
+    Node ring = {.kind = NODE_BOX, .opacity = 1, .scale = 1, .border = node->ring_width, .border_color = node->ring_color,
+                 .shape = node->shape, .shape_from = node->shape_from, .morph = node->morph};
+    for (int i = 0; i < 4; ++i)
+        ring.radius[i] = node->radius[i] > 0 ? node->radius[i] + out : 0;
+    draw_shape(&ring, (Rect){r.x - gap, r.y - gap, r.w + 2 * gap, r.h + 2 * gap}, scale, opacity);
+}
+
 static void draw_node(const Node *node, struct draw *draw, float opacity)
 {
     opacity *= node->opacity;
@@ -2752,12 +2766,13 @@ static void draw_node(const Node *node, struct draw *draw, float opacity)
     float bounds[4] = {r.x, r.y, r.x + r.w, r.y + r.h};
     if (draw->transformed)
         transformed_bounds(&draw->matrix, r, bounds);
-    bool shadowed = node->shadow.color.a > 0;
+    bool shadowed = node->shadow.color.a > 0 || node->ring_width > 0;
     if (!shadowed && node->child_count == 0 &&
         (bounds[0] >= draw->clip[2] || bounds[1] >= draw->clip[3] || bounds[2] <= draw->clip[0] ||
          bounds[3] <= draw->clip[1]))
         goto done;
     draw_shadow(node, r, draw->scale, opacity);
+    draw_selection(node, r, draw->scale, opacity);
     draw_shape(node, r, draw->scale, opacity);
     if (node->kind == NODE_TEXT) {
         draw_text(node, r, draw->scale, opacity);

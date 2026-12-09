@@ -49,6 +49,8 @@ function Wave(t) end
 ---@field background? callia.Color
 ---@field color? callia.Color
 ---@field border_color? callia.Color
+---@field ring? number
+---@field ring_color? callia.Color
 ---@field reveal? number
 ---@field progress? number
 ---@field amplitude? number
@@ -79,6 +81,8 @@ function Wave(t) end
 ---@field border? number|fun(): number Width inside the edge
 ---@field border_color? callia.Color|fun(): callia.Color
 ---@field border_dash? number|{ [1]: number, [2]: number } A dashed border: dash and gap
+---@field ring? number|fun(): number Selection: a ring this wide, 2 pixels outside the edge
+---@field ring_color? callia.Color|fun(): callia.Color The ring's colour, primary by default
 ---@field opacity? number|fun(): number 0 to 1, multiplied down the tree
 ---@field clip? boolean|fun(): boolean Cut the children to this widget's shape
 ---@field shadow? callia.Shadow|fun(): callia.Shadow
