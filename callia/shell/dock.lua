@@ -26,11 +26,15 @@ local icon_size = math.max(24, math.min(64, conf.get("dock", "icon_size", 36)))
 local titles = conf.get("dock", "titles", false)           -- Each running app's title beside its icon.
 local gap = math.max(0, math.min(48, conf.get("dock", "gap", 8))) -- From the edge, for the pill.
 local indicator = conf.get("dock", "indicator", "dots")    -- A running app's windows: dots or a line.
+-- How much the icon under the pointer grows, as a lens, the ones near it
+-- less (1: none). Off with titles, which make the buttons uneven.
+local magnify = math.max(1, math.min(2, conf.get("dock", "magnify", 1.5)))
 
 if edge ~= "left" and edge ~= "right" then edge = "bottom" end
 if shape ~= "full" then shape = "pill" end
 if align ~= "start" and align ~= "end" then align = "center" end
 if showing ~= "covered" and showing ~= "auto" then showing = "always" end
+if titles or style.reduced_motion then magnify = 1 end
 local side = edge ~= "bottom"         -- A column along a side.
 local full = shape == "full"
 local margin = full and 0 or gap
@@ -42,6 +46,20 @@ local shadow_room = full and 0 or 10  -- The shadow beyond the dock, inside the 
 local inward = edge == "bottom" and "above" or edge == "left" and "right" or "left"
 
 local quick, soft = style.quick, style.soft
+
+-- The lens: the pointer along the edge (nil off the dock). An app's button
+-- grows by its distance from the pointer, measured from where the buttons
+-- sit at rest, so the growing never moves what it's measured from.
+local lens = state(nil)
+local lens_reach = button * 2.6
+local function growth(center)
+  local p = lens.value
+  if magnify <= 1 or not p or not center then return 1 end
+  local d = math.abs(p - center) / lens_reach
+  if d >= 1 then return 1 end
+  return 1 + (magnify - 1) * (0.5 + 0.5 * math.cos(math.pi * d))
+end
+local rise = magnify > 1 and math.ceil(icon_size * (magnify - 1)) + 6 or 0 -- Room above the dock for it.
 local layer_hover = style.hover(style.surface, style.on_surface)
 
 local function floating() return compositor.mode() == "floating" end
@@ -244,7 +262,8 @@ reorder = function(key, fx, fy, phase, sx, sy)
   end
 end
 
-local function app_button(g)
+local function app_button(g, center)
+  local f = growth(center)
   local focused, urgent, all_minimized = false, false, #g.windows > 0
   for _, w in ipairs(g.windows) do
     if w.focused and not w.minimized then focused = true end
@@ -272,7 +291,8 @@ local function app_button(g)
     on_hover = tip.on_hover,
     on_drag = moving and function(fx, fy, phase, sx, sy) reorder(g.key, fx, fy, phase, sx, sy) end or nil,
     scale = dragged and 1.12 or nil, opacity = moving and not dragged and 0.85 or nil,
-    height = button, width = not title and button or nil,
+    height = not side and button or (f > 1 and button * f or button),
+    width = not title and (side and button or button * f) or nil,
     radius = radius,
     background = moving and callia.alpha(style.primary, dragged and 0.3 or 0.12)
       or urgent and style.danger_container or style.clear,
@@ -280,7 +300,8 @@ local function app_button(g)
     pressed = style.squeeze(button * 0.32, 0.92),
     enter = { opacity = 0, scale = 0.6 },
     exit = { opacity = 0, scale = 0.6 },
-    animate = { radius = quick, background = soft, scale = quick, opacity = soft, width = quick, position = style.slide },
+    animate = { radius = quick, background = soft, scale = quick, opacity = soft, width = quick, height = quick,
+                position = style.slide },
     cursor = moving and "grab" or "pointer",
     on_click = function(b)
       tip.hide()
@@ -294,7 +315,12 @@ local function app_button(g)
       id = "app:" .. g.key .. ":content", padding = { 0, title and 12 or 0 }, gap = 10, align = "center",
       justify = "center", self = "stretch",
       g.icon and Image { g.icon, width = icon_size, height = icon_size, fit = "contain",
-                         opacity = all_minimized and 0.6 or 1, animate = { opacity = soft } }
+                         opacity = all_minimized and 0.6 or 1,
+                         -- Grown, it rises off the edge, into the room above the dock.
+                         scale = f, translate_x = edge == "left" and icon_size * (f - 1) / 2
+                           or edge == "right" and -icon_size * (f - 1) / 2 or 0,
+                         translate_y = edge == "bottom" and -icon_size * (f - 1) / 2 or 0,
+                         animate = { opacity = soft, scale = quick, translate_x = quick, translate_y = quick } }
         or Icon { "select_window", size = icon_size * 0.8,
                   color = focused and style.on_secondary_container or style.on_surface },
       title and ui.text(title, { size = 13, weight = focused and "semibold" or nil, max_width = 160, wrap = true,
@@ -339,12 +365,30 @@ local function divider()
   }
 end
 
+-- The dock at rest, along the edge: its padding, the gap between items.
+local pad_along = side and pad or pad + 2
+local item_gap = 4
+
 local function items()
   local list, first_running = groups()
   local out = { launcher_button }
+  -- Where each button's middle sits at rest, from the dock's start.
+  local at = pad_along + button
+  local centers = {}
+  for i, g in ipairs(list) do
+    if i == first_running and i > 1 then at = at + item_gap + 1 end
+    centers[i] = at + item_gap + button / 2
+    at = at + item_gap + button
+  end
+  local length = at + pad_along
+  -- And from the edge's start, as the lens measures.
+  local b = callia.bounds("edge")
+  local edge_length = b and (side and b.height or b.width) or 0
+  local start = full and (align == "start" and 0 or align == "end" and edge_length - length or (edge_length - length) / 2)
+    or align == "start" and margin or align == "end" and edge_length - margin - length or (edge_length - length) / 2
   for i, g in ipairs(list) do
     if i == first_running and i > 1 then out[#out + 1] = divider() end
-    out[#out + 1] = app_button(g)
+    out[#out + 1] = app_button(g, b and start + centers[i] or nil)
   end
   return out
 end
@@ -399,7 +443,7 @@ local function dock()
   return Line {
     id = "dock",
     grow = full and 1 or nil,
-    padding = side and { pad, pad } or { pad, pad + 2 }, gap = 4, align = "center",
+    padding = side and { pad, pad } or { pad, pad_along }, gap = item_gap, align = "center",
     justify = full and align or nil,
     radius = full and 0 or style.round(thickness / 2),
     background = style.glass and style.clear or style.surface,
@@ -459,11 +503,17 @@ return Layer {
   cover = showing == "covered",
   exclusive = showing == "always" and reach or 0,
 
-  -- One size whether shown or not, so sliding away is never cut off.
+  -- One size whether shown or not, so sliding away is never cut off; with
+  -- room above for the lens. It never moves, so the lens measures on it.
   (side and Column or Row) {
+    id = "edge",
     self = "stretch",
-    width = side and (reach + shadow_room) or nil,
-    height = not side and (reach + shadow_room) or nil,
+    width = side and (reach + shadow_room + rise) or nil,
+    height = not side and (reach + shadow_room + rise) or nil,
+    on_motion = magnify > 1 and function(x, y)
+      if shown() then lens.value = side and y or x end
+    end or nil,
+    on_hover = magnify > 1 and function(inside_now) if not inside_now then lens.value = nil end end or nil,
     padding = side and { margin, 0 } or { 0, margin },
     justify = full and "start" or along,
     align = edge == "left" and "start" or "end",

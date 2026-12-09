@@ -2279,6 +2279,21 @@ static void pointer_update(void)
         keys[i] = path[i]->key;
         styled |= path[i]->styled;
     }
+    /* on_motion: where the pointer is on each widget under it that asks. */
+    if (surface->component->script && surface->tree.root) {
+        uint64_t moving[MAX_PATH];
+        int moving_count = 0;
+        for (int i = 0; i < count; ++i) {
+            if (path[i]->events & EVENT_MOTION)
+                moving[moving_count++] = keys[i];
+        }
+        for (int i = 0; i < moving_count && surface->tree.root; ++i) {
+            float x = callia.pointer.x, y = callia.pointer.y;
+            Node *node = tree_local(surface->tree.root, moving[i], &x, &y);
+            if (node)
+                script_motion(surface->component->script, slot_of(surface), moving[i], x - node->x, y - node->y);
+        }
+    }
     bool changed = (size_t)count != surface->hovered_count;
     for (int i = 0; !changed && i < count; ++i)
         changed = keys[i] != surface->hovered[i];

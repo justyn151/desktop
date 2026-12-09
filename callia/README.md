@@ -296,6 +296,9 @@ already has the session, callia says so on stderr and leaves it be;
   align = center
   # Its app icons, 24 to 64 pixels; its gap from the edge, for the pill.
   icon_size = 36
+  # How much the icon under the pointer grows, as a lens, its neighbours
+  # less (1 to 2; 1 is off). Not with titles.
+  magnify = 1.5
   gap = 8
   # A running app's windows as dots (one each) or a line.
   indicator = dots
@@ -702,6 +705,7 @@ Colors are `"#rgb"`, `"#rrggbb"` or `"#rrggbbaa"`.
 | `on_press`, `on_release` | The same, for each half |
 | `on_scroll = function(down, right)` | Wheel steps (negative up or left); a touchpad's every 40 px |
 | `on_hover = function(inside)` | The pointer came onto the widget (or a child), or left |
+| `on_motion = function(x, y)` | The pointer moving over the widget (or a child), in pixels from its top left corner (the dock's lens) |
 | `on_drag = function(x, y, phase, surface_x, surface_y)` | The left button held on the widget: where the pointer is, as fractions (0 to 1) of the widget in its own frame, on `"start"`, each `"move"` and `"end"`, for sliders; then where it is on the surface in logical pixels, not held to the widget, for dragging something elsewhere (the launcher's apps onto the dock) |
 | `hovered = { ... }`, `pressed = { ... }` | Values that apply while the pointer is over it, or a button is held on it: anything `animate` takes, such as `{ background = "#313244", scale = 0.95 }`. With `animate`, they ease in and out. Plain values switch as the pointer moves without running the component; a function among them makes the surface build again each time instead |
 | `cursor` | `default`, `pointer`, `text`, `grab` or `not-allowed`; widgets with `on_click` show `pointer` |

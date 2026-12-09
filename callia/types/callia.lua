@@ -112,6 +112,7 @@ function Wave(t) end
 ---@field on_release? fun(button: callia.Button)
 ---@field on_scroll? fun(down: number, right: number) Wheel steps, negative up or left
 ---@field on_hover? fun(inside: boolean)
+---@field on_motion? fun(x: number, y: number) The pointer moving over it, in px from its top left corner
 ---@field on_drag? fun(x: number, y: number, phase: "start"|"move"|"end", surface_x: number, surface_y: number) Fractions of the widget, for sliders; then the pointer on the surface, not held to the widget
 ---@field on_key? fun(key: string, mods: callia.Mods, text: string?): boolean? Return true when it took the key
 --- Text and Icon

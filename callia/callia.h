@@ -168,6 +168,7 @@ enum {
     EVENT_LINK = 1 << 7,  /* A Text's on_link(url): a link in its markup clicked */
     EVENT_CLOSE = 1 << 8, /* A Popup's on_close(why): a click outside it, or Escape */
     EVENT_MODS = 1 << 9,  /* A Layer's on_mods(mods): the modifiers held changed */
+    EVENT_MOTION = 1 << 10, /* on_motion(x, y): the pointer moving over it, in px from its corner */
 };
 
 /* Where a Popup shows: on a side of the widget it's in (DESK_PLACE_* order), or at the pointer. */
@@ -511,6 +512,7 @@ bool script_build(Script *script, Tree *tree, const BuildContext *context, char 
 void script_click(Script *script, const void *slot, uint64_t key, const char *handler, const char *button);
 void script_scroll(Script *script, const void *slot, uint64_t key, int steps_y, int steps_x);
 void script_hover(Script *script, const void *slot, uint64_t key, bool inside);
+void script_motion(Script *script, const void *slot, uint64_t key, double x, double y);
 /* on_drag(x, y, phase, surface_x, surface_y): x and y fractions of the widget,
    0 to 1; then where the pointer is on the surface, unclamped. */
 void script_drag(Script *script, const void *slot, uint64_t key, double x, double y, const char *phase,
