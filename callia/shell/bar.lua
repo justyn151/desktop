@@ -145,6 +145,130 @@ local function leave_capsule(inside)
 end
 local show_date = callia.keep("show_date", false)
 
+-- Cards on hover: rest the pointer on the clock, the battery, the network,
+-- the volume or what's playing and a card of more opens beside the bar
+-- after a moment; it stays while the pointer is on the chip or the card,
+-- and closes a little after it leaves both. [bar] hover_cards = false
+-- turns them off.
+local hover_cards = conf.get("bar", "hover_cards", true)
+local card_open = state(nil)
+local card_timer
+local function card_stop() if card_timer then card_timer:stop() card_timer = nil end end
+local function card_hover(name)
+  return function(inside)
+    if not hover_cards then return end
+    card_stop()
+    if inside then
+      if card_open.value ~= name then
+        card_timer = callia.after(card_open.value and 0.05 or 0.35, function() card_timer = nil card_open.value = name end)
+      end
+    else
+      card_timer = callia.after(0.3, function() card_timer = nil card_open.value = nil end)
+    end
+  end
+end
+local function both(a, b) return function(inside) a(inside) b(inside) end end
+
+-- A card: the surface beside the bar, a title, what's in it.
+local card_place = { top = "below", bottom = "above", left = "right", right = "left" }
+local function card(name, width, ...)
+  local content = { ... }
+  return function()
+    if card_open.value ~= name then return nil end
+    local column = {
+      id = "card:" .. name, width = width, padding = 16, gap = 12, align = "stretch",
+      radius = style.round(24), background = style.surface, shadow = style.shadow_high,
+      on_hover = card_hover(name),
+      enter = { opacity = 0, scale = 0.94, translate_y = edge() == "bottom" and 8 or -8 },
+      exit = { opacity = 0, scale = 0.96 },
+      animate = { opacity = style.fade, scale = style.slide, translate_y = style.slide },
+    }
+    for _, c in ipairs(content) do column[#column + 1] = c end
+    return Popup { passive = true, hover = true, place = card_place[edge()] or "below", offset = 10, Column(column) }
+  end
+end
+
+local function card_title(icon, title, subtitle)
+  return Row { gap = 10, align = "center",
+    Box { width = 36, height = 36, shape = "cookie9", justify = "center", align = "center",
+          background = style.primary_container,
+          Icon { icon, size = 20, fill = 1, color = style.on_primary_container } },
+    Column { gap = 0, grow = 1,
+             ui.text(title, { size = 15, weight = "bold", marquee = true, max_width = 200 }),
+             subtitle and ui.text(subtitle, { size = 12, color = on_variant }) or nil } }
+end
+
+local function card_row(label_text, value)
+  return Row { gap = 8, align = "center",
+               ui.text(label_text, { size = 13, color = on_variant, grow = 1 }),
+               ui.text(value, { size = 13, weight = "semibold" }) }
+end
+
+local cards = {}
+function cards.clock()
+  return card("clock", 344,
+    function()
+      return Column { gap = 0,
+        ui.roll { clock.format(twelve and "%-I:%M:%S %p" or "%H:%M:%S"), id = "card:time", font = font, size = 34,
+                  weight = 700, stretch = 62, round = 100, color = on_surface },
+        ui.text(clock.format("%A, %-d %B %Y"), { size = 13, color = on_variant }) }
+    end,
+    ui.date_picker { id = "card:month" })
+end
+
+function cards.battery()
+  return card("battery", 280, function()
+    local p = battery.percent or 0
+    local s = battery.seconds
+    local left = s and string.format("%d h %02d min", s // 3600, s // 60 % 60)
+    return Column { gap = 12, align = "stretch",
+      card_title(battery.charging and icons.charging or icons.battery[math.max(1, math.min(10, math.ceil(p / 10)))],
+                 p .. "%", battery.status),
+      ui.progress { value = p / 100, width = 248, wavy = false },
+      left and card_row(battery.charging and "Until full" or "Until empty", left) or nil,
+      card_row("Plugged in", battery.plugged and "Yes" or "No") }
+  end)
+end
+
+function cards.network()
+  return card("network", 280, function()
+    if not network.present or not network.connected then
+      return card_title(icons.wifi_off, "Offline", network.wifi.enabled and "Not connected" or "Wi-Fi is off")
+    end
+    local wifi = network.kind == "wifi"
+    return Column { gap = 12, align = "stretch",
+      card_title(wifi and icons.wifi[math.min(5, (network.strength or 0) // 20 + 1)] or icons.ethernet,
+                 wifi and (network.ssid or "Wi-Fi") or "Ethernet", "Connected"),
+      wifi and card_row("Signal", (network.strength or 0) .. "%") or nil,
+      ui.button { "Networks", kind = "tonal", size = "small", icon = "tune",
+                  on_click = function() card_open.value = nil dashboard("network") end } }
+  end)
+end
+
+function cards.volume()
+  return card("volume", 300, function()
+    local out, mic = audio.output, audio.input
+    return Column { gap = 12, align = "stretch",
+      card_title(out.muted and icons.volume_off or icons.volume[3], out.name or "Sound",
+                 out.muted and "Muted" or (math.floor((out.volume or 0) * 100 + 0.5) .. "%")),
+      ui.slider { id = "card:volume", width = 268, value = out.muted and 0 or out.volume or 0,
+                  from = icons.volume_off, to = icons.volume[3], on_from = function() audio.toggle_muted() end,
+                  on_change = function(v) audio.set_volume(v) end },
+      mic.present and ui.slider { id = "card:mic", width = 268, value = mic.muted and 0 or mic.volume or 0,
+                                  from = "mic_off", to = "mic", on_from = function() audio.toggle_input_muted() end,
+                                  on_change = function(v) audio.set_input_volume(v) end } or nil,
+      ui.button { "Mixer", kind = "tonal", size = "small", icon = "tune",
+                  on_click = function() card_open.value = nil hide_panels("mixer") callia.send("mixer", "show") end } }
+  end)
+end
+
+function cards.media()
+  return card("media", 360, function()
+    if not media.present then return nil end
+    return player.card { id = "card:player", width = 328, padding = 0 }
+  end)
+end
+
 -- The modules. Each takes whether the bar is on a side and returns a
 -- widget, or nothing while it has nothing to show.
 local modules = {}
@@ -235,6 +359,8 @@ function modules.clock(side)
   end
   return chip {
     id = "clock",
+    on_hover = card_hover("clock"),
+    cards.clock(),
     -- Even on both sides, so its hover highlight sits centred on the time.
     padding = { 0, 12 },
     gap = 8,
@@ -309,7 +435,8 @@ function modules.network(side)
     end
     return chip({
       id = "network",
-      on_hover = hover("network"),
+      on_hover = both(hover("network"), card_hover("network")),
+      cards.network(),
       on_click = closing(function(button)
         if button == "right" then network.set_wifi(not network.wifi.enabled) else dashboard("network") end
       end, "dashboard"),
@@ -327,6 +454,8 @@ function modules.volume(side)
     local icon = out.muted and icons.volume_off or icons.volume[percent < 34 and 1 or percent < 67 and 2 or 3]
     return chip({
       id = "volume",
+      on_hover = card_hover("volume"),
+      cards.volume(),
       -- Muting with the dashboard open leaves it open, to show it.
       on_click = closing(function(button)
         if button == "right" then audio.toggle_muted() else dashboard("volume") end
@@ -353,7 +482,8 @@ function modules.battery(side)
     end
     return chip({
       id = "battery",
-      on_hover = hover("battery"),
+      on_hover = both(hover("battery"), card_hover("battery")),
+      cards.battery(),
       on_click = closing(function(button) if button ~= "right" then dashboard("battery") end end, "dashboard"),
       background = low and callia.alpha(danger, 0.2) or nil,
       -- The battery glyphs stand upright, 7 px wide in a 16 px square: boxed
@@ -392,6 +522,8 @@ function modules.media(side)
     end
     return Box {
       id = "media", cursor = "pointer",
+      on_hover = card_hover("media"),
+      cards.media(),
       enter = { opacity = 0, scale = 0.9 }, exit = { opacity = 0, scale = 0.9 },
       pressed = { scale = 0.97 },
       animate = { opacity = soft, scale = quick },

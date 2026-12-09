@@ -103,6 +103,7 @@ struct surface {
     struct surface *popup;  /* Its popup, while one is open. */
     uint64_t popup_key;     /* A popup's Popup widget. */
     bool passive;           /* A popup only shown (a tooltip): no grab, no keyboard, no input. */
+    bool hover;             /* ... but with the pointer: a hover card. */
     DeskPopupPlace place;   /* Where it was put. */
     bool leaving;           /* A popup playing its exit. */
     bool stand_in;          /* Reopened passive to play its exit: see popup_stand_in. */
@@ -936,6 +937,7 @@ static void popup_open(struct surface *surface, const Node *node, const Node *an
     popup->popup_key = node->key;
     popup->input = INPUT_ALL;
     popup->passive = node->popup_passive;
+    popup->hover = node->popup_hover;
     popup->widgets = widgets_new();
     popup->anims = anim_new(); /* New: it plays its enter. */
     if (!popup->widgets || !popup->anims || !tree_init(&popup->tree) ||
@@ -962,7 +964,7 @@ static void popup_open(struct surface *surface, const Node *node, const Node *an
         surface_keyboard(surface, false);
         return;
     }
-    if (popup->passive)
+    if (popup->passive && !popup->hover)
         surface_set_input(popup, INPUT_NONE);
     surface->popup = popup;
 }

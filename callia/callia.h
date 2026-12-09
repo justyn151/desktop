@@ -292,6 +292,7 @@ struct Node {
     int popup_place;         /* ... POPUP_* */
     float popup_offset;      /* ... this far from it. */
     bool popup_passive;      /* ... only shown: no keyboard, no grab, the pointer goes through (a tooltip). */
+    bool popup_hover;        /* ... passive, but the pointer works on it: a card shown while hovered. */
     Color scrollbar;         /* Its thumb, drawn while the content overflows. */
 
     /* Lists */
