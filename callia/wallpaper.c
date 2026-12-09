@@ -1,5 +1,5 @@
 /* The wallpaper's state, served the way wall's renderer serves it, so `wall
-   --set`, `wall --get` and the browser work against callia unchanged: the
+   --set`, `wall --get` and `--reload` work against callia unchanged: the
    control socket $XDG_RUNTIME_DIR/wall-<hash>.sock with its lock beside it,
    the selection in ~/.local/state/wall/selection, the palette written by
    `wall --generate-colors` to ~/.cache/wall/colors.conf. wallpaper.lua draws
@@ -443,7 +443,7 @@ static void reply_get(int fd)
         reply(fd, "path too long");
 }
 
-/* One request per connection, as wall's CLI and browser send them. */
+/* One request per connection, as wall's CLI sends them. */
 static void serve(int fd)
 {
     struct ucred peer;

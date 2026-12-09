@@ -1,6 +1,6 @@
 # Restructure roadmap
 
-Plan for reorganising this repository now that callia is the shell and livia is on its way to replacing dwl. Written 2026-12-06. Steps 1, 2, 4 and 5 done 2026-12-07; step 3, step 6 and moving the base system's recipes into `legacy/lfsdev/` (which waits for `pkg deps`) are still to do. The programs callia has replaced move to `legacy/`, the rest is grouped by what it is, and the root gets one Makefile and a README that describe the desktop as it is now rather than the dwl session it started as.
+Plan for reorganising this repository now that callia is the shell and livia is on its way to replacing dwl. Written 2026-12-06. Steps 1, 2, 4 and 5 done 2026-12-07, step 3 on 2026-12-09; step 6 and moving the base system's recipes into `legacy/lfsdev/` (which waits for `pkg deps`) are still to do. The programs callia has replaced move to `legacy/`, the rest is grouped by what it is, and the root gets one Makefile and a README that describe the desktop as it is now rather than the dwl session it started as.
 
 ## Why
 
@@ -85,11 +85,13 @@ Done when the session runs a day with none of them on `PATH`.
 - The scrapped distro (2026-12-06): `git mv lfsdev legacy/`, and the base system's recipes with it into `legacy/lfsdev/recipes/` (the toolchain, glibc, linux, linux-firmware, runit, limine, base-files and every other recipe no project or its dependencies need). What stays in `recipes/` is what `pkg deps` reaches from the projects. Tag `distro-last` first.
 - One commit per program, so any can be undone alone.
 
-## Step 3: Trim vol and wall
+## Step 3: Trim vol and wall (done 2026-12-09)
 
 - Tag `vol-last-mixer` and `wall-last-browser`, then remove vol's mixer window and `vol.desktop`, and wall's browser, its keys and `--browse`.
 - Both READMEs say what they are now (a command line; a renderer and palette generator) and where the removed parts went.
 - Their sizes before and after in the commit message.
+
+As built: vol 0.6 is the command line alone on desk's Layer 0, 131 to 44 KB stripped; `vol mixer` points at `callia msg mixer toggle`. wall lost the browser, 164 to 127 KB; `wall.conf`'s `[browser]` keeps `directories` and `recursive` for callia's picker, and wall skips it and the old `[appearance]` and `[theme]` so existing files load. livia's float rules for app IDs `vol` and `wall-browser` went too. dwl's `wall-browser` rule stays until dwl moves (step 7).
 
 ## Step 4: Group the rest
 
@@ -125,6 +127,6 @@ Part of livia's 1.0 switch-over (compositor roadmap, "1.0"):
 
 ## Open questions
 
-- Whether `legacy/` should leave the main branch altogether once everything in it is tagged (a `legacy` branch, or only the tags), so the tree holds only what's live. Kept in the tree for now, because grepping it is easier than checking out tags.
+- **Decided 2026-12-09:** `legacy/` leaves the main branch, so the tree holds only what's live. Still open: whether it lives on a `legacy` branch or only in the tags, and when it goes (each program in it is tagged already: `run-last`, `bar-last`, `net-last`, `blue-last`, `distro-last`).
 - Whether `notify`'s command line should become `callia msg notify …` and `notify` move to legacy too; it's small and scripts use it, so it stays for now.
 - Whether `wall`'s palette generation should move into callia (a C module) so wall itself can go legacy, leaving callia as the only wallpaper program.

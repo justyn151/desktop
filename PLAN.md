@@ -54,6 +54,7 @@ Ground rules that apply to every phase:
 | page 0.3 | An outline sidebar (F9, `o`) that follows the section being read, folds and resizes; go to page by label or number (`g`); links that jump or open with `xdg-open` (web and mail only), with a hand cursor and the target shown; back and forward across jumps (Alt+Left/Right, Backspace, side buttons). Outline and labels read at startup, links sent by the worker |
 | page 0.2 | Continuous pages, zoom around the pointer (keys, Ctrl+wheel, touchpad), fit width and fit page, 100%, sideways scrolling and middle drag; rendering in tiles on a worker thread with a 256 MiB cache and cancelling; a fading page counter. `read` was renamed `page`, as `read` is a shell builtin |
 | page 0.1 | `page [-p PAGE] FILE` on libmupdf: fit width, scrolling within the page that turns pages at its edges, Page Up/Down, Space, Home/End, the wheel and touchpad, stdin, errors per page in the title |
+| vol 0.6 | The mixer window, `vol.desktop` and `[mixer]` removed, callia's mixer replaced them (restructure step 3; tag `vol-last-mixer`). The command line alone, on desk's Layer 0: 131 to 44 KB stripped |
 | vol 0.4 | `[mixer] start_view` and `show_monitors`, one mixer window at a time, `vol.desktop`, dwl floats and centers app ID `vol`, bar's `[volume] click` defaults to `vol mixer` |
 | vol 0.3 | The mixer, first as a TUI and then rebuilt as a desk window like files (`vol mixer`): Output, Input, Playback and Devices tabs, sliders with live peak meters, mute buttons, the default dot, a stream's output and a card's profile as dropdowns. One libpulse main loop drives Wayland and the sound server |
 | vol 0.1 | `vol get/up/down/set/mute` and `--follow` over libpulse, replacing the `wpctl` stopgaps in dwl's keys and bar. 0.2, the popup, moved to `notify` |
@@ -179,7 +180,7 @@ Precedence order, implemented once in `desk_conf_load`:
 3. `~/.config/desktop/desktop.conf` (shared `[font]`, `[theme]`)
 4. Built-in defaults
 
-Opacity is configured per application today: `[window] opacity` in deal and `[appearance] opacity` in wall's browser. Both apply it to the background only. Move it to `[theme] opacity` in `desktop.conf` in step 3, so every app reads one value. A compositor-wide setting in dwl (`wlr_scene_buffer_set_opacity`) would be simpler, but it fades text and images too, so the shared app setting is the better fit.
+Opacity is configured per application today: `[window] opacity` in deal (and `[appearance] opacity` in wall's browser, until callia's picker replaced it). It applies to the background only. Move it to `[theme] opacity` in `desktop.conf` in step 3, so every app reads one value. A compositor-wide setting in dwl (`wlr_scene_buffer_set_opacity`) would be simpler, but it fades text and images too, so the shared app setting is the better fit.
 
 ### Migration order
 
@@ -565,10 +566,10 @@ One script, run from the Arch ISO, that installs vanilla Arch with only what the
 | # | Project | What it does | Status |
 |---|---|---|---|
 | 1 | `dwl` | Wayland compositor: tiling, directional focus and swap, gaps, IPC, wallpaper-derived borders | Daily driver |
-| 2 | `bar` | Status bar: workspaces, network status, clock, live palette | Daily driver |
-| 3 | `run` | Launcher for desktop entries and `$PATH` commands, with fuzzy search | Daily driver |
-| 4 | `wall` | Wallpaper renderer and browser, transitions, palette generation | Daily driver |
-| 5 | `net` | Wi-Fi manager TUI over NetworkManager | Daily driver |
+| 2 | `bar` | Status bar: workspaces, network status, clock, live palette | Legacy (replaced by callia's `bar.lua`), in `legacy/` |
+| 3 | `run` | Launcher for desktop entries and `$PATH` commands, with fuzzy search | Legacy (replaced by callia's `launcher.lua`), in `legacy/` |
+| 4 | `wall` | Wallpaper renderer (callia's fallback), transitions, palette generation; the browser went to callia's picker (2026-12-09, tag `wall-last-browser`) | Daily driver |
+| 5 | `net` | Wi-Fi manager TUI over NetworkManager | Legacy (replaced by callia's `wifi.lua`), in `legacy/` |
 | 6 | `deal` | Terminal emulator, native Wayland, tabs, wallpaper colors | 0.13.3, Phase 1 |
 | 7 | `lead` | Modal terminal text editor (installed as `editor`) | Early (Phase 0.3) |
 
@@ -581,7 +582,7 @@ One script, run from the Arch ISO, that installs vanilla Arch with only what the
 | 10 | `lock` | Screen locker on `ext-session-lock-v1` |
 | 11 | `notify` | Notification daemon (`org.freedesktop.Notifications`), also the volume and brightness popups; 0.4 done, plan in [docs/notify-roadmap.md](docs/notify-roadmap.md) |
 | 12 | `clip` | Clipboard manager and history. It also keeps a copy alive after the app it came from closes, which page (and files) don't do themselves. The history window is a customized `run` |
-| 13 | `vol` | Audio and volume control: command line and mixer over libpulse (0.5 done), its popup through `notify`; roadmap in `docs/sound-roadmap.md` |
+| 13 | `vol` | Volume control from the command line over libpulse (0.6), its popup through `notify`; the mixer window went to callia's mixer in 0.6 (tag `vol-last-mixer`); roadmap in `docs/sound-roadmap.md` |
 | 14 | `power` | Session and power controls: logout, suspend, reboot, shutdown |
 | 15 | `mount` | Storage and removable-device manager (udisks2) |
 | 16 | `view` | Image viewer |
