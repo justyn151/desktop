@@ -1,10 +1,20 @@
 # wall
 
-`wall` is a native Wayland wallpaper utility for dwl with wlroots 0.20.
+`wall` is a native Wayland wallpaper renderer and palette generator. callia
+draws the wallpaper in the session and runs wall to make the palette
+(`wall --generate-colors`); the renderer is the fallback without callia, and
+`wall --set`, `--get` and `--reload` work against either.
+
+The wallpaper browser (`wall --browse`) was removed in 2026-12: callia's
+wallpaper picker (`callia msg wallpapers toggle`, **Super+W**) replaced it.
+The last wall with it is the `wall-last-browser` tag. The picker still reads
+`[browser] directories` and `recursive` from `wall.conf`; wall skips
+`[browser]`, and the browser's old `[appearance]` and `[theme]` sections, so
+existing files keep working.
 
 ## Build on Arch Linux
 
-Install `base-devel`, `wayland`, `wayland-protocols`, `wlr-protocols`, `libpng`, `libjpeg-turbo`, `freetype2`, `fontconfig`, and `libxkbcommon`. The browser's default font is the fontconfig family `monospace` (Noto Sans Mono from `noto-fonts` here); choose another installed font in `wall.conf`. The build uses `wayland-scanner` from `wayland` and XML files from the protocol packages. [Arch Linux package database](https://archlinux.org/packages/)
+Install `base-devel`, `wayland`, `wayland-protocols`, `wlr-protocols`, `libpng` and `libjpeg-turbo`. The build uses `wayland-scanner` from `wayland` and XML files from the protocol packages. [Arch Linux package database](https://archlinux.org/packages/)
 
 ```sh
 make
@@ -38,7 +48,7 @@ The decoder accepts up to 256 MiB of decoded RGBA pixels and 512 MiB of compress
 
 ## Wallpaper transitions
 
-CLI changes, browser selections, and configuration reloads use the settings in `[transition]`. The first wallpaper is shown immediately. An existing configuration without this section uses these built-in values.
+CLI changes, the picker's selections, and configuration reloads use the settings in `[transition]`. The first wallpaper is shown immediately. An existing configuration without this section uses these built-in values.
 
 ```ini
 [transition]
@@ -113,14 +123,11 @@ After `[colors]` come Material 3's schemes, light and dark both, whatever `theme
 Run the renderer from within the dwl session using `./wall` or the installed executable. The launch options are `-c PATH` for an alternative configuration file, `-i PATH` for an image override, `-m MODE` for a mode override, and `-h` for usage. Use the same Wayland session environment for subsequent commands.
 
 [callia](../../callia/README.md) draws the wallpaper now: it serves this
-socket and keeps the same saved selection, so the commands and the browser
-below work against it, and dwl no longer starts the renderer. Run `wall`
+socket and keeps the same saved selection, so the commands below work
+against it, and dwl no longer starts the renderer. Run `wall`
 yourself to use the renderer without callia; callia waits while it runs.
 Earlier, the integrated dwl build started the renderer automatically,
-restored the saved wallpaper, and stopped its session-owned child at exit. **Super+W**
-opens the browser. Repeating the shortcut or launching another
-`wall --browse` in the same session leaves the existing browser open.
-See the [dwl session setup](../../dwl/README.md#wallpaper-session) for build
+restored the saved wallpaper, and stopped its session-owned child at exit. See the [dwl session setup](../../dwl/README.md#wallpaper-session) for build
 and launch instructions and the compositor’s live border theme.
 
 ```sh
@@ -132,7 +139,7 @@ and launch instructions and the compositor’s live border theme.
 
 `--set` keeps the current mode unless a mode is supplied. Relative `--set` paths resolve from the control command’s working directory. `--get` prints the current path and mode. Control commands exit after a reply and report an error if the session has no renderer. `--stop` acknowledges shutdown after the renderer removes its socket and releases the session lock.
 
-`--reload` rereads `wall.conf` and any image it selects. `SIGHUP` uses the same reload logic in renderers and requests a directory rescan in browsers. The following command signals every process named `wall` belonging to your user. Use `--reload` for a single renderer session.
+`--reload` rereads `wall.conf` and any image it selects. `SIGHUP` uses the same reload logic. The following command signals every process named `wall` belonging to your user. Use `--reload` for a single renderer session.
 
 ```sh
 pkill -HUP -u "$(id -u)" -x wall
@@ -161,7 +168,7 @@ A change decodes one image for all currently configured outputs and prepares the
 
 ## IPC protocol
 
-The renderer, CLI, and browser use a Linux `AF_UNIX` `SOCK_SEQPACKET` socket. Its pathname is `$XDG_RUNTIME_DIR/wall-<id>.sock`, where `<id>` is the lowercase, zero-padded, 16-digit hexadecimal FNV-1a 64-bit hash of the canonical Wayland socket pathname. Use `WAYLAND_DISPLAY` or `wayland-0` by default, resolve relative names under `XDG_RUNTIME_DIR`, then resolve symlinks. An inherited `WAYLAND_SOCKET` must have an identifiable absolute peer pathname. The runtime directory must be private to the current user, the socket is mode `0600`, and both peers check the UID. The renderer holds an advisory lock on the adjacent `.sock.lock` file. That file remains available for subsequent launches. An owned stale socket is removed only after the lock is acquired and a connection probe is refused.
+The renderer and CLI use a Linux `AF_UNIX` `SOCK_SEQPACKET` socket. Its pathname is `$XDG_RUNTIME_DIR/wall-<id>.sock`, where `<id>` is the lowercase, zero-padded, 16-digit hexadecimal FNV-1a 64-bit hash of the canonical Wayland socket pathname. Use `WAYLAND_DISPLAY` or `wayland-0` by default, resolve relative names under `XDG_RUNTIME_DIR`, then resolve symlinks. An inherited `WAYLAND_SOCKET` must have an identifiable absolute peer pathname. The runtime directory must be private to the current user, the socket is mode `0600`, and both peers check the UID. The renderer holds an advisory lock on the adjacent `.sock.lock` file. That file remains available for subsequent launches. An owned stale socket is removed only after the lock is acquired and a connection probe is refused.
 
 Send one packet per connection and read one response. Each field, including the final field, ends with a NUL byte. The notation `\0` below represents one actual zero byte. The maximum packet is 4,223 bytes. Paths are filesystem bytes and must be absolute and at most 4,095 bytes.
 
@@ -175,58 +182,3 @@ Send one packet per connection and read one response. Each field, including the 
 Use an empty mode field in `SET` to keep the current mode. An empty path in a `GET` reply means no path is selected. Failures return `ERR\0<message>\0`. The server bounds idle connections and retains only the latest pending wallpaper change. If a request replaces a queued IPC change, the older caller receives an error and its selection is left unapplied. A successful change reply confirms that the target was prepared and, for `SET`, saved. `GET` reports that accepted target while the compositor is still displaying the animation.
 
 `wall.h` declares `wall_ipc_request()`, the CLI’s reusable request function. The saved selection uses the `WALL1` `SET` packet format with the effective mode filled in.
-
-## Wallpaper browser
-
-Start a renderer in the session, then open the browser from another terminal.
-
-```sh
-./wall --browse
-./wall --browse -c /path/to/wall.conf
-```
-
-The browser opens its own resizable xdg-shell window. It reports renderer errors in the window and can still browse files while the renderer is unavailable. Enter or double-click sends the selected path using the existing control socket and retains the renderer’s current scaling mode. The current wallpaper marker changes after success. Closing the browser leaves the renderer running.
-
-| Key or action | Behavior |
-| --- | --- |
-| Arrows or `h`/`j`/`k`/`l` | Move selection and scroll it into view. |
-| Click, double-click, wheel | Select a tile, apply it, or scroll the grid. |
-| Enter | Apply the selected wallpaper. |
-| `/` or click the search field | Edit the search. |
-| Backspace | Erase the last search character while editing. |
-| `r` | Rescan directories while outside search editing. |
-| Escape | Leave search editing, or close the browser if already outside it. |
-| `q` | Close the browser while outside search editing. |
-
-Search matches the filename and its path relative to a configured directory and ignores case. The list is ordered by filename and then by absolute path.
-
-The sample `wall.conf` shows the default `[browser]` and `[appearance]` settings. Older configurations use these defaults automatically. List multiple roots as comma-separated paths. Spaces inside paths and leading `~/` are supported. Relative roots resolve from the browser’s working directory. Set `recursive = false` to scan only the roots. Directory symlinks encountered below a root are skipped, while symlinks to regular image files and hard links are deduplicated by filesystem identity. PNG and JPEG discovery uses file signatures. Unreadable directories are skipped and corrupt thumbnails show as unavailable.
-
-`columns = auto` uses as many columns as fit based on `thumbnail_width`, and a positive number sets an optional cap. The browser starts at 1352 × 624 logical pixels and fits four columns with the default 312 × 176 thumbnails. Wider windows can show more columns. The grid divides the available width evenly. The integrated dwl build opens the browser as a centered floating window and reduces its starting size on smaller outputs. `thumbnail_width` and `thumbnail_height` take values from 32 through 512 pixels. `font` is a Fontconfig name, `font_size` takes values from 6 through 48 pixels, and appearance colors use `#RRGGBB`. `opacity` takes a decimal from 0.0 to 1.0 and applies only to the browser background, so text, outlines and thumbnails stay opaque. Set `close_on_apply = false` to keep browsing after a successful change.
-
-Discovery, thumbnail decoding, and renderer requests run in separate workers. The browser loads visible thumbnails on demand, releases full-size pixels after thumbnail generation, and keeps at most 128 thumbnail entries or 24 MiB of thumbnail pixels in memory. Discovery is capped at 100,000 entries and 32 MiB of catalog data. The browser reports when those limits are reached.
-
-With `cache = true`, up to 1,024 reusable thumbnail slots are stored under `$XDG_CACHE_HOME/wall/thumbnails/`, falling back to `~/.cache/wall/thumbnails/`. Cache keys track file identity, size, timestamps, and thumbnail dimensions. The cache stores transparent pixels independently of the browser background. Older thumbnail entries rebuild once on demand to gain transparency. Linux file notifications invalidate active thumbnail entries after source edits. Set `cache = false` to disable the disk cache.
-
-### Wallpaper-based browser colors
-
-Set the following in `wall.conf` to theme the browser with the published palette.
-
-```ini
-[theme]
-source = wallpaper
-```
-
-The browser loads `background`, `foreground`, `highlight`, and `muted`
-from the shared `colors.conf`. An open browser picks up palette
-replacements after the renderer publishes them at the end of a wallpaper
-change. Existing thumbnails are reused. Set `close_on_apply = false`
-if you want the browser to remain open after applying a wallpaper.
-
-If the palette is missing or invalid on startup, the browser uses its
-`[appearance]` colors. A failed live update preserves the last valid
-colors. Check `[colors] enabled = true`, the cache directory shared by
-the browser and renderer, and the output of `wall --colors`. Set
-`source = manual` and reopen the browser to restore configured colors.
-Manual is the default and applies only to the browser. Palette generation
-is controlled independently by `[colors]`.

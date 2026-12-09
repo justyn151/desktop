@@ -116,14 +116,6 @@ struct options {
     const char *mode;
 };
 
-struct browser_config {
-    char *directories, *font;
-    bool recursive, cache, close_on_apply, wallpaper_theme;
-    int columns, thumbnail_width, thumbnail_height, font_size;
-    uint32_t background, foreground, highlight, muted;
-    double opacity; /* Of the background only, from 0 to 1. */
-};
-
 struct image {
     uint32_t width, height;
     unsigned char *pixels; /* Premultiplied RGBA8. */
