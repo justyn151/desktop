@@ -146,8 +146,47 @@ local function groups()
   return list, first_running
 end
 
+-- Launching and wanting attention: the app's icon hops (or wiggles) while
+-- it starts, until a new window of it opens or 6 s pass, and three times
+-- when a window of it turns urgent. [dock] bounce = hop, wiggle or off.
+local bounce = conf.get("dock", "bounce", "hop")
+if bounce ~= "wiggle" and bounce ~= "off" then bounce = "hop" end
+if style.reduced_motion then bounce = "off" end
+local launching = {}   -- key -> { windows it had, ticks left }
+local urgent_hops = {} -- window id -> hops it has had
+local hopping = state({}) -- The keys up (or turned) this tick.
+local tick = 0
+
 local function launch(g)
   if g.desktop then apps.launch(g.desktop) end
+  if bounce ~= "off" then launching[g.key] = { #g.windows, 6 / 0.26 } end
+end
+
+if bounce ~= "off" then
+  callia.every(0.26, function()
+    tick = tick + 1
+    local up, any = {}, false
+    local list = groups()
+    for _, g in ipairs(list) do
+      local l = launching[g.key]
+      if l then
+        l[2] = l[2] - 1
+        if #g.windows > l[1] or l[2] <= 0 then launching[g.key] = nil else up[g.key], any = true, true end
+      end
+      for _, w in ipairs(g.windows) do
+        if w.urgent then
+          local n = urgent_hops[w.id] or 0
+          if n < 6 then urgent_hops[w.id], up[g.key], any = n + 1, true, true end
+        else
+          urgent_hops[w.id] = nil
+        end
+      end
+    end
+    -- Up on one tick, down on the next.
+    if tick % 2 == 1 or not any then up = {} end
+    local was = hopping.value
+    if next(up) or next(was) then hopping.value = up end
+  end)
 end
 
 -- A click: focus the app's most recent window; on the app already focused,
@@ -264,6 +303,8 @@ end
 
 local function app_button(g, center)
   local f = growth(center)
+  local hop = hopping.value[g.key] and bounce == "hop" and icon_size * 0.35 or 0
+  local turn = hopping.value[g.key] and bounce == "wiggle" and 10 or 0
   local focused, urgent, all_minimized = false, false, #g.windows > 0
   for _, w in ipairs(g.windows) do
     if w.focused and not w.minimized then focused = true end
@@ -317,10 +358,12 @@ local function app_button(g, center)
       g.icon and Image { g.icon, width = icon_size, height = icon_size, fit = "contain",
                          opacity = all_minimized and 0.6 or 1,
                          -- Grown, it rises off the edge, into the room above the dock.
-                         scale = f, translate_x = edge == "left" and icon_size * (f - 1) / 2
-                           or edge == "right" and -icon_size * (f - 1) / 2 or 0,
-                         translate_y = edge == "bottom" and -icon_size * (f - 1) / 2 or 0,
-                         animate = { opacity = soft, scale = quick, translate_x = quick, translate_y = quick } }
+                         scale = f, rotation = turn,
+                         translate_x = edge == "left" and icon_size * (f - 1) / 2 + hop
+                           or edge == "right" and -(icon_size * (f - 1) / 2 + hop) or 0,
+                         translate_y = edge == "bottom" and -(icon_size * (f - 1) / 2 + hop) or 0,
+                         animate = { opacity = soft, scale = quick, translate_x = quick, translate_y = quick,
+                                     rotation = quick } }
         or Icon { "select_window", size = icon_size * 0.8,
                   color = focused and style.on_secondary_container or style.on_surface },
       title and ui.text(title, { size = 13, weight = focused and "semibold" or nil, max_width = 160, wrap = true,

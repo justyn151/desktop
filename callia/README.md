@@ -299,6 +299,9 @@ already has the session, callia says so on stderr and leaves it be;
   # How much the icon under the pointer grows, as a lens, its neighbours
   # less (1 to 2; 1 is off). Not with titles.
   magnify = 1.5
+  # An app's icon while it starts (until its window opens, at most 6 s)
+  # and three times when a window of it wants attention: hop, wiggle or off.
+  bounce = hop
   gap = 8
   # A running app's windows as dots (one each) or a line.
   indicator = dots
