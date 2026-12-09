@@ -1,5 +1,5 @@
 -- The wallpaper picker: Super+W (`callia msg wallpapers toggle`), in one
--- of three styles, callia.conf's [wallpapers] style (the buttons at the
+-- of four styles, callia.conf's [wallpapers] style (the buttons at the
 -- end of its header switch it):
 --
 --   accordion  every wallpaper in wall.conf's [browser] directories a thin
@@ -12,6 +12,9 @@
 --              card in front, the next ones behind it, each smaller, higher
 --              and darker; moving on, the front one flies past and the
 --              stack comes a step closer
+--   sand       one large card over a strip of the ones either side; moving
+--              on, its picture blows away in sand as the next one's grains
+--              drift in
 --
 -- The screen behind takes the selected one's colours, blurred and
 -- darkened. The dots above keep the wallpapers of one colour; typing
@@ -21,7 +24,7 @@
 --   Up, Down                   accordion: colour; wall: the row above, below;
 --                              depth: deeper into the stack, back out
 --   Tab, Shift+Tab             colour        Home, End                          first, last
---   the wheel                  accordion, depth: move; wall: scroll
+--   the wheel                  accordion, depth, sand: move; wall: scroll
 --   Page Up, Page Down         wall: a screenful of rows
 --   Ctrl+I, a right-click on the chosen one, its (i)
 --                              turn it over: its size, file, folder, date
@@ -51,10 +54,10 @@ local soft = style.soft
 local icons = { search = "search", close = "close", check = "check", image = "image", info = "info",
                 folder = "folder", size = "aspect_ratio", file = "draft", date = "calendar_today",
                 palette = "palette", back = "flip",
-                accordion = "view_carousel", wall = "grid_view", depth = "stacks" }
+                accordion = "view_carousel", wall = "grid_view", depth = "stacks", sand = "grain" }
 
--- The style: accordion, wall or depth.
-local styles = { accordion = true, wall = true, depth = true }
+-- The style: accordion, wall, depth or sand.
+local styles = { accordion = true, wall = true, depth = true, sand = true }
 local function picker_style()
   local name = conf.get("wallpapers", "style", "accordion")
   return styles[name] and name or "accordion"
@@ -693,6 +696,114 @@ local function depth()
   }
 end
 
+-- Sand: the chosen one large, its picture changing in sand from the one
+-- shown before (bloom: the old one's grains stream out as the new one's
+-- stream in, with no way to face, as the strip moves either way); under it a strip of the ones either side, the chosen ringed.
+local sand_side = 4        -- Tiles each side in the strip.
+local sand_seconds = 1.4   -- The card's change.
+local sand_shown, sand_from = nil, nil -- The path on the card, and the one before it.
+
+local function sand_size()
+  wall_size()
+  local width = math.floor(math.min(seen_w * 0.55, 1000, (seen_h - 360) * 16 / 9))
+  return width, math.floor(width * 9 / 16)
+end
+
+local function sand_tile(w, index, chosen, tw, th)
+  local thumb = wallpaper.thumbnail(w.path, "tile")
+  return Box {
+    id = "sand-tile:" .. w.path, width = tw, height = th, cursor = "pointer",
+    opacity = chosen and 1 or 0.7,
+    hovered = { scale = 1.06, opacity = 1 }, pressed = { scale = 0.95 },
+    enter = { opacity = 0, scale = 0.8 }, exit = { opacity = 0, scale = 0.8 },
+    animate = { scale = style.quick, opacity = soft, position = slide },
+    on_click = function() if chosen then apply(w) else selected.value = index end end,
+    Box {
+      self = "stretch", radius = style.round(12), clip = true, background = container,
+      justify = "center", align = "center",
+      thumb and Image { thumb, self = "stretch", fit = "cover", enter = { opacity = 0 }, animate = { opacity = soft } }
+        or Icon { icons.image, size = 18, color = on_variant },
+    },
+    chosen and Box { travel = "wallpapers:sand-ring", self = "stretch", radius = style.round(12), border = 3,
+                     border_color = primary } or nil,
+  }
+end
+
+local function sand()
+  local list = matches()
+  local cw, ch = sand_size()
+  local th = math.floor(ch * 0.17)
+  local tw = math.floor(th * 16 / 10)
+  if #list == 0 then return none(ch + th + 24) end
+  local at = math.max(1, math.min(#list, selected.value))
+  local w = list[at]
+  local thumb = wallpaper.thumbnail(w.path)
+  if thumb and sand_shown ~= w.path then
+    -- A new one on the card: from the picture there before (still its thumbnail).
+    sand_from = sand_shown and wallpaper.thumbnail(sand_shown) or nil
+    sand_shown = w.path
+  end
+  local from = sand_from ~= thumb and sand_from or nil
+  local on = flipped.value == w.path
+  local radius = style.round(26)
+  local picture
+  if thumb then
+    picture = Image {
+      thumb, id = "sand:" .. w.path, self = "stretch", fit = "cover", radius = radius,
+      previous = from, transition = "bloom",
+      enter = from and { progress = 0 } or { opacity = 0 },
+      animate = from and { progress = ease { duration = sand_seconds, curve = "linear" } } or { opacity = soft },
+    }
+  elseif sand_shown and wallpaper.thumbnail(sand_shown) then
+    -- The next one's picture is still being read: the last stays till it comes.
+    picture = Image { wallpaper.thumbnail(sand_shown), id = "sand:" .. sand_shown, self = "stretch", fit = "cover",
+                      radius = radius }
+  else
+    picture = Icon { icons.image, size = 40, color = on_variant }
+  end
+  local card = Box {
+    id = "sand-card", width = cw, height = ch, cursor = "pointer",
+    on_click = function(b) if b == "right" then flip(w) else apply(w) end end,
+    face(on, true, {
+      radius = radius, clip = true, background = container,
+      border = 2, border_color = callia.alpha(on_surface, 0.85), shadow = style.shadow_high,
+      justify = "center", align = "center",
+      picture,
+      w.path == wallpaper.path and Column {
+        self = "stretch", padding = 14, align = "start", justify = "start",
+        Row {
+          height = 30, radius = style.round(15), padding = { 0, 12 }, gap = 6, align = "center",
+          background = style.inverse,
+          enter = { opacity = 0, scale = 0.8 }, animate = { opacity = soft, scale = style.slide },
+          Icon { icons.check, size = 15, weight = 600, color = style.on_inverse },
+          Text { "Current", font = font .. ":semibold", size = 12, color = style.on_inverse },
+        },
+      } or nil,
+      flip_button(w),
+    }),
+    face(on, false, {
+      radius = radius, clip = true, background = container, shadow = style.shadow_high,
+      border = 2, border_color = callia.alpha(on_surface, 0.85),
+      back(w, cw, ch),
+    }),
+  }
+  local strip = { gap = 10, height = th, align = "center" }
+  for k = -sand_side, sand_side do
+    local v = list[at + k]
+    strip[#strip + 1] = v and sand_tile(v, at + k, k == 0, tw, th) or Box { width = tw, height = 1 }
+  end
+  return Column {
+    id = "sand", gap = 24, align = "center",
+    on_click = function() end, -- A click beside them doesn't close the picker.
+    on_scroll = function(down, right)
+      local by = (down ~= 0 and down) or right or 0
+      if by ~= 0 then move(by > 0 and 1 or -1) end
+    end,
+    card,
+    Row(strip),
+  }
+end
+
 -- A colour dot: a circle, or a cookie ringed when it's the filter.
 local function dot(d)
   local on = colour.value == d[1]
@@ -742,7 +853,8 @@ local function controls()
     Box { width = 1, height = 22, background = callia.alpha(on_surface, 0.12) },
     Row { gap = 4, row },
     Box { width = 1, height = 22, background = callia.alpha(on_surface, 0.12) },
-    Row { gap = 2, style_button("accordion", "Accordion"), style_button("wall", "Wall"), style_button("depth", "Depth") },
+    Row { gap = 2, style_button("accordion", "Accordion"), style_button("wall", "Wall"), style_button("depth", "Depth"),
+          style_button("sand", "Sand") },
   }
 end
 
@@ -800,7 +912,7 @@ return Layer {
       controls,
       function()
         local now = picker_style()
-        return now == "wall" and wall() or now == "depth" and depth() or accordion()
+        return now == "wall" and wall() or now == "depth" and depth() or now == "sand" and sand() or accordion()
       end,
       caption,
     },

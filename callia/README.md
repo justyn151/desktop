@@ -16,8 +16,9 @@ with the chevron; notify keeps only its command line. The bar
 draws the wallpaper ([shell/wallpaper.lua](shell/wallpaper.lua)) and serves
 wall's control socket, so `wall --set` changes it, and Super+W opens its
 picker ([shell/wallpapers.lua](shell/wallpapers.lua)), as an accordion of
-strips, a wall of tiles or a stack going back into the screen
-(`[wallpapers] style = accordion | wall | depth` in callia.conf, or the
+strips, a wall of tiles, a stack going back into the screen or one card
+over a strip that changes in sand
+(`[wallpapers] style = accordion | wall | depth | sand` in callia.conf, or the
 buttons at the end of its header); Ctrl+I, a right-click or the (i) on
 the chosen one turns it over to its size, file, folder, date and colours.
 Super+V opens
