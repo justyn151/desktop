@@ -129,7 +129,10 @@ the session's `PATH` first, as for dwl.
 As the session, livia sets `XDG_CURRENT_DESKTOP=livia` (unless a display
 manager did) and hands `WAYLAND_DISPLAY`, `DISPLAY` and it to D-Bus and
 systemd activation, as dwl does, so xdg-desktop-portal (screen sharing, the
-file dialog) opens on livia's screen. `make -C ../files portal` installs
+file dialog) opens on livia's screen. Portals still running from an earlier
+session are stopped then, to start again on demand here: one left from a
+session that ended speaks to a display that's gone, and screen sharing
+disappears from OBS. `make -C ../files portal` installs
 `livia-portals.conf` beside dwl's.
 
 Run one desktop at a time. Both share the user's D-Bus session, so with

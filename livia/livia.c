@@ -506,8 +506,13 @@ int main(int argc, char **argv)
         if (!getenv("XDG_CURRENT_DESKTOP"))
             setenv("XDG_CURRENT_DESKTOP", "livia", true);
         setenv("XDG_SESSION_TYPE", "wayland", true);
+        /* Then portals left from a session before this one stop: they'd
+           still speak to its display, gone, and xdg-desktop-portal-wlr
+           with it (OBS lost its screen capture). Started again on demand,
+           here. */
         spawn("dbus-update-activation-environment --systemd WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP "
-              "XDG_SESSION_TYPE");
+              "XDG_SESSION_TYPE && systemctl --user stop xdg-desktop-portal.service "
+              "xdg-desktop-portal-wlr.service xdg-desktop-portal-gtk.service 2>/dev/null");
     }
     if (startup)
         livia.startup = spawn(startup);
