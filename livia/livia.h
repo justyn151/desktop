@@ -99,6 +99,8 @@ struct config {
     bool tiling; /* [mode] default: what livia starts in. */
     int gap_inner, gap_outer, border_width; /* Tiling's, in logical pixels. */
     int title_height; /* livia's title bars', in logical pixels. */
+    char *cursor_theme; /* [appearance] cursor_theme: an XCursor theme's name; NULL, the default. */
+    int cursor_size;    /* [appearance] cursor_size, in logical pixels. */
     struct rule *rules;
     size_t rule_count;
     struct monitor_rule *monitors;
@@ -357,6 +359,7 @@ bool games_tearing(struct wlr_output *output);
 
 /* xwayland.c: X11 windows, XWayland started when the first X11 app connects. */
 bool xwayland_setup(void);
+void xwayland_cursor(void);
 void xwayland_finish(void);
 void window_arrange_all(void);
 bool window_surface_visible(struct wlr_surface *surface);
@@ -391,6 +394,7 @@ void window_swap_direction(enum direction direction);
 void input_setup(void);
 void input_finish(void);
 void input_configure(const struct config *old);
+void input_cursor_theme(void);
 /* The greeter's keyboard, as livia-mode-v1 version 4 sets it: the keymap
    (empty strings are xkb's defaults), the layout in use, Num Lock. */
 void input_set_keymap(const char *layout, const char *variant, const char *options);

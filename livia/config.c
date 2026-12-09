@@ -483,6 +483,13 @@ static void parse_setting(struct parse *parse, const char *section, const char *
     } else if (strcmp(section, "appearance") == 0 && strcmp(key, "border_width") == 0) {
         if (!parse_number(parse, value, line, 20, &config->border_width))
             config->border_width = old->border_width;
+    } else if (strcmp(section, "appearance") == 0 && strcmp(key, "cursor_theme") == 0) {
+        /* A name, as in ~/.local/share/icons or /usr/share/icons; empty, the default. */
+        free(config->cursor_theme);
+        config->cursor_theme = *value && strcmp(value, "default") != 0 ? strdup(value) : NULL;
+    } else if (strcmp(section, "appearance") == 0 && strcmp(key, "cursor_size") == 0) {
+        if (!parse_int(parse, value, line, 8, 256, &config->cursor_size, "a size in pixels"))
+            config->cursor_size = old->cursor_size;
     } else if (strcmp(section, "appearance") == 0 && strcmp(key, "title_bar_height") == 0) {
         if (!parse_int(parse, value, line, 16, 96, &config->title_height, "a height in pixels"))
             config->title_height = old->title_height;
@@ -618,6 +625,7 @@ static void config_free(struct config *config)
     for (size_t i = 0; i < config->monitor_count; ++i)
         free(config->monitors[i].name);
     free(config->monitors);
+    free(config->cursor_theme);
     free(config->input.layout);
     free(config->input.variant);
     free(config->input.options);
@@ -629,7 +637,7 @@ static void config_free(struct config *config)
 static struct config config_defaults(void)
 {
     return (struct config){
-        .gap_inner = 8, .gap_outer = 8, .border_width = 2, .title_height = 32,
+        .gap_inner = 8, .gap_outer = 8, .border_width = 2, .title_height = 32, .cursor_size = 24,
         .input = {.tap_to_click = true, .tap_and_drag = true, .drag_lock = true, .disable_while_typing = true,
                   .accel = LIBINPUT_CONFIG_ACCEL_PROFILE_ADAPTIVE, .scroll_method = LIBINPUT_CONFIG_SCROLL_2FG,
                   .click_method = LIBINPUT_CONFIG_CLICK_METHOD_BUTTON_AREAS, .repeat_rate = 25,
@@ -693,6 +701,10 @@ static void config_applied(const struct config *old)
     if (old->title_height != livia.config.title_height)
         window_title_height_changed(old->title_height);
     input_configure(old);
+    if (old->cursor_size != livia.config.cursor_size ||
+        (old->cursor_theme == NULL) != (livia.config.cursor_theme == NULL) ||
+        (old->cursor_theme && strcmp(old->cursor_theme, livia.config.cursor_theme) != 0))
+        input_cursor_theme();
     outputs_configure();
     window_layout(); /* Gaps and borders apply at once. */
 }

@@ -329,14 +329,22 @@ static void new_surface(struct wl_listener *listener, void *data)
         new_window(xsurface);
 }
 
-/* Started: the seat, and the cursor X shows over its own root. */
-static void ready(struct wl_listener *listener, void *data)
+/* The cursor X shows over its own root: the theme's, again when it changes. */
+void xwayland_cursor(void)
 {
-    wlr_xwayland_set_seat(x.xwayland, livia.seat);
+    if (!x.xwayland || !x.xwayland->server || !livia.cursor_manager)
+        return;
     struct wlr_xcursor *xcursor = wlr_xcursor_manager_get_xcursor(livia.cursor_manager, "default", 1);
     if (xcursor)
         wlr_xwayland_set_cursor(x.xwayland, wlr_xcursor_image_get_buffer(xcursor->images[0]),
                                 (int32_t)xcursor->images[0]->hotspot_x, (int32_t)xcursor->images[0]->hotspot_y);
+}
+
+/* Started: the seat, and the cursor X shows over its own root. */
+static void ready(struct wl_listener *listener, void *data)
+{
+    wlr_xwayland_set_seat(x.xwayland, livia.seat);
+    xwayland_cursor();
     wlr_log(WLR_DEBUG, "livia: XWayland ready on %s", x.xwayland->display_name);
 }
 

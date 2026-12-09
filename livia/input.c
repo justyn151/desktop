@@ -783,11 +783,40 @@ static void new_input(struct wl_listener *listener, void *data)
         wl_signal_add((signal), (listener));                                                                           \
     } while (0)
 
+/* [appearance]'s cursor theme and size: livia's own cursor, the shapes it
+   draws for clients (cursor-shape-v1), X's, and the environment of what's
+   started from now on (XCURSOR_THEME, XCURSOR_SIZE). */
+void input_cursor_theme(void)
+{
+    const char *theme = livia.config.cursor_theme;
+    int size = livia.config.cursor_size > 0 ? livia.config.cursor_size : 24;
+    struct wlr_xcursor_manager *made = wlr_xcursor_manager_create(theme, (uint32_t)size);
+    if (!made)
+        return;
+    if (theme)
+        setenv("XCURSOR_THEME", theme, true);
+    else
+        unsetenv("XCURSOR_THEME");
+    char number[16];
+    snprintf(number, sizeof number, "%d", size);
+    setenv("XCURSOR_SIZE", number, true);
+    struct wlr_xcursor_manager *old = livia.cursor_manager;
+    livia.cursor_manager = made;
+    if (old) {
+        /* The cursor holds on to its manager: moved off the old one first.
+           A client's own cursor surface comes back on its next enter. */
+        wlr_cursor_set_xcursor(livia.cursor, made, "default");
+        wlr_xcursor_manager_destroy(old);
+        xwayland_cursor();
+    }
+}
+
 void input_setup(void)
 {
     livia.cursor = wlr_cursor_create();
     wlr_cursor_attach_output_layout(livia.cursor, livia.layout);
-    livia.cursor_manager = wlr_xcursor_manager_create(NULL, 24);
+    livia.cursor_manager = NULL;
+    input_cursor_theme();
     LISTEN(&livia.cursor->events.motion, &livia.cursor_motion, cursor_motion);
     LISTEN(&livia.cursor->events.motion_absolute, &livia.cursor_motion_absolute, cursor_motion_absolute);
     LISTEN(&livia.cursor->events.button, &livia.cursor_button, cursor_button);

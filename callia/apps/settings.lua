@@ -28,7 +28,7 @@ local cache_home = xdg("XDG_CACHE_HOME", ".cache")
 
 local paths = {
   callia = conf.path,
-  dwl = config_home .. "/dwl/dwl.conf",
+  livia = config_home .. "/livia/livia.conf",
   wall = config_home .. "/wall/wall.conf",
   shot = config_home .. "/shot/shot.conf",
   dnd = state_home .. "/callia/notifications",       -- Do not disturb, as callia keeps it.
@@ -306,6 +306,9 @@ local function font_picker(key)
 end
 
 -- The font sheet's body, for the key being picked.
+-- Sheets other than the fonts', by key: each returns { title, subtitle, ... }.
+local sheets = {}
+
 local function font_sheet(key)
   local target = font_targets[key] or {}
   return {
@@ -1297,47 +1300,113 @@ local function wallpaper_page()
   }
 end
 
--- Windows: dwl.conf's [gaps], [appearance] and [theme].
+-- Windows: livia.conf's [mode], [gaps] and [appearance], which livia
+-- reads again on save.
 
-local function dwl_slider(t)
-  t.file = "dwl"
+local function livia_slider(t)
+  t.file = "livia"
   t.step = 1
-  t.value = function() return get("dwl", t.section, t.keys[1], t.default) end
-  t.set = function(v)
-    for _, key in ipairs(t.keys) do set("dwl", t.section, key, math.floor(v + 0.5)) end
-  end
+  t.value = function() return get("livia", t.section, t.key, t.default) end
+  t.set = function(v) set("livia", t.section, t.key, math.floor(v + 0.5)) end
   t.describe = t.describe or function(v) return math.floor(v + 0.5) .. " px" end
   return slider_row(t)
 end
 
-local function windows()
+-- The XCursor themes installed: folders with a cursors/ folder in the
+-- places XCursor looks. Asked when the sheet opens.
+local cursor_themes = state(nil)
+local function find_cursor_themes()
+  exec.run([[for d in "$HOME/.local/share/icons" "$HOME/.icons" /usr/share/icons; do
+  for t in "$d"/*/; do [ -d "$t/cursors" ] && basename "$t"; done; done 2>/dev/null | sort -u]], function(out)
+    local list = {}
+    for name in (out or ""):gmatch("[^\n]+") do
+      if name ~= "default" then list[#list + 1] = name end
+    end
+    cursor_themes.value = list
+  end)
+end
+
+local function cursor_theme() return tostring(get("livia", "appearance", "cursor_theme", "default")) end
+
+local function cursor_choice(name)
+  local chosen = cursor_theme() == name
+  return Row {
+    height = 48, padding = { 0, 14 }, gap = 12, radius = style.round(24), cursor = "pointer",
+    background = chosen and style.secondary_container or style.clear,
+    hovered = { background = style.hover(chosen and style.secondary_container or style.container_high,
+                                         chosen and style.on_secondary_container or style.on_surface) },
+    animate = { background = style.soft },
+    on_click = function() set("livia", "appearance", "cursor_theme", name) end,
+    Icon { chosen and "check" or "arrow_selector_tool", size = 20,
+           color = chosen and style.on_secondary_container or style.on_variant },
+    ui.text(name == "default" and "The system's" or name,
+            { size = 14, grow = 1, weight = chosen and "semibold" or nil,
+              color = chosen and style.on_secondary_container or style.on_surface }),
+  }
+end
+
+sheets.cursor = function()
   return {
-    ui.section { "Gaps", icon = "crop_free",
-      switch_row { id = "gaps", title = "Gaps", icon = icons.gaps,
-                   subtitle = "Room between windows, and around them (Super+Shift+G)",
-                   on = function() return get("dwl", "gaps", "enabled", true) end,
-                   set = function(on) set("dwl", "gaps", "enabled", tostring(on)) end },
-      dwl_slider { id = "inner", title = "Between windows", icon = icons.inner, section = "gaps",
-                   keys = { "inner_horizontal", "inner_vertical" }, default = 8, low = 0, high = 32 },
-      dwl_slider { id = "outer", title = "Around them", icon = icons.outer, section = "gaps",
-                   keys = { "outer_horizontal", "outer_vertical" }, default = 8, low = 0, high = 32 },
-      switch_row { id = "smart", title = "Smart gaps", icon = icons.smart,
-                   subtitle = "None while a window is alone",
-                   on = function() return get("dwl", "gaps", "smart", false) end,
-                   set = function(on) set("dwl", "gaps", "smart", tostring(on)) end },
+    title = "Pointer",
+    subtitle = cursor_theme() == "default" and "The system's" or cursor_theme(),
+    function()
+      local list = cursor_themes.value
+      if not list then return ui.text("Looking…", { size = 13, color = style.on_variant }) end
+      local rows = { gap = 2, align = "stretch", cursor_choice("default") }
+      for _, name in ipairs(list) do rows[#rows + 1] = cursor_choice(name) end
+      return Scroll { id = "cursor-themes", grow = 1, Column(rows) }
+    end,
+    ui.text("More go in ~/.local/share/icons, a folder each with a cursors folder in it.",
+            { size = 12, color = style.on_variant, wrap = true }),
+  }
+end
+
+local function windows()
+  find_cursor_themes()
+  return {
+    ui.section { "New windows", icon = "select_window",
+      choice_row { id = "mode", title = "Arranged", icon = "view_quilt",
+                   subtitle = "How livia starts: windows where you put them, or tiled",
+                   value = function() return get("livia", "mode", "default", "floating") end,
+                   options = { { "floating", "Floating" }, { "tiling", "Tiled" } },
+                   set = function(v) set("livia", "mode", "default", v) end },
+      livia_slider { id = "title-bar", title = "Title bars", icon = "title", section = "appearance",
+                     key = "title_bar_height", default = 32, low = 16, high = 96 },
     },
-    ui.section { "Borders", icon = "border_outer",
-      dwl_slider { id = "border", title = "Width", icon = icons.border, section = "appearance",
-                   keys = { "border_width" }, default = 2, low = 0, high = 8,
-                   describe = function(v)
-                     v = math.floor(v + 0.5)
-                     return v == 0 and "None" or v .. " px"
-                   end },
-      switch_row { id = "border-colours", title = "Colours from the wallpaper", icon = icons.palette,
-                   subtitle = function(on) return on and "The focused window's border in the accent"
-                                                    or "dwl's own colours" end,
-                   on = function() return get("dwl", "theme", "source", "manual") == "wallpaper" end,
-                   set = function(on) set("dwl", "theme", "source", on and "wallpaper" or "manual") end },
+    ui.section { "Gaps", icon = "crop_free",
+      livia_slider { id = "inner", title = "Between windows", icon = icons.inner, section = "gaps",
+                     key = "inner", default = 8, low = 0, high = 32 },
+      livia_slider { id = "outer", title = "Around them", icon = icons.outer, section = "gaps",
+                     key = "outer", default = 8, low = 0, high = 32 },
+      livia_slider { id = "border", title = "Borders", icon = icons.border, section = "appearance",
+                     key = "border_width", default = 2, low = 0, high = 8,
+                     describe = function(v)
+                       v = math.floor(v + 0.5)
+                       return v == 0 and "None" or v .. " px"
+                     end },
+    },
+    ui.section { "Pointer", icon = "arrow_selector_tool",
+      (function()
+        index_add("Cursor theme", "cursor-theme", "The pointer's look")
+        return function()
+          return ui.row {
+            id = "cursor-theme", title = "Cursor theme", leading = "arrow_selector_tool",
+            subtitle = "Apps started after the change take it too", selected = flashed("cursor-theme"),
+            on_click = function()
+              find_cursor_themes()
+              picking.value = picking.value ~= "cursor" and "cursor" or nil
+            end,
+            trailing = Row { gap = 8, align = "center",
+              ui.text(cursor_theme() == "default" and "The system's" or cursor_theme(),
+                      { size = 14, color = style.on_variant }),
+              Icon { icons.chevron, size = 18, color = style.on_variant } },
+          }
+        end
+      end)(),
+      choice_row { id = "cursor-size", title = "Cursor size", icon = "format_size",
+                   value = function() return get("livia", "appearance", "cursor_size", 24) end,
+                   options = { { "24", "24" }, { "32", "32" }, { "48", "48" }, { "64", "64" } },
+                   set = function(v) set("livia", "appearance", "cursor_size", v) end },
     },
   }
 end
@@ -2352,7 +2421,7 @@ return Window {
     function()
       local key = picking.value
       local width = sheet_width()
-      local body = key and font_sheet(key)
+      local body = key and (sheets[key] or font_sheet)(key)
       return Box {
         id = "sheet-slot", width = key and width + 12 or 0, self = "stretch", clip = true, justify = "end",
         animate = { width = style.slide },
@@ -2368,6 +2437,7 @@ return Window {
                 ui.icon_button { "close", id = "sheet:close", on_click = function() picking.value = nil end } },
           body[1],
           body[2],
+          body[3],
         } or nil,
       }
     end,

@@ -1362,6 +1362,12 @@ function ui.fade_text(text, options)
   else
     inner = ui.text(text, props)
   end
+  -- Wrapped, it takes the width it's in and doesn't animate it: wrapped
+  -- text measures as wide as it's given, so a sliding width would narrow
+  -- it, and it the width, a frame at a time (subtitles shrank to a word).
+  if options.wrap then
+    return Box { id = id, grow = options.grow, self = "stretch", clip = true, inner }
+  end
   -- Clipped: the old one, longer, mustn't spill past the new width while it fades.
   return Box { id = id, grow = options.grow, clip = true, animate = { width = style.slide }, inner }
 end

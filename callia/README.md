@@ -384,8 +384,9 @@ sheet that pushes the page aside, not in a pop-up.
   or sand), and the rest as rows: the fit, the background around it, the
   folders (wall's selection and `wall.conf`; the transition and the style
   in `callia.conf`).
-- **Windows:** gaps, smart gaps, border width and whether borders take the
-  wallpaper's colours (`dwl.conf`, which dwl reads again on save).
+- **Windows:** how new windows are arranged, title bar height, gaps and
+  borders, and the pointer: its theme (the installed XCursor themes, in a
+  side sheet) and size (`livia.conf`, which livia reads again on save).
 - **Login screen:** the chosen theme as the page's hero, drawn by the
   greeter itself (`callia greeter --check`) from copies of what Apply
   writes, with what's in use or waiting, Revert, "Try it" and Apply in the
