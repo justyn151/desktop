@@ -25,6 +25,7 @@
 --   ui.fold(id, open)                               opens or folds that collapsible section
 --   ui.reveal(key)                                  .on_hover on a row, .wrap(action) shown while it's hovered
 --   ui.shake(props, on)                             props entering with a shake: a refusal
+--   ui.ornament { w, h, shape, color, corner, turn }  a large faint shape behind a hero tile, on its corner
 --   ui.nav { icon, "Label", selected, badge, on_click, group, id }   a sidebar's entry; one indicator travels per group
 --   ui.indicator(name, radius, color)                a selection indicator that travels between a group's items
 --   ui.card { kind, on_click, padding, gap, ...children }    kind: filled, elevated, outlined
@@ -1403,16 +1404,40 @@ end
 -- the icon in a circle, on in the primary container with the icon in its
 -- own shape on the primary. The summary says the live state; footer (a
 -- widget) goes under it. A click anywhere toggles it.
+-- An ornament: a large Material shape in the ink at about 8 %, behind a
+-- hero tile's content and cut by its edge, its middle on the tile's corner
+-- (corner: "bottom_right" by default, or "top_right", "bottom_left",
+-- "top_left"), for a tile w by h. It turns a little and changes shape with
+-- the tile's state (turn, shape), never on its own.
+function ui.ornament(t)
+  local size = t.size or math.floor(t.h * 1.15)
+  local corner = t.corner or "bottom_right"
+  local dx = corner:find("left") and -t.w / 2 or t.w / 2
+  local dy = corner:find("top") and -t.h / 2 or t.h / 2
+  return Box {
+    id = t.id, width = size, height = size, shape = t.shape or "soft_burst", background = t.color,
+    opacity = t.opacity or 0.08, translate_x = dx, translate_y = dy, rotation = t.turn or 0,
+    animate = { shape = style.morph, background = style.soft, rotation = style.slide, opacity = style.soft },
+  }
+end
+
 function ui.feature(t)
   local on = t.on
   local ink = on and style.on_primary_container or style.on_surface
   local background = on and style.primary_container or style.container
-  return Column {
-    id = t.id, width = t.width, height = t.height or 180, padding = { 18, 18, 18, 20 }, gap = 6,
+  local w, h = t.width or 300, t.height or 180
+  return Box {
+    id = t.id, width = t.width, height = h, clip = true,
     radius = style.round(32), cursor = "pointer", background = background,
     hovered = { background = style.hover(background, ink) }, pressed = style.squeeze(32, 0.98),
     animate = { background = style.soft, scale = style.quick, radius = style.quick },
     on_click = function() if t.on_change then t.on_change(not on) end end,
+    -- Its own shape, large, behind it: turned and filled in while on.
+    ui.ornament { id = t.id and (t.id .. ":ornament"), w = w, h = h, color = on and style.primary or ink,
+                  shape = on and (t.shape or "cookie12") or "circle", turn = on and 30 or 0,
+                  opacity = on and 0.12 or 0.05 },
+    Column {
+    width = t.width, height = h, self = "stretch", padding = { 18, 18, 18, 20 }, gap = 6,
     Row {
       align = "center",
       Box { width = 48, height = 48, shape = on and (t.shape or "cookie12") or "circle",
@@ -1431,6 +1456,7 @@ function ui.feature(t)
              ui.text(t.summary or "", { size = 13, color = ink, opacity = 0.8, wrap = true, max_lines = 2,
                                         max_width = t.width and (t.width - 38) or nil }) },
     t.footer,
+    },
   }
 end
 
