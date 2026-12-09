@@ -1,41 +1,66 @@
 # Desktop
 
-This repository brings together the custom dwl Wayland session and its desktop
-applications. Each application has its own Makefile, documentation, and version.
+A Wayland desktop written from scratch: the compositor **livia**, the shell
+**callia** on top of it, a login screen, and the apps. It runs on Arch Linux.
+The plans are in [PLAN.md](PLAN.md) and [docs/](docs/).
 
-Build from the repository root with the command in the table. To install, add
-`install` to the same command. Every build needs a C compiler and Make. The
-applications that link external libraries also use `pkg-config`. The Wayland
-builds generate bindings with `wayland-scanner`.
+## The parts
 
-| Application | Purpose | Build | Additional dependencies |
-| --- | --- | --- | --- |
-| [dwl](dwl/README.md) | Tiling Wayland compositor with desktop IPC and wallpaper lifecycle management | `make -C dwl` | wlroots 0.20, Wayland server, wayland-protocols, libinput, xkbcommon. Optional XWayland support uses xcb and xcb-icccm. |
-| [bar](legacy/bar/README.md) | Wayland status bar with workspaces, network status, and a clock | `make -C bar` | Wayland client, wayland-protocols, wlr-protocols, FreeType, Fontconfig, libsystemd. The network shortcut uses deal. |
-| [run](legacy/run/README.md) | Wayland launcher for desktop entries and shell commands | `make -C run` | Wayland client, wayland-protocols, wlr-protocols, xkbcommon, FreeType, Noto Sans Mono (`noto-fonts`) by default. |
-| [wall](apps/wall/README.md) | Wayland wallpaper renderer, browser, and color palette generator | `make -C wall` | Wayland client and cursor libraries, wayland-protocols, wlr-protocols, libpng, libjpeg, FreeType, Fontconfig, xkbcommon. |
-| [net](legacy/net/README.md) | Terminal interface for Wi-Fi and network management | `make -C net` | libsystemd. NetworkManager must be running for network operations. |
-| [deal](apps/deal/README.md) | Native Wayland terminal emulator | `make -C deal` | Wayland client and EGL libraries, wayland-protocols, EGL, desktop OpenGL, xkbcommon, FreeType, Fontconfig, libutil. `tic` and `xdg-open` are optional. |
-| [lead](apps/lead/README.md) | Modal terminal text editor installed as `editor` | `make -C lead` | C11 compiler and the system C library. |
-| [view](apps/view/README.md) | Wayland image viewer for PNG, JPEG, GIF and WebP | `make -C view` | Wayland client, wayland-protocols, xkbcommon, libpng, libjpeg, libwebp. |
-| [mark](apps/mark/README.md) | Markdown viewer for the terminal | `make -C mark` | C11 compiler and the system C library. `make check` uses `python3`. |
-| [page](apps/page/README.md) | Wayland document viewer for PDFs | `make -C page` | Wayland client, wayland-protocols, xkbcommon, FreeType, Fontconfig, libmupdf. |
+| Part | What it is | Installs to |
+| --- | --- | --- |
+| [livia](livia/README.md) | The compositor, on wlroots: floating first, with a tiling mode | `/usr` |
+| [callia](callia/README.md) | The shell: the bar, launcher, notifications, OSD, panels (Wi-Fi, Bluetooth, sound, wallpapers) and the Settings app, in Lua on a C host | `/usr` |
+| [login](login/README.md) | The login screen, themed in Lua like callia | `/usr` |
+| [desk](desk/README.md) | The shared C code every program compiles in (config, palette, fonts, windows, images); not installed | |
+| [dwl](dwl/README.md) | The compositor livia replaces, kept until livia 1.0 | `/usr/local` |
 
-`dwl`, `bar`, `run`, `wall`, and `net` install under `/usr/local` by default.
-`deal` and `lead` use `$HOME/.local`. Pass `PREFIX="$HOME/.local"` to install any
-of the applications for your user. Put the selected executable directory on the
-session's `PATH` before launching dwl.
+The apps, in [apps/](apps/):
+
+| App | What it is | Installs to |
+| --- | --- | --- |
+| [deal](apps/deal/README.md) | Terminal emulator | `~/.local` |
+| [lead](apps/lead/README.md) | Modal text editor for the terminal, installed as `editor` | `~/.local` |
+| [files](apps/files/README.md) | File manager, and the file picker through `xdg-desktop-portal` | `/usr/local` |
+| [view](apps/view/README.md) | Image viewer: PNG, JPEG, GIF, WebP | `/usr/local` |
+| [page](apps/page/README.md) | Document viewer: PDF, EPUB, DOCX, ODT, markdown | `/usr/local` |
+| [mark](apps/mark/README.md) | Markdown in the terminal | `/usr/local` |
+| [shot](apps/shot/README.md) | Screenshots of an output or a region, to a file or the clipboard | `/usr/local` |
+| [clip](apps/clip/README.md) | Keeps a copy on the clipboard after the app it came from closes | `/usr/local` |
+| [notify](apps/notify/README.md) | Sends notifications and level popups from scripts; callia is the server | `/usr/local` |
+| [wall](apps/wall/README.md) | Makes the palette from the wallpaper, which callia runs; also a fallback wallpaper renderer | `/usr/local` |
+
+[install/](install/) holds `pkg`, the source package manager, and its recipes.
+
+## Build and install
 
 ```sh
-dwl -s 'exec bar'
+make             # build everything
+make check       # run every program's checks
+make install     # install everything, each to its own prefix (needs root for /usr)
+make sizes       # each binary's stripped size
 ```
 
-dwl starts the wallpaper renderer and opens its browser with **Super+W**.
-**Super+D** launches `run`, and clicking the bar's network indicator opens
-`net` in deal. If another `net` is on the session's `PATH`, set the full path
-to this repository's installed `net` in the bar configuration. For a custom
-wallpaper executable location, set `DWL_WALL` to its absolute path. The
-existing XDG configuration locations and dwl's local `config.h` still apply.
+`make -C apps/files` and the like build one program alone. `PREFIX=...`
+overrides the prefix for everything. Each README lists what its program needs
+to build.
 
-The customized compositor is based on upstream dwl commit `f590014`. Its
-upstream documentation, licenses, and attribution are in [dwl/](dwl/).
+## Running it
+
+```sh
+livia -s callia
+```
+
+starts the session from a TTY. `make install` also puts `livia.desktop` in
+`/usr/share/wayland-sessions`, which login and other display managers list.
+livia's keys, rules and outputs are in `~/.config/livia/livia.conf`; callia's
+components are in `~/.config/callia/`, and Settings (`callia app settings`,
+or "Settings" in the launcher) changes most of what's there.
+
+## History
+
+Programs callia replaced were removed from the tree, each tagged first:
+`run-last` (the launcher), `bar-last` (the status bar), `net-last` (the Wi-Fi
+TUI), `blue-last` (the Bluetooth manager), `vol-last` (the volume command
+line; the keys run `wpctl` now), `vol-last-mixer` and `wall-last-browser`. The
+scrapped distro's LFS build is at `distro-last`. dwl is based on upstream dwl
+commit `f590014`; its licenses and attribution are in [dwl/](dwl/).

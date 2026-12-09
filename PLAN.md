@@ -23,11 +23,10 @@ Ground rules that apply to every phase:
 2. Then `clip`, the clipboard manager (pulled forward 2026-11-30, now after callia 1.5): the daemon on `ext_data_control_v1` that keeps copies alive (0.1), its history on disk (0.2), and its picker on Super+V as a callia component (0.3, in place of `run --menu`). The plan is [docs/clip-roadmap.md](docs/clip-roadmap.md). After it, the other new components in callia: power, then cal and todo
 3. `notify` toward 1.0, through callia: 0.1 to 0.4 are in and installed (cards, the volume and brightness popup, `notify.conf` with live reload, do not disturb, a history panel and bar's `[notify]` module). Its server moves into callia in callia 0.6 and the `notify` command keeps its command mode; 1.0's checks on real senders, fuzzing and a week of use follow. The plan is [docs/notify-roadmap.md](docs/notify-roadmap.md)
 4. `page` toward 1.0: its features (0.1 to 0.6) are in. Left: restart dwl (the float rule and brightness keys), the checks on dwl in `page/README.md`, a week as the only PDF and EPUB reader, fuzzing its own input (the places file, the config, the go-to field), README, tag `page-1.0.0`. One known crash is outside page: MuPDF 1.28.6's repair of some cut-off PDFs frees memory twice; reloads avoid it, opening such a file directly doesn't. The plan is [docs/page-roadmap.md](docs/page-roadmap.md)
-5. `vol` and `blue` toward 1.0 (hands-on, see [docs/sound-roadmap.md](docs/sound-roadmap.md)), their command lines in C and their windows in callia:
+5. Sound and Bluetooth, hands-on (see [docs/sound-roadmap.md](docs/sound-roadmap.md)); vol and blue are removed (2026-12-09), so these are callia's checks now:
    - The audio keys, scrolling and clicking bar's volume and Bluetooth modules (in `bar.lua`)
    - The open mixer checks, in callia's mixer panel: a browser tab's stream moved to headphones stays there, a headset switched to HFP adds its mic under Input, removing the default output moves its streams
    - A week of use: calls with a headset, HDMI out, suspend with headphones connected
-   - READMEs, tags `vol-1.0.0` and `blue-1.0.0`
 6. The browser's last steps: check Helium is the default for `http`, `https` and `text/html` in `mimeapps.list`, and that its upload and download dialogs come up as files through the portal (the reason for files 0.6)
 7. `files` toward 1.0: live checks, a week of daily use, fuzzing the listing and the portal input, final README, tag `files-1.0.0`. After 1.0: dialogs as windows of their own that can be dragged. files is a mouse-first explorer, not a keyboard-first one.
 8. Alongside `files`, `mark` toward 1.0: the 0.1 to 0.5 live checks in deal (`mark/README.md`), a week of daily use, fuzzing the parser and the pager's input, final README, tag `mark-1.0.0`
@@ -430,7 +429,7 @@ These are the pieces a laptop daily driver needs that aren't one of the 32 proje
 
 | Gap | Current state | Route |
 |---|---|---|
-| Volume keys | Bound to `vol` in dwl, level shown in bar, mixer from bar's click (`vol` 0.4), the popup through `notify` (vol 0.5, notify 0.3) | `vol` + XF86Audio bindings in dwl, plan in [docs/sound-roadmap.md](docs/sound-roadmap.md). Stopgap: bind `wpctl` in `config.h` |
+| Volume keys | Bound to `wpctl` in livia and dwl (vol until 2026-12-09), the level shown by callia's OSD, the mixer in callia | `vol` + XF86Audio bindings in dwl, plan in [docs/sound-roadmap.md](docs/sound-roadmap.md). Stopgap: bind `wpctl` in `config.h` |
 | Bluetooth | `blue` 0.3: lists, searches, pairs, connects; bar shows it and opens blue; floats in dwl | `bluetoothctl` to start, then `blue` and a bar module ([docs/sound-roadmap.md](docs/sound-roadmap.md)) |
 | Browser | Helium installed; default and portal dialogs to check | Default for web links, file dialogs through the portal |
 | Brightness keys + OSD | Keys done in dwl (logind `SetBrightness`), the popup through `notify osd brightness` (2026-11-29; needs a dwl restart) | The popup through `notify` (shared with volume); a `[brightness]` bar module could show the level meanwhile |
@@ -492,7 +491,7 @@ Open questions: whether to start from dwl and cut it down or from tinywl and gro
 
 ## Phase 8: Our own distro (scrapped 2026-12-06)
 
-**Scrapped 2026-12-06**, with its LFS build (`lfsdev/`, moving to `legacy/`). The focus is `pkg` instead: on Arch it takes the dependencies from Arch's mirrors and builds only this repo's projects, with a pacman hook that rebuilds them when an upgrade changes a library they link and `pkg hold` for the few that matter; on other distros it builds everything from upstream source. New machines get Arch through the install script. See [docs/pkg-roadmap.md](docs/pkg-roadmap.md) (1.2), [docs/arch-install-roadmap.md](docs/arch-install-roadmap.md), and the top of [docs/distro-roadmap.md](docs/distro-roadmap.md). The section below is kept as the record.
+**Scrapped 2026-12-06**, with its LFS build (`lfsdev/`, removed 2026-12-09; at the `distro-last` tag). The focus is `pkg` instead: on Arch it takes the dependencies from Arch's mirrors and builds only this repo's projects, with a pacman hook that rebuilds them when an upgrade changes a library they link and `pkg hold` for the few that matter; on other distros it builds everything from upstream source. New machines get Arch through the install script. See [docs/pkg-roadmap.md](docs/pkg-roadmap.md) (1.2), [docs/arch-install-roadmap.md](docs/arch-install-roadmap.md), and the top of [docs/distro-roadmap.md](docs/distro-roadmap.md). The section below is kept as the record.
 
 Noted 2026-11-30: an independent Linux distribution, not based on Arch or any other distro: our own toolchain, packages, package manager and repository, with this desktop on top. The reason is control over updates. Nothing changes unless the user decides it should: packages update when a newer feature is wanted or for a security fix, never because one package moved on its own. page breaking on a libmupdf patch release (Phase 2, known issues) is the kind of thing this is meant to end.
 
@@ -551,7 +550,7 @@ Open questions: the name; our own init in place of runit, much later, if ever; t
 
 ## Restructuring the repository (planned 2026-12-06)
 
-The programs callia replaced (run, bar, net, blue; vol's mixer window and wall's browser as parts) move to `legacy/`, and dwl joins them after livia 1.0. The rest is grouped into `apps/` and `distro/` beside callia, livia and desk, with one Makefile at the root. The plan is [docs/restructure-roadmap.md](docs/restructure-roadmap.md).
+The programs callia replaced (run, bar, net, blue, vol; vol's mixer window and wall's browser as parts) are removed from the tree, each tagged first (`<name>-last`), and dwl goes the same way after livia 1.0; wall follows once callia makes the palette itself (callia 1.7.4). The rest is grouped into `apps/` and `install/` beside callia, livia and desk, with one Makefile at the root. The plan is [docs/restructure-roadmap.md](docs/restructure-roadmap.md).
 
 ## Installing on Arch (planned 2026-12-06)
 
@@ -566,10 +565,10 @@ One script, run from the Arch ISO, that installs vanilla Arch with only what the
 | # | Project | What it does | Status |
 |---|---|---|---|
 | 1 | `dwl` | Wayland compositor: tiling, directional focus and swap, gaps, IPC, wallpaper-derived borders | Daily driver |
-| 2 | `bar` | Status bar: workspaces, network status, clock, live palette | Legacy (replaced by callia's `bar.lua`), in `legacy/` |
-| 3 | `run` | Launcher for desktop entries and `$PATH` commands, with fuzzy search | Legacy (replaced by callia's `launcher.lua`), in `legacy/` |
+| 2 | `bar` | Status bar: workspaces, network status, clock, live palette | Removed (replaced by callia's `bar.lua`); tag `bar-last` |
+| 3 | `run` | Launcher for desktop entries and `$PATH` commands, with fuzzy search | Removed (replaced by callia's `launcher.lua`); tag `run-last` |
 | 4 | `wall` | Wallpaper renderer (callia's fallback), transitions, palette generation; the browser went to callia's picker (2026-12-09, tag `wall-last-browser`) | Daily driver |
-| 5 | `net` | Wi-Fi manager TUI over NetworkManager | Legacy (replaced by callia's `wifi.lua`), in `legacy/` |
+| 5 | `net` | Wi-Fi manager TUI over NetworkManager | Removed (replaced by callia's `wifi.lua`); tag `net-last` |
 | 6 | `deal` | Terminal emulator, native Wayland, tabs, wallpaper colors | 0.13.3, Phase 1 |
 | 7 | `lead` | Modal terminal text editor (installed as `editor`) | Early (Phase 0.3) |
 
@@ -582,7 +581,7 @@ One script, run from the Arch ISO, that installs vanilla Arch with only what the
 | 10 | `lock` | Screen locker on `ext-session-lock-v1` |
 | 11 | `notify` | Notification daemon (`org.freedesktop.Notifications`), also the volume and brightness popups; 0.4 done, plan in [docs/notify-roadmap.md](docs/notify-roadmap.md) |
 | 12 | `clip` | Clipboard manager and history. It also keeps a copy alive after the app it came from closes, which page (and files) don't do themselves. The history window is a customized `run` |
-| 13 | `vol` | Volume control from the command line over libpulse (0.6), its popup through `notify`; the mixer window went to callia's mixer in 0.6 (tag `vol-last-mixer`); roadmap in `docs/sound-roadmap.md` |
+| 13 | `vol` | Removed 2026-12-09: callia's mixer, audio service and OSD replaced it, and the volume keys run `wpctl`; tags `vol-last-mixer`, `vol-last` |
 | 14 | `power` | Session and power controls: logout, suspend, reboot, shutdown |
 | 15 | `mount` | Storage and removable-device manager (udisks2) |
 | 16 | `view` | Image viewer |
@@ -599,6 +598,6 @@ One script, run from the Arch ISO, that installs vanilla Arch with only what the
 | 27 | `note` (working name) | Note-taking app in the spirit of Obsidian and Excalidraw, on its own markup language; roadmap in `docs/note-roadmap.md` |
 | 28 | `todo` | To-do list; tasks with due dates, connected to `cal` later; roadmap in `docs/todo-cal-roadmap.md` |
 | 29 | `cal` | Calendar with month, week and day views; shows `todo`'s due tasks once they're connected; roadmap in `docs/todo-cal-roadmap.md` |
-| 30 | `blue` | Bluetooth manager TUI over BlueZ's D-Bus API: power, scan, pair, connect (0.3 done); roadmap in `docs/sound-roadmap.md` |
+| 30 | `blue` | Removed 2026-12-07: callia's Bluetooth panel replaced it; tag `blue-last` |
 | 31 | `callia` | Desktop shell after Quickshell: one C host with a GPU renderer and built-in animation, panels written in Lua and reloaded on save; bar, run, the popups and panels move into it; roadmap in `docs/callia-roadmap.md` |
 | 32 | `livia` | Our own Wayland compositor, floating first with a tiling mode, callia as its shell; replaces dwl (Phase 7). 0.7 done (tiling), runs from a TTY, hand checks left; roadmap in `docs/compositor-roadmap.md` |

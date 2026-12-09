@@ -879,7 +879,7 @@ return Layer {
 | `clock.time()` | Seconds since 1970; a binding that reads it builds again each second |
 | `callia.every(s, f)`, `callia.after(s, f)` | Call `f` every `s` seconds, or once; each returns a handle with `:stop()` |
 | `exec.poll("cmd", s)` | A state with the command's output (trailing newlines removed), run through `sh` every `s` seconds (default 5) |
-| `exec.watch("cmd")` | A state with the last line a long-running command printed, such as `vol --follow`; started again when it quits, waiting longer each time it quits quickly (up to 30 s) |
+| `exec.watch("cmd")` | A state with the last line a long-running command printed, such as `pactl subscribe`; started again when it quits, waiting longer each time it quits quickly (up to 30 s) |
 | `exec.run("cmd")` | Start a command and forget it |
 | `exec.run("cmd", function(output, status) end)` | The same, with a call when it ends: everything it printed and its exit status (128 + the signal when one killed it). For a picker's answer or whether `pkexec` was given the password |
 | `files.read("~/path")` | A state with the file's text (up to 1 MiB), `nil` when it's missing; read again when it changes |

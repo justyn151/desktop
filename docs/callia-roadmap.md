@@ -104,7 +104,7 @@ New components, written in callia once 1.0 is done:
 | power (project 14) | `power.lua` |
 | cal and todo (projects 28, 29) | Widgets and panels, once their stores exist |
 
-vol and blue keep their command lines (`vol up`, `blue connect …`) for scripts and keys. net and blue's TUIs can stay for use over SSH.
+vol and blue keep their command lines (`vol up`, `blue connect …`) for scripts and keys. net and blue's TUIs can stay for use over SSH. (Changed 2026-12-07 and 2026-12-09: net, blue and vol were removed; the volume keys run `wpctl`.)
 
 ---
 
@@ -695,6 +695,17 @@ In this order:
      - *Shadow first*: the subject's shadow falls across the old picture before the subject arrives.
 
 Not planned from it: browsing Steam Workshop or Wallhaven, schedules and playlists, search by description, wallpapers per workspace.
+
+### 1.7.4: The palette in callia, and wall goes (asked 2026-12-09)
+
+callia draws the wallpaper, serves wall's socket and has the picker, but each wallpaper change still forks `wall --generate-colors` for the palette (`wallpaper.c`'s `wall_program()`). That's the last thing wall does in the session, so it's the last reason to keep it.
+
+- **The palette as a callia service**, `palette.c`: wall's sampling, the k-means clusters, the seed's score, the ten-role palette with its contrast fixes, and `[scheme]`, `[light]` and `[dark]` through desk's `DESK_MATERIAL`, which is already shared. It runs on a worker thread when the wallpaper changes, reading the picture callia has already decoded, and writes `~/.cache/wall/colors.conf` as now, so desk's apps, deal and livia read it unchanged.
+- The settings stay in `wall.conf`'s `[colors]` for now (`enabled`, `theme`, `method`, `samples`, `contrast`, `variant`, `seed`), with `[browser]` beside them for the picker; Settings' Wallpaper page edits the same file. Moving them into callia's own config is a later choice.
+- **wall's command line as `callia msg`:** `callia msg wallpaper set FILE [MODE]`, `get`, `reload`, and `callia msg palette` (what `wall --colors` prints) and `palette FILE` (what `--generate-colors` prints), so scripts have a way to do what `wall --set` did.
+- **Check first:** the same `colors.conf`, byte for byte, as `wall --generate-colors` for 20 wallpapers in both modes and every variant, before wall goes.
+- **Then wall goes:** tag `wall-last`, remove `apps/wall`, its recipe and `wall_program()`, and the renderer fallback with it, so callia is the only wallpaper program. The socket wall's CLI used can go too, once nothing sends to it. dwl starts wall's renderer and has `DWL_WALL`; both go with dwl (restructure step 7), or dwl starts callia for the wallpaper like livia does.
+- **Done when:** a wallpaper change in the picker changes the shell's, deal's and livia's colours with no `wall` on the machine, and callia's binary has grown by no more than the palette code (a few tens of KB).
 
 ### 1.8: Glass, blur and the overview, with livia
 

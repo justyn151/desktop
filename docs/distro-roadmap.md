@@ -4,14 +4,14 @@
 >
 > What this costs: the control the distro was for (nothing updates unless the user says so) is now only as good as Arch allows. pkg narrows the gap where it matters most: it rebuilds this repo's programs when an Arch upgrade changes a library they link (the page and libmupdf break that started the distro idea), and can hold the packages they depend on.
 >
-> What happens to the pieces: `lfsdev/` moves to `legacy/` ([restructure-roadmap.md](restructure-roadmap.md)); the base system's recipes (the toolchain, glibc, the kernel, runit, elogind and the rest only a distro needs) go with it; the recipes for the desktop's own projects and the libraries they need stay, for pkg. runit, the 32-bit work, the ISO and the installer are not continued. The rest of this document is kept as it was, as the record of what was built (0.1 to 0.4, half of 0.5) and how.
+> What happens to the pieces: `lfsdev/` is removed, kept at the `distro-last` tag ([restructure-roadmap.md](restructure-roadmap.md)); the base system's recipes (the toolchain, glibc, the kernel, runit, elogind and the rest only a distro needs) go with it; the recipes for the desktop's own projects and the libraries they need stay, for pkg. runit, the 32-bit work, the ISO and the installer are not continued. The rest of this document is kept as it was, as the record of what was built (0.1 to 0.4, half of 0.5) and how.
 
 Implementation plan for our own Linux distribution ([PLAN.md](../PLAN.md#phase-8-our-own-distro-after-the-compositor), Phase 8), from 0.1 to 1.0. Noted 2026-11-30. In PLAN.md it comes after the compositor; the early versions here (a toolchain, a system that boots in a VM, the package manager) are experiments that can start now, beside the rest, because they touch nothing on the running system.
 
 It has no name yet. `distro` is the working name below.
 
 **Status (2026-12-03):** 0.1 to 0.4 done, 0.5 half done.
-- The toolchain rebuilds from scratch to the same files, and the base system boots in QEMU with runit. The scripts are in [lfsdev/](../legacy/lfsdev/README.md).
+- The toolchain rebuilds from scratch to the same files, and the base system boots in QEMU with runit. The scripts were in `lfsdev/` (at the `distro-last` tag).
 - Every package is built by `pkg` from `recipes/` in a clean root, and `pkg` itself is on the system; sync, upgrade and rollback work there (pkg 1.0, apart from its week of use and tag).
 - 0.5 so far: the network in QEMU (curl, git, dhcpcd), and a live ISO that boots on the laptop from the Ventoy stick, with the screen, Wi-Fi, the touchpad and sound working.
 - Next: the rest of 0.5, devices and sessions first (eudev, D-Bus, elogind, polkit), then NetworkManager and BlueZ. The plan is under 0.5 below.

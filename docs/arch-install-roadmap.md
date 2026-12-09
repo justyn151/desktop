@@ -26,7 +26,7 @@ Two modes:
 - The desktop's dependencies are written in each program's README and Makefile, nowhere all together.
 - Each program builds with `make -C NAME`, installs with its own prefix; there's no root Makefile yet ([restructure-roadmap.md](restructure-roadmap.md), step 5).
 - The session starts by hand from a TTY; login is planned ([login-roadmap.md](login-roadmap.md)).
-- lfsdev (scrapped with the distro, moving to `legacy/`) has QEMU scripts (`lfsdev/vm`) with OVMF; the install script's tests take what they need from them.
+- lfsdev (scrapped with the distro, removed; at the `distro-last` tag) has QEMU scripts (`lfsdev/vm`) with OVMF; the install script's tests take what they need from them.
 
 ## Decisions
 
@@ -45,7 +45,7 @@ Two modes:
 | Base | `base`, `linux`, `linux-firmware`, `intel-ucode` or `amd-ucode`, `sudo`, `base-devel`, `git`, `man-db` | A booting system that can build the desktop |
 | Network | `networkmanager` | Wi-Fi and wired; callia's Wi-Fi panel speaks to it |
 | Bluetooth | `bluez`, `bluez-utils` | callia's Bluetooth panel speaks to BlueZ |
-| Sound | `pipewire`, `pipewire-pulse`, `pipewire-alsa`, `wireplumber`, `rtkit` | vol and callia's mixer (libpulse through pipewire-pulse) |
+| Sound | `pipewire`, `pipewire-pulse`, `pipewire-alsa`, `wireplumber`, `rtkit` | callia's audio service and mixer (libpulse through pipewire-pulse); `wpctl` for the volume keys |
 | Session | `greetd`, `polkit`, `xdg-desktop-portal`, `xdg-desktop-portal-wlr`, `xorg-xwayland`, `xdg-user-dirs`, `shared-mime-info`, `zram-generator` | login, screen sharing, X11 apps, files' MIME types and folders |
 | Build | `wlroots0.20`, `wayland`, `wayland-protocols`, `libinput`, `libxkbcommon`, `pixman`, `libdrm`, `mesa`, `xcb-util-wm`, `freetype2`, `fontconfig`, `libpng`, `libjpeg-turbo`, `libwebp`, `libmupdf`, `libpulse`, `lua54`, `libarchive`, `ffmpeg` | The C libraries the apps, callia and livia link (FFmpeg for callia 1.1's video wallpapers) |
 | Fonts | `noto-fonts`, `noto-fonts-cjk`, `otf-libertinus`, `ttf-nerd-fonts-symbols-mono` | The desktop's sans, mono, serif and icon glyphs |

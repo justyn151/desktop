@@ -1,6 +1,8 @@
 # Bluetooth and audio roadmap
 
-Plan for Bluetooth and volume control, from the terminal stopgaps to two apps: `vol` (audio, project 13) and `blue` (Bluetooth, project 30). It expands items 1 and 2 of "Next" in [PLAN.md](../PLAN.md) and the Volume keys and Bluetooth rows of Phase 6.
+Plan for Bluetooth and volume control, from the terminal stopgaps to two apps: `vol` (audio, project 13) and `blue` (Bluetooth, project 30).
+
+> **History now (2026-12-09):** both are gone. callia's Bluetooth panel replaced blue (removed 2026-12-07, tag `blue-last`); callia's mixer, audio service and OSD replaced vol, whose last job, the volume keys, went to `wpctl` (removed 2026-12-09, tags `vol-last-mixer` and `vol-last`). The rest is kept as the record. It expands items 1 and 2 of "Next" in [PLAN.md](../PLAN.md) and the Volume keys and Bluetooth rows of Phase 6.
 
 ## Starting point (checked 2026-11-28)
 
@@ -225,6 +227,7 @@ The checklists in a fresh session, a week of use, the agent's input fuzzed (D-Bu
 - **vol 0.4:** `[mixer] start_view` (output, input, playback, devices; `-s` wins) and `show_monitors` (monitors listed under Input with the speaker icon; their meters don't keep the output awake). The `[osd]` keys went with the popup to notify. The palette colors were already live from 0.3, so no color keys. A lock on `$XDG_RUNTIME_DIR/vol-mixer.lock` keeps it to one window, since bar's clicks are fire-and-forget; there is no way to raise the open one without xdg-activation, so the second just exits. `vol.desktop` runs `vol mixer`; dwl floats and centers app ID `vol` (exact match, like net and blue); bar's `[volume] click` defaults to `vol mixer`. Version 0.4.0.
 - **vol 0.5:** the popup. After the server confirms `up`, `down`, `set` or `mute`, vol sends notify a `Notify` call with the `value`, `muted` and synchronous-tag hints through sd-bus, without waiting for an answer (libsystemd is now linked). `-q` skips it. Changes from other tools don't show; a watcher can come later if that's missed. Version 0.5.0.
 - **vol 0.6 (2026-12-09):** the mixer window, `vol.desktop` and `[mixer]` removed, since callia's mixer (callia 0.5) does everything it did (restructure step 3). The last vol with them is the `vol-last-mixer` tag. `vol mixer` points at `callia msg mixer toggle`; `vol` with no command prints the level. vol builds on desk's Layer 0 and libpulse alone: 131 to 44 KB stripped.
+- **vol removed (2026-12-09):** the volume keys in livia and dwl run `wpctl set-volume` (`-l 1.0` keeps 100% as the top) and `wpctl set-mute`; callia's OSD shows the level from its audio service whatever changed it. Tag `vol-last`.
 
 ## Bluetooth notes
 

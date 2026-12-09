@@ -282,7 +282,7 @@ pkg check-arch              every recipe's arch file names a package the mirrors
 - [ ] `pkg hold libmupdf` keeps it through `pacman -Syu`; `pkg unhold` lets it go.
 - [ ] `pkg remove page` on Arch removes page's files and leaves the pacman-owned dependencies, which `pacman -Qdtq` then lists as orphans.
 
-**What goes, with the distro:** `PKG_HOST=native`, `--root`, the base system's recipes (moved to `legacy/` with lfsdev), clean-root builds against pkg's own base (on Arch, builds run as the user against the system; on other distros, as in 1.1), and `pkg` as a recipe of itself. **1.0 is redefined:** its week of use is on Arch, not the distro in QEMU; then the tag.
+**What goes, with the distro:** `PKG_HOST=native`, `--root`, the base system's recipes (leaving with lfsdev, which is removed), clean-root builds against pkg's own base (on Arch, builds run as the user against the system; on other distros, as in 1.1), and `pkg` as a recipe of itself. **1.0 is redefined:** its week of use is on Arch, not the distro in QEMU; then the tag.
 
 ## Later, not scheduled
 

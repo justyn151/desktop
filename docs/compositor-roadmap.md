@@ -60,7 +60,7 @@ A short list, nothing complicated. Super is the modifier.
 | Super + `d`, Super alone | callia's launcher (`callia msg launcher toggle`) |
 | Super + `w` | callia's wallpaper picker (`callia msg wallpapers toggle`) |
 | Super + Shift + `s` | shot (as today) |
-| Volume and brightness keys | vol and the backlight, the level shown by callia's OSD (as today) |
+| Volume and brightness keys | `wpctl` (vol until 2026-12-09) and the backlight, the level shown by callia's OSD (as today) |
 
 ### What already exists
 
