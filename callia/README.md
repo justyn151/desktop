@@ -356,7 +356,10 @@ return Window {
 ```
 
 callia ships one app so far, **Settings** (`callia app settings`, or
-"Settings" in the launcher), a page for each part of the desktop:
+"Settings" in the launcher), a page for each part of the desktop, and a
+search over all of them at the top of its sidebar (Ctrl+F): every setting's
+name and what it does, as the pages make them; a result opens its page,
+scrolls to it and lights it a moment.
 
 - **Appearance:** the colours as the page's pane (dark, light or auto;
   the scheme's variant, tonal spot, vibrant, expressive, neutral or
@@ -908,6 +911,7 @@ pops up when the volume changes:
 | `callia.on_change(source, f)` | `source()` runs again whenever what it read changes: a service, a state (`state`, `callia.keep`, `exec.poll`, `exec.watch`, a watched file); when its value is different, `f(now, before)` runs. Not for the first value |
 | `callia.on_message(f)` | `f(word, ...)` gets what `callia msg NAME word ...` sends; an error in it is the sender's error too |
 | `callia.bounds(id)` | Where the widget with this `id` is on its output, `{ x, y, width, height, output_width, output_height, area }` as last laid out, `area` being `{ x, y, width, height }`, what callia's bars leave of the output (where a surface that keeps clear of them is, as the mixer's) (on the surface the pointer is over, when there are several), or nil. Sent with a message, it lets a panel grow out of what opened it: the bar sends the volume chip's to the mixer |
+| `callia.show(id)` | The widget with this `id` (any widget) is scrolled into view in every `Scroll` it's in, once it's built and laid out: a search result on a page that has only just opened |
 | `callia.focus(id)` | The widget with this `id` takes the keyboard's focus, with its ring, after the next build; `ui.segmented` moves it with Left and Right this way |
 | `callia.quit()` | In an app: its window closes and the app ends. Settings binds it to Ctrl+Q and Ctrl+W |
 | `callia.send(name, word, ...)` | Hand words to another component's `on_message`, as `callia msg` does, on the loop's next turn; a failure goes to stderr. The bar opens the mixer this way |

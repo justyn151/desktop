@@ -194,6 +194,7 @@ struct Script {
     int on_message; /* Registry reference to callia.on_message's function, or LUA_NOREF. */
     bool building, dirty;
     char *focus_request; /* callia.focus(id): the widget to focus after the next build. */
+    char *show_request;  /* callia.show(id): the widget to scroll into view after it. */
     unsigned watches;
 
     struct cell **cells;
@@ -857,6 +858,30 @@ static int callia_focus(lua_State *L)
     script->focus_request = copy;
     script->dirty = true;
     return 0;
+}
+
+/* callia.show(id): the widget with this id is scrolled into view, in every
+   Scroll it's in, once it's built and laid out (a search's result, on a
+   page that has only just opened). Any widget, not only one that focuses. */
+static int callia_show(lua_State *L)
+{
+    Script *script = script_of(L);
+    const char *id = luaL_checkstring(L, 1);
+    char *copy = strdup(id);
+    if (!copy)
+        return luaL_error(L, "out of memory");
+    free(script->show_request);
+    script->show_request = copy;
+    script->dirty = true;
+    return 0;
+}
+
+char *script_take_show(Script *script)
+{
+    char *id = script ? script->show_request : NULL;
+    if (script)
+        script->show_request = NULL;
+    return id;
 }
 
 char *script_take_focus(Script *script)
@@ -1698,6 +1723,7 @@ static void open_environment(Script *script)
         set_function(L, "quit", callia_quit);
     }
     set_function(L, "focus", callia_focus);
+    set_function(L, "show", callia_show);
     set_function(L, "bounds", callia_bounds);
     if (callia_config_directory && !callia_greeter) {
         lua_pushstring(L, callia_config_directory);
@@ -4098,5 +4124,6 @@ void script_close(Script *script)
     free(script->taken);
     free(script->name);
     free(script->focus_request);
+    free(script->show_request);
     free(script);
 }

@@ -87,12 +87,32 @@ local function format(value)
 end
 local function percent(value) return math.floor(value * 100 + 0.5) .. "%" end
 
+-- Search: every row and section a page makes is indexed as the page is
+-- made (index_page says whose), with the id its row has; a result opens
+-- the page, scrolls to the row (callia.show) and lights it a moment.
+local index, index_page = {}, nil
+local function index_add(title, id, subtitle)
+  if not index_page or type(title) ~= "string" or title == "" then return end
+  index[#index + 1] = { page = index_page, title = title, id = id,
+                        subtitle = type(subtitle) == "string" and subtitle or nil }
+end
+local flash = state(nil)
+local function flashed(id) return id ~= nil and flash.value == id end
+
+-- ui.section's headings, as the pages make them.
+local plain_section = ui.section
+ui.section = function(t)
+  index_add(t[1], t.id)
+  return plain_section(t)
+end
+
 -- A row with a switch: on() reads it, set(on) writes it.
 local function switch_row(t)
+  index_add(t.title, t.id, t.subtitle)
   return function()
     local on = t.on()
     return ui.row {
-      id = t.id, title = t.title, leading = t.icon, info = t.info,
+      id = t.id, title = t.title, leading = t.icon, info = t.info, selected = flashed(t.id),
       subtitle = type(t.subtitle) == "function" and t.subtitle(on) or t.subtitle,
       trailing = ui.switch { id = t.id .. ":switch", on = on, on_change = t.set },
     }
@@ -103,13 +123,14 @@ end
 -- once the slider rests. What it shows while dragged runs ahead of the file,
 -- until the file changes.
 local function slider_row(t)
+  index_add(t.title, t.id, type(t.subtitle) == "string" and t.subtitle or nil)
   local live = state(nil)
   callia.on_change(function() return watched[t.file].value or "" end, function() live.value = nil end)
   return function()
     local value = live.value or t.value()
     local span = t.high - t.low
     return ui.row {
-      id = t.id, title = t.title, leading = t.icon, info = t.info,
+      id = t.id, title = t.title, leading = t.icon, info = t.info, selected = flashed(t.id),
       subtitle = t.describe(value),
       trailing = ui.slider {
         id = t.id .. ":slider", width = 220, step = (t.step or 0.01) / span,
@@ -128,9 +149,10 @@ end
 
 -- A row with choices: options { { value, "Label" } }, compared as strings.
 local function choice_row(t)
+  index_add(t.title, t.id, t.subtitle)
   return function()
     return ui.row {
-      id = t.id, title = t.title, leading = t.icon, info = t.info,
+      id = t.id, title = t.title, leading = t.icon, info = t.info, selected = flashed(t.id),
       subtitle = type(t.subtitle) == "function" and t.subtitle() or t.subtitle,
       trailing = ui.segmented { id = t.id .. ":choice", value = tostring(t.value()), options = t.options,
                                 on_change = t.set },
@@ -140,10 +162,11 @@ end
 
 -- A row with a number stepper: value() reads it, set(v) writes it.
 local function stepper_row(t)
+  index_add(t.title, t.id, t.subtitle)
   return function()
     local value = math.floor(tonumber(t.value()) or t.min or 0)
     return ui.row {
-      id = t.id, title = t.title, leading = t.icon, info = t.info,
+      id = t.id, title = t.title, leading = t.icon, info = t.info, selected = flashed(t.id),
       subtitle = type(t.subtitle) == "function" and t.subtitle(value) or t.subtitle,
       trailing = ui.stepper { id = t.id .. ":stepper", value = value, min = t.min, max = t.max, step = t.step,
                               format = t.format, on_change = function(v) t.set(tostring(v)) end },
@@ -168,9 +191,10 @@ end
 
 -- A row with a text field, written on Enter.
 local function field_row(t)
+  index_add(t.title, t.id, t.subtitle)
   return function()
     return ui.row {
-      id = t.id, title = t.title, leading = t.icon, subtitle = t.subtitle,
+      id = t.id, title = t.title, leading = t.icon, subtitle = t.subtitle, selected = flashed(t.id),
       trailing = Row {
         gap = 6,
         -- Narrower on a narrow page, so the row's title keeps its room.
@@ -185,8 +209,10 @@ end
 
 -- A row that opens something.
 local function link_row(t)
+  index_add(t.title, t.id, t.subtitle)
   return ui.row {
     id = t.id, title = t.title, leading = t.icon, subtitle = t.subtitle, on_click = t.on_click,
+    selected = flashed(t.id),
     trailing = Icon { icons.chevron, size = 18, color = style.on_variant },
   }
 end
@@ -2129,34 +2155,97 @@ local pages = {
   { "about", "About", icons.about, about },
 }
 
--- Each page built once: its rows are bindings of their own.
+-- What the panes, heroes and tiles are called, for search: they aren't rows.
+local landmarks = {
+  appearance = { { "Colours", "colours-pane", "Dark, light, auto; the scheme's variant" },
+                 { "Dark mode", "colours-pane" }, { "Light mode", "colours-pane" },
+                 { "Scheme variant", "colours-pane", "Tonal spot, vibrant, expressive, neutral, monochrome" },
+                 { "Frosted glass", "feature:glass", "The wallpaper behind the bar and panels, blurred and tinted" },
+                 { "Glass", "feature:glass", "Its tint and blur, while frosted glass is on" },
+                 { "Reduced motion", "feature:reduced", "Fades instead of movement, no waves or springs" } },
+  wallpaper = { { "Wallpaper", "hero", "Choose one; the next in the folder" },
+                { "Transition", "transition-pane", "How the next wallpaper comes in" },
+                { "Transition length", "transition-pane" },
+                { "Picker style", "picker-pane", "Accordion, wall, depth or sand (Super+W)" } },
+  login = { { "Login theme", "themes-pane", "The installed themes, tried on while hovered" },
+            { "Apply the login screen", "login-hero" } },
+}
+
+-- Each page built once: its rows are bindings of their own, indexed as
+-- they're made.
 local built = {}
 for _, page in ipairs(pages) do
+  index_page = page[1]
+  index_add(page[2], nil)
+  for _, l in ipairs(landmarks[page[1]] or {}) do index_add(l[1], l[2], l[3]) end
   local column = { padding = { 4, 28, 28, 28 }, gap = 22, align = "stretch" }
   for _, section in ipairs(page[4]()) do column[#column + 1] = section end
   built[page[1]] = Column(column)
 end
+index_page = nil
+ui.section = plain_section
 
 local current = callia.keep("page", "appearance")
 animation_showing = function() return current.value == "animation" end
 wallpaper_showing = function() return current.value == "wallpaper" end
 
+local query = state("")
+local function title_of_page(id) for _, page in ipairs(pages) do if page[1] == id then return page[2] end end return id end
+
+-- The index's entries for what's typed: titles that start with it first,
+-- then titles that hold it, then subtitles and page names.
+local function results()
+  local q = query.value:lower():gsub("^%s+", ""):gsub("%s+$", "")
+  if q == "" then return {} end
+  local found = {}
+  for i, e in ipairs(index) do
+    local title = e.title:lower()
+    local rank = title:sub(1, #q) == q and 0 or title:find(q, 1, true) and 1
+      or (e.subtitle and e.subtitle:lower():find(q, 1, true)) and 2
+      or title_of_page(e.page):lower():find(q, 1, true) and 3 or nil
+    if rank then found[#found + 1] = { e = e, rank = rank, at = i } end
+  end
+  table.sort(found, function(a, b) if a.rank ~= b.rank then return a.rank < b.rank end return a.at < b.at end)
+  local list, seen = {}, {}
+  for _, f in ipairs(found) do
+    local key = f.e.page .. "\0" .. f.e.title
+    if not seen[key] and #list < 40 then seen[key] = true list[#list + 1] = f.e end
+  end
+  return list
+end
+
+local function go_to(e)
+  query.value = ""
+  current.value = e.page
+  if e.id then
+    flash.value = e.id
+    callia.show(e.id)
+    callia.after(1.6, function() if flash.value == e.id then flash.value = nil end end)
+  end
+end
+
 local function sidebar()
   local entries = { width = 220, padding = { 20, 12 }, gap = 2, align = "stretch" }
-  entries[#entries + 1] = Row { padding = { 6, 16, 18, 16 },
+  entries[#entries + 1] = Row { padding = { 6, 16, 12, 16 },
                                 ui.text("Settings", { size = 22, weight = "bold" }) }
+  entries[#entries + 1] = function()
+    return Box { padding = { 0, 4, 12, 4 }, align = "stretch",
+      ui.search { id = "search", height = 40, value = query.value, placeholder = "Search (Ctrl+F)",
+                  on_change = function(text) query.value = text end,
+                  on_submit = function() local r = results() if r[1] then go_to(r[1]) end end } }
+  end
   for _, page in ipairs(pages) do
     local id = page[1]
     entries[#entries + 1] = function()
-      return ui.nav { page[3], page[2], id = "nav:" .. id, selected = current.value == id,
-                      on_click = function() current.value = id end }
+      return ui.nav { page[3], page[2], id = "nav:" .. id, selected = query.value == "" and current.value == id,
+                      on_click = function() query.value = "" current.value = id end }
     end
   end
   return Column(entries)
 end
 
-local title_of = {}
-for _, page in ipairs(pages) do title_of[page[1]] = page[2] end
+local title_of, icon_of = {}, {}
+for _, page in ipairs(pages) do title_of[page[1]], icon_of[page[1]] = page[2], page[3] end
 
 -- CALLIA_SETTINGS_PAGE=bar callia app settings opens on that page (the launcher does).
 local asked = os.getenv("CALLIA_SETTINGS_PAGE")
@@ -2168,12 +2257,43 @@ return Window {
   size = { 880, 660 },
   min_size = { 680, 460 },
   -- Tab and Shift+Tab move through the controls; Return or Space clicks.
-  on_key = ui.keys { ["ctrl+q"] = callia.quit, ["ctrl+w"] = callia.quit },
+  on_key = ui.keys { ["ctrl+q"] = callia.quit, ["ctrl+w"] = callia.quit,
+                     ["ctrl+f"] = function() callia.focus("search:input") end,
+                     ["Escape"] = function() if query.value ~= "" then query.value = "" else return false end end },
 
   Row {
     self = "stretch", background = style.window, align = "stretch", padding = { 12, 12, 12, 0 },
     sidebar(),
     function()
+      -- While searching, the results in the page's place.
+      if query.value ~= "" then
+        local list = results()
+        local rows = { padding = { 4, 28, 28, 28 }, gap = 2, align = "stretch" }
+        for i, e in ipairs(list) do
+          rows[#rows + 1] = ui.row {
+            id = "result:" .. i .. ":" .. e.page .. ":" .. e.title, title = e.title, leading = icon_of[e.page],
+            subtitle = title_of[e.page] .. (e.subtitle and (" · " .. e.subtitle) or ""),
+            selected = i == 1, on_click = function() go_to(e) end,
+            trailing = Icon { icons.chevron, size = 18, color = style.on_variant },
+          }
+        end
+        if #list == 0 then
+          rows[#rows + 1] = ui.empty { icon = "search_off", title = "Nothing called that",
+                                       text = "Try another word: a setting's name, or what it does" }
+        end
+        return Column {
+          id = "page:search", grow = 1, align = "stretch",
+          background = style.tone(0.03), radius = style.round(24),
+          enter = { opacity = 0, translate_y = 8 },
+          animate = { opacity = style.soft, translate_y = style.quick },
+          Row { padding = { 20, 20, 10, 28 }, align = "center",
+                ui.text(#list == 0 and "No results" or (#list .. (#list == 1 and " result" or " results")),
+                        { size = 24, weight = "bold" }),
+                Spacer {},
+                ui.text("Enter opens the first", { size = 13, color = style.on_variant }) },
+          Scroll { id = "scroll:search", grow = 1, Column(rows) },
+        }
+      end
       local id = current.value
       if not built[id] then id = "appearance" end
       return Column {

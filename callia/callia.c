@@ -107,6 +107,8 @@ struct surface {
     bool leaving;           /* A popup playing its exit. */
     bool stand_in;          /* Reopened passive to play its exit: see popup_stand_in. */
     bool focus_shown;       /* Tab moved the focus: it looks hovered until the pointer moves. */
+    char *show_wanted;      /* callia.show: scrolled into view once it can be. */
+    int show_tries;         /* Frames it has been waited for. */
     struct livia_cover_v1 *cover; /* A Layer with cover: whether windows are over it. */
     int covered;            /* screen.covered: 1, 0, or -1 not known. */
     int built_w, built_h;   /* On no output and filling it: the size screen gave its last build. */
@@ -694,6 +696,15 @@ static bool surface_layout(struct surface *surface)
         moving |= result & WIDGETS_MOVING;
         if (result & WIDGETS_ROWS)
             surface->rows_wanted = true; /* Built on the loop's next turn, not in the middle of a frame. */
+        if (surface->show_wanted) {
+            /* A Scroll that has just appeared is laid out a frame later. */
+            if (widgets_show_id(surface->widgets, surface_tree(surface), surface->show_wanted) ||
+                ++surface->show_tries > 30) {
+                free(surface->show_wanted);
+                surface->show_wanted = NULL;
+            }
+            moving = true;
+        }
     }
     return moving;
 }
@@ -1156,6 +1167,12 @@ static bool surface_build(struct surface *surface)
     if (wanted && surface->widgets && widgets_focus_id(surface->widgets, &surface->tree, wanted))
         surface->focus_shown = true;
     free(wanted);
+    char *show = surface->parent ? NULL : script_take_show(component->script);
+    if (show) {
+        free(surface->show_wanted);
+        surface->show_wanted = show;
+        surface->show_tries = 0;
+    }
     surface_ring(surface);
     surface_layout(surface);
     popup_sync(surface, lifted, anchor);
@@ -1444,6 +1461,7 @@ static void surface_destroy(struct surface *surface)
     anim_free(surface->anims);
     widgets_free(surface->widgets);
     free(surface->hovered);
+    free(surface->show_wanted);
     if (callia.keyboard.focus == surface)
         callia.keyboard.focus = NULL;
     free(surface);

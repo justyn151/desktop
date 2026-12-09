@@ -447,6 +447,7 @@ bool widgets_focus_id(Widgets *widgets, Tree *tree, const char *id);
 float widgets_start_offset(const Node *node);
 /* The Scrolls around key's widget scroll to show it; whether one moved. */
 bool widgets_show(Widgets *widgets, Tree *tree, uint64_t key);
+int widgets_show_id(Widgets *widgets, Tree *tree, const char *id);
 /* A key for the focused Input: DESK_TEXT_*, and its text after. */
 int widgets_key(Widgets *widgets, Tree *tree, uint32_t sym, unsigned mods, const char *utf8, const char **text);
 /* A click on an Input at x: it takes the keyboard, the cursor goes there. */
@@ -525,6 +526,7 @@ void script_forget(Script *script, const void *slot);
 bool script_dirty(const Script *script);
 /* What callia.focus asked for, the caller's to free; NULL when nothing. */
 char *script_take_focus(Script *script);
+char *script_take_show(Script *script);
 
 enum {
     WATCH_SECOND = 1 << 0,   /* A binding read the clock to the second. */

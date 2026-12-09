@@ -861,6 +861,28 @@ bool widgets_show(Widgets *widgets, Tree *tree, uint64_t key)
     return moved;
 }
 
+/* callia.show: the widget with this id scrolled into view. 1 when it was
+   (or needs no scrolling), 0 when it isn't there yet or a Scroll it's in
+   hasn't been laid out yet: try again next frame. */
+int widgets_show_id(Widgets *widgets, Tree *tree, const char *id)
+{
+    Node *node = tree->root ? find_id(tree->root, id) : NULL;
+    if (!node)
+        return 0;
+    enum { MOST = 16 };
+    Node *scrolls[MOST];
+    int count = 0;
+    if (!scrolls_to(tree->root, node->key, scrolls, &count, MOST))
+        return 0;
+    for (int i = 0; i < count; ++i) {
+        struct scroll *scroll = scroll_find(widgets, scrolls[i]->key);
+        if (!scroll || scroll->view <= 0)
+            return 0;
+    }
+    widgets_show(widgets, tree, node->key);
+    return 1;
+}
+
 void widgets_focus_clear(Widgets *widgets, Tree *tree)
 {
     widgets->focus = 0;
