@@ -23,6 +23,7 @@
 --   ui.section { "Title", ...rows }                  a heading over a grouped list, each row a segment
 --   ui.section { "Title", ...rows, collapsible = true, id, open, summary }   one whose heading folds it
 --   ui.fold(id, open)                               opens or folds that collapsible section
+--   ui.reveal(key)                                  .on_hover on a row, .wrap(action) shown while it's hovered
 --   ui.nav { icon, "Label", selected, badge, on_click, group, id }   a sidebar's entry; one indicator travels per group
 --   ui.indicator(name, radius, color)                a selection indicator that travels between a group's items
 --   ui.card { kind, on_click, padding, gap, ...children }    kind: filled, elevated, outlined
@@ -92,6 +93,7 @@ local stack = { "surface" }
 local tip_shown = state(nil)
 local fab_over = state(nil)
 local picker_months = state({})
+local revealed = state(nil) -- ui.reveal: the key the pointer is over.
 local folded = state({}) -- ui.section { collapsible }: the ids folded or opened by hand.
 
 -- The colours for a kind of surface, or the one being built on.
@@ -1211,6 +1213,33 @@ local function collapsible(t, segments)
                Box { height = open and 8 or 0 }, Column(body) },
     }
   end
+end
+
+-- Actions shown only while the pointer is over what they act on: a row's
+-- close or delete. reveal.on_hover goes on the row (it hears its children
+-- too); reveal.wrap(widget, also) is the action, faded out and a little
+-- smaller until then, or while also() (a function, or a value) is true:
+-- the row chosen by keys. Its own scope, so only it builds on hover.
+function ui.reveal(key)
+  key = tostring(key)
+  local r = {}
+  function r.on_hover(inside)
+    if inside then revealed.value = key
+    elseif revealed.value == key then revealed.value = nil end
+  end
+  function r.shown() return revealed.value == key end
+  function r.wrap(widget, also)
+    return function()
+      local on = revealed.value == key
+      if type(also) == "function" then on = on or also() else on = on or also == true end
+      return Box {
+        id = key .. ":reveal", opacity = on and 1 or 0, scale = on and 1 or 0.8,
+        animate = { opacity = style.fade, scale = style.quick },
+        widget,
+      }
+    end
+  end
+  return r
 end
 
 -- Opens (true) or folds (false) the collapsible section of that id: for

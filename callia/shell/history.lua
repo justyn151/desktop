@@ -142,8 +142,9 @@ local function entry(n)
     end
   end
   local runs = n.open and n.default
+  local reveal = ui.reveal("h" .. n.id)
   return Column {
-    id = "h" .. n.id,
+    id = "h" .. n.id, on_hover = reveal.on_hover,
     padding = entry_pad, gap = 10, radius = style.round(20),
     background = container,
     hovered = { background = callia.mix(container, on_surface, 0.04) },
@@ -168,13 +169,14 @@ local function entry(n)
           label("\u{00b7}", 12, on_variant),
           label(when(n.time), 12, on_variant),
           Spacer {},
-          Box {
+          -- The close only while the pointer is on the card.
+          reveal.wrap(Box {
             id = "x" .. n.id, width = 24, height = 24, radius = style.round(12),
             hovered = { background = layer_hover }, pressed = style.squeeze(12, 0.9),
             animate = { radius = style.quick, background = soft, scale = quick },
             on_click = function() notifications.dismiss(n.id) end,
             Icon { icons.close, size = 14, color = on_variant },
-          },
+          }),
         },
         n.summary ~= "" and Text {
           n.summary, font = font .. ":bold", size = 14, color = on_surface,

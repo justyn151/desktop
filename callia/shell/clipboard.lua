@@ -117,6 +117,7 @@ local function row(entry, index)
   local multi = entry.preview:find(" \u{23ce} ", 1, true)
   local title = multi and entry.preview:sub(1, multi - 1) or entry.preview
   local lines = multi and entry.preview:sub(multi + #" \u{23ce} ")
+  local reveal = ui.reveal("e" .. entry.id)
   -- The secondary container is one indicator that travels from entry to
   -- entry as the selection moves (ui.indicator).
   return Box {
@@ -128,6 +129,7 @@ local function row(entry, index)
     enter = style.stagger_from,
     animate = style.stagger(index, { background = style.soft, radius = style.quick, scale = style.quick }),
     on_click = function() pick(entry) end,
+    on_hover = reveal.on_hover,
     chosen and ui.indicator("clipboard:indicator", style.round(18), style.secondary_container) or nil,
     Row {
     id = "e" .. entry.id .. ":content", self = "stretch", padding = { 0, 12, 0, 10 }, gap = 14, align = "center",
@@ -145,7 +147,9 @@ local function row(entry, index)
       ui.text((lines and (lines .. " · ") or "") .. entry.age .. " ago",
               { size = 12, color = chosen and style.on_secondary_container or style.on_variant }),
     },
-    chosen and ui.icon_button { "delete", size = 32, on_click = function() remove(entry) end } or false,
+    -- Delete on the row under the pointer, or the one chosen by keys.
+    reveal.wrap(ui.icon_button { "delete", id = "e" .. entry.id .. ":delete", size = 32,
+                                 on_click = function() remove(entry) end }, chosen),
     },
   }
 end
