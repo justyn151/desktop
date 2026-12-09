@@ -180,6 +180,7 @@ static void measure(Node *node, double scale)
             content_w = rich->width, content_h = rich->height;
         else
             render_text_size(node->font, node->size, scale, node->text, &content_w, &content_h);
+        node->text_w = content_w;
         break;
     }
     case NODE_INPUT:
@@ -426,6 +427,12 @@ int shape_index(const char *name)
     return -1;
 }
 
+/* A marquee Text that doesn't fit, so moves. */
+bool node_marqueeing(const Node *node)
+{
+    return node->kind == NODE_TEXT && node->marquee > 0 && !node->wrap && !node->markup && node->text_w > node->w + 0.5f;
+}
+
 /* Whether a wave under node travels: its surface draws every frame. */
 bool tree_waving(const Node *node)
 {
@@ -433,6 +440,8 @@ bool tree_waving(const Node *node)
         return false;
     if ((node->kind == NODE_WAVE || node->kind == NODE_ARC) && node->wave_speed != 0 && node->amplitude > 0 &&
         node->opacity > 0)
+        return true;
+    if (node_marqueeing(node) && node->opacity > 0)
         return true;
     for (int i = 0; i < node->child_count; ++i) {
         if (tree_waving(node->children[i]))

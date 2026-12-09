@@ -243,7 +243,7 @@ static const char fragment_source[] =
     "uniform vec4 u_clip_rect[2];\n"
     "uniform vec4 u_clip_radius[2];\n"
     "uniform vec3 u_clip_circle[2];\n"
-    "uniform vec2 u_clip_fade[2];\n"
+    "uniform vec4 u_clip_fade[2];\n"
     "uniform vec2 u_view_f;\n"
     "uniform sampler2D u_texture;\n"
     "uniform float u_opacity;\n"
@@ -342,6 +342,10 @@ static const char fragment_source[] =
     "        cover *= smoothstep(0.0, 1.0, clamp((at.y - u_clip_rect[i].y) / u_clip_fade[i].x, 0.0, 1.0));\n"
     "    if (u_clip_fade[i].y > 0.0)\n"
     "        cover *= smoothstep(0.0, 1.0, clamp((u_clip_rect[i].y + u_clip_rect[i].w - at.y) / u_clip_fade[i].y, 0.0, 1.0));\n"
+    "    if (u_clip_fade[i].z > 0.0)\n"
+    "        cover *= smoothstep(0.0, 1.0, clamp((at.x - u_clip_rect[i].x) / u_clip_fade[i].z, 0.0, 1.0));\n"
+    "    if (u_clip_fade[i].w > 0.0)\n"
+    "        cover *= smoothstep(0.0, 1.0, clamp((u_clip_rect[i].x + u_clip_rect[i].z - at.x) / u_clip_fade[i].w, 0.0, 1.0));\n"
     "    if (u_clip_circle[i].z >= 0.0)\n"
     "        cover *= clamp(0.5 - (length(at - u_clip_circle[i].xy) - u_clip_circle[i].z), 0.0, 1.0);\n"
     "    return cover;\n"
@@ -2080,7 +2084,7 @@ struct shaped_clip {
     float rect[4];         /* Rounded rectangle; width 0: none. */
     float radius[4];
     float circle[3];       /* Center and radius; radius < 0: none. */
-    float fade[2];         /* The rectangle's top and bottom fading over this many pixels; 0: none. */
+    float fade[4];         /* The rectangle's top, bottom, left and right fading over this many pixels; 0: none. */
 };
 
 #define MAX_SHAPED_CLIPS 2
@@ -2109,7 +2113,7 @@ static void set_clips(const struct draw *draw)
         glUniform4fv(gl.u_clip_rect[i], 1, c->rect);
         glUniform4fv(gl.u_clip_radius[i], 1, c->radius);
         glUniform3fv(gl.u_clip_circle[i], 1, c->circle);
-        glUniform2fv(gl.u_clip_fade[i], 1, c->fade);
+        glUniform4fv(gl.u_clip_fade[i], 1, c->fade);
     }
 }
 
@@ -2249,6 +2253,18 @@ static void draw_rich(const Node *node, const RichLayout *rich, Rect r, double s
     }
 }
 
+/* A marquee's place now: it rests at the start for MARQUEE_REST seconds,
+   then moves left at its speed until the copy after the gap is where it
+   began, and again. In buffer pixels. */
+#define MARQUEE_GAP 40
+#define MARQUEE_REST 1.6
+static float marquee_offset(const Node *node, double scale)
+{
+    double travel = node->text_w + MARQUEE_GAP, period = MARQUEE_REST + travel / node->marquee;
+    double phase = fmod(now_seconds(), period);
+    return phase < MARQUEE_REST ? 0 : (float)((phase - MARQUEE_REST) * node->marquee * scale);
+}
+
 static void draw_text(const Node *node, Rect r, double scale, float opacity)
 {
     const RichLayout *rich = node_rich(node, scale);
@@ -2267,6 +2283,14 @@ static void draw_text(const Node *node, Rect r, double scale, float opacity)
     glUniform1f(gl.u_opacity, 1);
     float x = r.x - (float)entry->pad;
     float y = (float)round(r.y + (r.h - (float)entry->line_height) / 2) - (float)entry->pad;
+    if (node_marqueeing(node)) {
+        /* Two copies a gap apart, so one follows the other round. */
+        float off = marquee_offset(node, scale);
+        float travel = (float)((node->text_w + MARQUEE_GAP) * scale);
+        x = (float)round(x - off);
+        Rect second = {x + travel, y, (float)entry->width, (float)entry->height};
+        quad(second, second, no_uv);
+    }
     Rect box = {x, y, (float)entry->width, (float)entry->height};
     quad(box, box, no_uv);
 }
@@ -2794,7 +2818,21 @@ static void draw_node(const Node *node, struct draw *draw, float opacity)
     draw_shadow(node, r, draw->scale, opacity);
     draw_selection(node, r, draw->scale, opacity);
     draw_shape(node, r, draw->scale, opacity);
-    if (node->kind == NODE_TEXT) {
+    if (node->kind == NODE_TEXT && node_marqueeing(node)) {
+        /* Cut to its box, the edges soft: the right always, the left once
+           it's moving. */
+        struct shaped_clip before[MAX_SHAPED_CLIPS];
+        int before_count = draw->shaped_count;
+        memcpy(before, draw->shaped, sizeof before);
+        float edge = (float)(16 * draw->scale);
+        float left = marquee_offset(node, draw->scale) > 0 ? edge : 0;
+        push_shaped(draw, (struct shaped_clip){.inverse = inverse(draw->matrix), .rect = {r.x, r.y - r.h, r.w, r.h * 3},
+                                               .circle = {0, 0, -1}, .fade = {0, 0, left, edge}});
+        draw_text(node, r, draw->scale, opacity);
+        memcpy(draw->shaped, before, sizeof before);
+        draw->shaped_count = before_count;
+        set_clips(draw);
+    } else if (node->kind == NODE_TEXT) {
         draw_text(node, r, draw->scale, opacity);
     } else if (node->kind == NODE_IMAGE) {
         draw_image(node, r, draw->scale, opacity);
@@ -2829,7 +2867,7 @@ static void draw_node(const Node *node, struct draw *draw, float opacity)
         if (shaping) {
             /* Rounded corners, or a turned box the scissor can't follow. */
             struct shaped_clip shape = {.inverse = inverse(draw->matrix), .rect = {r.x, r.y, r.w, r.h},
-                                        .circle = {0, 0, -1}, .fade = {fade_top, fade_bottom}};
+                                        .circle = {0, 0, -1}, .fade = {fade_top, fade_bottom, 0, 0}};
             for (int i = 0; i < 4; ++i)
                 shape.radius[i] = (float)(node->radius[i] * draw->scale);
             push_shaped(draw, shape);
@@ -2840,7 +2878,7 @@ static void draw_node(const Node *node, struct draw *draw, float opacity)
     if (node->kind == NODE_SCROLL) {
         if (fading && draw->shaped_count > 0) {
             /* The scrollbar itself doesn't fade. */
-            draw->shaped[draw->shaped_count - 1].fade[0] = draw->shaped[draw->shaped_count - 1].fade[1] = 0;
+            memset(draw->shaped[draw->shaped_count - 1].fade, 0, sizeof draw->shaped[0].fade);
             set_clips(draw);
         }
         draw_scrollbar(node, r, draw->scale, opacity);

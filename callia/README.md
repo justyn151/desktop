@@ -585,6 +585,12 @@ that many) and a newline in the text; `markup` (`<b>`, `<i>`, `<u>`,
 `<a href>` for http, https and mailto, `<br>` and entities; other tags are
 dropped with their text kept), `link_color` (default `theme.primary`), and
 `on_link(url)` for a click on a link (the pointer shows a hand over one).
+`marquee` (`true` for 30 px a second, or the speed): on one line, when it's
+wider than its `width` or `max_width`, it rests at its start for 1.6 s, then
+moves left until a copy following 40 px behind is where it began, and again,
+its ends faded; the surface draws every frame only while one moves. Not with
+`wrap`, `max_lines` or `markup`. The player's titles use it (cut with `…`
+with reduced motion).
 `Icon`: `icon`, a Material Symbol's name (`"wifi"`, `"battery_5_bar"`;
 a name it doesn't know is an error) or a character, `font` (default
 `theme.icon_font`: Material Symbols Rounded, then the Nerd Font for

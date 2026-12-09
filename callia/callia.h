@@ -306,6 +306,8 @@ struct Node {
     /* Layout output, logical pixels relative to the surface. */
     float x, y, w, h;
     float measured_w, measured_h;
+    float text_w;            /* A Text's own width on one line, from layout. */
+    float marquee;           /* A Text wider than its box: px a second it moves along, 0 for none. */
 };
 
 /* Where a Layer takes the pointer: nowhere, everywhere, or only on the
@@ -591,6 +593,7 @@ void script_events(Script *script, const struct pollfd *fds, size_t count, doubl
 const char *script_take_error(Script *script);
 
 double now_seconds(void);
+bool node_marqueeing(const Node *node);
 
 /* Services: C state components read through Lua tables, each marking
    what a binding read with script_reads and calling services_changed when

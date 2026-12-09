@@ -129,6 +129,7 @@ function Wave(t) end
 ---@field axes? table<string, number> Any other axis by its tag: { opsz = 36, GRAD = 50 }
 ---@field wrap? boolean|fun(): boolean Break at width or max_width
 ---@field max_lines? integer|fun(): integer Cut with … past that many
+---@field marquee? boolean|number|fun(): (boolean|number) Wider than its width: moves along at this many px a second (true: 30)
 ---@field markup? boolean|fun(): boolean <b>, <i>, <u>, <a href>, <br> and entities
 ---@field link_color? callia.Color|fun(): callia.Color
 ---@field on_link? fun(url: string)

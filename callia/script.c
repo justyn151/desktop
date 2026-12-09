@@ -1976,7 +1976,7 @@ static const char *const common_keys[] = {
     "shape", "border_dash", "travel", "ring", "ring_color", NULL};
 static const char *const text_keys[] = {"text",   "font",  "size",      "color",      "bold",    "italic",
                                         "weight", "stretch", "round",   "axes",       "markup",     "wrap",    "max_lines",
-                                        "link_color", "on_link", NULL};
+                                        "link_color", "on_link", "marquee", NULL};
 static const char *const icon_keys[] = {"icon", "font", "size", "color", "weight", "fill", NULL};
 
 /* Material Symbols by name, sorted as strcmp sorts. */
@@ -3251,6 +3251,13 @@ static Node *read_node(Script *script, int t, uint64_t parent_key, int index)
             node->markup = bool_field(script, t, "markup", false);
             node->wrap = bool_field(script, t, "wrap", false);
             node->max_lines = (int)number_field(script, t, "max_lines", 0, 0, 10000);
+            /* marquee = true moves at 30 px a second, or give the speed. */
+            bool flag = field(script, t, "marquee") == LUA_TBOOLEAN;
+            if (flag)
+                node->marquee = lua_toboolean(script->L, -1) ? 30 : 0;
+            lua_pop(script->L, 1);
+            if (!flag)
+                node->marquee = number_field(script, t, "marquee", 0, 0, 1000);
             node->link_color = theme_color(theme, "primary");
             color_field(script, t, "link_color", &node->link_color);
         }

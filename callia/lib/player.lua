@@ -14,6 +14,14 @@
 local ui = require "ui"
 local player = {}
 
+-- A title on one line: a marquee when it doesn't fit, cut with "…" with
+-- reduced motion.
+local function one_line(options)
+  if style.reduced_motion then options.wrap, options.max_lines = true, 1
+  else options.marquee = true end
+  return options
+end
+
 local BARS = 40
 local levels = {} -- The output's level, oldest first, sampled 20 times a second.
 for i = 1, BARS do levels[i] = 0 end
@@ -195,8 +203,8 @@ function player.card(t)
                  background = c.track, Icon { "music_note", size = 34, fill = 1, color = c.accent } },
       Column {
         grow = 1, gap = 2,
-        ui.fade_text(media.title, { id = "player:title", size = 15, weight = "semibold", color = c.ink,
-                                    max_width = text_w, wrap = true, max_lines = 1 }),
+        ui.fade_text(media.title, one_line { id = "player:title", size = 15, weight = "semibold", color = c.ink,
+                                             max_width = text_w }),
         media.artist and ui.fade_text(media.artist, { id = "player:artist", size = 13, color = c.muted,
                                                       max_width = text_w, wrap = true, max_lines = 1 }) or false,
         media.player and ui.text(media.player, { size = 11, color = c.accent, weight = "medium" }) or false,
@@ -268,8 +276,8 @@ function player.compact(t)
     id = (t.id or "compact") .. ":content", self = "stretch",
     gap = 10, align = "center", height = h, padding = { 0, 14, 0, 5 },
     cover,
-    ui.fade_text(media.title, { id = (t.id or "compact") .. ":title", size = 13, weight = "semibold", color = c.ink,
-                                max_width = t.width or 220, wrap = true, max_lines = 1 }),
+    ui.fade_text(media.title, one_line { id = (t.id or "compact") .. ":title", size = 13, weight = "semibold",
+                                         color = c.ink, max_width = t.width or 220 }),
     player.bars { colors = c },
   }
   local fill
