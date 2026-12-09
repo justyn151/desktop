@@ -141,8 +141,10 @@ clean:
 install: callia
 	install -Dm755 callia "$(DESTDIR)$(BINDIR)/callia"
 	install -Dm644 callia-settings.desktop "$(DESTDIR)$(PREFIX)/share/applications/callia-settings.desktop"
+	install -Dm644 callia-cal.desktop "$(DESTDIR)$(PREFIX)/share/applications/callia-cal.desktop"
 
 uninstall:
-	rm -f "$(DESTDIR)$(BINDIR)/callia" "$(DESTDIR)$(PREFIX)/share/applications/callia-settings.desktop"
+	rm -f "$(DESTDIR)$(BINDIR)/callia" "$(DESTDIR)$(PREFIX)/share/applications/callia-settings.desktop" \
+		"$(DESTDIR)$(PREFIX)/share/applications/callia-cal.desktop"
 
 .PHONY: all clean install uninstall

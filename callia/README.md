@@ -396,7 +396,23 @@ return Window {
 }
 ```
 
-callia ships one app so far, **Settings** (`callia app settings`, or
+An app gets its own arguments as `callia.args`: `callia app cal FILE.ics`
+has `callia.args[1]`.
+
+**Calendar** (`callia app cal`, or "Calendar" in the launcher, which also
+opens `.ics` files) shows the month as a grid of days, from the `calendar`
+service: each day's events as chips with their time, all-day and
+multi-day ones as bars across the days they cover (lined up week by week),
+"+N more" past what fits, which lists the day in a side sheet. A click on
+an event opens its details there (when, how it repeats, where, notes, its
+calendar); read only for now. The sidebar has today's agenda and the
+collections, each shown or hidden by a click. The arrows, the wheel over
+the month, Left and Right, Page Up and Down move by month; T or Home goes
+to today. `callia app cal FILE.ics` shows a file's events alone, read only,
+at its first one. `callia.conf`'s `[calendar]`: `week_start` (`monday`, or
+`sunday`) and `clock` (`24`, or `12`).
+
+callia also ships **Settings** (`callia app settings`, or
 "Settings" in the launcher), a page for each part of the desktop, and a
 search over all of them at the top of its sidebar (Ctrl+F): every setting's
 name and what it does, as the pages make them; a result opens its page,
@@ -828,6 +844,7 @@ Read in a binding, these build the component again when they change.
 | `calendar.range(from, to)` | Instances (seconds since the epoch, as `os.time`) starting before `to` and ending after `from`: events, repeating ones expanded with their overrides in place, and tasks with a due date, by start: `{ uid, collection, color, kind, summary, start, finish, all_day, location, notes, rrule, recurring, done, due, priority, order, categories }` |
 | `calendar.tasks { collection = id, done = b }` | Tasks, both filters optional, by `order` (`X-DESK-ORDER`), then due date, then title |
 | `calendar.item(uid)` | One item's fields, or `nil` |
+| `calendar.file(path, from, to)` | A `.ics` outside the collections, its instances as `range` gives them, read only; `nil` and why when it won't read |
 | `calendar.save { ... }`, `calendar.done(uid, b)`, `calendar.delete(uid)` | Make an item (no `uid`: a new one, in `collection` or the first that holds its `kind`, else `personal` or `todo`) or change one; a field left out stays as it was, `false` clears it; returns the uid. A time keeps its form (its `TZID`'s zone, UTC); new ones are floating local, `VALUE=DATE` with `all_day`. Everything else in the file is written back as it was. Not in bindings |
 | `wallpaper.list()` | The wallpapers in wall.conf's `[browser] directories` (recursive unless `recursive = false`), by name: `{ path, name, hue, neutral, width, height }`. `hue` (degrees, in 30° steps) is the colour most of the picture shares, `neutral` when it has little colour; `width` and `height` its thumbnail's size, which has its shape; all come as the worker gets to each one, once, then from the cache |
 | `wallpaper.thumbnail(path [, soft])` | Its thumbnail (up to 1280×800), or with `soft` a tiny blurred one to stretch as a backdrop, or with `"tile"` a small one (up to 480×300) for a wall of many; `nil` while the worker makes it. Kept in `~/.cache/callia/wallpapers`; the 40 thumbnails and 200 tiles used last stay in memory, and those not drawn for a minute go. `wallpaper.rescan()` looks again |

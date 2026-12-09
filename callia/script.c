@@ -1733,6 +1733,12 @@ static void open_environment(Script *script)
     }
     lua_pushliteral(L, CALLIA_VERSION);
     lua_setfield(L, -2, "version");
+    lua_createtable(L, callia_app_arg_count, 0);
+    for (int i = 0; i < callia_app_arg_count; ++i) {
+        lua_pushstring(L, callia_app_args[i]);
+        lua_rawseti(L, -2, i + 1);
+    }
+    lua_setfield(L, -2, "args");
     lua_setglobal(L, "callia");
 
     lua_pushcfunction(L, callia_log);

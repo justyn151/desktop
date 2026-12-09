@@ -49,6 +49,8 @@ Done when the corpus round-trips and every recurrence matches.
 - Clicking an event opens a popup with its details; read-only in this version.
 - A launcher entry (`callia-cal.desktop`), and `text/calendar` opens a file read-only in cal.
 
+- Done (2026-12-10): `apps/cal.lua`. The month at the window's size: chips with the time and a dot of the collection's colour, all-day and multi-day events as bars drawn whole from their first day in each week (slots kept per week, so a bar lines up and the chips under it stay in line), "+N more" opening the day in a side sheet; today in the primary colour, the other months' days shaded. Previous, Today and Next in the window's header (callia apps have no title-bar content of their own: livia draws the title bar, so the header is the app's), the wheel and Left/Right/Page Up/Down by month, T or Home. A sidebar with today's agenda (the current event in the primary colour) and the collections as coloured checkboxes. An event's details in a side sheet (`ui.sheet`): when, its repeat in words, place, notes, tags, calendar. `callia-cal.desktop` with `MimeType=text/calendar`; `callia app cal FILE` shows the file alone at its first event (`calendar.file`, and apps now get `callia.args`). `[calendar] week_start`, `clock`. Checked headless on livia: the month, a bar's sheet, a day's "+5 more", a collection hidden, the next month, a Google export opened. Not yet: Settings rows for `[calendar]`, hiding kept between runs (it lasts while cal runs).
+
 ## cal 0.2: Week and day views, and editing
 
 - Week and day views: a time grid with an all-day row on top, the current time as a line, overlapping events side by side.

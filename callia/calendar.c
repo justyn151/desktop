@@ -17,6 +17,7 @@
                                      after from, events and due tasks, by start
      calendar.tasks{collection=, done=}  tasks, by their order, due, title
      calendar.item(uid)              one item, everything cal shows
+     calendar.file(path, from, to)   a loose .ics file's instances, read only
      calendar.save{...}              made or changed; returns its uid
      calendar.delete(uid)
      calendar.done(uid, done)
@@ -461,10 +462,15 @@ static void push_item_fields(lua_State *L, const struct item_file *f, const Desk
     }
     lua_pushboolean(L, rrule || desk_ical_get(c, "RDATE") || desk_ical_get(c, "RECURRENCE-ID"));
     lua_setfield(L, -2, "recurring");
-    lua_pushstring(L, cal.collections[f->collection].id);
-    lua_setfield(L, -2, "collection");
-    lua_pushstring(L, cal.collections[f->collection].color);
-    lua_setfield(L, -2, "color");
+    if (f->collection < cal.collection_count) {
+        lua_pushstring(L, cal.collections[f->collection].id);
+        lua_setfield(L, -2, "collection");
+        lua_pushstring(L, cal.collections[f->collection].color);
+        lua_setfield(L, -2, "color");
+    } else { /* A file of its own (calendar.file). */
+        lua_pushstring(L, default_color("file"));
+        lua_setfield(L, -2, "color");
+    }
     int64_t t;
     bool date = false;
     if (prop_epoch(c, "DTSTART", &t, &date)) {
@@ -560,10 +566,10 @@ static bool override_of(const DeskIcalComponent *c, int64_t *t)
     return prop_epoch(c, "RECURRENCE-ID", t, NULL);
 }
 
-static bool overridden(const char *uid, int64_t at)
+static bool overridden(const struct item_file *files, size_t count, const char *uid, int64_t at)
 {
-    for (size_t i = 0; i < cal.file_count; ++i) {
-        const DeskIcalComponent *root = &cal.files[i].root;
+    for (size_t i = 0; i < count; ++i) {
+        const DeskIcalComponent *root = &files[i].root;
         for (size_t k = 0; k < root->child_count; ++k) {
             const DeskIcalComponent *c = &root->children[k];
             int64_t t;
@@ -575,15 +581,14 @@ static bool overridden(const char *uid, int64_t at)
     return false;
 }
 
-static int calendar_range(lua_State *L)
+/* The instances in files between from and to onto the Lua stack, a list. */
+static void push_range(lua_State *L, const struct item_file *files, size_t count, int64_t from, int64_t to)
 {
-    script_reads(L, WATCH_CALENDAR);
-    int64_t from = (int64_t)luaL_checknumber(L, 1), to = (int64_t)luaL_checknumber(L, 2);
     struct instance *list = malloc(MAX_INSTANCES * sizeof *list);
     int64_t *starts = malloc(MAX_INSTANCES * sizeof *starts);
     size_t n = 0;
-    for (size_t i = 0; list && starts && i < cal.file_count && n < MAX_INSTANCES; ++i) {
-        const struct item_file *f = &cal.files[i];
+    for (size_t i = 0; list && starts && i < count && n < MAX_INSTANCES; ++i) {
+        const struct item_file *f = &files[i];
         for (size_t k = 0; k < f->root.child_count && n < MAX_INSTANCES; ++k) {
             const DeskIcalComponent *c = &f->root.children[k];
             if (!is_item(c))
@@ -617,7 +622,7 @@ static int calendar_range(lua_State *L)
                 if (starts[s] + length < from || (starts[s] + length == from && length > 0))
                     continue;
                 if (!is_override && uid && (desk_ical_get(c, "RRULE") || desk_ical_get(c, "RDATE")) &&
-                    overridden(uid, starts[s]))
+                    overridden(files, count, uid, starts[s]))
                     continue;
                 list[n++] = (struct instance){f, c, starts[s], starts[s] + length};
             }
@@ -637,6 +642,48 @@ static int calendar_range(lua_State *L)
     }
     free(list);
     free(starts);
+}
+
+static int calendar_range(lua_State *L)
+{
+    script_reads(L, WATCH_CALENDAR);
+    push_range(L, cal.files, cal.file_count, (int64_t)luaL_checknumber(L, 1), (int64_t)luaL_checknumber(L, 2));
+    return 1;
+}
+
+/* calendar.file(path, from, to): a file outside the collections, read only
+   (cal opening a .ics it was handed); nil and a message if it won't read. */
+static int calendar_file(lua_State *L)
+{
+    const char *path = luaL_checkstring(L, 1);
+    int64_t from = (int64_t)luaL_checknumber(L, 2), to = (int64_t)luaL_checknumber(L, 3);
+    FILE *file = fopen(path, "rb");
+    char error[256] = "";
+    struct item_file f = {.collection = SIZE_MAX};
+    bool ok = false;
+    if (file) {
+        char *text = NULL;
+        size_t length = 0;
+        FILE *memory = open_memstream(&text, &length);
+        char buffer[8192];
+        size_t got;
+        while (memory && (got = fread(buffer, 1, sizeof buffer, file)) > 0 && length < (8u << 20))
+            fwrite(buffer, 1, got, memory);
+        if (memory)
+            fclose(memory);
+        fclose(file);
+        ok = text && desk_ical_parse(text, length, &f.root, error, sizeof error);
+        free(text);
+    } else {
+        snprintf(error, sizeof error, "%s", strerror(errno));
+    }
+    if (!ok) {
+        lua_pushnil(L);
+        lua_pushfstring(L, "%s: %s", path, error);
+        return 2;
+    }
+    push_range(L, &f, 1, from, to);
+    desk_ical_free(&f.root);
     return 1;
 }
 
@@ -1128,7 +1175,8 @@ static int calendar_index(lua_State *L)
         const char *name;
         lua_CFunction function;
     } functions[] = {{"range", calendar_range}, {"tasks", calendar_tasks}, {"item", calendar_item},
-                     {"save", calendar_save},   {"delete", calendar_delete}, {"done", calendar_done}};
+                     {"save", calendar_save},   {"delete", calendar_delete}, {"done", calendar_done},
+                     {"file", calendar_file}};
     for (size_t i = 0; i < sizeof functions / sizeof *functions; ++i) {
         if (strcmp(key, functions[i].name) == 0) {
             lua_pushcfunction(L, functions[i].function);
@@ -1155,7 +1203,7 @@ static int calendar_index(lua_State *L)
         }
         return 1;
     }
-    return luaL_error(L, "calendar has collections, range, tasks, item, save, delete and done, not %s", key);
+    return luaL_error(L, "calendar has collections, range, file, tasks, item, save, delete and done, not %s", key);
 }
 
 void calendar_lua(lua_State *L)

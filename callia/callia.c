@@ -228,6 +228,8 @@ static const DeskPalette fallback_palette = {{
 }};
 
 bool callia_app;
+char **callia_app_args;
+int callia_app_arg_count;
 const char *callia_lib_directory;
 const char *callia_config_directory;
 
@@ -4397,7 +4399,7 @@ static void usage(FILE *stream)
             "Usage: callia [-d DIRECTORY]\n"
             "       callia msg COMPONENT [WORD...]\n"
                     "       callia check FILE...\n"
-            "       callia app NAME [-d DIRECTORY]\n"
+            "       callia app NAME [-d DIRECTORY] [ARGUMENT...]\n"
             "       callia greeter [--test | --check [-o PREVIEW.png]] [-t THEME]\n"
             "       callia --snapshot COMPONENT.lua OUT.png [-w WIDTH] [-H HEIGHT] [-s SCALE]\n"
             "       callia --defaults [COMPONENT [--print]] [-d DIRECTORY]\n"
@@ -4560,7 +4562,7 @@ int main(int argc, char **argv)
     const char *app = NULL;
     if (argc >= 2 && strcmp(argv[1], "app") == 0) {
         if (argc < 3 || !argv[2][0] || strchr(argv[2], '/') || argv[2][0] == '.') {
-            fprintf(stderr, "Usage: callia app NAME [-d DIRECTORY]\n");
+            fprintf(stderr, "Usage: callia app NAME [-d DIRECTORY] [ARGUMENT...]\n");
             return 2;
         }
         app = argv[2];
@@ -4672,6 +4674,11 @@ int main(int argc, char **argv)
             callia_config_directory = callia.directory;
         }
         return snapshot(argv[optind], argv[optind + 1], width, height, scale);
+    }
+    if (app) { /* An app's own arguments: callia.args. */
+        callia_app_args = argv + optind;
+        callia_app_arg_count = argc - optind;
+        optind = argc;
     }
     if (optind != argc || (theme && !callia_greeter) || (callia_greeter && (directory || snap))) {
         usage(stderr);

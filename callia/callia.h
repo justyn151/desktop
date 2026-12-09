@@ -18,6 +18,8 @@
 /* Running as an app (`callia app NAME`): one Window, none of the services
    only the shell may hold. */
 extern bool callia_app;
+extern char **callia_app_args; /* callia app NAME's arguments after its options: callia.args. */
+extern int callia_app_arg_count;
 /* Running as the login screen (`callia greeter`): one theme in a sandbox,
    the greeter table, and none of the shell's services. */
 extern bool callia_greeter;

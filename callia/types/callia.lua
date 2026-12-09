@@ -924,6 +924,11 @@ function calendar.tasks(filter) end
 ---@param uid string
 ---@return callia.CalendarItem?
 function calendar.item(uid) end
+---@param path string
+---@param from integer
+---@param to integer
+---@return callia.CalendarItem[]?, string?
+function calendar.file(path, from, to) end
 ---@param item table Fields of callia.CalendarItem; uid to change one
 ---@return string uid
 function calendar.save(item) end
