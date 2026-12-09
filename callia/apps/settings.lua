@@ -837,7 +837,7 @@ local function bar()
                    set = function(v) set("callia", "dock", "edge", v) end },
       choice_row { id = "dock_shape", title = "Shape", icon = icons.shape,
                    subtitle = function()
-                     return get("callia", "dock", "shape", "pill") == "full" and "Along the whole edge"
+                     return get("callia", "dock", "shape", "pill") == "full" and "Along the whole edge, its corners curving into the screen's sides"
                        or "A floating pill, as long as what's in it"
                    end,
                    options = { { "pill", "Pill" }, { "full", "Full width" } },

@@ -305,6 +305,9 @@ already has the session, callia says so on stderr and leaves it be;
   # Resting on a running app shows its windows as live thumbnails (livia);
   # a click on one focuses it. false: only the tooltip.
   previews = true
+  # Full width: the radius of its inner corners, curving into the screen's
+  # sides (it's solid then, as the latched bar is).
+  fillet = 14
   gap = 8
   # A running app's windows as dots (one each) or a line.
   indicator = dots

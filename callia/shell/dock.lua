@@ -42,6 +42,9 @@ local button = icon_size + 16
 local pad = 6
 local thickness = button + 2 * pad
 local shadow_room = full and 0 or 10  -- The shadow beyond the dock, inside the surface.
+-- Full width: flush with the edge, solid, its inner corners curving into
+-- the screen's sides as the latched bar's do ([dock] fillet, their radius).
+local fillet = full and math.max(4, math.min(48, conf.get("dock", "fillet", 14))) or 0
 -- The way into the screen, for tooltips and the menu's side.
 local inward = edge == "bottom" and "above" or edge == "left" and "right" or "left"
 
@@ -558,14 +561,15 @@ end
 -- Away from the screen while hidden, past its shadow. Shown, it stands
 -- off the edge by its gap (the gap is in the translation, not the layout,
 -- so the dock's place never moves while it slides).
-local away = thickness + margin + shadow_room + 4
+local away = thickness + margin + shadow_room + fillet + 4
 local function offset()
   local d = shown() and -margin or away
   if edge == "bottom" then return 0, d end
   return edge == "left" and -d or d, 0
 end
 
-local frost = style.frost(full and 0 or thickness / 2)
+local frost = not full and style.frost(thickness / 2) or nil
+local fill = (style.glass and not full) and style.clear or style.surface
 
 -- Coming, the slow spring: it settles into place. Going, a tween slow at
 -- both ends, fading as it nears the edge: the spring, starting from rest,
@@ -576,13 +580,13 @@ local fade_away = ease { duration = 0.3, curve = "in" }
 local function dock()
   local dx, dy = offset()
   local Line = side and Column or Row
-  return Line {
+  local t = {
     id = "dock",
     grow = full and 1 or nil,
     padding = side and { pad, pad } or { pad, pad_along }, gap = item_gap, align = "center",
     justify = full and align or nil,
     radius = full and 0 or style.round(thickness / 2),
-    background = style.glass and style.clear or style.surface,
+    background = fill,
     shadow = not full and style.shadow or nil,
     translate_x = dx, translate_y = dy,
     opacity = shown() and 1 or 0,
@@ -604,10 +608,28 @@ local function dock()
     items,
     menu,
   }
+  if not full then return Line(t) end
+  -- Full: the strip and its fillets slide together.
+  local wrap = { id = "dock:full", grow = 1, self = "stretch" }
+  for _, k in ipairs({ "translate_x", "translate_y", "opacity", "enter", "exit" }) do wrap[k], t[k] = t[k], nil end
+  wrap.animate, t.animate = t.animate, nil -- Its length is the edge's, not its content's.
+  t.grow, t.self = nil, "stretch"
+  local fillets = Line {
+    self = "stretch",
+    style.fillet(edge, "start", fillet, fill), Spacer {}, style.fillet(edge, "end", fillet, fill),
+  }
+  local Across = side and Row or Column
+  if edge == "left" then
+    wrap[1], wrap[2] = Line(t), fillets
+  else
+    wrap[1], wrap[2] = fillets, Line(t)
+  end
+  return Across(wrap)
 end
 
 local along = align == "start" and "start" or align == "end" and "end" or "center"
 local reach = thickness + margin -- The dock and the gap between it and the edge.
+local held = reach + fillet      -- And the fillets, full width: windows keep clear of them too.
 local trigger = 3                -- Hidden: the band at the edge that brings it back.
 
 -- What holds the pointer: it never moves, so neither the dock sliding under
@@ -621,8 +643,8 @@ local holder = (side and Column or Row) {
   grow = function() return (full or not open()) and 1 or 0 end,
   justify = along,
   align = edge == "left" and "start" or "end",
-  width = side and function() return open() and reach or trigger end or nil,
-  height = not side and function() return open() and reach or trigger end or nil,
+  width = side and function() return open() and held or trigger end or nil,
+  height = not side and function() return open() and held or trigger end or nil,
   on_hover = hiding and function(inside_now)
     if inside_now then peek.value = true end
     on_hover(inside_now)
@@ -637,15 +659,15 @@ return Layer {
   visible = floating,
   input = "shape",
   cover = showing == "covered",
-  exclusive = showing == "always" and reach or 0,
+  exclusive = showing == "always" and held or 0,
 
   -- One size whether shown or not, so sliding away is never cut off; with
   -- room above for the lens. It never moves, so the lens measures on it.
   (side and Column or Row) {
     id = "edge",
     self = "stretch",
-    width = side and (reach + shadow_room + rise) or nil,
-    height = not side and (reach + shadow_room + rise) or nil,
+    width = side and (held + shadow_room + rise) or nil,
+    height = not side and (held + shadow_room + rise) or nil,
     on_motion = magnify > 1 and function(x, y)
       if shown() then lens.value = side and y or x end
     end or nil,
