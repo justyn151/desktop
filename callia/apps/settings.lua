@@ -176,7 +176,11 @@ end
 
 -- The page's width: the window's less the sidebar and the page's margins.
 -- Pages lay themselves out by it, so they rebuild on a resize.
-local function page_width() return math.max(360, (screen.width or 880) - 288) end
+-- The sidebar folds to a rail of icons below 1100 px of window, or when
+-- folded by hand (kept between runs).
+local folded = callia.keep("folded", false)
+local function rail_mode() return folded.value or (screen.width or 880) < 1100 end
+local function page_width() return math.max(360, (screen.width or 880) - (rail_mode() and 88 or 220) - 68) end
 
 -- Cells into rows of cols.
 local function grid_of(cells, cols, gap)
@@ -2224,24 +2228,41 @@ local function go_to(e)
   end
 end
 
+local function fold_button()
+  return ui.icon_button { rail_mode() and "menu" or "menu_open", id = "sidebar:fold", size = 40,
+                          on_click = function() folded.value = not folded.value end }
+end
+
 local function sidebar()
-  local entries = { width = 220, padding = { 20, 12 }, gap = 2, align = "stretch" }
-  entries[#entries + 1] = Row { padding = { 6, 16, 12, 16 },
-                                ui.text("Settings", { size = 22, weight = "bold" }) }
-  entries[#entries + 1] = function()
-    return Box { padding = { 0, 4, 12, 4 }, align = "stretch",
-      ui.search { id = "search", height = 40, value = query.value, placeholder = "Search (Ctrl+F)",
-                  on_change = function(text) query.value = text end,
-                  on_submit = function() local r = results() if r[1] then go_to(r[1]) end end } }
-  end
-  for _, page in ipairs(pages) do
-    local id = page[1]
-    entries[#entries + 1] = function()
-      return ui.nav { page[3], page[2], id = "nav:" .. id, selected = query.value == "" and current.value == id,
-                      on_click = function() query.value = "" current.value = id end }
+  return function()
+    if rail_mode() then
+      local items = {}
+      for _, page in ipairs(pages) do items[#items + 1] = { page[1], page[3], page[2] } end
+      return Scroll { id = "sidebar:scroll", width = 88, self = "stretch",
+        Box { padding = { 0, 4 }, ui.rail { id = "sidebar", items = items, value = query.value == "" and current.value or nil,
+                  top = (screen.width or 880) >= 1100 and fold_button() or nil,
+                  on_change = function(v) query.value = "" current.value = v end } } }
     end
+    local entries = { width = 220, padding = { 20, 12 }, gap = 2, align = "stretch" }
+    entries[#entries + 1] = Row { padding = { 0, 8, 14, 16 }, align = "center",
+                                  ui.text("Settings", { size = 22, weight = "bold" }), Spacer {}, fold_button() }
+    for _, page in ipairs(pages) do
+      local id = page[1]
+      entries[#entries + 1] = ui.nav { page[3], page[2], id = "nav:" .. id,
+                                       selected = query.value == "" and current.value == id,
+                                       on_click = function() query.value = "" current.value = id end }
+    end
+    return Scroll { id = "sidebar:scroll", width = 220, self = "stretch", Column(entries) }
   end
-  return Column(entries)
+end
+
+-- The search field, in every page's header.
+local function search_field()
+  local width = math.floor(math.max(160, math.min(300, page_width() - 420)))
+  return ui.search { id = "search", width = width, height = 40, value = query.value,
+                     placeholder = width >= 220 and "Search settings (Ctrl+F)" or "Search",
+                     on_change = function(text) query.value = text end,
+                     on_submit = function() local r = results() if r[1] then go_to(r[1]) end end }
 end
 
 local title_of, icon_of = {}, {}
@@ -2286,11 +2307,12 @@ return Window {
           background = style.tone(0.03), radius = style.round(24),
           enter = { opacity = 0, translate_y = 8 },
           animate = { opacity = style.soft, translate_y = style.quick },
-          Row { padding = { 20, 20, 10, 28 }, align = "center",
+          Row { padding = { 20, 20, 10, 28 }, align = "center", gap = 12,
                 ui.text(#list == 0 and "No results" or (#list .. (#list == 1 and " result" or " results")),
                         { size = 24, weight = "bold" }),
                 Spacer {},
-                ui.text("Enter opens the first", { size = 13, color = style.on_variant }) },
+                page_width() >= 560 and ui.text("Enter opens the first", { size = 13, color = style.on_variant }) or nil,
+                search_field() },
           Scroll { id = "scroll:search", grow = 1, Column(rows) },
         }
       end
@@ -2302,12 +2324,16 @@ return Window {
         enter = { opacity = 0, translate_y = 8 },
         animate = { opacity = style.soft, translate_y = style.quick },
         -- The header: the page's title, and a toolbar for what's behind it all.
-        Row { padding = { 20, 20, 10, 28 }, align = "center",
+        Row { padding = { 20, 20, 10, 28 }, align = "center", gap = 12,
               ui.text(title_of[id], { size = 24, weight = "bold" }),
               Spacer {},
+              search_field(),
               ui.toolbar {
-                ui.button { "Config file", icon = icons.file, kind = "text", size = "small",
-                            on_click = function() exec.run("xdg-open " .. quote(paths.callia)) end },
+                page_width() >= 640
+                  and ui.button { "Config file", icon = icons.file, kind = "text", size = "small",
+                                  on_click = function() exec.run("xdg-open " .. quote(paths.callia)) end }
+                  or ui.icon_button { icons.file, id = "header:file", size = 32,
+                                      on_click = function() exec.run("xdg-open " .. quote(paths.callia)) end },
                 ui.icon_button { icons.folder, id = "header:folder", size = 32,
                                  on_click = function() exec.run("xdg-open " .. quote(callia.directory)) end },
               } },
