@@ -180,7 +180,14 @@ end
 -- folded by hand (kept between runs).
 local folded = callia.keep("folded", false)
 local function rail_mode() return folded.value or (screen.width or 880) < 1100 end
-local function page_width() return math.max(360, (screen.width or 880) - (rail_mode() and 88 or 220) - 68) end
+local picking = state(nil) -- The key of the font being picked: its sheet is open.
+-- The side sheet's width. The page lays itself out on the width it will
+-- have once the sheet is open, not on the one animating there.
+local function sheet_width() return math.floor(math.max(300, math.min(360, (screen.width or 880) * 0.28))) end
+local function page_width()
+  local sheet = picking.value and sheet_width() + 12 or 0
+  return math.max(360, (screen.width or 880) - (rail_mode() and 88 or 220) - 68 - sheet)
+end
 
 -- Cells into rows of cols.
 local function grid_of(cells, cols, gap)
@@ -230,18 +237,18 @@ local function style_slider(t)
   return slider_row(t)
 end
 
--- The font picker: a Popup by the font's field, the installed families in
--- a Scroll of items, each name with a sample in its own font. Choosing one
--- puts it first and keeps the fallbacks after it.
-local picking = state(nil) -- The key of the font being picked, while its picker is open.
+-- The font picker: a side sheet that pushes the page (the window's sheet
+-- slot), the installed families in a Scroll of items, each name with a
+-- sample in its own font. Choosing one puts it first and keeps the
+-- fallbacks after it.
 local font_search = state("")
 
 -- What each picker picks: current() the font in use (fallbacks after a
 -- comma), choose(name), mono for monospace families only. Others than
 -- callia.conf's two are added by the pages that have them.
 local font_targets = {
-  sans = { current = function() return theme.sans end },
-  mono = { current = function() return theme.font end, mono = true },
+  sans = { title = "Interface font", current = function() return theme.sans end },
+  mono = { title = "Monospace font", current = function() return theme.font end, mono = true },
 }
 for key, target in pairs(font_targets) do
   target.choose = function(name)
@@ -262,13 +269,16 @@ local function font_choice(name)
   local first = (using:match("^%s*([^,:]*)") or ""):lower()
   local chosen = first == name:lower()
   return Row {
-    height = 34, padding = { 0, 12 }, gap = 10, radius = style.round(10), cursor = "pointer",
-    background = chosen and callia.alpha(style.primary, 0.14) or style.clear,
-    hovered = { background = callia.alpha(style.on_surface, 0.08) },
+    height = 40, padding = { 0, 14 }, gap = 10, radius = style.round(20), cursor = "pointer",
+    background = chosen and style.secondary_container or style.clear,
+    hovered = { background = style.hover(chosen and style.secondary_container or style.container_high,
+                                         chosen and style.on_secondary_container or style.on_surface) },
     animate = { background = style.soft },
     on_click = function() choose_font(key, name) end,
-    ui.text(name, { size = 13, grow = 1, weight = chosen and "semibold" or nil }),
-    Text { "Aa", font = name, size = 15, color = style.on_variant },
+    chosen and Icon { "check", size = 18, color = style.on_secondary_container } or nil,
+    ui.text(name, { size = 14, grow = 1, weight = chosen and "semibold" or nil,
+                    color = chosen and style.on_secondary_container or style.on_surface }),
+    Text { "Aa", font = name, size = 17, color = chosen and style.on_secondary_container or style.on_variant },
   }
 end
 
@@ -286,44 +296,37 @@ local function font_matches(kind)
 end
 
 local function font_picker(key)
-  return Box {
+  return function()
+    return ui.icon_button { icons.pick, id = key .. ":pick", selected = picking.value == key,
+                            on_click = function()
+                              font_search.value = ""
+                              picking.value = picking.value ~= key and key or nil
+                            end }
+  end
+end
+
+-- The font sheet's body, for the key being picked.
+local function font_sheet(key)
+  local target = font_targets[key] or {}
+  return {
+    title = target.title or "Font",
+    subtitle = (target.current and target.current() or ""):match("^%s*([^,:]*)") or "",
+    ui.search { id = "font-search", height = 44, placeholder = "Search fonts", focus = true,
+                value = font_search.value, background = style.container_high,
+                on_change = function(text) font_search.value = text end },
     function()
-      return ui.icon_button { icons.pick, id = key .. ":pick", selected = picking.value == key,
-                              on_click = function()
-                                font_search.value = ""
-                                picking.value = picking.value ~= key and key or nil
-                              end }
-    end,
-    function()
-      if picking.value ~= key then return nil end
-      return Popup {
-        id = "font-picker:" .. key, place = "below",
-        on_close = function() picking.value = nil end,
-        width = 320, padding = 8, gap = 6, radius = style.round(18), align = "stretch",
-        background = style.container_high, shadow = style.shadow,
-        origin_y = 0,
-        enter = { opacity = 0, scale = 0.96, translate_y = -4 },
-        exit = { opacity = 0 },
-        animate = { opacity = ease { duration = 0.12 }, scale = style.quick, translate_y = style.quick },
-        ui.field { id = "font-search", width = 304, placeholder = "Search fonts", focus = true,
-                   value = font_search.value,
-                   on_change = function(text) font_search.value = text end },
-        function()
-          local list = font_matches(key)
-          if #list == 0 then
-            return Row { height = 60, padding = { 0, 12 },
-                         ui.text("No font is called that", { size = 13, color = style.on_variant }) }
-          end
-          -- A new search starts at the top: its own Scroll.
-          -- It opens at the font in use.
-          local using = font_targets[key].current() or "" -- With the default when unset.
-          local first = (using:match("^%s*([^,:]*)") or ""):lower()
-          local at
-          for i, name in ipairs(list) do if name:lower() == first then at = i break end end
-          return Scroll { id = "fonts:" .. font_search.value, height = math.min(340, #list * 36), gap = 2, items = list,
-                          row = font_choice, key = font_name, row_height = 34, start = at }
-        end,
-      }
+      local list = font_matches(key)
+      if #list == 0 then
+        return ui.empty { icon = "font_download_off", title = "No font is called that",
+                          text = "Fonts installed for fontconfig are listed" }
+      end
+      -- A new search starts at the top: its own Scroll. It opens at the font in use.
+      local using = target.current and target.current() or ""
+      local first = (using:match("^%s*([^,:]*)") or ""):lower()
+      local at
+      for i, name in ipairs(list) do if name:lower() == first then at = i break end end
+      return Scroll { id = "fonts:" .. key .. ":" .. font_search.value, grow = 1, gap = 2, items = list,
+                      row = font_choice, key = font_name, row_height = 40, start = at }
     end,
   }
 end
@@ -1829,7 +1832,7 @@ local function option_row(name, section, item)
   end
   local function set_value(v) conf.set(f.copy, section, item.key, v) end
   if item.kind == "font" then
-    font_targets[id] = { current = function() return value() end,
+    font_targets[id] = { title = label(item.key), current = function() return value() end,
                          choose = function(family) set_value(family) end }
   end
   return function()
@@ -2280,7 +2283,11 @@ return Window {
   -- Tab and Shift+Tab move through the controls; Return or Space clicks.
   on_key = ui.keys { ["ctrl+q"] = callia.quit, ["ctrl+w"] = callia.quit,
                      ["ctrl+f"] = function() callia.focus("search:input") end,
-                     ["Escape"] = function() if query.value ~= "" then query.value = "" else return false end end },
+                     ["Escape"] = function()
+                       if picking.value then picking.value = nil
+                       elseif query.value ~= "" then query.value = ""
+                       else return false end
+                     end },
 
   Row {
     self = "stretch", background = style.window, align = "stretch", padding = { 12, 12, 12, 0 },
@@ -2338,6 +2345,30 @@ return Window {
                                  on_click = function() exec.run("xdg-open " .. quote(callia.directory)) end },
               } },
         Scroll { id = "scroll:" .. id, grow = 1, built[id] },
+      }
+    end,
+    -- The side sheet: its slot's width animates and clips, the sheet keeps
+    -- its width pinned to the right, so it slides in rather than reflowing.
+    function()
+      local key = picking.value
+      local width = sheet_width()
+      local body = key and font_sheet(key)
+      return Box {
+        id = "sheet-slot", width = key and width + 12 or 0, self = "stretch", clip = true, justify = "end",
+        animate = { width = style.slide },
+        body and Column {
+          id = "sheet:" .. key, width = width, self = "stretch", padding = { 16, 16, 16, 20 }, gap = 12,
+          align = "stretch", radius = style.round(24), background = style.container_low,
+          enter = { opacity = 0, translate_x = 24 }, exit = { opacity = 0 },
+          animate = { opacity = style.fade, translate_x = style.slide },
+          Row { align = "center", gap = 8,
+                Column { grow = 1, width = 0, gap = 2, align = "start",
+                         ui.text(body.title, { size = 20, weight = "bold", round = 100 }),
+                         body.subtitle ~= "" and ui.text(body.subtitle, { size = 13, color = style.on_variant }) or nil },
+                ui.icon_button { "close", id = "sheet:close", on_click = function() picking.value = nil end } },
+          body[1],
+          body[2],
+        } or nil,
       }
     end,
   },

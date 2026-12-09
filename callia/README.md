@@ -359,7 +359,9 @@ callia ships one app so far, **Settings** (`callia app settings`, or
 "Settings" in the launcher), a page for each part of the desktop, and a
 search over all of them at the top of its sidebar (Ctrl+F): every setting's
 name and what it does, as the pages make them; a result opens its page,
-scrolls to it and lights it a moment.
+scrolls to it and lights it a moment. Below 1100 px of window the sidebar folds to a rail
+of icons (or by its button, kept between runs); a font is picked in a side
+sheet that pushes the page aside, not in a pop-up.
 
 - **Appearance:** the colours as the page's pane (dark, light or auto;
   the scheme's variant, tonal spot, vibrant, expressive, neutral or
