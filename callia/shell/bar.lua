@@ -39,6 +39,12 @@ local look = layout.look()                                         -- Style, edg
 local sections = layout.sections()                                 -- What's where.
 local thickness = look.thickness                                   -- The bar's own height (its width on a side).
 local workspace_numbers = conf.get("bar", "workspace_numbers", false) -- Each workspace's number in its dot, or plain dots.
+-- A look per module: [bar] workspaces_style (expressive, dots, numbers,
+-- pills), clock_style (plain, pill, accent), battery_style (icon, pill, ring).
+local workspaces_style = conf.get("bar", "workspaces_style", workspace_numbers and "numbers" or "expressive")
+local clock_style = conf.get("bar", "clock_style", "plain")
+local battery_style = conf.get("bar", "battery_style", "icon")
+workspace_numbers = workspaces_style == "numbers" or workspaces_style == "pills"
 local workspaces_shown = math.max(1, conf.get("bar", "workspaces_shown", 5)) -- At least these, the rest once used.
 local show = {
   volume_percent = conf.get("bar", "volume_percent", true),
@@ -56,12 +62,15 @@ local icon_size = look.icon_size
 
 -- Colours, as Material 3 builds them from a few roles.
 local tone = style.tone
-local container = style.container
-local on_surface = style.on_surface
-local on_variant = style.on_variant
-local primary = style.primary
-local on_primary = style.on_primary
-local layer_hover = style.hover(style.surface, on_surface)
+-- The bar's theme ([bar] theme) gives its fill and what's drawn on it.
+local colors = layout.colors(look.theme)
+-- The capsules on it: the container, or under a theme a tone of its fill.
+local container = look.theme == "surface" and style.container or callia.mix(colors.fill, colors.ink, 0.1)
+local on_surface = colors.ink
+local on_variant = colors.muted
+local primary = colors.accent
+local on_primary = colors.on_accent
+local layer_hover = style.hover(colors.fill, on_surface)
 local clear = style.clear
 local danger = style.danger
 
@@ -292,6 +301,14 @@ local function workspace_dots(side)
       local shape = w.active and "pill" or (w.occupied or w.urgent) and "cookie4" or "circle"
       local size = big and 20 or (w.active and 10 or (w.occupied or w.urgent) and 11 or 7)
       local long = w.active and (big and 32 or 24) or size
+      if workspaces_style == "dots" then
+        -- The reference's: every one a dot of one size, the one in view a
+        -- pill 1.5 dots long; the dots slide as it moves.
+        shape, size = "pill", 8
+        long = w.active and 12 or 8
+      elseif workspaces_style == "pills" then
+        shape, size, long = "pill", 20, w.active and 36 or 26
+      end
       local background = w.active and primary or w.urgent and danger
         or w.occupied and (big and style.secondary_container or callia.alpha(on_surface, 0.6))
         or (big and clear or callia.alpha(on_surface, 0.2))
@@ -307,7 +324,7 @@ local function workspace_dots(side)
           id = "dot" .. w.index,
           width = side and size or long, height = side and long or size, shape = shape,
           justify = "center", align = "center", background = background,
-          hovered = not w.active and { scale = 1.25 } or nil,
+          hovered = not w.active and { scale = 1.02 } or nil,
           animate = morph,
           big and Text { tostring(w.index), font = font, weight = 700, size = 11,
                          color = w.active and on_primary or w.urgent and style.on_danger
@@ -359,6 +376,8 @@ function modules.clock(side)
   end
   return chip {
     id = "clock",
+    background = clock_style == "pill" and primary or nil,
+    hovered = clock_style == "pill" and { background = style.hover(primary, on_primary) } or nil,
     on_hover = card_hover("clock"),
     cards.clock(),
     -- Even on both sides, so its hover highlight sits centred on the time.
@@ -366,8 +385,17 @@ function modules.clock(side)
     gap = 8,
     on_click = closing(function() show_date.value = not show_date.value end),
     function()
+      if clock_style == "accent" then
+        -- The hours in the accent, the rest plain.
+        local hours, rest = clock.format(time_format):match("^(%d+)(.*)$")
+        return Row { gap = 0, align = "center",
+          ui.roll { hours or "", id = "clock:hours", font = font, size = 16, weight = 800, stretch = 62, round = 100,
+                    color = primary },
+          ui.roll { rest or "", id = "clock:rest", font = font, size = 16, weight = 650, stretch = 62, round = 100,
+                    color = on_surface } }
+      end
       return ui.roll { clock.format(time_format), id = "clock:time", font = font, size = 16, weight = 750, stretch = 62,
-                       round = 100, color = on_surface }
+                       round = 100, color = clock_style == "pill" and on_primary or on_surface }
     end,
     function()
       if not (show_date.value or show.date) then return nil end
@@ -468,6 +496,34 @@ function modules.volume(side)
   end
 end
 
+-- The battery's look: its icon, a capsule filling with the level (the
+-- number in it), or a ring round a bolt or the number.
+local function battery_glyph(p, icon, low, side)
+  local color = low and danger or battery.charging and primary or on_surface
+  if battery_style == "pill" and not side then
+    local w, h = 40, 18
+    return Box {
+      id = "battery:pill", width = w, height = h, radius = style.round(h / 2), clip = true,
+      background = callia.alpha(on_surface, 0.18),
+      Row { self = "stretch", Box { width = math.max(h, w * p / 100), self = "stretch", radius = style.round(h / 2),
+                                    background = color, animate = { width = style.slide } }, Spacer {} },
+      Text { tostring(p), font = font .. ":bold", size = 11, color = p > 45 and (low and style.on_danger or on_primary) or on_surface },
+    }
+  elseif battery_style == "ring" then
+    local size = icon_size + 4
+    return Box {
+      id = "battery:ring", width = size, height = size, justify = "center", align = "center",
+      Arc { width = size, height = size, from = 0, to = p / 100, thickness = 2.5, color = color,
+            track = callia.alpha(on_surface, 0.18), animate = { to = style.slide } },
+      battery.charging and Icon { "bolt", size = size - 8, fill = 1, color = color } or nil,
+    }
+  end
+  return Box {
+    width = math.ceil(icon_size * 9 / 16), height = icon_size, justify = "center", align = "center",
+    Icon { icon, size = icon_size, fill = 1, color = color },
+  }
+end
+
 function modules.battery(side)
   return function()
     if not battery.present then return nil end
@@ -488,11 +544,8 @@ function modules.battery(side)
       background = low and callia.alpha(danger, 0.2) or nil,
       -- The battery glyphs stand upright, 7 px wide in a 16 px square: boxed
       -- to their own width, so the chip isn't wider on both sides than the rest.
-      Box {
-        width = math.ceil(icon_size * 9 / 16), height = icon_size, justify = "center", align = "center",
-        Icon { icon, size = icon_size, fill = 1, color = low and danger or battery.charging and primary or on_surface },
-      },
-      not side and show.battery_percent and label(p .. "%") or nil,
+      battery_glyph(p, icon, low, side),
+      not side and show.battery_percent and battery_style ~= "pill" and label(p .. "%") or nil,
       details and label(details, { color = on_variant, enter = { opacity = 0 } }) or nil,
     }, side)
   end
@@ -751,9 +804,11 @@ end
 -- ([bar] background), with its shadow. Latched, it's solid: its fillets
 -- are its colour.
 local latch = look.style == "latch"
+-- A theme other than the surface fills it, glass or not.
+local themed = look.theme ~= "surface"
 local fill = look.background == "none" and clear
-  or (look.background == "glass" and not latch) and clear or style.surface
-local frost = look.background == "glass" and not latch and style.frost(look.radius) or nil
+  or (look.background == "glass" and not latch and not themed) and clear or colors.fill
+local frost = look.background == "glass" and not latch and not themed and style.frost(look.radius) or nil
 local function surface_box(t, at)
   local slide = at == "top" and { translate_y = -(thickness + look.gap) }
     or at == "bottom" and { translate_y = thickness + look.gap }

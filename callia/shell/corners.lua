@@ -25,7 +25,7 @@ return Layer {
     local at = edge()
     return (side() and Column or Row) {
       self = "stretch",
-      style.fillet(at, "start", look.fillet, style.surface), Spacer {}, style.fillet(at, "end", look.fillet, style.surface),
+      style.fillet(at, "start", look.fillet, barlayout.colors(look.theme).fill), Spacer {}, style.fillet(at, "end", look.fillet, barlayout.colors(look.theme).fill),
     }
   end,
 }

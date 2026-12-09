@@ -57,7 +57,22 @@ function barlayout.look(get)
                         { "solid", "glass", "none" }, "solid"),
     spacing = math.max(0, math.min(32, get("bar", "spacing", 8))),   -- Between capsules.
     icon_size = math.max(12, math.min(28, get("bar", "icon_size", 16))),
+    -- Its colours: surface (the default), or one of the scheme's containers.
+    theme = one_of(get("bar", "theme", "surface"), barlayout.themes, "surface"),
   }
+end
+
+barlayout.themes = { "surface", "primary", "secondary", "tertiary" }
+
+-- The bar's fill and what's drawn on it, for a theme: { fill, ink, muted, accent, on_accent }.
+function barlayout.colors(theme)
+  if theme == "primary" or theme == "secondary" or theme == "tertiary" then
+    local ink = style["on_" .. theme .. "_container"]
+    return { fill = style[theme .. "_container"], ink = ink, muted = callia.alpha(ink, 0.72),
+             accent = style[theme], on_accent = style["on_" .. theme] }
+  end
+  return { fill = style.surface, ink = style.on_surface, muted = style.on_variant,
+           accent = style.primary, on_accent = style.on_primary }
 end
 
 function barlayout.parse(line)

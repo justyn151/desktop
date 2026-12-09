@@ -249,7 +249,20 @@ already has the session, callia says so on stderr and leaves it be;
   background = solid
   spacing = 8
   icon_size = 16
-  # Each workspace's number in its dot.
+  # Its colours: surface, or primary, secondary or tertiary (the scheme's
+  # container, which fills it over glass too).
+  theme = surface
+  # A look per module: the workspaces as expressive shapes, dots (the one
+  # in view a pill 1.5 dots long), numbers or numbered pills; the clock
+  # plain, in a pill, or with its hours in the accent; the battery as its
+  # icon, a capsule filling with the level, or a ring.
+  workspaces_style = expressive
+  clock_style = plain
+  battery_style = icon
+  # A card beside the bar while the pointer rests on the clock, battery,
+  # network, volume or what's playing.
+  hover_cards = true
+  # Before workspaces_style: each workspace's number in its dot.
   workspace_numbers = false
   # 24 or 12, and whether the clock shows seconds.
   hours = 24
