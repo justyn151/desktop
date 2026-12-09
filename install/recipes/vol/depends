@@ -1,7 +1,2 @@
 pulseaudio
-wayland
-libxkbcommon
-freetype
-fontconfig
 elogind
-wayland-protocols make
