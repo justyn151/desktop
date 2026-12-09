@@ -85,7 +85,8 @@ local function card(r)
       ui.text(r.real_name ~= "" and r.real_name or r.user, { size = 14, weight = "semibold" }),
       r.real_name ~= r.user and ui.text(r.user, { size = 13, color = style.on_variant }) or nil,
     },
-    Row {
+    -- A wrong password asks again: the new question's field shakes in.
+    Row(ui.shake({
       id = "polkit-field:" .. r.serial,
       height = 48, padding = { 0, 16 }, radius = style.round(14), cursor = "text",
       background = style.container_high,
@@ -98,7 +99,7 @@ local function card(r)
         on_change = function(text) typed.value = text end,
         on_submit = answer,
       },
-    },
+    }, r.error ~= nil)),
     (r.error or r.info) and Row {
       gap = 8,
       Icon { icons.warning, size = 16, color = r.error and style.danger or style.on_variant },

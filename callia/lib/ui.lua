@@ -24,6 +24,7 @@
 --   ui.section { "Title", ...rows, collapsible = true, id, open, summary }   one whose heading folds it
 --   ui.fold(id, open)                               opens or folds that collapsible section
 --   ui.reveal(key)                                  .on_hover on a row, .wrap(action) shown while it's hovered
+--   ui.shake(props, on)                             props entering with a shake: a refusal
 --   ui.nav { icon, "Label", selected, badge, on_click, group, id }   a sidebar's entry; one indicator travels per group
 --   ui.indicator(name, radius, color)                a selection indicator that travels between a group's items
 --   ui.card { kind, on_click, padding, gap, ...children }    kind: filled, elevated, outlined
@@ -1240,6 +1241,20 @@ function ui.reveal(key)
     end
   end
   return r
+end
+
+-- A shake, for something refused (a wrong password): when on, the widget
+-- comes in from 18 px aside on a spring with little damping, so it swings
+-- through its place a few times as it settles. It plays as the widget
+-- enters: give it a new id for each refusal. Adds to props' enter and
+-- animate and returns props; with reduced motion it does nothing.
+function ui.shake(props, on)
+  if not on or style.reduced_motion then return props end
+  props.enter = props.enter or {}
+  props.enter.translate_x = 18
+  props.animate = props.animate or {}
+  props.animate.translate_x = spring { stiffness = 900, damping = 10 }
+  return props
 end
 
 -- Opens (true) or folds (false) the collapsible section of that id: for
