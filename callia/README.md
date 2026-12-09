@@ -308,6 +308,11 @@ already has the session, callia says so on stderr and leaves it be;
   # Full width: the radius of its inner corners, curving into the screen's
   # sides (it's solid then, as the latched bar is).
   fillet = 14
+  # Widgets at the dock's end, slots separated by spaces; several joined
+  # by + share a slot, paged with the wheel: player (its cover plays and
+  # pauses) and clock. A path among the pinned (~/Downloads) is a folder:
+  # a click opens its twelve newest files as a stack.
+  widgets =
   gap = 8
   # A running app's windows as dots (one each) or a line.
   indicator = dots

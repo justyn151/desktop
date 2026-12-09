@@ -16,6 +16,7 @@
 -- callia.conf's [dock] (Settings, Bar and dock):
 local conf = require "conf"
 local ui = require "ui"
+local player = require "player"
 local edge = conf.get("dock", "edge", "bottom")            -- bottom, left or right.
 local shape = conf.get("dock", "shape", "pill")            -- pill: sized to what's in it; full: the whole edge.
 local align = conf.get("dock", "align", "center")          -- The pill along the edge: start, center or end.
@@ -66,6 +67,11 @@ local rise = magnify > 1 and math.ceil(icon_size * (magnify - 1)) + 6 or 0 -- Ro
 local layer_hover = style.hover(style.surface, style.on_surface)
 
 local function floating() return compositor.mode() == "floating" end
+
+-- A pinned folder: a path, ~ for home; it opens as a stack of its newest files.
+local home = os.getenv("HOME") or ""
+local function is_folder(id) return id:sub(1, 1) == "/" or id:sub(1, 1) == "~" end
+local function expand(path) return (path:gsub("^~", home)) end
 
 -- Pinned apps: desktop IDs, in order (`[dock] pinned`, separated by spaces).
 local pinned = {}
@@ -128,8 +134,11 @@ local function groups()
   local _ = order.value -- A reorder builds it again.
   local list, by_key = {}, {}
   for _, id in ipairs(pinned) do
-    local app = apps.app(id)
-    if app then
+    local app = not is_folder(id) and apps.app(id)
+    if is_folder(id) then
+      local g = { key = id, folder = expand(id), name = id:match("([^/]+)/?$") or id, pinned = true, windows = {} }
+      list[#list + 1], by_key[g.key] = g, g
+    elseif app then
       local g = { key = id:lower(), desktop = app.desktop, name = app.name, icon = app.icon, pinned = true, windows = {} }
       list[#list + 1], by_key[g.key] = g, g
     end
@@ -471,6 +480,164 @@ local function app_button(g, center)
   }
 end
 
+-- Stacks: a pinned folder's button opens its newest files as a grid beside
+-- the dock (images as themselves); a click opens one, and the folder
+-- itself is a button away. Read when it opens.
+local stack = state(nil)       -- The folder's key, while its stack is open.
+local stack_files = state({})  -- { name, kind ("f" or "d") }, newest first.
+local stack_open = state(false)
+local function quote(path) return "'" .. path:gsub("'", "'\\''") .. "'" end
+local function open_stack(g)
+  if stack.value == g.key and stack_open.value then stack_open.value = false return end
+  stack.value, stack_files.value, stack_open.value = g.key, {}, true
+  exec.run("find " .. quote(g.folder) .. " -mindepth 1 -maxdepth 1 -not -name '.*' -printf '%T@\\t%y\\t%f\\n'"
+           .. " 2>/dev/null | sort -rn | head -n 12", function(out)
+    local list = {}
+    for kind, name in (out or ""):gmatch("[%d.]+\t(%a)\t([^\n]+)") do list[#list + 1] = { name, kind } end
+    if stack.value == g.key then stack_files.value = list end
+  end)
+end
+local images = { png = true, jpg = true, jpeg = true, webp = true, gif = true, svg = true, avif = true }
+local kinds = {
+  { "^pdf$", "picture_as_pdf" }, { "^mp[34]$", "movie" }, { "^mkv$", "movie" }, { "^webm$", "movie" },
+  { "^flac$", "music_note" }, { "^ogg$", "music_note" }, { "^opus$", "music_note" }, { "^wav$", "music_note" },
+  { "^zip$", "folder_zip" }, { "^tar", "folder_zip" }, { "^gz$", "folder_zip" }, { "^7z$", "folder_zip" },
+  { "^txt$", "description" }, { "^md$", "description" }, { "^docx?$", "description" }, { "^odt$", "description" },
+}
+local function file_icon(name, kind)
+  if kind == "d" then return "folder" end
+  local ext = (name:match("%.([^.]+)$") or ""):lower()
+  for _, k in ipairs(kinds) do if ext:find(k[1]) then return k[2] end end
+  return "draft"
+end
+
+local function stack_popup(g)
+  if stack.value ~= g.key or not stack_open.value then return nil end
+  local grid = { gap = 6 }
+  for i, f in ipairs(stack_files.value) do
+    if (i - 1) % 4 == 0 then grid[#grid + 1] = { gap = 6 } end
+    local row = grid[#grid]
+    local path = g.folder .. "/" .. f[1]
+    local ext = (f[1]:match("%.([^.]+)$") or ""):lower()
+    row[#row + 1] = Column {
+      id = "stack:" .. f[1], width = 92, padding = 6, gap = 4, align = "center", radius = style.round(14),
+      hovered = { background = layer_hover }, pressed = { scale = 0.95 }, cursor = "pointer",
+      animate = { background = soft, scale = quick },
+      on_click = function() stack_open.value = false exec.run("xdg-open " .. quote(path)) end,
+      Box { width = 64, height = 64, radius = style.round(12), clip = true, justify = "center", align = "center",
+            background = f[2] ~= "d" and images[ext] and style.container or style.clear,
+            (f[2] ~= "d" and images[ext]) and Image { path, width = 64, height = 64, fit = "cover" }
+              or Icon { file_icon(f[1], f[2]), size = 40, fill = 1,
+                        color = f[2] == "d" and style.primary or style.on_variant } },
+      ui.text(f[1], { size = 11, max_width = 80, wrap = true, max_lines = 2, align = "center" }),
+    }
+  end
+  return Popup { place = inward, offset = 10, on_close = function() stack_open.value = false end,
+    Column { id = "stack", padding = 14, gap = 10, radius = style.round(26), background = style.surface,
+             shadow = style.shadow_high, enter = { opacity = 0, scale = 0.94 }, exit = { opacity = 0, scale = 0.96 },
+             animate = { opacity = soft, scale = style.slide },
+      Row { gap = 8, align = "center",
+            ui.text(g.name, { size = 15, weight = "bold", grow = 1 }),
+            ui.button { "Open folder", size = "small", kind = "tonal", icon = "folder_open",
+                        on_click = function() stack_open.value = false exec.run("xdg-open " .. quote(g.folder)) end } },
+      #stack_files.value == 0 and ui.text("Nothing here", { size = 13, color = style.on_variant }) or (function()
+        for i, r in ipairs(grid) do grid[i] = Row(r) end
+        return Column(grid)
+      end)() } }
+end
+
+local function folder_button(g, center)
+  local f = growth(center)
+  local tip = ui.tip(g.name, { key = "dock:" .. g.key, place = inward })
+  local open_now = stack.value == g.key and stack_open.value
+  return Box {
+    id = "app:" .. g.key, on_hover = tip.on_hover,
+    height = not side and button or button * f, width = side and button or button * f,
+    radius = style.round(button * 0.32), justify = "center", align = "center", cursor = "pointer",
+    background = open_now and style.secondary_container or style.clear,
+    hovered = not open_now and { background = layer_hover, radius = style.round(button / 2) } or nil,
+    pressed = style.squeeze(button * 0.32, 0.92),
+    enter = { opacity = 0, scale = 0.6 }, exit = { opacity = 0, scale = 0.6 },
+    animate = { radius = quick, background = soft, scale = quick, opacity = soft, width = quick, height = quick,
+                position = style.slide },
+    on_click = function(b)
+      tip.hide()
+      if b == "right" then menu_for.value, menu_open.value = g, true else open_stack(g) end
+    end,
+    Icon { "folder", size = icon_size * 0.9, fill = 1, scale = f,
+           translate_y = edge == "bottom" and -icon_size * (f - 1) / 2 or 0,
+           translate_x = edge == "left" and icon_size * (f - 1) / 2 or edge == "right" and -icon_size * (f - 1) / 2 or 0,
+           color = open_now and style.on_secondary_container or style.primary,
+           animate = { scale = quick, translate_x = quick, translate_y = quick } },
+    tip.popup,
+    stack_popup(g),
+  }
+end
+
+-- Widgets at the dock's end: [dock] widgets, slots separated by spaces, a
+-- slot of several joined by + (player+clock) paged with the wheel. player
+-- (what's playing: its cover plays and pauses), clock.
+local slots = {}
+for word in conf.get("dock", "widgets", ""):gmatch("%S+") do
+  local slot = {}
+  for name in word:gmatch("[^+]+") do
+    if name == "player" or name == "clock" then slot[#slot + 1] = name end
+  end
+  if #slot > 0 then slots[#slots + 1] = slot end
+end
+local page = {}
+for i in ipairs(slots) do page[i] = state(1) end
+if #slots > 0 then player.showing("dock", true) end
+
+local widget = {}
+function widget.player()
+  if not media.present or not media.title then
+    return Box { width = button, height = button, justify = "center", align = "center",
+                 Icon { "music_off", size = icon_size * 0.6, color = style.on_variant } }
+  end
+  if side then
+    return Box { width = button, height = button, radius = style.round(button * 0.32), clip = true, cursor = "pointer",
+                 on_click = function() media.play_pause() end,
+                 media.art and Image { media.art, width = button, height = button, fit = "cover" }
+                   or Icon { "music_note", size = icon_size * 0.7, fill = 1, color = style.primary } }
+  end
+  return player.compact { id = "dock:player", height = button, width = 150, pill = true, cover_click = true }
+end
+function widget.clock()
+  local t = clock.format("%H:%M")
+  if side then
+    return Column { width = button, height = button, justify = "center", align = "center", gap = 0,
+      Text { t:sub(1, 2), font = style.font .. ":bold", size = 15, color = style.on_surface },
+      Text { t:sub(4, 5), font = style.font .. ":bold", size = 15, color = style.primary } }
+  end
+  return Column { height = button, padding = { 0, 10 }, justify = "center", align = "center", gap = 0,
+    Text { t, font = style.font .. ":bold", size = 17, color = style.on_surface },
+    ui.text(clock.format("%a %-d %b"), { size = 11, color = style.on_variant }) }
+end
+
+local function widget_slot(i, slot)
+  local n = page[i].value
+  if n > #slot then n = 1 end
+  local dots
+  if #slot > 1 then
+    dots = (side and Row or Column) { gap = 3, align = "center" }
+    for k in ipairs(slot) do
+      dots[#dots + 1] = Box { width = 4, height = k == n and 10 or 4, radius = 2,
+                              background = k == n and style.primary or style.outline, animate = { height = quick } }
+    end
+  end
+  return (side and Column or Row) {
+    id = "widget:" .. i, gap = 4, align = "center", radius = style.round(button * 0.32),
+    on_scroll = #slot > 1 and function(dy, dx)
+      local by = (dy ~= 0 and dy or dx) > 0 and 1 or -1
+      page[i].value = (n - 1 + by) % #slot + 1
+    end or nil,
+    Box { id = "widget:" .. i .. ":" .. slot[n], enter = { opacity = 0, scale = 0.9 }, exit = { opacity = 0 },
+          animate = { opacity = soft, scale = quick }, widget[slot[n]]() },
+    dots,
+  }
+end
+
 -- The launcher's button: a cookie in the primary container that turns as
 -- the pointer comes onto it.
 local launcher_tip = ui.tip("Apps", { key = "dock:launcher", place = inward })
@@ -496,9 +663,9 @@ local launcher_button = Box {
   launcher_tip.popup,
 }
 
-local function divider()
+local function divider(id)
   return Box {
-    id = "divider",
+    id = id or "divider",
     width = side and button * 0.6 or 1, height = side and 1 or button * 0.6,
     background = style.outline, enter = { opacity = 0 }, animate = { opacity = soft },
   }
@@ -527,7 +694,11 @@ local function items()
     or align == "start" and margin or align == "end" and edge_length - margin - length or (edge_length - length) / 2
   for i, g in ipairs(list) do
     if i == first_running and i > 1 then out[#out + 1] = divider() end
-    out[#out + 1] = app_button(g, b and start + centers[i] or nil)
+    out[#out + 1] = (g.folder and folder_button or app_button)(g, b and start + centers[i] or nil)
+  end
+  if #slots > 0 then
+    out[#out + 1] = divider("divider:widgets")
+    for i, slot in ipairs(slots) do out[#out + 1] = widget_slot(i, slot) end
   end
   return out
 end
@@ -536,7 +707,10 @@ end
 local function menu()
   local g = menu_for.value
   local list = { id = "dock-menu", open = menu_open, place = "pointer", width = 230, icons = true }
-  if g then
+  if g and g.folder then
+    list[#list + 1] = { "Open folder", icon = "folder_open", on_click = function() exec.run("xdg-open " .. quote(g.folder)) end }
+    list[#list + 1] = { "Unpin from the dock", icon = "keep_off", on_click = function() unpin_undoable(g.key, g.name) end }
+  elseif g then
     if g.desktop then
       list[#list + 1] = { #g.windows > 0 and "New window" or "Open", icon = "open_in_new", on_click = function() launch(g) end }
       if g.pinned then
