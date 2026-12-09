@@ -97,7 +97,7 @@ static struct {
     bool connected;
     char sink_name[256], source_name[256]; /* The defaults. */
     struct device output, input;
-    struct nodes sinks, sources, streams;
+    struct nodes sinks, sources, streams, recorders; /* recorders: apps taking sound in (source outputs). */
     struct cards cards;
     struct meter *meters[MAX_METERS]; /* Each its own allocation: streams hold a pointer. */
     size_t meter_count;
@@ -197,6 +197,7 @@ static void changed(pa_context *context, pa_subscription_event_type_t type, uint
         forget(pa_context_get_server_info(context, got_server, NULL));
     list_all(context, facility == PA_SUBSCRIPTION_EVENT_SINK ? 1 : facility == PA_SUBSCRIPTION_EVENT_SOURCE ? 2 :
                       facility == PA_SUBSCRIPTION_EVENT_SINK_INPUT ? 4 : facility == PA_SUBSCRIPTION_EVENT_CARD ? 8 :
+                      facility == PA_SUBSCRIPTION_EVENT_SOURCE_OUTPUT ? 16 :
                       facility == PA_SUBSCRIPTION_EVENT_SERVER ? 3 : 0);
 }
 
@@ -365,6 +366,33 @@ static void listed_stream(pa_context *context, const pa_sink_input_info *info, i
     keep_targets(&pulse.streams, node);
 }
 
+/* What records: the source outputs, but not callia's own meters, nor a
+   monitor's (an app showing levels, or taking the desktop's sound). */
+static void listed_recorder(pa_context *context, const pa_source_output_info *info, int eol, void *data)
+{
+    (void)context, (void)data;
+    if (eol < 0)
+        { list_fail(&pulse.recorders); return; }
+    if (eol)
+        { list_end(&pulse.recorders); return; }
+    const char *pid = pa_proplist_gets(info->proplist, PA_PROP_APPLICATION_PROCESS_ID);
+    if (pid && atol(pid) == (long)getpid())
+        return;
+    if (info->resample_method && strcmp(info->resample_method, "peaks") == 0)
+        return;
+    const char *app = pa_proplist_gets(info->proplist, PA_PROP_APPLICATION_NAME);
+    const char *icon = pa_proplist_gets(info->proplist, PA_PROP_APPLICATION_ICON_NAME);
+    const char *binary = pa_proplist_gets(info->proplist, PA_PROP_APPLICATION_PROCESS_BINARY);
+    struct node *node = list_add(&pulse.recorders);
+    if (!node)
+        return;
+    node->index = info->index;
+    copy(node->label, sizeof node->label, app && *app ? app : binary && *binary ? binary : info->name);
+    copy(node->icon, sizeof node->icon, icon && *icon ? icon : binary);
+    node->corked = info->corked;
+    node->sink = info->source; /* The source it takes from. */
+}
+
 static void free_cards(struct card *cards, size_t count)
 {
     for (size_t i = 0; i < count; ++i)
@@ -417,12 +445,14 @@ static void list_all(pa_context *context, unsigned which)
         forget(pa_context_get_sink_input_info_list(context, listed_stream, NULL));
     if (which & 8)
         forget(pa_context_get_card_info_list(context, listed_card, NULL));
+    if (which & 16)
+        forget(pa_context_get_source_output_info_list(context, listed_recorder, NULL));
 }
 
 static void clear_lists(void)
 {
-    struct nodes *all[] = {&pulse.sinks, &pulse.sources, &pulse.streams};
-    for (size_t i = 0; i < 3; ++i) {
+    struct nodes *all[] = {&pulse.sinks, &pulse.sources, &pulse.streams, &pulse.recorders};
+    for (size_t i = 0; i < 4; ++i) {
         free(all[i]->items);
         free(all[i]->next);
         *all[i] = (struct nodes){0};
@@ -520,10 +550,10 @@ static void state_changed(pa_context *context, void *data)
         forget(pa_context_subscribe(context,
                                     PA_SUBSCRIPTION_MASK_SERVER | PA_SUBSCRIPTION_MASK_SINK |
                                         PA_SUBSCRIPTION_MASK_SOURCE | PA_SUBSCRIPTION_MASK_SINK_INPUT |
-                                        PA_SUBSCRIPTION_MASK_CARD,
+                                        PA_SUBSCRIPTION_MASK_CARD | PA_SUBSCRIPTION_MASK_SOURCE_OUTPUT,
                                     NULL, NULL));
         forget(pa_context_get_server_info(context, got_server, NULL));
-        list_all(context, 15);
+        list_all(context, 31);
         break;
     case PA_CONTEXT_FAILED:
     case PA_CONTEXT_TERMINATED: {
@@ -831,6 +861,39 @@ static int audio_devices(lua_State *L)
     return 1;
 }
 
+/* audio.recorders(): the apps taking sound in, each { id, app, icon,
+   input, active }: a microphone in use. Not callia's own meters. */
+static int audio_recorders(lua_State *L)
+{
+    script_reads(L, WATCH_AUDIO);
+    lua_newtable(L);
+    if (!pulse.loop)
+        return 1;
+    pa_threaded_mainloop_lock(pulse.loop);
+    for (size_t i = 0; i < pulse.recorders.count; ++i) {
+        const struct node *node = &pulse.recorders.items[i];
+        const struct node *from = find_node(pulse.sources.items, pulse.sources.count, node->sink);
+        if (from && from->is_monitor)
+            continue;
+        lua_createtable(L, 0, 5);
+        lua_pushinteger(L, node->index);
+        lua_setfield(L, -2, "id");
+        lua_pushstring(L, node->label);
+        lua_setfield(L, -2, "app");
+        if (node->icon[0]) {
+            lua_pushstring(L, node->icon);
+            lua_setfield(L, -2, "icon");
+        }
+        lua_pushinteger(L, node->sink);
+        lua_setfield(L, -2, "input");
+        lua_pushboolean(L, !node->corked);
+        lua_setfield(L, -2, "active");
+        lua_rawseti(L, -2, (lua_Integer)lua_rawlen(L, -2) + 1);
+    }
+    pa_threaded_mainloop_unlock(pulse.loop);
+    return 1;
+}
+
 /* audio.streams(): what applications play, each { id, app, title, icon,
    volume, muted, output, playing, adjustable }; icon is a name for
    apps.icon(). */
@@ -1123,6 +1186,7 @@ void audio_lua(lua_State *L)
     closure(L, "outputs", audio_devices, false);
     closure(L, "inputs", audio_devices, true);
     function(L, "streams", audio_streams);
+    function(L, "recorders", audio_recorders);
     function(L, "cards", audio_cards);
     function(L, "meter", audio_meter);
     function(L, "set_level", audio_set_level);

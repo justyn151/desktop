@@ -797,6 +797,7 @@ Read in a binding, these build the component again when they change.
 | `apps.app(desktop)` | `{ desktop, name, generic, icon }` for the application with this desktop ID (`"org.gnome.Nautilus"`, case ignored), or `nil`; search results carry their `desktop` too |
 | `audio.outputs()`, `audio.inputs()` | Every output, and every microphone (`inputs { monitors = true }` adds the outputs' monitors): `{ id, name, kind, volume, muted, default, playing, meter }`. `kind` is `speaker`, `headphones`, `headset`, `hdmi`, `bluetooth`, `usb` or `microphone` |
 | `audio.streams()` | What applications play: `{ id, app, title, icon, volume, muted, output, playing, adjustable }`; `output` is the id of the output it plays on |
+| `audio.recorders()` | The apps taking sound in, a microphone in use: `{ id, app, icon, input, active }`, `input` the id of what they take from. Not callia's own meters, nor anything taking a monitor's sound |
 | `audio.cards()` | Sound cards: `{ id, name, profile, profiles = { { name, label, available } } }` |
 | `audio.meter(id)` | The peak level of a device's `meter` now, 0 to 1 on the volume's scale, or `nil`. Reading it opens the meter (25 times a second); one not read for a second closes |
 | `audio.set_level(kind, id, v)`, `set_mute(kind, id, b)`, `set_default(kind, id)` | `kind` is `"output"`, `"input"` or `"stream"` (not for `set_default`); `v` up to 1.5; `set_mute` toggles when `b` is nil |

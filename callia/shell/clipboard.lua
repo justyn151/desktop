@@ -26,6 +26,7 @@ local message = state(nil)      -- Why the last command failed.
 -- "changed N" at every change of the history, and once when it starts.
 local follow = exec.watch("clip follow")
 
+local last_newest -- The newest entry's id at the last read.
 local function refresh()
   exec.run("clip list", function(output, status)
     if status ~= 0 then
@@ -38,6 +39,13 @@ local function refresh()
       local id, age, kind, preview = line:match("^(%d+)\t([^\t]*)\t([^\t]*)\t(.*)$")
       if id then list[#list + 1] = { id = tonumber(id), age = age, kind = kind, preview = preview } end
     end
+    -- Something new copied (not the first read, nor one removed): the
+    -- island says so.
+    local newest = list[1]
+    if newest and last_newest and newest.id > last_newest then
+      callia.send("island", "copied", newest.kind, newest.preview)
+    end
+    if newest then last_newest = newest.id end
     entries.value = list
     message.value = nil
   end)
