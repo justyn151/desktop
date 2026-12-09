@@ -42,6 +42,7 @@ local icons = {
   bluetooth_audio = "bluetooth_audio", usb = "usb",
   keyboard = "keyboard", mouse = "mouse", gamepad = "sports_esports", phone = "smartphone",
   computer = "computer", display = "monitor",
+  airplane = "flight", screenshot = "screenshot_region", clipboard = "content_paste",
 }
 
 local output_icons = {
@@ -131,7 +132,32 @@ end
 -- open_page, an arrow at its end opens that sheet. Both lit across a
 -- diagonal: on, the primary leaning into the tertiary; off, the high
 -- container fading to the plain one.
+local cell = math.floor((inner - 3 * 8) / 4) -- Four small tiles to a row; a wide one is two.
+
+-- A small tile: the icon alone in a square, its shape and fill saying
+-- whether it's on; a right-click opens its sheet, where it has one.
+local function small_tile(t)
+  local on = t.on
+  local h = 64
+  return Box {
+    id = "tile:" .. t.id, width = cell, height = h, justify = "center", align = "center", cursor = "pointer",
+    radius = style.round(on and 20 or h / 2),
+    background = on and style.primary or style.container_high,
+    hovered = { background = style.hover(on and style.primary or style.container_high, on and style.on_primary or style.on_surface) },
+    pressed = { scale = 0.95, radius = style.round(14) },
+    animate = { background = soft, radius = style.morph, scale = quick },
+    on_click = function(button)
+      if button == "right" and t.open_page and not t.editing then go(t.open_page)
+      elseif t.on_click then t.on_click() end
+    end,
+    on_drag = t.on_drag,
+    Icon { t.icon, size = 24, fill = on and 1 or 0, animate = { fill = soft },
+           color = on and style.on_primary or style.on_surface },
+  }
+end
+
 local function tile(t)
+  if t.small then return small_tile(t) end
   local on = t.on
   local background = on and style.primary or style.container_high
   local gradient = on and { style.primary, callia.mix(style.primary, style.tertiary, 0.4), angle = 135 }
@@ -140,14 +166,14 @@ local function tile(t)
   local sub = on and callia.alpha(style.on_primary, 0.8) or style.on_variant
   local h = 64
   return Row {
-    id = "tile:" .. t.id, grow = 1, width = 0, height = h, gap = 0, align = "center", clip = true,
+    id = "tile:" .. t.id, width = 2 * cell + 8, height = h, gap = 0, align = "center", clip = true,
     radius = style.round(on and 20 or h / 2), background = background, gradient = gradient, cursor = "pointer",
     pressed = { scale = 0.97, radius = style.round(14) },
     animate = { background = soft, radius = style.morph, scale = quick },
     Row {
       grow = 1, height = h, gap = 10, padding = { 0, 6, 0, 12 }, align = "center",
       hovered = { background = callia.alpha(ink, 0.08) }, animate = { background = soft },
-      on_click = t.on_click,
+      on_click = t.on_click, on_drag = t.on_drag,
       Box {
         width = 40, height = 40, justify = "center", align = "center",
         shape = on and "cookie9" or "circle",
@@ -157,12 +183,15 @@ local function tile(t)
       },
       Column {
         grow = 1, gap = 0,
-        ui.text(t.title, { size = 14, weight = "semibold", color = ink, max_width = 108, wrap = true, max_lines = 1 }),
-        ui.text(t.subtitle or (on and "On" or "Off"), { size = 12, color = sub, max_width = 108, wrap = true,
-                                                         max_lines = 1 }),
+        ui.text(t.title, { size = 14, weight = "semibold", color = ink, max_width = t.open_page and 84 or 120,
+                           wrap = true, max_lines = 1 }),
+        ui.text(t.subtitle or (on and "On" or "Off"), { size = 12, color = sub, max_width = t.open_page and 84 or 120,
+                                                         marquee = not style.reduced_motion or nil,
+                                                         wrap = style.reduced_motion or nil,
+                                                         max_lines = style.reduced_motion and 1 or nil }),
       },
     },
-    t.open_page and Box {
+    t.open_page and not t.editing and Box {
       id = "more:" .. t.id, width = 40, height = h, justify = "center", align = "center",
       hovered = { background = callia.alpha(ink, 0.08) }, animate = { background = soft },
       on_click = function() go(t.open_page) end,
@@ -171,6 +200,9 @@ local function tile(t)
     } or false,
   }
 end
+
+-- Each kind says what its tile shows; the grid makes it, small or wide.
+local function spec(t) return t end
 
 local function wifi_tile()
   local w = network.wifi
@@ -181,7 +213,7 @@ local function wifi_tile()
   elseif network.kind == "ethernet" then subtitle = "Ethernet"
   else subtitle = "Not connected" end
   local level = math.min(5, (network.strength or 0) // 20 + 1)
-  return tile {
+  return spec {
     id = "wifi", title = "Wi-Fi", subtitle = subtitle, on = w.enabled,
     icon = not w.enabled and icons.wifi_off or network.kind == "ethernet" and icons.ethernet or icons.wifi[level],
     on_click = function() act(network.set_wifi(not w.enabled)) end, open_page = "wifi",
@@ -191,7 +223,7 @@ end
 local function bluetooth_tile()
   if not bluetooth.present then return nil end
   local device = bluetooth.device
-  return tile {
+  return spec {
     id = "bluetooth", title = "Bluetooth", on = bluetooth.powered,
     subtitle = not bluetooth.powered and "Off" or device or "On",
     icon = not bluetooth.powered and icons.bluetooth_off or device and icons.bluetooth_on or icons.bluetooth,
@@ -202,7 +234,7 @@ end
 local function sound_tile()
   local out = audio.output
   if not out.present then return nil end
-  return tile {
+  return spec {
     id = "sound", title = "Sound", on = not out.muted, subtitle = out.muted and "Muted" or out.name,
     icon = out.muted and icons.volume_off or icons.volume,
     on_click = function() audio.toggle_muted() end, open_page = "sound",
@@ -212,7 +244,7 @@ end
 local function mic_tile()
   local mic = audio.input
   if not mic.present then return nil end
-  return tile {
+  return spec {
     id = "mic", title = "Microphone", on = not mic.muted, subtitle = mic.muted and "Muted" or "On",
     icon = mic.muted and icons.mic_off or icons.mic,
     on_click = function() audio.toggle_input_muted() end,
@@ -221,7 +253,7 @@ end
 
 local function dnd_tile()
   if not notifications.present then return nil end
-  return tile {
+  return spec {
     id = "dnd", title = "Do not disturb", on = notifications.dnd,
     subtitle = notifications.dnd and "On" or (notifications.unread > 0 and (notifications.unread .. " unread") or "Off"),
     icon = notifications.dnd and icons.dnd or icons.bell,
@@ -230,7 +262,7 @@ local function dnd_tile()
 end
 
 local function dark_tile()
-  return tile {
+  return spec {
     id = "dark", title = "Dark mode", on = theme.dark,
     subtitle = conf.get("style", "mode", "dark") == "auto" and "Auto" or nil,
     icon = theme.dark and icons.dark or icons.light,
@@ -238,18 +270,242 @@ local function dark_tile()
   }
 end
 
--- The tiles two to a row, however many there are.
-local function tiles()
+local function airplane_tile()
+  if not network.present and not bluetooth.present then return nil end
+  local on = not (network.present and network.wifi.enabled) and not (bluetooth.present and bluetooth.powered)
+  return spec {
+    id = "airplane", title = "Airplane mode", on = on, icon = icons.airplane,
+    on_click = function()
+      if network.present then act(network.set_wifi(on)) end
+      if bluetooth.present then act(bluetooth.set_powered(on)) end
+    end,
+  }
+end
+
+local function screenshot_tile()
+  return spec {
+    id = "screenshot", title = "Screenshot", subtitle = "A part of the screen", on = false, icon = icons.screenshot,
+    on_click = function() close() callia.after(0.4, function() exec.run("shot -r") end) end,
+  }
+end
+
+local function clipboard_tile()
+  return spec {
+    id = "clipboard", title = "Clipboard", subtitle = "What was copied", on = false, icon = icons.clipboard,
+    on_click = function() hand_to("clipboard") end,
+  }
+end
+
+-- Every kind of tile, by name: its maker, and how the list of the ones
+-- to add shows it.
+local kinds = {
+  wifi = { wifi_tile, "Wi-Fi", "wifi" }, bluetooth = { bluetooth_tile, "Bluetooth", "bluetooth" },
+  sound = { sound_tile, "Sound", "volume_up" }, mic = { mic_tile, "Microphone", "mic" },
+  dnd = { dnd_tile, "Do not disturb", "do_not_disturb_on" }, dark = { dark_tile, "Dark mode", "dark_mode" },
+  airplane = { airplane_tile, "Airplane mode", "flight" }, screenshot = { screenshot_tile, "Screenshot", "screenshot_region" },
+  clipboard = { clipboard_tile, "Clipboard", "content_paste" },
+}
+local kind_order = { "wifi", "bluetooth", "sound", "mic", "dnd", "dark", "airplane", "screenshot", "clipboard" }
+
+-- Which tiles, in what order and size: dashboard.conf beside callia.conf,
+-- one line "tiles = wifi:wide bluetooth:wide mic ...". Its own file, so a
+-- change doesn't run the dashboard again (callia.conf would).
+local tiles_path = callia.directory .. "/dashboard.conf"
+local default_tiles = "wifi:wide bluetooth:wide sound:wide mic:wide dnd:wide dark:wide"
+local function read_tiles()
+  local text = default_tiles
+  local f = io.open(tiles_path)
+  if f then
+    for line in f:lines() do
+      local v = line:match("^%s*tiles%s*=%s*(.-)%s*$")
+      if v then text = v end
+    end
+    f:close()
+  end
   local list = {}
-  for _, make in ipairs { wifi_tile, bluetooth_tile, sound_tile, mic_tile, dnd_tile, dark_tile } do
-    local t = make()
-    if t then list[#list + 1] = t end
+  for word in text:gmatch("%S+") do
+    local name, size = word:match("^([%w_]+):?(%a*)$")
+    if name and kinds[name] then list[#list + 1] = { name = name, wide = size == "wide" } end
   end
-  local rows = {}
-  for i = 1, #list, 2 do
-    rows[#rows + 1] = Row { gap = 8, self = "stretch", list[i], list[i + 1] or Box { grow = 1, width = 0 } }
+  return list
+end
+local chosen = state(read_tiles())
+local function save_tiles(list)
+  chosen.value = list
+  local words = {}
+  for _, t in ipairs(list) do words[#words + 1] = t.name .. (t.wide and ":wide" or "") end
+  local temp = tiles_path .. ".new"
+  local f = io.open(temp, "w")
+  if not f then return end
+  f:write("# The dashboard's tiles, in order; :wide for the two-cell size. Written by the dashboard.\n")
+  f:write("tiles = " .. table.concat(words, " ") .. "\n")
+  f:close()
+  os.rename(temp, tiles_path)
+end
+local function copy(list)
+  local out = {}
+  for i, t in ipairs(list) do out[i] = { name = t.name, wide = t.wide } end
+  return out
+end
+
+local editing = state(false)
+local tile_page = state(1)
+local tile_drag = state(nil) -- { name, offset_x, offset_y }
+
+-- A tile dragged in edit mode takes the place of the one under the
+-- pointer, live; let go, the order is saved.
+local function drag_tile(name, fx, fy, phase, sx, sy)
+  if phase == "start" then
+    local b = callia.bounds("tile:" .. name)
+    if b then tile_drag.value = { name = name, offset_x = b.x + fx * b.width - sx, offset_y = b.y + fy * b.height - sy } end
+    return
   end
-  return Column { id = "tiles", gap = 8, self = "stretch", rows }
+  local d = tile_drag.value
+  if not d or d.name ~= name then return end
+  if phase == "end" then
+    tile_drag.value = nil
+    save_tiles(chosen.value)
+    return
+  end
+  local x, y = sx + d.offset_x, sy + d.offset_y
+  local list = chosen.value
+  local from, to
+  for i, t in ipairs(list) do
+    if t.name == name then from = i end
+    local b = callia.bounds("tile:" .. t.name)
+    if b and t.name ~= name and x >= b.x and x < b.x + b.width and y >= b.y and y < b.y + b.height then to = i end
+  end
+  if from and to and from ~= to then
+    local now = copy(list)
+    local moved = table.remove(now, from)
+    table.insert(now, to, moved)
+    chosen.value = now
+  end
+end
+
+local function resize(name)
+  local now = copy(chosen.value)
+  for _, t in ipairs(now) do if t.name == name then t.wide = not t.wide end end
+  save_tiles(now)
+end
+
+local function remove(name)
+  local now = {}
+  for _, t in ipairs(chosen.value) do if t.name ~= name then now[#now + 1] = { name = t.name, wide = t.wide } end end
+  save_tiles(now)
+end
+
+local function add(name)
+  local now = copy(chosen.value)
+  now[#now + 1] = { name = name, wide = false }
+  save_tiles(now)
+end
+
+-- Chips over as many rows as they need, by their labels' rough widths.
+local function wrapped(chips)
+  local rows, row, used = {}, nil, inner
+  for _, c in ipairs(chips) do
+    local w = 56 + 7 * #(c.label or "")
+    if used + w > inner then row = { gap = 6 } rows[#rows + 1] = row used = 0 end
+    row[#row + 1] = c.widget
+    used = used + w + 6
+  end
+  local out = { gap = 6, align = "start" }
+  for _, r in ipairs(rows) do out[#out + 1] = Row(r) end
+  return Column(out)
+end
+
+-- The tiles in rows of four cells, a wide one taking two; three rows to a
+-- page, paged by the dots or the wheel. In edit mode every row shows, a
+-- click changes a tile's size, its badge removes it and a drag moves it.
+local rows_per_page = 3
+local function tiles()
+  local made = {}
+  for _, t in ipairs(chosen.value) do
+    local item = kinds[t.name][1]()
+    if item then
+      item.small = not t.wide
+      if editing.value then
+        item.editing = true
+        item.on_click = function() resize(t.name) end
+        item.on_drag = function(fx, fy, phase, sx, sy) drag_tile(t.name, fx, fy, phase, sx, sy) end
+        item.open_page = nil
+        local dragged = tile_drag.value and tile_drag.value.name == t.name
+        item = Box {
+          id = "edit:" .. t.name, scale = dragged and 1.02 or 1, opacity = dragged and 0.85 or 1,
+          animate = { position = style.slide, scale = style.quick, opacity = style.soft },
+          tile(item),
+          -- Its remove badge, on the top-right corner.
+          Box { id = "remove:" .. t.name, width = 22, height = 22, radius = 11, justify = "center", align = "center",
+                self = "start", translate_x = (t.wide and (2 * cell + 8) or cell) - 16, translate_y = -6,
+                background = style.danger, cursor = "pointer", pressed = { scale = 0.9 },
+                animate = { scale = style.quick },
+                on_click = function() remove(t.name) end,
+                Icon { "remove", size = 16, color = style.on_danger } },
+        }
+      else
+        item = Box { id = "slot:" .. t.name, animate = { position = style.slide }, tile(item) }
+      end
+      made[#made + 1] = { widget = item, cells = t.wide and 2 or 1 }
+    end
+  end
+  -- Rows of four cells.
+  local rows, row, used = {}, nil, 4
+  for _, m in ipairs(made) do
+    if used + m.cells > 4 then row = { gap = 8 } rows[#rows + 1] = row used = 0 end
+    row[#row + 1] = m.widget
+    used = used + m.cells
+  end
+  local pages = math.max(1, math.ceil(#rows / rows_per_page))
+  local at = math.min(tile_page.value, pages)
+  local shown = { gap = 8, align = "start" }
+  for i, r in ipairs(rows) do
+    if editing.value or (i > (at - 1) * rows_per_page and i <= at * rows_per_page) then shown[#shown + 1] = Row(r) end
+  end
+  -- Under them: the page's dots, and the edit button (Done while editing).
+  local dots = { gap = 6, align = "center" }
+  if pages > 1 and not editing.value then
+    for i = 1, pages do
+      dots[#dots + 1] = Box { id = "dot:" .. i, height = 8, width = i == at and 20 or 8, radius = 4, cursor = "pointer",
+                              background = i == at and style.primary or style.outline_variant,
+                              animate = { width = style.quick, background = style.soft },
+                              on_click = function() tile_page.value = i end }
+    end
+  end
+  local foot = Row {
+    id = "tiles:foot", self = "stretch", align = "center", padding = { 0, 4 },
+    Row(dots), Spacer {},
+    editing.value and ui.button { "Done", kind = "tonal", size = "small", on_click = function() editing.value = false end }
+      or ui.icon_button { "edit", id = "tiles:edit", size = 32, on_click = function() editing.value = true end },
+  }
+  -- While editing: the kinds not shown, to add.
+  local more
+  if editing.value then
+    local here = {}
+    for _, t in ipairs(chosen.value) do here[t.name] = true end
+    local chips = {}
+    for _, name in ipairs(kind_order) do
+      if not here[name] then
+        chips[#chips + 1] = { label = kinds[name][2],
+                              widget = ui.chip { kinds[name][2], id = "add:" .. name, kind = "assist", icon = kinds[name][3],
+                                                 on_click = function() add(name) end } }
+      end
+    end
+    more = #chips > 0 and Column {
+      id = "tiles:add", gap = 8, self = "stretch", enter = { opacity = 0 }, exit = { opacity = 0 },
+      ui.text("Add a tile", { size = 13, weight = "semibold", color = style.primary }),
+      wrapped(chips),
+    } or nil
+  end
+  return Column {
+    id = "tiles", gap = 8, self = "stretch",
+    on_scroll = pages > 1 and not editing.value and function(down)
+      tile_page.value = math.max(1, math.min(pages, at + (down > 0 and 1 or -1)))
+    end or nil,
+    Column(shown),
+    foot,
+    more,
+  }
 end
 
 -- Sliders
