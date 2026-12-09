@@ -2432,7 +2432,7 @@ return Window {
                 Spacer {},
                 page_width() >= 560 and ui.text("Enter opens the first", { size = 13, color = style.on_variant }) or nil,
                 search_field() },
-          Scroll { id = "scroll:search", grow = 1, fade = style.edge_fade, Column(rows) },
+          Scroll { id = "scroll:search", grow = 1, height = 0, fade = style.edge_fade, Column(rows) },
         }
       end
       local id = current.value
@@ -2460,7 +2460,7 @@ return Window {
                 ui.icon_button { icons.folder, id = "header:folder", size = 32,
                                  on_click = function() exec.run("xdg-open " .. quote(callia.directory)) end },
               } },
-        Scroll { id = "scroll:" .. id, grow = 1, fade = style.edge_fade, built[id] },
+        Scroll { id = "scroll:" .. id, grow = 1, height = 0, fade = style.edge_fade, built[id] },
       } }
     end,
     -- The side sheet: its slot's width animates and clips, the sheet keeps
