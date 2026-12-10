@@ -227,6 +227,17 @@ end
 
 -- A row's actions, inside its card once it's opened: equal-width buttons
 -- with an icon. kind "danger" is tinted with the urgent colour.
+-- Forgetting asks once: the first click turns the button into the
+-- question, a second does it; it goes back after a few seconds.
+local confirming = state(nil)
+local function sure(id, f)
+  return function()
+    if confirming.value == id then confirming.value = nil f() return end
+    confirming.value = id
+    callia.after(4, function() if confirming.value == id then confirming.value = nil end end)
+  end
+end
+
 local function action(id, icon, text, click, kind)
   local danger = kind == "danger"
   local tint = danger and style.danger or on_surface
@@ -290,8 +301,8 @@ local function device_row(d)
       enter = { opacity = 0 }, exit = { opacity = 0 },
       action("connect" .. d.id, d.connected and icons.off or icons.connected,
              d.connected and "Disconnect" or "Connect", connect),
-      action("forget" .. d.id, icons.forget, "Forget", function() expanded.value = nil act(bluetooth.forget(d.id)) end,
-             "danger"),
+      action("forget" .. d.id, icons.forget, confirming.value == "forget" .. d.id and "Forget it?" or "Forget",
+             sure("forget" .. d.id, function() expanded.value = nil act(bluetooth.forget(d.id)) end), "danger"),
     } or false,
   }
 end

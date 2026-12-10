@@ -170,6 +170,17 @@ end
 -- A row's actions, inside its card once it's opened: equal-width buttons
 -- with an icon. kind "danger" is tinted with the urgent colour, "main"
 -- with the primary one.
+-- Forgetting asks once: the first click turns the button into the
+-- question, a second does it; it goes back after a few seconds.
+local confirming = state(nil)
+local function sure(id, f)
+  return function()
+    if confirming.value == id then confirming.value = nil f() return end
+    confirming.value = id
+    callia.after(4, function() if confirming.value == id then confirming.value = nil end end)
+  end
+end
+
 local function action(id, icon, text, click, kind)
   local tint = kind == "danger" and style.danger or kind == "main" and on_primary or on_surface
   local fill = kind == "danger" and callia.alpha(style.danger, 0.12) or kind == "main" and primary or container_high
@@ -214,8 +225,10 @@ local function actions_part(n)
     n.connected and action("leave" .. n.ssid, icons.off, "Disconnect",
                            function() expanded.value = nil act(network.disconnect()) end)
       or action("join" .. n.ssid, icons.wifi[5], "Connect", function() join(n) end),
-    n.saved and action("forget" .. n.ssid, icons.forget, "Forget",
-                       function() expanded.value = nil act(network.forget(n.ssid)) end, "danger") or false,
+    n.saved and action("forget" .. n.ssid, icons.forget,
+                       confirming.value == "forget" .. n.ssid and "Forget it?" or "Forget",
+                       sure("forget" .. n.ssid, function() expanded.value = nil act(network.forget(n.ssid)) end),
+                       "danger") or false,
   }
 end
 

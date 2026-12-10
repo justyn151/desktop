@@ -47,7 +47,7 @@ The shell draws with `style.*` tokens (`style.round`, `style.morph`, the colour 
 - [x] **Panels open next to what opened them** (2026-12-10): the clock is on the left of the bar but the calendar opens in the middle of the screen (`shell/calendar.lua:254` fills and centres, `origin_x = 0.5`). Every bar panel (calendar, mixer, Wi-Fi, Bluetooth, history, dashboard) is placed under the module that opened it, kept on screen, and grows out of it; the same on a side bar and on the dock. `barlayout.panel`'s `place.follow`, the calendar too (01453f3).
 - [x] Every popup and sheet has the same padding, corner, shadow, blur and the same open/close; the same for empty states ("Nothing here") and error lines. Cards at 28 (the dashboard, launcher and cheatsheet were 32), one compact empty state for panels (754b38c).
 - [x] The apps outside callia (deal, files, view, page, mark, lead, clip, shot, wall) take the shell's colours, fonts and corners from the one theme file, light and dark. Its own roadmap: [apps-look-roadmap.md](apps-look-roadmap.md).
-- [ ] Words: one name for each thing across the shell, Settings, notifications and the READMEs (e.g. "panel"/"sheet"/"popup"; "Do not disturb" everywhere).
+- [x] Words: one name for each thing across the shell, Settings, notifications and the READMEs (e.g. "panel"/"sheet"/"popup"; "Do not disturb" everywhere). Swept: "Do not disturb" is the same everywhere; Settings called the bell's panel "the history" where the panel says Notifications (8e9287c).
 
 ## 3. Buttons that shouldn't be there, and ones that are missing
 

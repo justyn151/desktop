@@ -16,6 +16,7 @@ local modal = ui.motion("modal", { rise = -14 }) -- How it opens and closes: dro
 local rows = 7
 local row_height = 60
 
+local clearing = state(false) -- "Clear all" asking.
 local open = state(false)
 callia.on_change(function() return open.value end, function(on) if on then ui.only("clipboard") end end) -- One open at a time.
 local query = state("")
@@ -234,8 +235,19 @@ return Layer {
         ui.text("Clipboard", { size = 18, weight = "semibold", grow = 1 }),
         function()
           if #entries.value == 0 then return nil end
-          return ui.button { "Clear all", kind = "text", icon = "delete_sweep",
-                             on_click = function() exec.run("clip clear") end }
+          -- Asks once: the first click turns it into the question.
+          local asking = clearing.value
+          return ui.button { asking and "Clear them all?" or "Clear all", kind = asking and "danger" or "text",
+                             icon = "delete_sweep", id = "clear",
+                             on_click = function()
+                               if not asking then
+                                 clearing.value = true
+                                 callia.after(4, function() clearing.value = false end)
+                                 return
+                               end
+                               clearing.value = false
+                               exec.run("clip clear")
+                             end }
         end },
       function()
         return ui.search {

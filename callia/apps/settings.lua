@@ -118,6 +118,7 @@ local function index_add(title, id, subtitle, keys)
                         subtitle = type(subtitle) == "string" and subtitle or nil, keys = keys }
 end
 local flash = state(nil)
+local removing_avatar = state(false) -- Login › You: Remove asking.
 local current -- The page shown (callia.keep), made with the pages; rows that open another page set it.
 local function flashed(id) return id ~= nil and flash.value == id end
 
@@ -3875,7 +3876,16 @@ local function login_page()
                 end)
               end },
               -- Last: a nil child ends the list.
-              avatar and ui.button { "Remove", kind = "text", on_click = function()
+              -- Asks once: the first click turns it into the question.
+              avatar and ui.button { removing_avatar.value and "Remove it?" or "Remove",
+                                     kind = removing_avatar.value and "danger" or "text", id = "avatar:remove",
+                                     on_click = function()
+                if not removing_avatar.value then
+                  removing_avatar.value = true
+                  callia.after(4, function() removing_avatar.value = false end)
+                  return
+                end
+                removing_avatar.value = false
                 os.remove(mine .. "/avatar.png")
                 refresh()
               end } or nil,
