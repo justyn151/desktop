@@ -32,6 +32,13 @@ local GAP = 2
 local INDENT = 32 -- A subtask's.
 
 local chosen = callia.keep("todo.list", "")
+-- The built-in views' ids start with "/", which no list's folder name can
+-- hold, so a list named "@today" isn't taken for the Today view. They were
+-- "@today" and so on: a choice saved then is carried over.
+do
+  local old = chosen.value:match("^@(%a+)$")
+  if old == "today" or old == "upcoming" or old == "overdue" or old == "all" then chosen.value = "/" .. old end
+end
 local sort = callia.keep("todo.sort", "hand") -- hand, due or priority.
 local selected = state(nil) -- A task's uid.
 local draft = state("") -- The add field's text.
@@ -47,10 +54,10 @@ guarded.writes(toasts) -- A file changed outside asks before it's written over.
 local tick -- Ticking a task (below).
 
 local smart = {
-  { "@today", "Today", "today" },
-  { "@upcoming", "Upcoming", "date_range" },
-  { "@overdue", "Overdue", "event_busy" },
-  { "@all", "All", "inbox" },
+  { "/today", "Today", "today" },
+  { "/upcoming", "Upcoming", "date_range" },
+  { "/overdue", "Overdue", "event_busy" },
+  { "/all", "All", "inbox" },
 }
 
 local function midnight(t)
@@ -110,11 +117,11 @@ local function smart_tasks(id, done)
   for _, t in ipairs(every(done)) do
     local due = t.due
     local keep
-    if id == "@all" then keep = true
+    if id == "/all" then keep = true
     elseif not due then keep = false
-    elseif id == "@today" then keep = due >= today and due < tomorrow
-    elseif id == "@upcoming" then keep = due >= tomorrow and due < plus_days(today, 8)
-    elseif id == "@overdue" then keep = (t.all_day and due < today) or (not t.all_day and due < now) end
+    elseif id == "/today" then keep = due >= today and due < tomorrow
+    elseif id == "/upcoming" then keep = due >= tomorrow and due < plus_days(today, 8)
+    elseif id == "/overdue" then keep = (t.all_day and due < today) or (not t.all_day and due < now) end
     if keep then out[#out + 1] = t end
   end
   return out
@@ -201,6 +208,17 @@ local function select(uid)
   if uid then callia.focus("rename:" .. uid) end
 end
 
+-- `callia app todo UID`: opened at that task, in its list (cal's and the
+-- calendar panel's "Open in Tasks").
+do
+  local asked = callia.args and callia.args[1]
+  local t = asked and find(asked)
+  if t and t.collection then
+    chosen.value = t.collection
+    select(asked)
+  end
+end
+
 local function next_order(collection)
   local last = 0
   for _, t in ipairs(tasks_of(collection, false)) do last = math.max(last, t.order or 0) end
@@ -217,7 +235,7 @@ local function add()
   local collection = list.smart and (lists()[1] or {}).id or list.id
   if not collection then return end
   local due, all_day = p.due, p.all_day
-  if not due and list.id == "@today" then due, all_day = midnight(), true end
+  if not due and list.id == "/today" then due, all_day = midnight(), true end
   calendar.save { kind = "task", collection = collection, summary = p.title ~= "" and p.title or text,
                   due = due or false, all_day = all_day or false, priority = p.priority or false,
                   categories = p.tags, rrule = p.rrule or false, order = next_order(collection) }
@@ -544,7 +562,7 @@ local function sidebar()
   local entries = {}
   for _, s in ipairs(smart) do
     local n = #smart_tasks(s[1], false)
-    entries[#entries + 1] = entry(s[1], s[2], s[3], n, list and list.id == s[1], false, s[1] == "@overdue" and n > 0)
+    entries[#entries + 1] = entry(s[1], s[2], s[3], n, list and list.id == s[1], false, s[1] == "/overdue" and n > 0)
   end
   entries[#entries + 1] = Box { height = HEADING - 4, padding = { 14, 14, 0, 14 }, justify = "end",
     ui.text("Lists", { size = 12, weight = "semibold", color = style.on_variant }) }
@@ -766,16 +784,16 @@ local function main()
   for i, r in ipairs(shown) do rows[#rows + 1] = task_row(r, i, width, list, shown) end
   if #open == 0 then
     local empty = {
-      ["@today"] = { "wb_sunny", "Nothing due today", "Tasks due today show here" },
-      ["@upcoming"] = { "date_range", "Nothing coming up", "Tasks due in the next 7 days show here" },
-      ["@overdue"] = { "done_all", "Nothing overdue", "You're on top of things" },
+      ["/today"] = { "wb_sunny", "Nothing due today", "Tasks due today show here" },
+      ["/upcoming"] = { "date_range", "Nothing coming up", "Tasks due in the next 7 days show here" },
+      ["/overdue"] = { "done_all", "Nothing overdue", "You're on top of things" },
     }
     local e = empty[list.id] or { "done_all", #done > 0 and "All done" or "Nothing here",
                                   #done > 0 and "Everything on this list is done" or "Add a task above" }
     rows[1] = Box { height = 160, width = width, justify = "center", align = "center",
       ui.empty { icon = e[1], title = e[2], text = e[3] } }
   end
-  if #done > 0 and list.id ~= "@overdue" then
+  if #done > 0 and list.id ~= "/overdue" then
     local unfolded = done_open.value == "yes"
     rows[#rows + 1] = Row { id = "done:header", height = 44, width = width, align = "center", gap = 8,
       padding = { 0, 8, 0, 8 }, cursor = "pointer",
@@ -803,7 +821,7 @@ local function main()
             background = style.container_high, cursor = "text",
         Icon { "add", size = 22, color = style.primary },
         Input { id = "add:input", grow = 1, value = draft.value,
-                placeholder = list.id == "@today" and "Add a task for today" or "Add a task: buy milk tomorrow 17:00 #home",
+                placeholder = list.id == "/today" and "Add a task for today" or "Add a task: buy milk tomorrow 17:00 #home",
                 font = style.font, size = 15,
                 color = style.on_surface, placeholder_color = style.on_variant, cursor_color = style.primary,
                 on_change = function(text) draft.value = text end, on_submit = add } },

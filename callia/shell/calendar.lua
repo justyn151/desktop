@@ -68,9 +68,10 @@ local function open_cal(key)
   show(false)
   apps.run("callia app cal " .. (key or day_key(os.time())))
 end
-local function open_todo()
+-- Tasks, at the task uid when there's one.
+local function open_todo(uid)
   show(false)
-  apps.run("callia app todo")
+  apps.run("callia app todo" .. (uid and (" '" .. uid:gsub("'", "'\\''") .. "'") or ""))
 end
 
 local function label(text, size, color, weight, extra)
@@ -206,7 +207,7 @@ local function entry(i, key, n)
     background = current and callia.alpha(i.color, 0.16) or style.clear,
     hovered = { background = callia.alpha(style.on_surface, 0.07) },
     animate = { background = style.soft },
-    on_click = function() if task then open_todo() else open_cal(key) end end,
+    on_click = function() if task then open_todo(i.uid) else open_cal(key) end end,
     task and Icon { "radio_button_unchecked", size = 18, color = i.color }
       or Box { width = 4, height = 32, radius = 2, background = i.color },
     Column { gap = 0, grow = 1,
@@ -245,7 +246,7 @@ end
 
 local function footer()
   return Row { gap = 8, justify = "end",
-    ui.button { "Tasks", kind = "text", icon = "checklist", id = "open:todo", on_click = open_todo },
+    ui.button { "Tasks", kind = "text", icon = "checklist", id = "open:todo", on_click = function() open_todo() end },
     ui.button { "Open calendar", kind = "tonal", icon = "calendar_month", id = "open:cal",
                 on_click = function() open_cal(picked.value) end } }
 end

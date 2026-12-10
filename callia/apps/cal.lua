@@ -1182,7 +1182,7 @@ local function sheet()
         ui.button { i.done and "Not done" or "Done", kind = "tonal", icon = i.done and "undo" or "check", id = "task:done",
                     on_click = function() tick_task(i) opened.value = nil end },
         ui.button { "Open in Tasks", kind = "text", icon = "open_in_new", id = "task:open",
-                    on_click = function() apps.run("callia app todo") end } } or false,
+                    on_click = function() apps.run("callia app todo '" .. i.uid:gsub("'", "'\\''") .. "'") end } } or false,
     }
   end
   local t = day_opened.value

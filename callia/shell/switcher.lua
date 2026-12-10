@@ -3,7 +3,8 @@
 -- title. livia's bindings send `callia msg switcher next` (Alt + Tab) and
 -- `previous` (Alt + Shift + Tab): the first opens it on the window used
 -- before this one, the rest move along. Letting go of Alt switches to the
--- one picked; Escape stays; a click picks one; Left and Right move too.
+-- one picked; Escape stays; a click picks one; Left and Right move too;
+-- Delete or q closes the picked window, as its × does.
 --
 -- Thumbnails come from the compositor (livia's toplevel capture); without
 -- them the cards show the app's icon.
@@ -204,6 +205,13 @@ return Layer {
     if key == "Return" or key == "KP_Enter" then commit() return true end
     if key == "Right" or (key == "Tab" and not mods.shift) then move(1) return true end
     if key == "Left" or key == "ISO_Left_Tab" or (key == "Tab" and mods.shift) then move(-1) return true end
+    -- Delete or q (Alt still held) closes the chosen window, as its × does.
+    if key == "Delete" or key == "q" then
+      local list = listed()
+      local w = list[chosen_index(#list)]
+      if w then close_window(w) end
+      return true
+    end
     return true
   end,
 
