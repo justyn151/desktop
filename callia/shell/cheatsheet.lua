@@ -5,6 +5,7 @@
 -- one, Escape to close.
 
 local ui = require "ui"
+local keys = require "keys"
 local modal = ui.motion("modal", { rise = -14 })
 
 local function config_home()
@@ -25,108 +26,9 @@ callia.on_message(function(what)
   if not open.value then query.value = "" end
 end)
 
--- What a spawned command does, for the ones the desktop ships.
-local commands = {
-  { "^callia msg launcher", "The launcher" }, { "^callia msg wallpapers", "Wallpapers" },
-  { "^callia msg desktop edit", "Edit the desktop" }, { "^callia msg clipboard", "What was copied" },
-  { "^callia msg switcher next", "Switch windows" }, { "^callia msg switcher previous", "Switch windows, backwards" },
-  { "^callia msg cheatsheet", "This sheet" }, { "^callia msg dashboard", "The dashboard" },
-  { "^deal", "A terminal" }, { "^files", "Files" }, { "^shot %-r", "A screenshot of a part" },
-  { "^shot", "A screenshot" }, { "set%-volume.*%+$", "Volume up" }, { "set%-volume.*%-$", "Volume down" },
-  { "set%-mute @DEFAULT_AUDIO_SINK@", "Mute" }, { "set%-mute @DEFAULT_AUDIO_SOURCE@", "Mute the microphone" },
-  { "playerctl play%-pause", "Play or pause" }, { "playerctl next", "Next track" },
-  { "playerctl previous", "Previous track" },
-}
-
-local actions = {
-  close = "Close the window", quit = "Leave the session", fullscreen = "Full screen", maximize = "Maximize",
-  minimize = "Minimize", restore = "Bring back the last minimized", ["always-on-top"] = "Always on top",
-  sticky = "On every workspace", ["toggle-mode"] = "Floating or tiling, the whole desktop",
-  ["toggle-floating"] = "Float the window over the tiles", ["toggle-split"] = "Split side by side or stacked",
-  ["toggle-gaps"] = "Gaps on or off",
-}
-
-local function describe(action)
-  local verb, rest = action:match("^(%S+)%s*(.*)$")
-  if verb == "spawn" then
-    for _, c in ipairs(commands) do if rest:find(c[1]) then return c[2], "apps" end end
-    return rest, "apps"
-  end
-  if actions[verb] then
-    local group = (verb == "toggle-mode" or verb == "toggle-floating" or verb == "toggle-split" or verb == "toggle-gaps")
-      and "arranging" or "windows"
-    return actions[verb], group
-  end
-  if verb == "focus" then return "Focus the window " .. rest, "moving" end
-  if verb == "swap" then return "Trade places, " .. rest, "moving" end
-  if verb == "snap" then
-    return rest == "up" and "Maximize" or rest == "down" and "Put it back" or ("Snap to the " .. rest .. " half"), "moving"
-  end
-  if verb == "view" then return "Workspace " .. rest, "workspaces" end
-  if verb == "tag" then return "Send the window to workspace " .. rest, "workspaces" end
-  if verb == "gaps" then return rest:sub(1, 1) == "-" and "Narrower gaps" or "Wider gaps", "arranging" end
-  if verb == "brightness" then return rest:sub(1, 1) == "-" and "Dimmer" or "Brighter", "hardware" end
-  return action, "windows"
-end
-
-local key_names = {
-  ["return"] = "Enter", space = "Space", minus = "−", equal = "=", slash = "/", tab = "Tab", escape = "Esc",
-  left = "←", right = "→", up = "↑", down = "↓", print = "Print", backspace = "⌫", delete = "Del",
-  xf86audioraisevolume = "Volume +", xf86audiolowervolume = "Volume −", xf86audiomute = "Mute",
-  xf86audiomicmute = "Mic mute", xf86monbrightnessup = "Brightness +", xf86monbrightnessdown = "Brightness −",
-  xf86audioplay = "Play", xf86audionext = "Next", xf86audioprev = "Previous",
-}
-local modifier_names = { mod = "Super", super = "Super", alt = "Alt", ctrl = "Ctrl", shift = "Shift" }
-
-local function caps(combo)
-  local list = {}
-  for part in combo:gmatch("[^+]+") do
-    local p = part:lower()
-    list[#list + 1] = modifier_names[p] or key_names[p] or (#p == 1 and p:upper()) or p
-  end
-  return list
-end
-
--- The bindings from the file, in its order, each { caps, text, group };
--- a run of view 1..9 (or tag 1..9) folds into one line.
-local function bindings()
-  local text = file.value or ""
-  local list, in_keys = {}, false
-  for line in text:gmatch("[^\n]*") do
-    local section = line:match("^%s*%[(.-)%]")
-    if section then in_keys = section == "keys"
-    elseif in_keys then
-      local combo, action = line:match("^%s*([^#=%s][^=]-)%s*=%s*(.-)%s*$")
-      if combo and action ~= "" then
-        local what, group = describe(action)
-        if combo:lower():match("^xf86") then group = "hardware" end -- The keys on the keyboard's top row.
-        local digit = combo:match("%+(%d)$")
-        local verb = action:match("^(%S+)")
-        local last = list[#list]
-        if digit and (verb == "view" or verb == "tag") and last and last.fold == verb .. combo:gsub("%d$", "") then
-          last.to = digit
-        else
-          list[#list + 1] = { caps = caps(combo), text = what, group = group, combo = combo,
-                              fold = digit and (verb .. combo:gsub("%d$", "")) or nil, from = digit }
-        end
-      end
-    end
-  end
-  -- A folded run: its last cap reads "1–9", its words without the number.
-  for _, b in ipairs(list) do
-    if b.to then
-      b.caps[#b.caps] = b.from .. "–" .. b.to
-      b.text = b.text:gsub("%d+$", "1 to 9")
-    end
-  end
-  return list
-end
-
-local groups = {
-  { "apps", "Apps and the shell", "apps" }, { "windows", "Windows", "select_window" },
-  { "moving", "Moving around", "open_with" }, { "arranging", "Arranging", "dashboard" },
-  { "workspaces", "Workspaces", "space_dashboard" }, { "hardware", "Hardware keys", "keyboard" },
-}
+-- The bindings, in words, as Settings' Keys page has them (lib/keys.lua).
+local groups = keys.groups
+local function bindings() return keys.folded(file.value or "") end
 
 local function keycap(text)
   return Box { height = 26, min_width = 26, padding = { 0, 8 }, radius = style.round(8), justify = "center",

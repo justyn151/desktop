@@ -253,7 +253,7 @@ local function menu_button(id, value, options, on_change, shown)
     __index = function(_, key) if key == "value" then return menu.value == id end end,
     __newindex = function(_, key, v) if key == "value" then menu.value = v and id or nil end end,
   })
-  local entries = { open = open, id = id .. ":menu", place = "below", width = 200 }
+  local entries = { open = open, id = id .. ":menu", place = "below", width = 200, max_height = 400 }
   for _, option in ipairs(options) do
     entries[#entries + 1] = { option[2], selected = option[1] == value, on_click = function() on_change(option[1]) end }
   end
@@ -1753,6 +1753,239 @@ function input_page()
   }
 end
 end
+-- Keys: livia.conf's [keys], listed and said in words as the cheatsheet
+-- says them (lib/keys.lua). A binding opens in the side sheet: its
+-- modifiers as chips, its key pressed or typed, and what it does. One
+-- that's already bound says so, and saving takes it over.
+local keys_page, keys_record
+do
+  local keys = require "keys"
+  -- The binding in the sheet: { was = combo or nil, mods = {}, key, verb, arg }.
+  local editing = state(nil)
+  local recording = state(false)
+
+  -- With Shift, xkb names the shifted symbol; livia.conf names the key.
+  local unshifted = {
+    exclam = "1", at = "2", numbersign = "3", dollar = "4", percent = "5", asciicircum = "6", ampersand = "7",
+    asterisk = "8", parenleft = "9", parenright = "0", underscore = "minus", plus = "equal", question = "slash",
+    colon = "semicolon", quotedbl = "apostrophe", less = "comma", greater = "period", braceleft = "bracketleft",
+    braceright = "bracketright", bar = "backslash", asciitilde = "grave", iso_left_tab = "tab",
+  }
+  local modifier_keys = { shift_l = true, shift_r = true, control_l = true, control_r = true, alt_l = true,
+                          alt_r = true, super_l = true, super_r = true, meta_l = true, meta_r = true,
+                          iso_level3_shift = true, caps_lock = true }
+
+  -- A key pressed while recording: true when it was taken.
+  function keys_record(key, mods)
+    if not recording.value or not editing.value then return false end
+    local name = key:lower()
+    if modifier_keys[name] then return true end
+    if name == "escape" and not (mods.ctrl or mods.alt or mods.super or mods.shift) then
+      recording.value = false
+      return true
+    end
+    name = unshifted[name] or name
+    local e = editing.value
+    editing.value = { was = e.was, verb = e.verb, arg = e.arg, key = name,
+                      mods = { mod = mods.super or nil, ctrl = mods.ctrl or nil, alt = mods.alt or nil,
+                               shift = mods.shift or nil } }
+    recording.value = false
+    return true
+  end
+
+  local function action_of(e)
+    local verb = e.verb or "spawn"
+    local kind
+    for _, v in ipairs(keys.verbs) do if v[1] == verb then kind = v[3] end end
+    if not kind then return verb end
+    local arg = tostring(e.arg or "")
+    if arg == "" then
+      arg = kind == "direction" and "left" or kind == "workspace" and "1" or kind == "step" and "+5" or ""
+    end
+    return verb .. " " .. arg
+  end
+
+  local function clash(e)
+    if not e.key then return nil end
+    local combo = keys.combo(e.mods, e.key)
+    for _, b in ipairs(keys.list(watched.livia.value)) do
+      if keys.same(b.combo, combo) and not (e.was and keys.same(b.combo, e.was)) then return b end
+    end
+  end
+
+  local function edit_binding(b)
+    if b then
+      local mods, key = keys.parse(b.combo)
+      local verb, arg = b.action:match("^(%S+)%s*(.*)$")
+      editing.value = { was = b.combo, mods = mods, key = key, verb = verb, arg = arg }
+    else
+      editing.value = { mods = { mod = true }, verb = "spawn", arg = "" }
+    end
+    recording.value = not b
+    picking.value = "binding"
+  end
+
+  local function save_binding()
+    local e = editing.value
+    if not e or not e.key then return end
+    local action = action_of(e)
+    if action:match("^spawn%s*$") then return end
+    local combo = keys.combo(e.mods, e.key)
+    local before = conf.read(paths.livia)
+    local changes = {}
+    local other = clash(e)
+    if other then changes[#changes + 1] = { other.combo, false } end
+    if e.was and e.was ~= combo then changes[#changes + 1] = { e.was, false } end
+    changes[#changes + 1] = { combo, action }
+    set("livia", "keys", changes)
+    picking.value = nil
+    editing.value = nil
+    toasts.show(table.concat(keys.caps(combo), "+") .. ": " .. (keys.describe(action)),
+                { icon = icons.keyboard, action = "Undo", on_action = function() conf.restore(paths.livia, before) end })
+  end
+
+  local function delete_binding()
+    local e = editing.value
+    if not e or not e.was then return end
+    local before = conf.read(paths.livia)
+    set("livia", "keys", e.was, nil)
+    picking.value = nil
+    editing.value = nil
+    toasts.show("Binding removed", { icon = "delete", action = "Undo",
+                                     on_action = function() conf.restore(paths.livia, before) end })
+  end
+
+  local function keycaps(caps, color)
+    local row = { gap = 4, align = "center" }
+    for i, c in ipairs(caps) do
+      if i > 1 then row[#row + 1] = ui.text("+", { size = 11, color = style.on_variant }) end
+      row[#row + 1] = Box { height = 26, min_width = 26, padding = { 0, 8 }, radius = style.round(8),
+                            justify = "center", align = "center", background = style.container_high,
+                            ui.text(c, { size = 12, weight = "semibold", color = color or style.on_surface }) }
+    end
+    return Row(row)
+  end
+
+  sheets.binding = function()
+    local e = editing.value
+    if not e then return { title = "Binding" } end
+    local verb_kind
+    for _, v in ipairs(keys.verbs) do if v[1] == e.verb then verb_kind = v[3] end end
+    local function change(field, value)
+      local n = { was = e.was, mods = e.mods, key = e.key, verb = e.verb, arg = e.arg }
+      n[field] = value
+      editing.value = n
+    end
+    local mod_chips = { gap = 6 }
+    for _, m in ipairs(keys.modifiers) do
+      mod_chips[#mod_chips + 1] = ui.chip { keys.cap(m), id = "binding-mod:" .. m, selected = e.mods[m] == true,
+        on_click = function()
+          local mods = {}
+          for k, v in pairs(e.mods) do mods[k] = v end
+          mods[m] = not mods[m] or nil
+          change("mods", mods)
+        end }
+    end
+    local verb_options = {}
+    for _, v in ipairs(keys.verbs) do verb_options[#verb_options + 1] = { v[1], v[2] } end
+    local verb_words = e.verb
+    for _, v in ipairs(keys.verbs) do if v[1] == e.verb then verb_words = v[2] end end
+    local argument
+    if verb_kind == "command" then
+      argument = ui.field { id = "binding-command", width = sheet_width() - 36, value = e.arg or "",
+                            placeholder = "A command, as in a terminal", on_change = function(t) change("arg", t) end }
+    elseif verb_kind == "direction" then
+      argument = ui.segmented { id = "binding-direction", value = e.arg ~= "" and e.arg or "left",
+        options = { { "left", "←" }, { "down", "↓" }, { "up", "↑" }, { "right", "→" } },
+        on_change = function(v) change("arg", v) end }
+    elseif verb_kind == "workspace" then
+      argument = ui.stepper { id = "binding-workspace", value = tonumber(e.arg) or 1, min = 1, max = 9,
+                              on_change = function(v) change("arg", tostring(v)) end }
+    elseif verb_kind == "step" then
+      argument = ui.segmented { id = "binding-step", value = e.arg ~= "" and e.arg or "+5",
+        options = e.verb == "gaps" and { { "+2", "Wider" }, { "-2", "Narrower" } } or { { "+5", "Up" }, { "-5", "Down" } },
+        on_change = function(v) change("arg", v) end }
+    end
+    local other = clash(e)
+    local combo_caps = e.key and keys.caps(keys.combo(e.mods, e.key)) or nil
+    local ready = e.key and not action_of(e):match("^spawn%s*$")
+    return {
+      title = e.was and "Change the binding" or "A new binding",
+      subtitle = e.was and table.concat(keys.caps(e.was), " + ") or "",
+      ui.text("Keys", { size = 13, weight = "semibold", color = style.primary }),
+      Row(mod_chips),
+      Row {
+        id = "binding-record", height = 56, padding = { 0, 16 }, gap = 12, align = "center", radius = style.round(16),
+        cursor = "pointer", self = "stretch",
+        background = recording.value and style.primary_container or style.container_high,
+        animate = { background = style.soft },
+        on_click = function() recording.value = not recording.value end,
+        Icon { recording.value and "radio_button_checked" or "keyboard", size = 20,
+               color = recording.value and style.on_primary_container or style.on_variant },
+        recording.value and ui.text("Press the keys", { size = 14, grow = 1, color = style.on_primary_container })
+          or (combo_caps and Row { grow = 1, keycaps(combo_caps) }
+              or ui.text("Click, then press the keys", { size = 14, grow = 1, color = style.on_variant })),
+      },
+      ui.field { id = "binding-key", width = sheet_width() - 36, value = e.key or "",
+                 placeholder = "Or type the key's name: q, return, xf86audiomute",
+                 on_change = function(t) change("key", t:lower():gsub("%s", "") ~= "" and t:lower():gsub("%s", "") or nil) end },
+      ui.text("A Super binding that's already taken goes to livia first: change its modifiers here instead.",
+              { size = 12, color = style.on_variant, wrap = true }),
+      ui.text("Does", { size = 13, weight = "semibold", color = style.primary }),
+      Row { menu_button("binding-verb", e.verb, verb_options, function(v) change("verb", v) change("arg", "") end, verb_words) },
+      argument,
+      other and Row { gap = 8, align = "center", padding = { 8, 12 }, radius = style.round(12),
+                      background = style.tertiary_container,
+        Icon { icons.warning, size = 18, color = style.on_tertiary_container },
+        ui.text(table.concat(combo_caps, "+") .. " is taken: " .. other.text .. ". Saving takes it over.",
+                { size = 12, grow = 1, wrap = true, color = style.on_tertiary_container }) } or nil,
+      Spacer {},
+      Row { gap = 8, align = "center",
+        e.was and ui.button { "Remove", kind = "text", icon = "delete", on_click = delete_binding } or nil,
+        Spacer {},
+        ui.button { "Cancel", kind = "text", on_click = function() picking.value = nil editing.value = nil end },
+        ui.button { "Save", kind = "filled", disabled = not ready, on_click = save_binding } },
+    }
+  end
+
+  function keys_page()
+    index_add("Key bindings", "keys-add", "Shortcuts: what each key does")
+    index_add("Add a binding", "keys-add", "A new shortcut")
+    return {
+      plain_section { "Shortcuts", icon = "keyboard_command_key",
+        ui.row { id = "keys-add", title = "Add a binding", leading = "add",
+                 subtitle = "Super + / shows them all, anywhere",
+                 on_click = function() edit_binding(nil) end,
+                 trailing = Icon { icons.chevron, size = 18, color = style.on_variant } } },
+      function()
+        local by_group = {}
+        for _, b in ipairs(keys.list(watched.livia.value)) do
+          by_group[b.group] = by_group[b.group] or {}
+          table.insert(by_group[b.group], b)
+        end
+        local column = { gap = 22, align = "stretch" }
+        for _, g in ipairs(keys.groups) do
+          local list = by_group[g[1]]
+          if list then
+            local section = { g[2], icon = g[3], id = "keys:" .. g[1] }
+            for _, b in ipairs(list) do
+              local editing_this = editing.value and editing.value.was == b.combo
+              section[#section + 1] = ui.row {
+                id = "key:" .. b.combo, title = b.text, selected = editing_this,
+                subtitle = b.action:match("^spawn ") and b.text ~= b.action:gsub("^spawn ", "") and b.action:gsub("^spawn ", "") or nil,
+                on_click = function() edit_binding(b) end,
+                trailing = keycaps(b.caps),
+              }
+            end
+            column[#column + 1] = plain_section(section)
+          end
+        end
+        return Column(column)
+      end,
+    }
+  end
+end
+
 local displays_page
 do
 
@@ -2829,6 +3062,7 @@ local pages = {
   { "windows", "Windows", icons.windows, windows },
   { "displays", "Displays", "monitor", displays_page },
   { "input", "Input", icons.keyboard, input_page },
+  { "keys", "Keys", "keyboard_command_key", keys_page },
   { "screenshots", "Screenshots", icons.screenshots, screenshots },
   { "devices", "Devices", icons.devices, devices },
   { "login", "Login screen", icons.login, login_page },
@@ -2959,13 +3193,20 @@ return Window {
   size = { 880, 660 },
   min_size = { 680, 460 },
   -- Tab and Shift+Tab move through the controls; Return or Space clicks.
-  on_key = ui.keys { ["ctrl+q"] = callia.quit, ["ctrl+w"] = callia.quit,
+  on_key = (function()
+    local shortcuts = ui.keys { ["ctrl+q"] = callia.quit, ["ctrl+w"] = callia.quit,
                      ["ctrl+f"] = function() callia.focus("search:input") end,
                      ["Escape"] = function()
                        if picking.value then picking.value = nil
                        elseif query.value ~= "" then query.value = ""
                        else return false end
-                     end },
+                     end }
+    -- A binding being recorded takes the keys first.
+    return function(key, mods, text)
+      if keys_record(key, mods) then return true end
+      return shortcuts(key, mods, text)
+    end
+  end)(),
 
   Box { self = "stretch",
   Row {
@@ -3036,10 +3277,9 @@ return Window {
       local key = picking.value
       local width = sheet_width()
       local body = key and (sheets[key] or font_sheet)(key)
-      return Box {
-        id = "sheet-slot", width = key and width + 12 or 0, self = "stretch", clip = true, justify = "end",
-        animate = { width = style.slide },
-        body and Column {
+      local column
+      if body then
+        column = {
           id = "sheet:" .. key, width = width, self = "stretch", padding = { 16, 16, 16, 20 }, gap = 12,
           align = "stretch", radius = style.round(24), background = style.container_low,
           enter = { opacity = 0, translate_x = 24 }, exit = { opacity = 0 },
@@ -3047,12 +3287,20 @@ return Window {
           Row { align = "center", gap = 8,
                 Column { grow = 1, width = 0, gap = 2, align = "start",
                          ui.text(body.title, { size = 20, weight = "bold", round = 100 }),
-                         body.subtitle ~= "" and ui.text(body.subtitle, { size = 13, color = style.on_variant }) or nil },
+                         (body.subtitle or "") ~= "" and ui.text(body.subtitle, { size = 13, color = style.on_variant }) or nil },
                 ui.icon_button { "close", id = "sheet:close", on_click = function() picking.value = nil end } },
-          body[1],
-          body[2],
-          body[3],
-        } or nil,
+        }
+        -- Every part the sheet has, the ones it left out (nil) skipped.
+        local last = 0
+        for k in pairs(body) do if math.type(k) == "integer" and k > last then last = k end end
+        for i = 1, last do
+          if body[i] then column[#column + 1] = body[i] end
+        end
+      end
+      return Box {
+        id = "sheet-slot", width = key and width + 12 or 0, self = "stretch", clip = true, justify = "end",
+        animate = { width = style.slide },
+        column and Column(column) or nil,
       }
     end,
   },

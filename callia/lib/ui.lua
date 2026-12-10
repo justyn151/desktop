@@ -1,7 +1,7 @@
 -- Shared widgets in the shared look: local ui = require "ui".
 --
 --   ui.text(text, { size, color, weight, ... })     a label in style.font
---   ui.button { "Save", kind, size, icon, on_click, id }   kind: filled, tonal (default), outlined, text, danger
+--   ui.button { "Save", kind, size, icon, on_click, id, disabled }   kind: filled, tonal (default), outlined, text, danger
 --   ui.icon_button { icon, kind, selected, on_click, id, size, width }
 --   ui.fab { icon, label, extended, on_click, id, size }   unfolds its label on hover
 --   ui.chip { "Label", kind, selected, icon, count, on_click, on_remove, id }   kind: filter, assist, input
@@ -15,7 +15,7 @@
 --   ui.search { value, placeholder, on_change, on_submit, leading, trailing, width, id }   a pill to search in
 --   ui.tooltip { "Text", widget, place, delay, id }   the text over the widget once the pointer rests on it
 --   ui.tip(text, { key, place, delay })             a tooltip's parts for a widget of your own: on_hover, popup, hide
---   ui.menu { open = state, place, width, { "Item", icon, on_click, trailing, danger, selected, disabled }, "-", ... }
+--   ui.menu { open = state, place, width, max_height, { "Item", icon, on_click, trailing, danger, selected, disabled }, "-", ... }
 --   ui.scrim { on_click }                            the screen dimmed behind a modal panel
 --   ui.date_picker { value = { year, month, day }, on_change, first_weekday, id }
 --   ui.time_picker { value = { hour, minute }, on_change, twelve, step, id }
@@ -211,12 +211,13 @@ function ui.button(t)
                                             t.icon and (large and 20 or 12) or (large and 28 or 18) },
     gap = large and 10 or 6,
     radius = style.round(height / 2), justify = "center", align = "center", grow = t.grow, self = t.self,
-    background = kind.background, cursor = "pointer",
+    background = kind.background, cursor = t.disabled and "not-allowed" or "pointer",
+    opacity = t.disabled and 0.38 or 1,
     border = kind.border and 1 or 0, border_color = kind.border,
-    hovered = { background = kind.hovered },
-    pressed = style.squeeze(height / 2, 0.97),
-    animate = { background = style.soft, scale = style.quick, radius = style.quick },
-    on_click = t.on_click,
+    hovered = not t.disabled and { background = kind.hovered } or nil,
+    pressed = not t.disabled and style.squeeze(height / 2, 0.97) or nil,
+    animate = { background = style.soft, scale = style.quick, radius = style.quick, opacity = style.soft },
+    on_click = not t.disabled and t.on_click or nil,
     t.icon and Icon { t.icon, size = large and 22 or 16, weight = 600, fill = t.fill or 0, color = kind.text } or nil,
     ui.text(t[1], { size = large and 16 or 13, color = kind.text, weight = "semibold" }),
   }
@@ -949,7 +950,11 @@ function ui.menu(t)
                 or { opacity = 0 },
       exit = { opacity = 0, scale = 0.94 },
       animate = { opacity = ease { duration = 0.14, curve = "out" }, scale = style.quick, translate_y = style.quick },
-      rows,
+      -- Past max_height, the rows scroll.
+      t.max_height and #rows * 46 > t.max_height
+        and Scroll { id = (t.id or "menu") .. ":scroll", height = t.max_height, fade = style.edge_fade,
+                     Column { gap = 2, align = "stretch", rows } }
+        or rows,
     }
   end
 end
