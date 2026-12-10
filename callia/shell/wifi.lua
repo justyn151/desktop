@@ -131,13 +131,7 @@ local function spinner(size)
 end
 
 local function empty(text, icon, extra)
-  return Column {
-    id = "empty", padding = { 24, 0 }, gap = 10, align = "center",
-    enter = { opacity = 0 },
-    icon and Icon { icon, size = 30, color = on_variant } or spinner(28),
-    label(text, 14, on_variant),
-    extra or false,
-  }
+  return ui.empty { compact = true, title = text, icon = icon, leading = not icon and spinner(28) or nil, action = extra }
 end
 
 local function signal_icon(n)

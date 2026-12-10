@@ -143,12 +143,7 @@ local function row(t)
 end
 
 local function empty(text, icon)
-  return Column {
-    id = "empty", padding = { 28, 0 }, gap = 8, align = "center",
-    enter = { opacity = 0 },
-    Icon { icon, size = 28, color = on_variant },
-    label(text, 14, on_variant),
-  }
+  return ui.empty { compact = true, title = text, icon = icon }
 end
 
 -- Output and Input

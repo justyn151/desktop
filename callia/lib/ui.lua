@@ -31,7 +31,7 @@
 --   ui.indicator(name, radius, color)                a selection indicator that travels between a group's items
 --   ui.card { kind, on_click, padding, gap, ...children }    kind: filled, elevated, outlined
 --   ui.stat { value, unit, label, icon, progress, kind }     a big number in a tile
---   ui.empty { icon, title, text, action }           what shows where there's nothing
+--   ui.empty { icon, title, text, action, compact } what shows where there's nothing
 --   ui.pane { title, subtitle, icon, shape, trailing, width, trailing_width, ...children }   a page's main control on a slab, its header saying the value
 --   ui.columns(n, width, min, gap)                   columns for n cells of at least min, balanced over the rows
 --   ui.cells(n, width, min, max, gap)                those columns and each cell's width, no wider than max
@@ -1530,6 +1530,19 @@ function ui.cells(n, width, min, max, gap)
 end
 
 function ui.empty(t)
+  if t.compact then
+    -- In a panel: the icon plain (or t.leading, such as a spinner), one
+    -- size for every panel's.
+    return Column {
+      id = t.id or "empty", gap = 8, padding = { 28, 16 }, align = "center", self = "stretch", grow = t.grow,
+      enter = { opacity = 0 },
+      t.leading or Icon { t.icon or "inbox", size = 32, color = style.on_variant },
+      ui.text(t.title, { size = 14, weight = t.text and "semibold" or nil, color = t.text and style.on_surface or style.on_variant }),
+      t.text and ui.text(t.text, { size = 12, color = style.on_variant, wrap = true, max_width = t.max_width or 280,
+                                   align = "center" }) or false,
+      t.action or false,
+    }
+  end
   return Column {
     id = t.id, gap = 10, padding = { 28, 16 }, align = "center", self = "stretch", grow = t.grow, justify = "center",
     Box { width = 72, height = 72, radius = 36, justify = "center", align = "center", shape = t.shape or "cookie9",

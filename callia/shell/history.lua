@@ -357,13 +357,7 @@ local function body()
     list[#list + 1] = #items == 1 and entry(items[1]) or group(app, items)
   end
   if #list == 0 then
-    return Column {
-      id = "empty", padding = { 28, 0 }, gap = 8, align = "center",
-      enter = { opacity = 0 },
-      Icon { icons.bell_check, size = 34, color = on_variant },
-      label("No notifications", 14, on_surface, "semibold"),
-      label("New ones show up here", 12, on_variant),
-    }
+    return ui.empty { compact = true, icon = icons.bell_check, title = "No notifications", text = "New ones show up here" }
   end
   return Scroll { id = "list", max_height = 560, fade = style.edge_fade, List { gap = 8, list } }
 end

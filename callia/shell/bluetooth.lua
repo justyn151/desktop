@@ -149,13 +149,7 @@ local function section(text, extra)
 end
 
 local function empty(text, icon, extra)
-  return Column {
-    id = "empty", padding = { 24, 0 }, gap = 10, align = "center",
-    enter = { opacity = 0 },
-    Icon { icon, size = 30, color = on_variant },
-    label(text, 14, on_variant),
-    extra or false,
-  }
+  return ui.empty { compact = true, title = text, icon = icon, action = extra }
 end
 
 -- The question from the pairing agent.

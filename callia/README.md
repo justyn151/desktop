@@ -1038,7 +1038,7 @@ component and app again. callia ships `ui`, widgets in the shared look:
 | `ui.pair(row, row)` | In a `ui.section`, two short rows side by side, each in its own segment with half the width |
 | `ui.card { kind, on_click, padding, gap, width, ... }` | A card holding its children: `kind` `"filled"` (default), `"elevated"` or `"outlined"`; `on_click` makes the whole card a button |
 | `ui.stat { value, unit, label, icon, progress, wavy, kind, grow }` | A tile with a big number, its unit and a label, and a progress line for `progress` (0 to 1); `kind` the surface (`secondary_container`) |
-| `ui.empty { icon, title, text, action, shape }` | What shows where there's nothing: an icon in a soft shape, a title, a line, an action |
+| `ui.empty { icon, title, text, action, shape, compact, leading }` | What shows where there's nothing: an icon in a soft shape, a title, a line, an action. `compact` for a panel's: the icon plain (or `leading`, a widget such as a spinner), smaller |
 | `ui.rail { items = { { value, icon, "Label", badge } }, value, on_change, top }` | Material's navigation rail: each item an icon in a pill over its label; `top` (a FAB) over them |
 | `ui.nav_bar { items, value, on_change }` | The rail's items in a row along a narrow window's foot |
 | `ui.sheet { title, side, width, on_close, ... }` | A side panel (`"right"` or `"left"`) over a scrim, sliding in and out; put it in a full-screen Layer while it's open |

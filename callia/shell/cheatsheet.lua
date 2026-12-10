@@ -113,7 +113,7 @@ return Layer {
     on_click = function() open.value = false end, cursor = "default",
     Column {
       id = "card", on_click = function() end, cursor = "default",
-      width = width, max_height = 760, padding = 12, gap = 12, radius = style.round(32),
+      width = width, max_height = 760, padding = 12, gap = 12, radius = style.round(28),
       background = style.panel, shadow = style.shadow_high, clip = true,
       enter = modal.enter, exit = modal.exit, animate = modal.animate,
       Row {

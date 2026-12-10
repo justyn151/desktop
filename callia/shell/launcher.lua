@@ -701,7 +701,7 @@ return Layer {
       id = "card",
       on_click = function() end, -- Clicks on the card stay on it.
       cursor = "default",
-      width = width, padding = 12, gap = 8, radius = style.round(32),
+      width = width, padding = 12, gap = 8, radius = style.round(28),
       background = style.fill("launcher", style.surface),
       shadow = style.shadow_high,
       clip = true,

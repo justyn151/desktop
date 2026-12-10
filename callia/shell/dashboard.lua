@@ -724,7 +724,7 @@ return Layer {
       bottom = function() return place.corner().bottom ~= nil end,
     }, {
       id = "card",
-      width = width, padding = pad, gap = 10, radius = style.round(32),
+      width = width, padding = pad, gap = 10, radius = style.round(28),
       align = "start", -- While it's narrower than its content, the content's corner shows.
       -- The surface, its top tinted with the primary, so the panel has light.
       background = style.panel,
