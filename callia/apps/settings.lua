@@ -2756,6 +2756,58 @@ done]]
   end
 end
 
+-- Idle: livia.conf's [idle], minutes without input before livia dims the
+-- screens, locks, turns them off and suspends. livia applies them on save.
+local idle_page
+do
+  local times = { { "0", "Never" }, { "1", "1 minute" }, { "2", "2 minutes" }, { "5", "5 minutes" },
+                  { "10", "10 minutes" }, { "15", "15 minutes" }, { "30", "30 minutes" }, { "60", "1 hour" },
+                  { "120", "2 hours" } }
+
+  local function shown(v)
+    for _, t in ipairs(times) do if t[1] == v then return t[2] end end
+    return v .. " minutes"
+  end
+
+  local function time_row(key, title, icon, subtitle, disabled)
+    index_add(title, "idle:" .. key, subtitle)
+    return function()
+      local v = tostring(get("livia", "idle", key, 0))
+      local off = disabled and disabled()
+      return ui.row {
+        id = "idle:" .. key, title = title, leading = icon, selected = flashed("idle:" .. key),
+        subtitle = off or subtitle,
+        trailing = not off and menu_button("idle:" .. key, v, times,
+                                           function(x) set("livia", "idle", key, x) end, shown(v)) or nil,
+      }
+    end
+  end
+
+  local function no_locker()
+    if (get("livia", "idle", "lock_command", "") or "") == "" then return "Set what locks, below, first" end
+  end
+
+  function idle_page()
+    return {
+      ui.section { "When you're away", icon = "bedtime",
+        time_row("dim_after", "Dim the screens", "brightness_low", "Half dark; any input brings them back"),
+        time_row("lock_after", "Lock", "lock", "Runs what locks", no_locker),
+        time_row("screen_off_after", "Turn the screens off", "desktop_access_disabled", "The windows stay where they are"),
+        time_row("suspend_after", "Suspend", "bedtime", "Sleep; locks first when there's something that locks"),
+      },
+      ui.section { "Locking", icon = "lock",
+        field_row { id = "idle:lock_command", title = "What locks", icon = "terminal",
+                    subtitle = "A command for ext-session-lock, such as swaylock; empty, none",
+                    placeholder = "swaylock -f", width = 220,
+                    value = function() return get("livia", "idle", "lock_command", "") or "" end,
+                    set = function(v) set("livia", "idle", "lock_command", v) end },
+        ui.row { id = "idle:inhibit", title = "A video playing holds these off", leading = "smart_display",
+                 subtitle = "Any app that asks to keep the screen on, while its window is shown" },
+      },
+    }
+  end
+end
+
 local displays_page
 do
 
@@ -3837,6 +3889,7 @@ local pages = {
   { "rules", "Window rules", "rule", rules_page },
   { "sound", "Sound", icons.sound, sound_page },
   { "date", "Date and time", "schedule", date_page },
+  { "idle", "Idle", "bedtime", idle_page },
   { "defaults", "Default apps", "apps", default_apps_page },
   { "screenshots", "Screenshots", icons.screenshots, screenshots },
   { "devices", "Devices", icons.devices, devices },
@@ -3952,8 +4005,14 @@ local function search_field()
 end
 
 -- The file a page's settings are in, for the header's Config file.
-local files_of = { windows = paths.livia, input = paths.livia, displays = paths.livia, keys = paths.livia, rules = paths.livia, screenshots = paths.shot, login = login.conf }
-local function page_file(id) return files_of[id] or paths.callia end
+local files_of = { windows = paths.livia, input = paths.livia, displays = paths.livia, keys = paths.livia, rules = paths.livia,
+                   idle = paths.livia, screenshots = paths.shot, login = login.conf,
+                   defaults = (os.getenv("XDG_CONFIG_HOME") or (os.getenv("HOME") .. "/.config")) .. "/mimeapps.list",
+                   sound = false } -- Sound is the sound server's, no file.
+local function page_file(id)
+  if files_of[id] == false then return nil end
+  return files_of[id] or paths.callia
+end
 
 local title_of, icon_of = {}, {}
 for _, page in ipairs(pages) do title_of[page[1]], icon_of[page[1]] = page[2], page[3] end
@@ -4036,7 +4095,7 @@ return Window {
               Spacer {},
               search_field(),
               ui.toolbar {
-                page_width() >= 640
+                not page_file(id) and Spacer { width = 0 } or page_width() >= 640
                   and ui.button { "Config file", icon = icons.file, kind = "text", size = "small",
                                   on_click = function() exec.run("xdg-open " .. quote(page_file(id))) end }
                   or ui.icon_button { icons.file, id = "header:file", size = 32,

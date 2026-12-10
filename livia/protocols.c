@@ -1,5 +1,6 @@
-/* The desktop's protocols beyond windows: what shot, clip, callia, lock's
-   idle daemon, wlr-randr and the portals talk to. Most are one call; the
+/* The desktop's protocols beyond windows: what shot, clip, callia, an
+   idle daemon, wlr-randr and the portals talk to; and [idle], livia's own
+   dimming, locking, screens off and suspend. Most are one call; the
    scene does the work for viewporter, presentation time, fractional scale,
    gamma and DRM syncobj. The rest: output configuration and power, idle
    inhibit, cursor shapes and activation. */
@@ -8,6 +9,8 @@
 
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
+#include <wlr/util/log.h>
 #include <wlr/backend.h>
 #include <wlr/backend/wayland.h>
 #include <wlr/render/wlr_renderer.h>
@@ -46,7 +49,135 @@ static struct {
     struct wlr_cursor_shape_manager_v1 *cursor_shape;
     struct wlr_xdg_activation_v1 *activation;
     struct wl_listener new_inhibitor, apply, test, set_power, set_shape, activate;
+    /* [idle]: the last input (monotonic seconds), the timer for the next
+       stage, how far it has gone, the dimming cover. */
+    double last_input;
+    bool inhibited;
+    struct wl_event_source *idle_timer;
+    int stage; /* 0 none; 1 dimmed, 2 locked, 3 screens off, 4 suspended: the last done. */
+    struct wlr_scene_rect *dim;
 } p;
+
+static double now_seconds(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return t.tv_sec + t.tv_nsec / 1e9;
+}
+
+static void output_power(struct wlr_output *output, bool on)
+{
+    struct wlr_output_state state;
+    wlr_output_state_init(&state);
+    wlr_output_state_set_enabled(&state, on);
+    if (on && !output->current_mode)
+        wlr_output_state_set_mode(&state, wlr_output_preferred_mode(output));
+    wlr_output_commit_state(output, &state);
+    wlr_output_state_finish(&state);
+}
+
+/* [idle]'s stages, each at its time since the last input: dim (a cover at
+   half black over everything), lock (lock_command, when not locked), the
+   screens off, suspend (logind, locking first when there's a lock command).
+   An inhibitor on a window shown (a video playing) holds them off. */
+static void idle_arm(void);
+
+static void idle_wake(void)
+{
+    if (p.dim) {
+        wlr_scene_node_destroy(&p.dim->node);
+        p.dim = NULL;
+    }
+    struct output *output;
+    wl_list_for_each(output, &livia.outputs, link) {
+        if (output->idle_off) {
+            output->idle_off = false;
+            output_power(output->wlr_output, true);
+        }
+    }
+    p.stage = 0;
+}
+
+static void idle_do(int stage)
+{
+    const struct config *c = &livia.config;
+    if (stage == 1) {
+        struct wlr_box all;
+        wlr_output_layout_get_box(livia.layout, NULL, &all);
+        static const float half_black[4] = {0, 0, 0, 0.5f};
+        if (!p.dim && (p.dim = wlr_scene_rect_create(livia.layers[LAYER_LOCK], all.width, all.height, half_black))) {
+            wlr_scene_node_set_position(&p.dim->node, all.x, all.y);
+            wlr_scene_node_raise_to_top(&p.dim->node);
+        }
+    } else if (stage == 2 || (stage == 4 && c->lock_command)) {
+        if (c->lock_command && !livia.locked)
+            spawn(c->lock_command);
+    }
+    if (stage == 3) {
+        struct output *output;
+        wl_list_for_each(output, &livia.outputs, link) {
+            if (output->wlr_output->enabled) {
+                output->idle_off = true;
+                output_power(output->wlr_output, false);
+            }
+        }
+    } else if (stage == 4) {
+        spawn("systemctl suspend");
+    }
+}
+
+static int idle_times(int stage)
+{
+    const struct config *c = &livia.config;
+    return stage == 1 ? c->idle_dim : stage == 2 ? (c->lock_command ? c->idle_lock : 0)
+         : stage == 3 ? c->idle_off : c->idle_suspend;
+}
+
+static int idle_timer(void *data)
+{
+    if (p.inhibited) {
+        p.last_input = now_seconds();
+        return 0; /* Armed again when the inhibitor goes. */
+    }
+    double idle = now_seconds() - p.last_input;
+    for (int stage = p.stage + 1; stage <= 4; ++stage) {
+        int after = idle_times(stage);
+        if (after > 0 && idle + 0.5 >= after) {
+            wlr_log(WLR_DEBUG, "livia: idle %.0f s: %s", idle,
+                    (const char *[]){"", "dim", "lock", "screens off", "suspend"}[stage]);
+            idle_do(stage);
+            p.stage = stage;
+        }
+    }
+    idle_arm();
+    return 0;
+}
+
+/* The timer for the next stage not done yet, from the last input. */
+static void idle_arm(void)
+{
+    if (!p.idle_timer)
+        return;
+    double next = 0;
+    for (int stage = p.stage + 1; stage <= 4; ++stage) {
+        int after = idle_times(stage);
+        if (after > 0 && (next == 0 || after < next))
+            next = after;
+    }
+    if (next == 0 || p.inhibited) {
+        wl_event_source_timer_update(p.idle_timer, 0);
+        return;
+    }
+    double wait = next - (now_seconds() - p.last_input);
+    wl_event_source_timer_update(p.idle_timer, wait < 0.05 ? 50 : (int)(wait * 1000) + 1);
+}
+
+/* Saved: the new times from now. */
+void protocols_idle_configure(void)
+{
+    if (!p.stage)
+        idle_arm();
+}
 
 /* Idle: input is activity; a visible surface's inhibitor (a video playing)
    keeps the screen on. */
@@ -55,6 +186,13 @@ void protocols_activity(void)
 {
     if (p.idle)
         wlr_idle_notifier_v1_notify_activity(p.idle, livia.seat);
+    p.last_input = now_seconds();
+    /* The timer isn't moved at each input: when it fires it measures from
+       the last one and waits the rest. */
+    if (p.stage) {
+        idle_wake();
+        idle_arm();
+    }
 }
 
 struct inhibitor {
@@ -73,6 +211,11 @@ static void idle_check(struct wlr_idle_inhibitor_v1 *leaving)
         }
     }
     wlr_idle_notifier_v1_set_inhibited(p.idle, inhibited);
+    if (inhibited != p.inhibited) {
+        p.inhibited = inhibited;
+        p.last_input = now_seconds();
+        idle_arm();
+    }
 }
 
 /* After what's shown changed: tags, minimize, map. */
@@ -198,14 +341,7 @@ static void outputs_test(struct wl_listener *listener, void *data)
 static void set_power(struct wl_listener *listener, void *data)
 {
     struct wlr_output_power_v1_set_mode_event *event = data;
-    struct wlr_output_state state;
-    wlr_output_state_init(&state);
-    bool on = event->mode == ZWLR_OUTPUT_POWER_V1_MODE_ON;
-    wlr_output_state_set_enabled(&state, on);
-    if (on && !event->output->current_mode)
-        wlr_output_state_set_mode(&state, wlr_output_preferred_mode(event->output));
-    wlr_output_commit_state(event->output, &state);
-    wlr_output_state_finish(&state);
+    output_power(event->output, event->mode == ZWLR_OUTPUT_POWER_V1_MODE_ON);
 }
 
 /* A cursor shape asked for by the client the pointer is over. */
@@ -252,6 +388,9 @@ void protocols_setup(void)
     }
 
     p.idle = wlr_idle_notifier_v1_create(display);
+    p.last_input = now_seconds();
+    if ((p.idle_timer = wl_event_loop_add_timer(livia.loop, idle_timer, NULL)))
+        idle_arm();
     p.inhibit = wlr_idle_inhibit_v1_create(display);
     if (p.inhibit)
         LISTEN(&p.inhibit->events.new_inhibitor, &p.new_inhibitor, new_inhibitor);
@@ -281,5 +420,7 @@ void protocols_finish(void)
         wl_list_remove(&p.set_shape.link);
     if (p.activation)
         wl_list_remove(&p.activate.link);
+    if (p.idle_timer)
+        wl_event_source_remove(p.idle_timer);
     memset(&p, 0, sizeof p);
 }

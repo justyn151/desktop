@@ -107,6 +107,9 @@ struct config {
     struct monitor_rule *monitors;
     size_t monitor_count;
     struct input_config input;
+    /* [idle]: seconds without input (and no inhibitor) before each; 0, never. */
+    int idle_dim, idle_lock, idle_off, idle_suspend;
+    char *lock_command; /* [idle] lock_command: what locks; NULL, nothing. */
 };
 
 /* Stacking, bottom to top. */
@@ -214,6 +217,7 @@ struct output {
     struct wl_list layers; /* Its layer surfaces, layer.c's. */
     struct wlr_box usable; /* What their exclusive zones leave for windows. */
     bool positioned; /* At a [monitor] position, not placed automatically. */
+    bool idle_off; /* Turned off by [idle] screen_off_after; on again at the next input. */
     struct wl_listener frame, request_state, destroy;
 };
 
@@ -424,6 +428,7 @@ void protocols_setup(void);
 void protocols_finish(void);
 void protocols_activity(void);
 void protocols_idle_check(void);
+void protocols_idle_configure(void);
 void protocols_outputs_changed(void);
 
 /* workspaces.c: the tags as workspaces, for callia (dwl-ipc-unstable-v2)
