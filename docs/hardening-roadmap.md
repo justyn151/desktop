@@ -22,6 +22,10 @@ Settings (`callia/apps/settings.lua`) covers appearance, animations, bar, worksp
 - [ ] **Window rules** (`[rule]`): app id / title → floating, always on top, workspace, size; "Add a rule for this window" from a window's menu.
 - [ ] **Windows** (`[mode]`, `title_bar_height`, `border_width`): default layout, title bars, border width, where not already under Appearance.
 - [ ] **Missing outright, in neither place:** idle (dim, lock, screen off, suspend after), night light / colour temperature, date and time (timezone, 24-hour, first day of week; cal and the bar's clock read the same), default apps (browser, terminal, files, image viewer), sound devices (output/input default, per-app; mixer has the controls, Settings has no page).
+- [ ] **Dock gets its own page.** Its settings sit in a section of the bar's page today (`callia/apps/settings.lua:822`); it gets a page in the sidebar like the bar's, with a live preview.
+- [ ] **Hover cards are hard to find** (2026-12-10): the switch exists (`hover_cards`, `settings.lua:901`) but is buried under the bar's Colours section; it moves to a "Behaviour" section on the bar's page, and becomes per module (clock, battery, network, volume, media) instead of one switch for all.
+- [ ] **What a click on each bar module opens is the user's choice** (2026-12-10): today Wi-Fi, Bluetooth and volume open the dashboard. Per module in Settings, a choice of: its own panel (Wi-Fi menu, Bluetooth menu, mixer), the dashboard, or nothing; plus what right-click and scroll do. Read from `[bar]` in callia.conf, applied live.
+- [ ] **Compositor blur has no switch in Settings:** `[style] compositor_blur` (callia.conf) and `[effects] blur` (livia.conf) must both be set by hand for real glass over windows; one switch under Appearance › Glass sets both.
 - [ ] Every setting is applied live, without a restart; a setting that does need one says so next to it.
 - [ ] Search in Settings finds every setting by its title and by the config key.
 
@@ -33,6 +37,7 @@ The shell draws with `style.*` tokens (`style.round`, `style.morph`, the colour 
 - [ ] **Fixed text sizes** (`size = 11`, `12` in cal and todo) next to the type scale the shell uses; one scale for all.
 - [ ] Raw colours: `shell/wallpapers.lua` and `apps/settings.lua` have one each; they become roles.
 - [ ] Every button of one kind looks and behaves the same everywhere: icon buttons (size, hover, pressed scale), text buttons, toggles, chips, sliders, list rows. Sweep each surface against the dashboard's, which follow the M3 Expressive reference (ii-p3drovfx).
+- [ ] **Panels open next to what opened them** (2026-12-10): the clock is on the left of the bar but the calendar opens in the middle of the screen (`shell/calendar.lua:254` fills and centres, `origin_x = 0.5`). Every bar panel (calendar, mixer, Wi-Fi, Bluetooth, history, dashboard) is placed under the module that opened it, kept on screen, and grows out of it; the same on a side bar and on the dock.
 - [ ] Every popup and sheet has the same padding, corner, shadow, blur and the same open/close; the same for empty states ("Nothing here") and error lines.
 - [ ] The apps outside callia (deal, files, view, page, mark, lead, clip, shot, wall) take the shell's colours, fonts and corners from the one theme file, light and dark.
 - [ ] Words: one name for each thing across the shell, Settings, notifications and the READMEs (e.g. "panel"/"sheet"/"popup"; "Do not disturb" everywhere).
