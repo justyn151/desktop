@@ -823,6 +823,33 @@ int64_t desk_tz_to_utc(const char *zone, int64_t local);
 /* The starts of an item's instances (DTSTART, RRULE, RDATE, less EXDATE)
    from `from` up to `to`, ascending, at most max; how many. */
 size_t desk_ical_expand(const DeskIcalComponent *item, int64_t from, int64_t to, int64_t *starts, size_t max);
+
+/* A task typed in plain words: "buy milk tomorrow 17:00 #home !!". When
+   (today, tomorrow, tonight, a weekday or next one, next week or month,
+   the weekend, in N days, weeks, months, hours or minutes, 15 dec, dec 15,
+   15/12, 15/12/2027, 2027-12-15) and a time (17:00, 5pm, 5:30pm, at 17,
+   noon, midnight), its priority (!!! or p1 high, !! or p2 medium, ! or p3
+   low: 1, 5, 9 as PRIORITY has them), its tags (#word). What's left is the
+   title. A time alone is today's, or tomorrow's once it's past; a weekday
+   is the next one, today included; "next" one is in the week after this
+   (Monday to Sunday). Local time. */
+enum { DESK_TASK_WHEN = 1, DESK_TASK_PRIORITY, DESK_TASK_TAG };
+typedef struct {
+    size_t start, end; /* Bytes of the text it took. */
+    int kind;
+} DeskTaskSpan;
+typedef struct {
+    char *title;
+    bool has_date, has_time;
+    int64_t due; /* Its moment; with no time, the day's midnight. */
+    int priority; /* 0 for none. */
+    char **tags;
+    size_t tag_count;
+    DeskTaskSpan spans[32];
+    size_t span_count;
+} DeskTaskText;
+bool desk_task_parse(const char *text, int64_t now, DeskTaskText *out);
+void desk_task_text_free(DeskTaskText *task);
 #endif
 
 #endif

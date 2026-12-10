@@ -5500,3 +5500,312 @@ size_t desk_ical_expand(const DeskIcalComponent *item, int64_t from, int64_t to,
     return n;
 }
 #endif
+
+#ifdef DESK_ICAL
+/* Plain-word tasks */
+
+struct task_token {
+    size_t start, end;
+    char low[40]; /* Lowercased, cut short. */
+    bool used;
+};
+
+static int64_t task_day(int year, int month, int day)
+{
+    struct tm tm = {.tm_year = year - 1900, .tm_mon = month - 1, .tm_mday = day, .tm_hour = 0, .tm_isdst = -1};
+    return (int64_t)mktime(&tm);
+}
+
+static void task_local(int64_t t, struct tm *tm)
+{
+    time_t u = (time_t)t;
+    localtime_r(&u, tm);
+}
+
+static int task_weekday(const char *w)
+{
+    static const char *const full[] = {"sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"};
+    /* Short forms that aren't everyday words: not sun, sat or wed. */
+    static const char *const shorts[][2] = {{"mon", "1"}, {"tue", "2"}, {"tues", "2"}, {"thu", "4"}, {"thur", "4"},
+                                            {"thurs", "4"}, {"fri", "5"}};
+    for (int i = 0; i < 7; ++i)
+        if (strcmp(w, full[i]) == 0)
+            return i;
+    for (size_t i = 0; i < sizeof shorts / sizeof *shorts; ++i)
+        if (strcmp(w, shorts[i][0]) == 0)
+            return shorts[i][1][0] - '0';
+    return -1;
+}
+
+static int task_month(const char *w)
+{
+    static const char *const names[] = {"january", "february", "march", "april", "may", "june", "july",
+                                         "august", "september", "october", "november", "december"};
+    for (int i = 0; i < 12; ++i) {
+        size_t n = strlen(w);
+        if (strcmp(w, names[i]) == 0 || (n == 3 && strncmp(w, names[i], 3) == 0) ||
+            (n == 4 && strcmp(w, "sept") == 0 && i == 8))
+            return i + 1;
+    }
+    return 0;
+}
+
+/* A day of the month: "15", "15th", "1st". */
+static int task_mday(const char *w)
+{
+    char *end;
+    long d = strtol(w, &end, 10);
+    if (end == w || d < 1 || d > 31)
+        return 0;
+    if (*end && strcmp(end, "st") && strcmp(end, "nd") && strcmp(end, "rd") && strcmp(end, "th"))
+        return 0;
+    return (int)d;
+}
+
+/* A time of day in minutes, or -1: 17:00, 5pm, 5:30pm, 5.30pm, noon,
+   midnight; a bare hour only after "at" (bare_ok). */
+static int task_time(const char *w, bool bare_ok)
+{
+    if (strcmp(w, "noon") == 0 || strcmp(w, "midday") == 0)
+        return 12 * 60;
+    if (strcmp(w, "midnight") == 0)
+        return 0;
+    char *end;
+    long h = strtol(w, &end, 10), m = 0;
+    if (end == w || h < 0 || h > 23 || end - w > 2)
+        return -1;
+    bool minutes = false;
+    if (*end == ':' || *end == '.') {
+        char *after;
+        m = strtol(end + 1, &after, 10);
+        if (after - (end + 1) != 2 || m > 59)
+            return -1;
+        end = after;
+        minutes = true;
+    }
+    if (strcmp(end, "am") == 0 || strcmp(end, "pm") == 0) {
+        if (h < 1 || h > 12)
+            return -1;
+        h = h % 12 + (end[0] == 'p' ? 12 : 0);
+    } else if (*end || (!minutes && !bare_ok)) {
+        return -1;
+    }
+    return (int)(h * 60 + m);
+}
+
+static bool task_span(DeskTaskText *out, size_t start, size_t end, int kind)
+{
+    if (out->span_count == sizeof out->spans / sizeof *out->spans)
+        return false;
+    out->spans[out->span_count++] = (DeskTaskSpan){start, end, kind};
+    return true;
+}
+
+bool desk_task_parse(const char *text, int64_t now, DeskTaskText *out)
+{
+    memset(out, 0, sizeof *out);
+    size_t length = strlen(text), count = 0, room = 16;
+    struct task_token *tokens = malloc(room * sizeof *tokens);
+    if (!tokens)
+        return false;
+    for (size_t i = 0; i < length;) {
+        while (i < length && isspace((unsigned char)text[i]))
+            ++i;
+        if (i == length)
+            break;
+        size_t start = i;
+        while (i < length && !isspace((unsigned char)text[i]))
+            ++i;
+        if (count == room) {
+            struct task_token *grown = realloc(tokens, (room *= 2) * sizeof *tokens);
+            if (!grown) {
+                free(tokens);
+                return false;
+            }
+            tokens = grown;
+        }
+        struct task_token *t = &tokens[count++];
+        t->start = start;
+        t->end = i;
+        t->used = false;
+        size_t n = i - start < sizeof t->low - 1 ? i - start : sizeof t->low - 1;
+        for (size_t k = 0; k < n; ++k)
+            t->low[k] = (char)tolower((unsigned char)text[start + k]);
+        t->low[n] = '\0';
+        /* A trailing comma or full stop isn't part of the word. */
+        while (n && (t->low[n - 1] == ',' || t->low[n - 1] == '.') && t->low[0] != '#')
+            t->low[--n] = '\0';
+    }
+    struct tm today;
+    task_local(now, &today);
+    int64_t day = -1; /* The day's midnight. */
+    int minutes = -1;
+    int64_t moment = -1; /* "in 2 hours": an exact moment. */
+    for (size_t i = 0; i < count; ++i) {
+        struct task_token *t = &tokens[i];
+        const char *w = t->low;
+        const char *next = i + 1 < count ? tokens[i + 1].low : "";
+        const char *third = i + 2 < count ? tokens[i + 2].low : "";
+        size_t took = 0;
+        int kind = DESK_TASK_WHEN;
+        int wd, mo, md, tm;
+        if (w[0] == '#' && w[1]) {
+            char **grown = realloc(out->tags, (out->tag_count + 1) * sizeof *grown);
+            char *tag = grown ? strndup(text + t->start + 1, t->end - t->start - 1) : NULL;
+            if (grown)
+                out->tags = grown;
+            if (tag)
+                out->tags[out->tag_count++] = tag;
+            took = 1;
+            kind = DESK_TASK_TAG;
+        } else if (strcmp(w, "!!!") == 0 || strcmp(w, "p1") == 0) {
+            out->priority = 1, took = 1, kind = DESK_TASK_PRIORITY;
+        } else if (strcmp(w, "!!") == 0 || strcmp(w, "p2") == 0) {
+            out->priority = 5, took = 1, kind = DESK_TASK_PRIORITY;
+        } else if (strcmp(w, "!") == 0 || strcmp(w, "p3") == 0) {
+            out->priority = 9, took = 1, kind = DESK_TASK_PRIORITY;
+        } else if (strcmp(w, "today") == 0 || strcmp(w, "tod") == 0) {
+            day = task_day(today.tm_year + 1900, today.tm_mon + 1, today.tm_mday), took = 1;
+        } else if (strcmp(w, "tonight") == 0) {
+            day = task_day(today.tm_year + 1900, today.tm_mon + 1, today.tm_mday), took = 1;
+            if (minutes < 0)
+                minutes = 20 * 60;
+        } else if (strcmp(w, "tomorrow") == 0 || strcmp(w, "tmr") == 0 || strcmp(w, "tmrw") == 0) {
+            day = task_day(today.tm_year + 1900, today.tm_mon + 1, today.tm_mday + 1), took = 1;
+        } else if ((strcmp(w, "weekend") == 0) ||
+                   (strcmp(w, "this") == 0 && strcmp(next, "weekend") == 0)) {
+            int ahead = (6 - today.tm_wday + 7) % 7;
+            day = task_day(today.tm_year + 1900, today.tm_mon + 1, today.tm_mday + ahead);
+            took = w[0] == 't' ? 2 : 1;
+        } else if (strcmp(w, "next") == 0 && strcmp(next, "week") == 0) {
+            int ahead = (8 - today.tm_wday) % 7;
+            day = task_day(today.tm_year + 1900, today.tm_mon + 1, today.tm_mday + (ahead ? ahead : 7)), took = 2;
+        } else if (strcmp(w, "next") == 0 && strcmp(next, "month") == 0) {
+            day = task_day(today.tm_year + 1900, today.tm_mon + 2, 1), took = 2;
+        } else if (strcmp(w, "next") == 0 && (wd = task_weekday(next)) >= 0) {
+            /* That day in the week after this one (Monday to Sunday). */
+            int monday = (8 - today.tm_wday) % 7;
+            monday = monday ? monday : 7;
+            day = task_day(today.tm_year + 1900, today.tm_mon + 1, today.tm_mday + monday + (wd + 6) % 7), took = 2;
+        } else if ((wd = task_weekday(w)) >= 0 || (strcmp(w, "on") == 0 && (wd = task_weekday(next)) >= 0)) {
+            int ahead = (wd - today.tm_wday + 7) % 7;
+            day = task_day(today.tm_year + 1900, today.tm_mon + 1, today.tm_mday + ahead);
+            took = strcmp(w, "on") == 0 ? 2 : 1;
+        } else if (strcmp(w, "in") == 0 && next[0]) {
+            long n = strcmp(next, "a") == 0 || strcmp(next, "an") == 0 ? 1 : strtol(next, NULL, 10);
+            bool number = n > 0 && n < 1000 && (isdigit((unsigned char)next[0]) || next[0] == 'a');
+            size_t unit = strlen(third);
+            if (number && unit) {
+                if (strncmp(third, "day", 3) == 0 && unit <= 4)
+                    day = task_day(today.tm_year + 1900, today.tm_mon + 1, today.tm_mday + (int)n), took = 3;
+                else if (strncmp(third, "week", 4) == 0 && unit <= 5)
+                    day = task_day(today.tm_year + 1900, today.tm_mon + 1, today.tm_mday + 7 * (int)n), took = 3;
+                else if (strncmp(third, "month", 5) == 0 && unit <= 6)
+                    day = task_day(today.tm_year + 1900, today.tm_mon + 1 + (int)n, today.tm_mday), took = 3;
+                else if ((strncmp(third, "hour", 4) == 0 && unit <= 5) || strcmp(third, "h") == 0)
+                    moment = now + n * 3600, took = 3;
+                else if ((strncmp(third, "min", 3) == 0 && unit <= 7))
+                    moment = now + n * 60, took = 3;
+            }
+        } else if (strlen(w) == 10 && w[4] == '-' && w[7] == '-' && isdigit((unsigned char)w[0])) {
+            int y, m, d;
+            if (sscanf(w, "%4d-%2d-%2d", &y, &m, &d) == 3 && m >= 1 && m <= 12 && d >= 1 && d <= 31)
+                day = task_day(y, m, d), took = 1;
+        } else if (isdigit((unsigned char)w[0]) && strchr(w, '/')) {
+            int d, m, y = 0, got = sscanf(w, "%d/%d/%d", &d, &m, &y);
+            if (got >= 2 && d >= 1 && d <= 31 && m >= 1 && m <= 12) {
+                if (got == 2) {
+                    y = today.tm_year + 1900;
+                    if (task_day(y, m, d) < task_day(y, today.tm_mon + 1, today.tm_mday))
+                        ++y; /* Past this year: next year's. */
+                } else if (y < 100) {
+                    y += 2000;
+                }
+                day = task_day(y, m, d), took = 1;
+            }
+        } else if ((md = task_mday(w)) && (mo = task_month(next))) {
+            int y = today.tm_year + 1900;
+            took = 2;
+            char *end;
+            long year = strtol(third, &end, 10);
+            if (*third && !*end && year >= 2000 && year < 2200)
+                y = (int)year, took = 3;
+            else if (task_day(y, mo, md) < task_day(y, today.tm_mon + 1, today.tm_mday))
+                ++y;
+            day = task_day(y, mo, md);
+        } else if ((mo = task_month(w)) && (md = task_mday(next))) {
+            int y = today.tm_year + 1900;
+            took = 2;
+            char *end;
+            long year = strtol(third, &end, 10);
+            if (*third && !*end && year >= 2000 && year < 2200)
+                y = (int)year, took = 3;
+            else if (task_day(y, mo, md) < task_day(y, today.tm_mon + 1, today.tm_mday))
+                ++y;
+            day = task_day(y, mo, md);
+        } else if (strcmp(w, "at") == 0 && (tm = task_time(next, true)) >= 0) {
+            minutes = tm, took = 2;
+        } else if ((tm = task_time(w, false)) >= 0) {
+            minutes = tm, took = 1;
+        }
+        if (!took)
+            continue;
+        for (size_t k = 0; k < took; ++k)
+            tokens[i + k].used = true;
+        task_span(out, t->start, tokens[i + took - 1].end, kind);
+        i += took - 1;
+    }
+    if (moment >= 0) {
+        out->due = moment;
+        out->has_date = out->has_time = true;
+    } else if (day >= 0 || minutes >= 0) {
+        if (day < 0) { /* A time alone: today's, or tomorrow's once it's gone. */
+            day = task_day(today.tm_year + 1900, today.tm_mon + 1, today.tm_mday);
+            struct tm d;
+            task_local(day, &d);
+            d.tm_min = minutes;
+            d.tm_isdst = -1;
+            if ((int64_t)mktime(&d) <= now)
+                day = task_day(today.tm_year + 1900, today.tm_mon + 1, today.tm_mday + 1);
+        }
+        out->has_date = true;
+        out->due = day;
+        if (minutes >= 0) {
+            struct tm d;
+            task_local(day, &d);
+            d.tm_min = minutes;
+            d.tm_isdst = -1;
+            out->due = (int64_t)mktime(&d);
+            out->has_time = true;
+        }
+    }
+    /* The title: the words left, one space apart. */
+    out->title = malloc(length + 1);
+    if (!out->title) {
+        free(tokens);
+        desk_task_text_free(out);
+        return false;
+    }
+    size_t n = 0;
+    for (size_t i = 0; i < count; ++i) {
+        if (tokens[i].used)
+            continue;
+        if (n)
+            out->title[n++] = ' ';
+        memcpy(out->title + n, text + tokens[i].start, tokens[i].end - tokens[i].start);
+        n += tokens[i].end - tokens[i].start;
+    }
+    out->title[n] = '\0';
+    free(tokens);
+    return true;
+}
+
+void desk_task_text_free(DeskTaskText *task)
+{
+    free(task->title);
+    for (size_t i = 0; i < task->tag_count; ++i)
+        free(task->tags[i]);
+    free(task->tags);
+    memset(task, 0, sizeof *task);
+}
+#endif

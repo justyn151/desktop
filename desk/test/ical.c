@@ -4,13 +4,15 @@
                               test/rrules.py makes with python-dateutil
      ical zones FILE          offsets against test/zones.txt (zoneinfo)
      ical cases DIR           by hand, on the corpus in DIR
-     ical fuzz SEED N FILE... mutations of them, N rounds (with sanitizers) */
+     ical fuzz SEED N FILE... mutations of them, N rounds (with sanitizers)
+     ical tasks               plain-word tasks, by hand, in UTC */
 #define _POSIX_C_SOURCE 200809L
 #include "../desk.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 static char *slurp(const char *path, size_t *length)
 {
@@ -314,8 +316,126 @@ static int fuzz(unsigned seed, long rounds, int count, char **paths)
     return 0;
 }
 
+/* Plain-word tasks, as of Thursday 10 December 2026, 10:00 UTC. */
+static int tasks(void)
+{
+    setenv("TZ", "UTC", 1);
+    tzset();
+    const int64_t now = 1796896800; /* 2026-12-10T10:00:00Z */
+    static const struct {
+        const char *text, *title, *due; /* due: "" none, "YYYY-MM-DD" a day, or "YYYY-MM-DD HH:MM". */
+        int priority;
+        const char *tags; /* Joined with spaces. */
+    } list[] = {
+        {"buy milk", "buy milk", "", 0, ""},
+        {"buy milk tomorrow 17:00", "buy milk", "2026-12-11 17:00", 0, ""},
+        {"report fri", "report", "2026-12-11", 0, ""},
+        {"report on friday", "report", "2026-12-11", 0, ""},
+        {"call mum thursday", "call mum", "2026-12-10", 0, ""},
+        {"call mum next thursday", "call mum", "2026-12-17", 0, ""},
+        {"call mum next mon", "call mum", "2026-12-14", 0, ""},
+        {"call mum next sunday", "call mum", "2026-12-20", 0, ""},
+        {"#work plan Q1 !!", "plan Q1", "", 5, "work"},
+        {"pay rent p1 #home #money", "pay rent", "", 1, "home money"},
+        {"water plants !", "water plants", "", 9, ""},
+        {"dentist 15 dec at 9", "dentist", "2026-12-15 09:00", 0, ""},
+        {"dentist dec 15th 9:30am", "dentist", "2026-12-15 09:30", 0, ""},
+        {"party 3 jan", "party", "2027-01-03", 0, ""},
+        {"party 3 january 2028", "party", "2028-01-03", 0, ""},
+        {"visa 2027-02-01", "visa", "2027-02-01", 0, ""},
+        {"visa 1/2", "visa", "2027-02-01", 0, ""},
+        {"visa 20/12/26", "visa", "2026-12-20", 0, ""},
+        {"lunch noon", "lunch", "2026-12-10 12:00", 0, ""},
+        {"call 9am", "call", "2026-12-11 09:00", 0, ""},
+        {"call 5pm", "call", "2026-12-10 17:00", 0, ""},
+        {"read tonight", "read", "2026-12-10 20:00", 0, ""},
+        {"tea in 2 hours", "tea", "2026-12-10 12:00", 0, ""},
+        {"tea in 30 min", "tea", "2026-12-10 10:30", 0, ""},
+        {"renew in 3 weeks", "renew", "2026-12-31", 0, ""},
+        {"renew in a month", "renew", "2027-01-10", 0, ""},
+        {"clean weekend", "clean", "2026-12-12", 0, ""},
+        {"plan next week", "plan", "2026-12-14", 0, ""},
+        {"plan next month", "plan", "2027-01-01", 0, ""},
+        {"sun cream sat", "sun cream sat", "", 0, ""},
+        {"at the shop", "at the shop", "", 0, ""},
+        {"read 3 books", "read 3 books", "", 0, ""},
+        {"tickets, tomorrow.", "tickets,", "2026-12-11", 0, ""},
+        {"#", "#", "", 0, ""},
+        {"", "", "", 0, ""},
+        {"Meet Ana TODAY 14:00", "Meet Ana", "2026-12-10 14:00", 0, ""},
+    };
+    int failures = 0;
+    for (size_t i = 0; i < sizeof list / sizeof *list; ++i) {
+        DeskTaskText t;
+        if (!desk_task_parse(list[i].text, now, &t)) {
+            printf("tasks: %s: didn't parse\n", list[i].text);
+            ++failures;
+            continue;
+        }
+        char due[32] = "";
+        if (t.has_date) {
+            time_t u = (time_t)t.due;
+            struct tm tm;
+            gmtime_r(&u, &tm);
+            strftime(due, sizeof due, t.has_time ? "%Y-%m-%d %H:%M" : "%Y-%m-%d", &tm);
+        }
+        char tags[256] = "";
+        for (size_t k = 0; k < t.tag_count; ++k) {
+            if (k)
+                strcat(tags, " ");
+            strncat(tags, t.tags[k], sizeof tags - strlen(tags) - 2);
+        }
+        if (strcmp(t.title, list[i].title) || strcmp(due, list[i].due) || t.priority != list[i].priority ||
+            strcmp(tags, list[i].tags)) {
+            printf("tasks: \"%s\": got \"%s\" due \"%s\" p%d [%s]; wanted \"%s\" due \"%s\" p%d [%s]\n",
+                   list[i].text, t.title, due, t.priority, tags, list[i].title, list[i].due, list[i].priority,
+                   list[i].tags);
+            ++failures;
+        }
+        desk_task_text_free(&t);
+    }
+    /* Random lines of its own words, numbers, punctuation and bytes: no
+       crash, no overrun (the sanitizers watch), the title no longer. */
+    static const char *const words[] = {"in", "a", "an", "next", "on", "at", "today", "tomorrow", "tonight",
+                                        "weekend", "this", "week", "month", "days", "hours", "min", "fri",
+                                        "thursday", "dec", "15th", "31", "0", "99", "12:30", "5pm", "13pm",
+                                        "24:00", "1/2", "31/2/99", "2027-13-40", "#", "#x", "!!!", "!",
+                                        "p1", "noon", ",", ".", "/", ":", "\xc3\xa9", "\xff"};
+    unsigned seed = 7;
+    for (int round = 0; round < 200000; ++round) {
+        char line[256] = "";
+        int n = (int)((seed = seed * 1103515245u + 12345u) >> 16) % 9;
+        for (int k = 0; k < n; ++k) {
+            seed = seed * 1103515245u + 12345u;
+            const char *w = words[(seed >> 16) % (sizeof words / sizeof *words)];
+            if (strlen(line) + strlen(w) + 2 >= sizeof line)
+                break;
+            if (k && (seed >> 8) % 4)
+                strcat(line, " ");
+            strcat(line, w);
+        }
+        DeskTaskText t;
+        if (desk_task_parse(line, now + (int64_t)(seed % 40000000), &t)) {
+            if (strlen(t.title) > strlen(line)) {
+                printf("tasks: \"%s\": a longer title\n", line);
+                ++failures;
+            }
+            for (size_t k = 0; k < t.span_count; ++k)
+                if (t.spans[k].end > strlen(line) || t.spans[k].start >= t.spans[k].end) {
+                    printf("tasks: \"%s\": a span out of it\n", line);
+                    ++failures;
+                }
+            desk_task_text_free(&t);
+        }
+    }
+    printf("tasks: %s\n", failures ? "failed" : "all");
+    return failures != 0;
+}
+
 int main(int argc, char **argv)
 {
+    if (argc == 2 && strcmp(argv[1], "tasks") == 0)
+        return tasks();
     if (argc >= 5 && strcmp(argv[1], "fuzz") == 0)
         return fuzz((unsigned)atoi(argv[2]), atol(argv[3]), argc - 4, argv + 4);
     if (argc == 3 && strcmp(argv[1], "cases") == 0)

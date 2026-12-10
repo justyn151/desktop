@@ -13,6 +13,7 @@ CHECK_CFLAGS = -std=c11 -g -O1 -Wall -Wextra -Wpedantic -fsanitize=address,undef
 
 check: .build/ical
 	./.build/ical cases test/ics
+	./.build/ical tasks
 	./.build/ical roundtrip test/ics/*.ics
 	./.build/ical rrules test/rrules.txt
 	./.build/ical zones test/zones.txt

@@ -440,12 +440,24 @@ beside the time.
 **Tasks** (`callia app todo`, or "Tasks" in the launcher) keeps to-do lists
 in the same store: each list a collection that holds tasks (those that
 hold only tasks first, then calendars that take both), with how many are
-left in the sidebar and New list to make one. The field at the top adds
-(Return adds and keeps it; Ctrl+N goes to it). A task's box ticks it, and
+left in the sidebar and New list to make one; above them the smart lists,
+Today, Upcoming (the next 7 days), Overdue and All, across every list. The
+field at the top adds (Return adds and keeps it; Ctrl+N goes to it), in
+plain words: `buy milk tomorrow 17:00 #home !!` is "buy milk", due tomorrow
+at 17:00, tagged home, medium priority (`!!!` or `p1` high, `!!` or `p2`
+medium, `!` or `p3` low). It reads today, tomorrow, tonight, weekdays
+(`fri`, `next fri`), next week or month, the weekend, `in 3 days` (weeks,
+months, hours, min), `15 dec`, `dec 15th`, `15/12`, `2027-01-31`, and
+times (`17:00`, `5pm`, `at 9`, noon); what it took shows under the field as
+you type. A task's row has when it's due (red once it's late), its tags,
+its subtasks done of all, and a flag for its priority. The header sorts
+by hand, by due date or by priority. A task's box ticks it, and
 done ones fold under Done, which Clear empties (a second click sure, then
 Undo). A click selects a task: its title turns into a field in place
-(Return keeps it), and a pane beside the list has its notes, its list as
-chips, Done and Delete (with Undo). Its handle drags it: up and down to
+(Return keeps it), and a pane beside the list has its due date (typed in
+words, or Today, Tomorrow, Next week; × clears it), priority, tags,
+subtasks (`RELATED-TO`, one level, shown under their task), notes, its list
+as chips, Done and Delete (with Undo; its subtasks go with it). Its handle drags it: up and down to
 order the list (`X-DESK-ORDER`), onto another list in the sidebar to move
 it there. A task with a due date shows on the calendar too.
 
@@ -885,6 +897,7 @@ Read in a binding, these build the component again when they change.
 | `calendar.file(path, from, to)` | A `.ics` outside the collections, its instances as `range` gives them, read only; `nil` and why when it won't read |
 | `calendar.save { ... }`, `calendar.done(uid, b)`, `calendar.delete(uid)` | Make an item (no `uid`: a new one, in `collection` or the first that holds its `kind`, else `personal` or `todo`) or change one; a field left out stays as it was, `false` clears it; returns the uid. A time keeps its form (its `TZID`'s zone, UTC); new ones are floating local, `VALUE=DATE` with `all_day`. Everything else in the file is written back as it was. Not in bindings |
 | `calendar.save { uid, instance, ... }`, `calendar.exclude(uid, instance)`, `calendar.split(uid, instance)` | One occurrence of a repeating item (`instance` as `range` gives it): changed (an override with its `RECURRENCE-ID`, made from the series), gone (an `EXDATE`), or the series cut there (its file copied whole under a new uid from that occurrence on, with what's left of a `COUNT`; the old one gets an `UNTIL` before it); split returns the new uid. Not in bindings |
+| `calendar.parse(text)` | A task typed in plain words (desk's `desk_task_parse`): `{ title, due, all_day, priority, tags, spans }`, each span `{ from, to, kind }` (bytes, `kind` `when`, `priority` or `tag`) |
 | `calendar.raw(uid)`, `calendar.write_raw(path, text)` | An item's file as text and its path, and putting it back: undo. Not in bindings |
 | `wallpaper.list()` | The wallpapers in wall.conf's `[browser] directories` (recursive unless `recursive = false`), by name: `{ path, name, hue, neutral, width, height }`. `hue` (degrees, in 30° steps) is the colour most of the picture shares, `neutral` when it has little colour; `width` and `height` its thumbnail's size, which has its shape; all come as the worker gets to each one, once, then from the cache |
 | `wallpaper.thumbnail(path [, soft])` | Its thumbnail (up to 1280×800), or with `soft` a tiny blurred one to stretch as a backdrop, or with `"tile"` a small one (up to 480×300) for a wall of many; `nil` while the worker makes it. Kept in `~/.cache/callia/wallpapers`; the 40 thumbnails and 200 tiles used last stay in memory, and those not drawn for a minute go. `wallpaper.rescan()` looks again |

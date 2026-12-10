@@ -904,12 +904,15 @@ function apps.app(desktop) end
 ---@field notes? string
 ---@field rrule? string
 ---@field recurring boolean
+---@field instance? integer Which occurrence (range): its RECURRENCE-ID, else its start
+---@field override? boolean (range) An occurrence changed on its own
 ---@field done? boolean
 ---@field due? integer
 ---@field completed? integer
 ---@field priority? integer 1 highest to 9
 ---@field order? integer
 ---@field categories string[]
+---@field parent? string A subtask's task (RELATED-TO)
 
 ---@class callia.Calendar
 ---@field collections { id: string, name: string, color: string, events: boolean, tasks: boolean }[]
@@ -946,6 +949,11 @@ function calendar.collection(t) end
 ---@param instance integer The occurrence, as range gives it
 ---@return boolean
 function calendar.exclude(uid, instance) end
+--- A task typed in plain words: "buy milk tomorrow 17:00 #home !!".
+---@param text string
+---@param now? integer
+---@return { title: string, due?: integer, all_day?: boolean, priority?: integer, tags: string[], spans: { from: integer, to: integer, kind: "when"|"priority"|"tag" }[] }
+function calendar.parse(text, now) end
 --- The series cut at an occurrence: copied whole from it on under a new uid, the old one ending before it.
 ---@param uid string
 ---@param instance integer

@@ -25,6 +25,7 @@
      calendar.save{uid, instance, ...}  one occurrence of a repeating one (an override)
      calendar.exclude(uid, instance)    one occurrence gone (EXDATE)
      calendar.split(uid, instance)      the series cut there: a copy from it on, a new uid
+     calendar.parse(text)               a task in plain words: title, due, priority, tags
      calendar.raw(uid), .write_raw(path, text)  its file as it is, and put back (undo)
    An instance or item: uid, collection, kind ("event" or "task"), summary,
    start, finish, all_day, location, notes, rrule, recurring, done, due,
@@ -549,6 +550,20 @@ static void push_item_fields(lua_State *L, const struct item_file *f, const Desk
         free(list);
     }
     lua_setfield(L, -2, "categories");
+    /* Its parent (a subtask's): RELATED-TO with no RELTYPE, or PARENT. */
+    for (size_t i = 0; i < c->prop_count; ++i) {
+        const DeskIcalProperty *p = &c->props[i];
+        if (strcasecmp(p->name, "RELATED-TO") != 0)
+            continue;
+        char *type = desk_ical_param(p, "RELTYPE");
+        bool parent = !type || strcasecmp(type, "PARENT") == 0;
+        free(type);
+        if (parent) {
+            lua_pushstring(L, p->value);
+            lua_setfield(L, -2, "parent");
+            break;
+        }
+    }
 }
 
 struct instance {
@@ -1127,6 +1142,27 @@ static int calendar_save(lua_State *L)
             desk_ical_remove(c, "RRULE");
         lua_pop(L, 1);
     }
+    if (field(L, 1, "parent")) {
+        /* Any parent link goes; the new one, if any, in its place. */
+        size_t kept = 0;
+        for (size_t i = 0; i < c->prop_count; ++i) {
+            DeskIcalProperty *p = &c->props[i];
+            char *type = strcasecmp(p->name, "RELATED-TO") == 0 ? desk_ical_param(p, "RELTYPE") : NULL;
+            bool parent = strcasecmp(p->name, "RELATED-TO") == 0 && (!type || strcasecmp(type, "PARENT") == 0);
+            free(type);
+            if (parent) {
+                free(p->name);
+                free(p->params);
+                free(p->value);
+                continue;
+            }
+            c->props[kept++] = *p;
+        }
+        c->prop_count = kept;
+        if (lua_toboolean(L, -1))
+            desk_ical_append(c, "RELATED-TO", NULL, luaL_checkstring(L, -1));
+        lua_pop(L, 1);
+    }
     if (field(L, 1, "categories")) {
         int list = lua_gettop(L);
         lua_Integer count = lua_istable(L, list) ? luaL_len(L, list) : 0;
@@ -1441,6 +1477,52 @@ static int calendar_split(lua_State *L)
     return 1;
 }
 
+/* calendar.parse(text, now?): a task typed in plain words (desk's
+   desk_task_parse): { title, due, all_day, priority, tags, spans }, each
+   span { from, to, kind } in bytes from 1, kind "when", "priority" or "tag". */
+static int calendar_parse(lua_State *L)
+{
+    const char *text = luaL_checkstring(L, 1);
+    int64_t now = luaL_optinteger(L, 2, (lua_Integer)time(NULL));
+    DeskTaskText t;
+    if (!desk_task_parse(text, now, &t))
+        return luaL_error(L, "calendar.parse: out of memory");
+    lua_newtable(L);
+    lua_pushstring(L, t.title);
+    lua_setfield(L, -2, "title");
+    if (t.has_date) {
+        lua_pushinteger(L, t.due);
+        lua_setfield(L, -2, "due");
+        lua_pushboolean(L, !t.has_time);
+        lua_setfield(L, -2, "all_day");
+    }
+    if (t.priority) {
+        lua_pushinteger(L, t.priority);
+        lua_setfield(L, -2, "priority");
+    }
+    lua_createtable(L, (int)t.tag_count, 0);
+    for (size_t i = 0; i < t.tag_count; ++i) {
+        lua_pushstring(L, t.tags[i]);
+        lua_rawseti(L, -2, (int)i + 1);
+    }
+    lua_setfield(L, -2, "tags");
+    static const char *const kinds[] = {"", "when", "priority", "tag"};
+    lua_createtable(L, (int)t.span_count, 0);
+    for (size_t i = 0; i < t.span_count; ++i) {
+        lua_createtable(L, 0, 3);
+        lua_pushinteger(L, (lua_Integer)t.spans[i].start + 1);
+        lua_setfield(L, -2, "from");
+        lua_pushinteger(L, (lua_Integer)t.spans[i].end);
+        lua_setfield(L, -2, "to");
+        lua_pushstring(L, kinds[t.spans[i].kind]);
+        lua_setfield(L, -2, "kind");
+        lua_rawseti(L, -2, (int)i + 1);
+    }
+    lua_setfield(L, -2, "spans");
+    desk_task_text_free(&t);
+    return 1;
+}
+
 /* calendar.raw(uid): the text of its file and the file's path, to put it
    back as it was (undo); nil if there's none. */
 static int calendar_raw(lua_State *L)
@@ -1552,7 +1634,7 @@ static int calendar_index(lua_State *L)
     } functions[] = {{"range", calendar_range}, {"tasks", calendar_tasks}, {"item", calendar_item},
                      {"save", calendar_save},   {"delete", calendar_delete}, {"done", calendar_done},
                      {"file", calendar_file}, {"collection", calendar_collection},
-                     {"exclude", calendar_exclude}, {"split", calendar_split}, {"raw", calendar_raw}, {"write_raw", calendar_write_raw}};
+                     {"exclude", calendar_exclude}, {"split", calendar_split}, {"parse", calendar_parse}, {"raw", calendar_raw}, {"write_raw", calendar_write_raw}};
     for (size_t i = 0; i < sizeof functions / sizeof *functions; ++i) {
         if (strcmp(key, functions[i].name) == 0) {
             lua_pushcfunction(L, functions[i].function);
@@ -1579,7 +1661,7 @@ static int calendar_index(lua_State *L)
         }
         return 1;
     }
-    return luaL_error(L, "calendar has collections, collection, range, file, tasks, item, save, delete, done, exclude, split, raw and "
+    return luaL_error(L, "calendar has collections, collection, range, file, tasks, item, save, delete, done, exclude, split, parse, raw and "
                            "write_raw, not %s", key);
 }
 
