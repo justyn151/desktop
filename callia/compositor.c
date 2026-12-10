@@ -12,6 +12,7 @@
 #include "dwl-ipc-unstable-v2-client-protocol.h"
 #include "livia-mode-v1-client-protocol.h"
 #include "wlr-foreign-toplevel-management-unstable-v1-client-protocol.h"
+#include "wlr-output-management-unstable-v1-client-protocol.h"
 
 /* The compositor service: workspaces, the focused window and the layout,
    per output, and every window. Components see only the `compositor`
@@ -428,6 +429,229 @@ void compositor_cover_free(struct livia_cover_v1 *cover)
     livia_cover_v1_destroy(cover);
 }
 
+/* Displays: every output the compositor has, on or off, with its modes,
+   over wlr-output-management (read only: Settings changes them through
+   livia.conf's [monitor], which livia applies on save). */
+
+struct display_mode {
+    struct wl_list link;
+    struct zwlr_output_mode_v1 *handle;
+    int32_t width, height, refresh; /* refresh in mHz, 0 when unknown. */
+    bool preferred;
+};
+
+struct display {
+    struct wl_list link;
+    struct zwlr_output_head_v1 *handle;
+    char *name, *description, *make, *model;
+    int32_t physical_width, physical_height; /* mm */
+    bool enabled;
+    struct display_mode *current;
+    int32_t x, y, transform;
+    double scale;
+    struct wl_list modes;
+};
+
+static struct {
+    struct zwlr_output_manager_v1 *manager;
+    struct wl_list heads;
+    bool ready;
+} displays = {.heads = {&displays.heads, &displays.heads}};
+
+static void mode_size(void *data, struct zwlr_output_mode_v1 *handle, int32_t width, int32_t height)
+{
+    (void)handle;
+    struct display_mode *mode = data;
+    mode->width = width, mode->height = height;
+}
+
+static void mode_refresh(void *data, struct zwlr_output_mode_v1 *handle, int32_t refresh)
+{
+    (void)handle;
+    ((struct display_mode *)data)->refresh = refresh;
+}
+
+static void mode_preferred(void *data, struct zwlr_output_mode_v1 *handle)
+{
+    (void)handle;
+    ((struct display_mode *)data)->preferred = true;
+}
+
+static void display_mode_free(struct display_mode *mode)
+{
+    wl_list_remove(&mode->link);
+    if (mode->handle)
+        zwlr_output_mode_v1_destroy(mode->handle);
+    free(mode);
+}
+
+static void mode_finished(void *data, struct zwlr_output_mode_v1 *handle);
+
+static const struct zwlr_output_mode_v1_listener display_mode_listener = {
+    .size = mode_size, .refresh = mode_refresh, .preferred = mode_preferred, .finished = mode_finished,
+};
+
+static void head_name(void *data, struct zwlr_output_head_v1 *handle, const char *name)
+{
+    (void)handle;
+    replace(&((struct display *)data)->name, name);
+}
+
+static void head_description(void *data, struct zwlr_output_head_v1 *handle, const char *description)
+{
+    (void)handle;
+    replace(&((struct display *)data)->description, description);
+}
+
+static void head_physical_size(void *data, struct zwlr_output_head_v1 *handle, int32_t width, int32_t height)
+{
+    (void)handle;
+    struct display *display = data;
+    display->physical_width = width, display->physical_height = height;
+}
+
+static void head_mode(void *data, struct zwlr_output_head_v1 *handle, struct zwlr_output_mode_v1 *mode_handle)
+{
+    (void)handle;
+    struct display *display = data;
+    struct display_mode *mode = calloc(1, sizeof *mode);
+    if (!mode) {
+        zwlr_output_mode_v1_destroy(mode_handle);
+        return;
+    }
+    mode->handle = mode_handle;
+    wl_list_insert(display->modes.prev, &mode->link);
+    zwlr_output_mode_v1_add_listener(mode_handle, &display_mode_listener, mode);
+}
+
+static void head_enabled(void *data, struct zwlr_output_head_v1 *handle, int32_t enabled)
+{
+    (void)handle;
+    struct display *display = data;
+    display->enabled = enabled != 0;
+    if (!display->enabled)
+        display->current = NULL;
+}
+
+static void head_current_mode(void *data, struct zwlr_output_head_v1 *handle, struct zwlr_output_mode_v1 *mode_handle)
+{
+    (void)handle;
+    struct display *display = data;
+    struct display_mode *mode;
+    wl_list_for_each(mode, &display->modes, link) if (mode->handle == mode_handle) display->current = mode;
+}
+
+static void head_position(void *data, struct zwlr_output_head_v1 *handle, int32_t x, int32_t y)
+{
+    (void)handle;
+    struct display *display = data;
+    display->x = x, display->y = y;
+}
+
+static void head_transform(void *data, struct zwlr_output_head_v1 *handle, int32_t transform)
+{
+    (void)handle;
+    ((struct display *)data)->transform = transform;
+}
+
+static void head_scale(void *data, struct zwlr_output_head_v1 *handle, wl_fixed_t scale)
+{
+    (void)handle;
+    ((struct display *)data)->scale = wl_fixed_to_double(scale);
+}
+
+static void display_free(struct display *display)
+{
+    struct display_mode *mode, *next;
+    wl_list_for_each_safe(mode, next, &display->modes, link) display_mode_free(mode);
+    wl_list_remove(&display->link);
+    if (display->handle)
+        zwlr_output_head_v1_destroy(display->handle);
+    free(display->name);
+    free(display->description);
+    free(display->make);
+    free(display->model);
+    free(display);
+}
+
+static void head_finished(void *data, struct zwlr_output_head_v1 *handle)
+{
+    (void)handle;
+    display_free(data);
+    services_changed(WATCH_COMPOSITOR);
+}
+
+static void head_make(void *data, struct zwlr_output_head_v1 *handle, const char *make)
+{
+    (void)handle;
+    replace(&((struct display *)data)->make, make);
+}
+
+static void head_model(void *data, struct zwlr_output_head_v1 *handle, const char *model)
+{
+    (void)handle;
+    replace(&((struct display *)data)->model, model);
+}
+
+static void head_serial(void *data, struct zwlr_output_head_v1 *handle, const char *serial)
+{
+    (void)data, (void)handle, (void)serial;
+}
+
+static void head_adaptive_sync(void *data, struct zwlr_output_head_v1 *handle, uint32_t state)
+{
+    (void)data, (void)handle, (void)state;
+}
+
+static const struct zwlr_output_head_v1_listener display_head_listener = {
+    .name = head_name, .description = head_description, .physical_size = head_physical_size,
+    .mode = head_mode, .enabled = head_enabled, .current_mode = head_current_mode,
+    .position = head_position, .transform = head_transform, .scale = head_scale,
+    .finished = head_finished, .make = head_make, .model = head_model,
+    .serial_number = head_serial, .adaptive_sync = head_adaptive_sync,
+};
+
+/* A mode the compositor took away: the head forgets it. */
+static void mode_finished(void *data, struct zwlr_output_mode_v1 *handle)
+{
+    (void)handle;
+    struct display_mode *mode = data;
+    struct display *display;
+    wl_list_for_each(display, &displays.heads, link) if (display->current == mode) display->current = NULL;
+    display_mode_free(mode);
+}
+
+static void outputs_head(void *data, struct zwlr_output_manager_v1 *manager, struct zwlr_output_head_v1 *handle)
+{
+    (void)data, (void)manager;
+    struct display *display = calloc(1, sizeof *display);
+    if (!display) {
+        zwlr_output_head_v1_destroy(handle);
+        return;
+    }
+    display->handle = handle;
+    display->scale = 1;
+    wl_list_init(&display->modes);
+    wl_list_insert(displays.heads.prev, &display->link);
+    zwlr_output_head_v1_add_listener(handle, &display_head_listener, display);
+}
+
+static void outputs_done(void *data, struct zwlr_output_manager_v1 *manager, uint32_t serial)
+{
+    (void)data, (void)manager, (void)serial;
+    displays.ready = true;
+    services_changed(WATCH_COMPOSITOR);
+}
+
+static void outputs_finished(void *data, struct zwlr_output_manager_v1 *manager)
+{
+    (void)data, (void)manager;
+}
+
+static const struct zwlr_output_manager_v1_listener outputs_listener = {
+    .head = outputs_head, .done = outputs_done, .finished = outputs_finished,
+};
+
 bool compositor_bind(struct wl_registry *registry, uint32_t name, const char *interface, uint32_t version)
 {
     /* livia advertises the window list before the mode, so its handles are
@@ -436,6 +660,12 @@ bool compositor_bind(struct wl_registry *registry, uint32_t name, const char *in
         toplevel_manager =
             wl_registry_bind(registry, name, &zwlr_foreign_toplevel_manager_v1_interface, version < 3 ? version : 3);
         zwlr_foreign_toplevel_manager_v1_add_listener(toplevel_manager, &toplevel_manager_listener, NULL);
+        return true;
+    }
+    if (strcmp(interface, zwlr_output_manager_v1_interface.name) == 0 && !displays.manager) {
+        displays.manager =
+            wl_registry_bind(registry, name, &zwlr_output_manager_v1_interface, version < 4 ? version : 4);
+        zwlr_output_manager_v1_add_listener(displays.manager, &outputs_listener, NULL);
         return true;
     }
     if (strcmp(interface, livia_mode_manager_v1_interface.name) == 0 && !mode_manager) {
@@ -504,6 +734,12 @@ void compositor_finish(void)
     if (toplevel_manager)
         zwlr_foreign_toplevel_manager_v1_stop(toplevel_manager);
     toplevel_manager = NULL;
+    struct display *display, *next_display;
+    wl_list_for_each_safe(display, next_display, &displays.heads, link) display_free(display);
+    if (displays.manager)
+        zwlr_output_manager_v1_destroy(displays.manager);
+    displays.manager = NULL;
+    displays.ready = false;
 }
 
 /* Lua */
@@ -860,6 +1096,77 @@ bool compositor_keyboard_numlock(bool on)
     return true;
 }
 
+static void set_number(lua_State *L, const char *key, double value)
+{
+    lua_pushnumber(L, value);
+    lua_setfield(L, -2, key);
+}
+
+static void set_integer(lua_State *L, const char *key, int value)
+{
+    lua_pushinteger(L, value);
+    lua_setfield(L, -2, key);
+}
+
+static void set_string(lua_State *L, const char *key, const char *value)
+{
+    if (!value)
+        return;
+    lua_pushstring(L, value);
+    lua_setfield(L, -2, key);
+}
+
+/* compositor.displays(): every output, on or off, in the compositor's
+   order: { name, description, make, model, enabled, width, height,
+   refresh (Hz), scale, x, y, transform (0 to 7, as wl_output's),
+   physical_width, physical_height (mm), modes = { { width, height,
+   refresh, preferred } } }; nil before the compositor has said, or where
+   it doesn't say. */
+static int compositor_displays(lua_State *L)
+{
+    script_reads(L, WATCH_COMPOSITOR);
+    if (!displays.manager || !displays.ready) {
+        lua_pushnil(L);
+        return 1;
+    }
+    lua_newtable(L);
+    int index = 0;
+    struct display *display;
+    wl_list_for_each(display, &displays.heads, link) {
+        lua_newtable(L);
+        set_string(L, "name", display->name);
+        set_string(L, "description", display->description);
+        set_string(L, "make", display->make);
+        set_string(L, "model", display->model);
+        set_bool(L, "enabled", display->enabled);
+        if (display->current) {
+            set_integer(L, "width", display->current->width);
+            set_integer(L, "height", display->current->height);
+            set_number(L, "refresh", display->current->refresh / 1000.0);
+        }
+        set_number(L, "scale", display->scale);
+        set_integer(L, "x", display->x);
+        set_integer(L, "y", display->y);
+        set_integer(L, "transform", display->transform);
+        set_integer(L, "physical_width", display->physical_width);
+        set_integer(L, "physical_height", display->physical_height);
+        lua_newtable(L);
+        int m = 0;
+        struct display_mode *mode;
+        wl_list_for_each(mode, &display->modes, link) {
+            lua_createtable(L, 0, 4);
+            set_integer(L, "width", mode->width);
+            set_integer(L, "height", mode->height);
+            set_number(L, "refresh", mode->refresh / 1000.0);
+            set_bool(L, "preferred", mode->preferred);
+            lua_rawseti(L, -2, ++m);
+        }
+        lua_setfield(L, -2, "modes");
+        lua_rawseti(L, -2, ++index);
+    }
+    return 1;
+}
+
 void compositor_lua(lua_State *L)
 {
     static const luaL_Reg functions[] = {
@@ -872,7 +1179,7 @@ void compositor_lua(lua_State *L)
         {"focus", compositor_focus},           {"minimize", compositor_minimize},
         {"restore", compositor_restore},       {"close", compositor_close},
         {"capture", compositor_capture},       {"release_captures", compositor_release_captures},
-        {"can_capture", compositor_can_capture},
+        {"can_capture", compositor_can_capture}, {"displays", compositor_displays},
         {NULL, NULL},
     };
     luaL_newlib(L, functions);

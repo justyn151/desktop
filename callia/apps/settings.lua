@@ -240,6 +240,30 @@ local function link_row(t)
   }
 end
 
+local function label(key)
+  local text = key:gsub("_", " ")
+  return text:sub(1, 1):upper() .. text:sub(2)
+end
+
+-- The menu of a choice with many options, one open at a time.
+local menu = state(nil)
+local function menu_button(id, value, options, on_change, shown)
+  -- One menu open at a time: ui.menu's open state, as this one's id in menu.
+  local open = setmetatable({}, {
+    __index = function(_, key) if key == "value" then return menu.value == id end end,
+    __newindex = function(_, key, v) if key == "value" then menu.value = v and id or nil end end,
+  })
+  local entries = { open = open, id = id .. ":menu", place = "below", width = 200 }
+  for _, option in ipairs(options) do
+    entries[#entries + 1] = { option[2], selected = option[1] == value, on_click = function() on_change(option[1]) end }
+  end
+  return Box {
+    ui.button { shown or value, icon = icons.pick, id = id .. ":button",
+                on_click = function() menu.value = menu.value ~= id and id or nil end },
+    ui.menu(entries),
+  }
+end
+
 -- Appearance: callia.conf's [style], [font] and [animation].
 
 local function style_slider(t)
@@ -1437,7 +1461,6 @@ sheets.cursor = function()
 end
 
 local function windows()
-  find_cursor_themes()
   return {
     ui.section { "New windows", icon = "select_window",
       choice_row { id = "mode", title = "Arranged", icon = "view_quilt",
@@ -1460,7 +1483,251 @@ local function windows()
                        return v == 0 and "None" or v .. " px"
                      end },
     },
-    ui.section { "Pointer", icon = "arrow_selector_tool",
+  }
+end
+local input_page
+do
+
+-- Input: livia.conf's [input], and the pointer from its [appearance].
+-- livia applies them on save, the keymap too (a layout xkb doesn't know
+-- keeps the one there was).
+
+local function input_get(key, default) return get("livia", "input", key, default) end
+local function input_set(key, value) set("livia", "input", key, tostring(value)) end
+
+local function input_switch(t)
+  t.on = function() return input_get(t.key, t.default) end
+  t.set = function(on) input_set(t.key, on) end
+  return switch_row(t)
+end
+
+local function input_choice(t)
+  t.value = function() return input_get(t.key, t.default) end
+  t.set = function(v) input_set(t.key, v) end
+  return choice_row(t)
+end
+
+-- xkb's layouts and their variants, from its rules list, read when first
+-- asked: { { "us", "English (US)" }, ... } and variants["us"] the same.
+local xkb = nil
+local function xkb_lists()
+  if xkb then return xkb end
+  xkb = { layouts = {}, variants = {}, names = {} }
+  local file = io.open("/usr/share/X11/xkb/rules/base.lst", "r")
+    or io.open("/usr/share/X11/xkb/rules/evdev.lst", "r")
+  if not file then return xkb end
+  local part
+  for line in file:lines() do
+    local heading = line:match("^! (%w+)")
+    if heading then part = heading
+    elseif part == "layout" then
+      local code, name = line:match("^%s+(%S+)%s+(.-)%s*$")
+      if code then xkb.layouts[#xkb.layouts + 1] = { code, name } xkb.names[code] = name end
+    elseif part == "variant" then
+      local code, of, name = line:match("^%s+(%S+)%s+([^:]+):%s*(.-)%s*$")
+      if code then
+        xkb.variants[of] = xkb.variants[of] or {}
+        table.insert(xkb.variants[of], { code, name })
+      end
+    end
+  end
+  file:close()
+  table.sort(xkb.layouts, function(a, b) return a[2]:lower() < b[2]:lower() end)
+  return xkb
+end
+
+local function layouts_now()
+  local list = {}
+  for code in tostring(input_get("layout", "us")):gmatch("[^,%s]+") do list[#list + 1] = code end
+  if #list == 0 then list[1] = "us" end
+  return list
+end
+local function layout_words()
+  local names = xkb_lists().names
+  local words = {}
+  for _, code in ipairs(layouts_now()) do words[#words + 1] = names[code] or code end
+  return table.concat(words, ", ")
+end
+
+local layout_search = state("")
+local function layout_choice(entry)
+  local chosen = false
+  for _, code in ipairs(layouts_now()) do if code == entry[1] then chosen = true end end
+  return Row {
+    height = 48, padding = { 0, 14 }, gap = 12, radius = style.round(24), cursor = "pointer",
+    background = chosen and style.secondary_container or style.clear,
+    hovered = { background = style.hover(chosen and style.secondary_container or style.container_high,
+                                         chosen and style.on_secondary_container or style.on_surface) },
+    animate = { background = style.soft },
+    on_click = function()
+      local before = input_get("layout", "us")
+      if before == entry[1] then return end
+      -- One layout chosen here; several are typed in the field, comma between.
+      set("livia", "input", { { "layout", entry[1] }, { "variant", "" } })
+      toasts.show("Keyboard: " .. entry[2], { icon = icons.keyboard, action = "Undo",
+                  on_action = function() input_set("layout", before) end })
+    end,
+    Icon { chosen and "check" or icons.keyboard, size = 20,
+           color = chosen and style.on_secondary_container or style.on_variant },
+    ui.text(entry[2], { size = 14, grow = 1, weight = chosen and "semibold" or nil,
+                        color = chosen and style.on_secondary_container or style.on_surface }),
+    ui.text(entry[1], { size = 12, color = style.on_variant }),
+  }
+end
+
+sheets.layout = function()
+  return {
+    title = "Keyboard layout",
+    subtitle = layout_words(),
+    ui.search { id = "layout-search", height = 44, placeholder = "Search layouts", focus = true,
+                value = layout_search.value, background = style.container_high,
+                on_change = function(text) layout_search.value = text end },
+    function()
+      local q = layout_search.value:lower()
+      local list = {}
+      for _, entry in ipairs(xkb_lists().layouts) do
+        if q == "" or entry[2]:lower():find(q, 1, true) or entry[1]:lower():find(q, 1, true) then
+          list[#list + 1] = entry
+        end
+      end
+      if #list == 0 then
+        return ui.empty { icon = icons.keyboard, title = "No layout is called that",
+                          text = "xkb's layouts are listed, by name or by code" }
+      end
+      return Scroll { id = "layouts:" .. layout_search.value, grow = 1, fade = style.edge_fade, gap = 2, items = list,
+                      row = layout_choice, key = function(e) return e[1] end, row_height = 48 }
+    end,
+    ui.text("Several layouts go in the field, a comma between them (us,de); a key in Options switches them.",
+            { size = 12, color = style.on_variant, wrap = true }),
+  }
+end
+
+local typing = state("")
+
+function input_page()
+  find_cursor_themes()
+  return {
+    ui.section { "Keyboard", icon = icons.keyboard,
+      (function()
+        index_add("Layout", "layout", "The keyboard's language: us, de, fr…")
+        return function()
+          return ui.row {
+            id = "layout", title = "Layout", leading = "language", selected = flashed("layout"),
+            subtitle = "The keys' language",
+            on_click = function()
+              layout_search.value = ""
+              picking.value = picking.value ~= "layout" and "layout" or nil
+            end,
+            trailing = Row { gap = 8, align = "center",
+              ui.text(layout_words(), { size = 14, color = style.on_variant }),
+              Icon { icons.chevron, size = 18, color = style.on_variant } },
+          }
+        end
+      end)(),
+      (function()
+        index_add("Layout variant", "variant", "Dvorak, Colemak, international…")
+        return function()
+          local first = layouts_now()[1]
+          local options = { { "", "Standard" } }
+          for _, v in ipairs(xkb_lists().variants[first] or {}) do options[#options + 1] = v end
+          local value = tostring(input_get("variant", ""))
+          local shown = "Standard"
+          for _, o in ipairs(options) do if o[1] == value then shown = o[2] end end
+          return ui.row {
+            id = "variant", title = "Variant", leading = "keyboard_alt", selected = flashed("variant"),
+            subtitle = #options > 1 and ("Of " .. (xkb_lists().names[first] or first)) or "This layout has none",
+            trailing = #options > 1 and Box { id = "variant:box",
+              ui.button { shown, icon = icons.pick, id = "variant:button",
+                          on_click = function() menu.value = menu.value ~= "variant" and "variant" or nil end },
+              function()
+                if menu.value ~= "variant" then return nil end
+                local items = {}
+                for _, o in ipairs(options) do
+                  items[#items + 1] = Row {
+                    id = "variant:" .. o[1], height = 40, padding = { 0, 14 }, radius = style.round(10),
+                    cursor = "pointer", self = "stretch",
+                    background = o[1] == value and style.secondary_container or style.clear,
+                    hovered = { background = style.hover(style.container, style.on_surface) },
+                    on_click = function() menu.value = nil input_set("variant", o[1]) end,
+                    ui.text(o[2], { size = 14, color = o[1] == value and style.on_secondary_container or style.on_surface }),
+                  }
+                end
+                return Popup {
+                  place = "below", offset = 4, origin_x = 0.5, origin_y = 0,
+                  on_close = function() menu.value = nil end,
+                  min_width = 260, padding = 6, radius = style.round(16),
+                  background = style.container, shadow = style.shadow,
+                  Scroll { id = "variant:scroll", height = math.min(#items * 40, 360), fade = style.edge_fade,
+                           Column { gap = 2, align = "stretch", table.unpack(items) } },
+                }
+              end,
+            } or nil,
+          }
+        end
+      end)(),
+      field_row { id = "layouts", title = "Layouts, by code", icon = "translate", width = 180,
+                  subtitle = "Several with a comma: us,de",
+                  value = function() return tostring(input_get("layout", "us")) end,
+                  set = function(text) if text:match("%S") then input_set("layout", text:gsub("%s", "")) end end },
+      field_row { id = "xkb-options", title = "Options", icon = "tune", width = 220,
+                  subtitle = "xkb's: ctrl:nocaps, grp:alt_shift_toggle…",
+                  value = function() return tostring(input_get("options", "")) end,
+                  placeholder = "None",
+                  set = function(text) input_set("options", text:gsub("%s", "")) end },
+      stepper_row { id = "repeat-delay", title = "Repeat after", icon = "hourglass_top",
+                    subtitle = "A key held starts repeating", min = 150, max = 1000, step = 50,
+                    format = function(v) return v .. " ms" end,
+                    value = function() return input_get("repeat_delay", 600) end,
+                    set = function(v) input_set("repeat_delay", v) end },
+      stepper_row { id = "repeat-rate", title = "Repeat rate", icon = "repeat",
+                    subtitle = "Characters a second, while held", min = 5, max = 80, step = 5,
+                    format = function(v) return v .. " a second" end,
+                    value = function() return input_get("repeat_rate", 25) end,
+                    set = function(v) input_set("repeat_rate", v) end },
+      function()
+        return ui.row {
+          id = "try-keys", title = "Try it", leading = "keyboard_keys",
+          trailing = ui.field { id = "try-keys:field", width = math.min(260, math.max(120, page_width() - 250)),
+                                value = typing.value, placeholder = "Type here",
+                                on_change = function(text) typing.value = text end },
+        }
+      end,
+    },
+    ui.section { "Touchpad", icon = "touchpad_mouse",
+      input_switch { id = "tap", key = "tap_to_click", default = true, title = "Tap to click", icon = "touch_app",
+                     subtitle = "One finger left, two right, three middle" },
+      input_switch { id = "tap-drag", key = "tap_and_drag", default = true, title = "Tap and drag", icon = "drag_pan",
+                     subtitle = "Tap, then touch again and move" },
+      input_switch { id = "drag-lock", key = "drag_lock", default = true, title = "Drag lock", icon = "lock",
+                     subtitle = "Lifting a finger mid-drag doesn't drop it" },
+      input_switch { id = "natural", key = "natural_scrolling", default = false, title = "Natural scrolling",
+                     icon = "swap_vert", subtitle = "The page moves with your fingers" },
+      input_switch { id = "dwt", key = "disable_while_typing", default = true, title = "Off while typing",
+                     icon = "keyboard_hide", subtitle = "Palms on the touchpad don't move the pointer" },
+      input_choice { id = "scroll-method", key = "scroll_method", default = "two_finger", title = "Scrolling",
+                     icon = "swipe_vertical",
+                     options = { { "two_finger", "Two fingers" }, { "edge", "Edge" }, { "button", "Button" }, { "none", "None" } } },
+      input_choice { id = "click-method", key = "click_method", default = "button_areas", title = "Clicking",
+                     icon = "ads_click", info = "Corners: the bottom right of the pad is a right click. Fingers: two fingers pressing are a right click, three a middle one.",
+                     options = { { "button_areas", "Corners" }, { "clickfinger", "Fingers" }, { "none", "None" } } },
+    },
+    ui.section { "Mouse and pointer", icon = "mouse",
+      slider_row { id = "pointer-speed", title = "Speed", icon = icons.speed, file = "livia",
+                   low = -1, high = 1, step = 0.05,
+                   value = function() return input_get("pointer_speed", 0) end,
+                   set = function(v) input_set("pointer_speed", format(v)) end,
+                   bubble = function(v) return (v > 0 and "+" or "") .. format(v) end,
+                   describe = function(v)
+                     return math.abs(v) < 0.025 and "As it comes" or v < 0 and "Slower" or "Faster"
+                   end },
+      input_choice { id = "accel", key = "accel", default = "adaptive", title = "Acceleration", icon = "trending_up",
+                     subtitle = "Adaptive: quicker moves go further",
+                     options = { { "adaptive", "Adaptive" }, { "flat", "Flat" } } },
+      input_switch { id = "middle-emulation", key = "middle_button_emulation", default = false,
+                     title = "Middle click from both buttons", icon = "mouse",
+                     subtitle = "Left and right pressed together" },
+      input_switch { id = "left-handed", key = "left_handed", default = false, title = "Left-handed",
+                     icon = "front_hand", subtitle = "The buttons swapped" },
       (function()
         index_add("Cursor theme", "cursor-theme", "The pointer's look")
         return function()
@@ -1484,6 +1751,285 @@ local function windows()
                    set = function(v) set("livia", "appearance", "cursor_size", v) end },
     },
   }
+end
+end
+local displays_page
+do
+
+-- Displays: livia.conf's [monitor], one block per output by name, which
+-- livia applies on save. What the outputs are and can do comes from the
+-- compositor (compositor.displays()). A change is tried at once and asked
+-- about: kept, or put back after 15 seconds by itself, in case the screen
+-- it left can't be seen.
+
+local monitor_order = { "name", "enabled", "mode", "scale", "transform", "position" }
+local transforms = { [0] = "normal", "90", "180", "270", "flipped", "flipped-90", "flipped-180", "flipped-270" }
+local trial = state(nil) -- { before = livia.conf's text, left = seconds } while a change waits for Keep.
+local trial_timer
+
+local function trial_end(keep)
+  if trial_timer then trial_timer:stop() trial_timer = nil end
+  local t = trial.value
+  trial.value = nil
+  if t and not keep then conf.restore(paths.livia, t.before) end
+end
+
+local function trial_tick()
+  trial_timer = callia.after(1, function()
+    local t = trial.value
+    if not t then return end
+    if t.left <= 1 then
+      trial_end(false)
+      toasts.show("Displays put back as they were", { icon = "undo" })
+      return
+    end
+    trial.value = { before = t.before, left = t.left - 1 }
+    trial_tick()
+  end)
+end
+
+local function monitor_blocks() return conf.blocks(watched.livia.value, "monitor") end
+
+-- One output's [monitor] changed (false takes a key out): written, then
+-- tried. A change made while one is being tried keeps the first's before.
+local function monitor_change(name, changes)
+  local blocks, found = monitor_blocks(), nil
+  for _, block in ipairs(blocks) do if block.name == name then found = block end end
+  if not found then found = { name = name } blocks[#blocks + 1] = found end
+  for key, value in pairs(changes) do
+    if value == false then found[key] = nil else found[key] = value end
+  end
+  local before = trial.value and trial.value.before or conf.read(paths.livia)
+  conf.set_blocks(paths.livia, "monitor", blocks, { before = "rule", order = monitor_order })
+  if trial_timer then trial_timer:stop() end
+  trial.value = { before = before, left = 15 }
+  trial_tick()
+end
+
+local function hz(refresh) return refresh and refresh > 0 and string.format("%.0f Hz", refresh) or "" end
+local function mode_text(w, h, refresh)
+  return refresh and refresh > 0 and string.format("%dx%d@%.3f", w, h, refresh):gsub("0+$", ""):gsub("%.$", "")
+         or string.format("%dx%d", w, h)
+end
+
+-- The size an output takes in the layout: its mode, turned, over its scale.
+local function logical(d)
+  local w, h = d.width or 0, d.height or 0
+  if (d.transform or 0) % 2 == 1 then w, h = h, w end
+  local scale = d.scale and d.scale > 0 and d.scale or 1
+  return math.floor(w / scale + 0.5), math.floor(h / scale + 0.5)
+end
+
+local function display_title(d)
+  local about = d.make and d.model and (d.make .. " " .. d.model) or d.description
+  if d.name and d.name:match("^eDP") then about = "Built-in screen" end
+  return about and about ~= "" and about or d.name
+end
+
+local chosen_display = state(nil)
+
+-- The outputs as they're arranged, drawn small; a click picks one.
+local function arrangement(list, width)
+  local on = {}
+  for _, d in ipairs(list) do if d.enabled and d.width then on[#on + 1] = d end end
+  if #on == 0 then return nil end
+  local x0, y0, x1, y1 = math.huge, math.huge, -math.huge, -math.huge
+  for _, d in ipairs(on) do
+    local w, h = logical(d)
+    x0, y0 = math.min(x0, d.x), math.min(y0, d.y)
+    x1, y1 = math.max(x1, d.x + w), math.max(y1, d.y + h)
+  end
+  local area_w, area_h = width - 48, 180
+  local k = math.min(area_w / math.max(1, x1 - x0), area_h / math.max(1, y1 - y0))
+  local used_w, used_h = (x1 - x0) * k, (y1 - y0) * k
+  local boxes = { width = math.floor(used_w), height = math.floor(used_h), align = "start", justify = "start" }
+  for _, d in ipairs(on) do
+    local w, h = logical(d)
+    local picked = (chosen_display.value or on[1].name) == d.name
+    boxes[#boxes + 1] = Column {
+      id = "display-box:" .. d.name, width = math.max(24, math.floor(w * k) - 4), height = math.max(24, math.floor(h * k) - 4),
+      translate_x = math.floor((d.x - x0) * k) + 2, translate_y = math.floor((d.y - y0) * k) + 2,
+      radius = style.round(14), cursor = "pointer", justify = "center", align = "center", gap = 2,
+      background = picked and style.primary_container or style.container_high,
+      hovered = { background = style.hover(picked and style.primary_container or style.container_highest or style.container_high,
+                                           picked and style.on_primary_container or style.on_surface) },
+      animate = { background = style.soft, translate_x = style.slide, translate_y = style.slide,
+                  width = style.slide, height = style.slide },
+      on_click = function() chosen_display.value = d.name end,
+      ui.text(d.name, { size = 13, weight = "semibold",
+                        color = picked and style.on_primary_container or style.on_surface }),
+      ui.text(string.format("%dx%d", w, h), { size = 11,
+                        color = picked and style.on_primary_container or style.on_variant }),
+    }
+  end
+  return Box { id = "arrangement", self = "stretch", height = area_h + 32, padding = 16, radius = style.round(24),
+               background = style.container_low, Box(boxes) }
+end
+
+local function display_rows(d, list)
+  local rows = {}
+  local others = 0
+  for _, o in ipairs(list) do if o.enabled and o.name ~= d.name then others = others + 1 end end
+  rows[#rows + 1] = ui.row {
+    id = "display-on", title = "On", leading = "power_settings_new",
+    subtitle = d.enabled and others == 0 and "The only screen on can't be turned off here" or nil,
+    trailing = ui.switch { id = "display-on:switch", on = d.enabled, disabled = d.enabled and others == 0,
+                           on_change = function(on)
+                             if not on and others == 0 then return end
+                             monitor_change(d.name, { enabled = on and false or "false" })
+                           end },
+  }
+  if not d.enabled then return rows end
+  -- Sizes, largest first; each one's rates.
+  local sizes, rates, preferred = {}, {}, nil
+  for _, m in ipairs(d.modes or {}) do
+    local key = m.width .. "x" .. m.height
+    if not rates[key] then rates[key] = {} sizes[#sizes + 1] = { m.width, m.height } end
+    table.insert(rates[key], m.refresh)
+    if m.preferred then preferred = key end
+  end
+  table.sort(sizes, function(a, b) return a[1] * a[2] > b[1] * b[2] end)
+  local current = d.width and (d.width .. "x" .. d.height) or ""
+  if #sizes > 0 then
+    local options = {}
+    for _, size in ipairs(sizes) do
+      local key = size[1] .. "x" .. size[2]
+      options[#options + 1] = { key, size[1] .. " × " .. size[2] .. (key == preferred and "  (its own)" or "") }
+    end
+    rows[#rows + 1] = ui.row {
+      id = "display-mode", title = "Resolution", leading = "aspect_ratio",
+      trailing = menu_button("display-mode", current, options, function(key)
+        monitor_change(d.name, { mode = key })
+      end, d.width and (d.width .. " × " .. d.height) or "—"),
+    }
+    local here = rates[current] or {}
+    table.sort(here, function(a, b) return a > b end)
+    if #here > 1 then
+      local rate_options = {}
+      for _, r in ipairs(here) do rate_options[#rate_options + 1] = { string.format("%.3f", r), hz(r) .. string.format("  (%.2f)", r) } end
+      rows[#rows + 1] = ui.row {
+        id = "display-refresh", title = "Refresh rate", leading = "speed",
+        trailing = menu_button("display-refresh", string.format("%.3f", d.refresh or 0), rate_options, function(r)
+          monitor_change(d.name, { mode = mode_text(d.width, d.height, tonumber(r)) })
+        end, hz(d.refresh)),
+      }
+    end
+  end
+  local scale_now = format(d.scale or 1)
+  local scale_options = { { "1", "100%" }, { "1.25", "125%" }, { "1.5", "150%" }, { "1.75", "175%" }, { "2", "200%" } }
+  local listed = false
+  for _, o in ipairs(scale_options) do if o[1] == scale_now then listed = true end end
+  if not listed then table.insert(scale_options, 1, { scale_now, percent(d.scale or 1) }) end
+  rows[#rows + 1] = ui.row {
+    id = "display-scale", title = "Scale", leading = "zoom_in",
+    subtitle = "Bigger text and controls; apps that can draw sharp at it do",
+    trailing = ui.segmented { id = "display-scale:choice", value = scale_now, options = scale_options,
+                              on_change = function(v) monitor_change(d.name, { scale = v }) end },
+  }
+  rows[#rows + 1] = ui.row {
+    id = "display-rotation", title = "Rotation", leading = "screen_rotation",
+    trailing = ui.segmented { id = "display-rotation:choice", value = transforms[d.transform or 0] or "normal",
+                              options = { { "normal", "None" }, { "90", "90°" }, { "180", "180°" }, { "270", "270°" } },
+                              on_change = function(v) monitor_change(d.name, { transform = v }) end },
+  }
+  -- Beside another one that's on: this one's place from that one's.
+  local other
+  for _, o in ipairs(list) do if o.enabled and o.width and o.name ~= d.name then other = other or o end end
+  if other then
+    local ow, oh = logical(other)
+    local w, h = logical(d)
+    local side = d.x >= other.x + ow and "right" or d.x + w <= other.x and "left"
+                 or d.y + h <= other.y and "above" or d.y >= other.y + oh and "below" or "right"
+    rows[#rows + 1] = ui.row {
+      id = "display-place", title = "Placed", leading = "view_column_2",
+      subtitle = "Beside " .. other.name .. "; the pointer crosses where they meet",
+      trailing = ui.segmented { id = "display-place:choice", value = side,
+        options = { { "left", "Left" }, { "right", "Right" }, { "above", "Above" }, { "below", "Below" } },
+        on_change = function(v)
+          local x, y = other.x, other.y
+          if v == "left" then x = other.x - w elseif v == "right" then x = other.x + ow
+          elseif v == "above" then y = other.y - h else y = other.y + oh end
+          -- The other one pinned where it is, so the two can't trade places.
+          local blocks = monitor_blocks()
+          local pinned
+          for _, b in ipairs(blocks) do if b.name == other.name then pinned = b end end
+          if not pinned or not pinned.position then
+            if not pinned then pinned = { name = other.name } blocks[#blocks + 1] = pinned end
+            pinned.position = other.x .. "," .. other.y
+            conf.set_blocks(paths.livia, "monitor", blocks, { before = "rule", order = monitor_order })
+          end
+          monitor_change(d.name, { position = x .. "," .. y })
+        end },
+    }
+  end
+  rows[#rows + 1] = ui.row {
+    id = "display-reset", title = "As it comes", leading = icons.reset,
+    subtitle = "Its own resolution, 100%, placed after the others",
+    trailing = ui.button { "Reset", kind = "text", on_click = function()
+      local blocks, kept = monitor_blocks(), {}
+      for _, b in ipairs(blocks) do if b.name ~= d.name then kept[#kept + 1] = b end end
+      local before = trial.value and trial.value.before or conf.read(paths.livia)
+      conf.set_blocks(paths.livia, "monitor", kept, { before = "rule", order = monitor_order })
+      trial.value = { before = before, left = 15 }
+      if trial_timer then trial_timer:stop() end
+      trial_tick()
+    end },
+  }
+  return rows
+end
+
+function displays_page()
+  index_add("Resolution", "display-mode", "The screen's size in pixels")
+  index_add("Refresh rate", "display-refresh", "Hz")
+  index_add("Scale", "display-scale", "Bigger text and controls, HiDPI")
+  index_add("Rotation", "display-rotation", "Portrait, upside down")
+  index_add("Arrangement", "arrangement", "Where each screen is, beside the others")
+  return {
+    function()
+      local t = trial.value
+      if not t then return nil end
+      return Row {
+        id = "trial", padding = { 12, 12, 12, 20 }, gap = 12, align = "center", radius = style.round(20),
+        background = style.tertiary_container,
+        enter = { opacity = 0, translate_y = -8 }, exit = { opacity = 0 },
+        animate = { opacity = style.fade, translate_y = style.slide },
+        Icon { "timer", size = 22, color = style.on_tertiary_container },
+        ui.text("Keep these display settings? Put back in " .. t.left .. " s",
+                { size = 14, weight = "semibold", grow = 1, color = style.on_tertiary_container }),
+        ui.button { "Put back", kind = "text", on_click = function() trial_end(false) end },
+        ui.button { "Keep", kind = "filled", on_click = function() trial_end(true) end },
+      }
+    end,
+    function()
+      local list = compositor.displays()
+      if not list then
+        return ui.empty { icon = "desktop_access_disabled", title = "The displays can't be read",
+                          text = "livia tells callia about them; another compositor may not" }
+      end
+      if #list == 0 then
+        return ui.empty { icon = "desktop_access_disabled", title = "No displays" }
+      end
+      local d
+      for _, o in ipairs(list) do if o.name == chosen_display.value then d = o end end
+      d = d or list[1]
+      local column = { gap = 22, align = "stretch", arrangement(list, page_width()) }
+      -- Off ones can't be clicked in the arrangement: chips for every one.
+      if #list > 1 then
+        local chips = { gap = 8 }
+        for _, o in ipairs(list) do
+          chips[#chips + 1] = ui.chip { o.name .. (o.enabled and "" or " (off)"), id = "display-chip:" .. o.name,
+                                        selected = o.name == d.name,
+                                        on_click = function() chosen_display.value = o.name end }
+        end
+        column[#column + 1] = Row(chips)
+      end
+      local rows = display_rows(d, list)
+      column[#column + 1] = plain_section { display_title(d) .. " · " .. d.name, icon = "monitor",
+                                            table.unpack(rows) }
+      return Column(column)
+    end,
+  }
+end
 end
 
 -- Screenshots: shot.conf.
@@ -1881,30 +2427,6 @@ local function theme_options(text)
     end
   end
   return sections
-end
-
-local function label(key)
-  local text = key:gsub("_", " ")
-  return text:sub(1, 1):upper() .. text:sub(2)
-end
-
--- The menu of a choice with many options, one open at a time.
-local menu = state(nil)
-local function menu_button(id, value, options, on_change)
-  -- One menu open at a time: ui.menu's open state, as this one's id in menu.
-  local open = setmetatable({}, {
-    __index = function(_, key) if key == "value" then return menu.value == id end end,
-    __newindex = function(_, key, v) if key == "value" then menu.value = v and id or nil end end,
-  })
-  local entries = { open = open, id = id .. ":menu", place = "below", width = 200 }
-  for _, option in ipairs(options) do
-    entries[#entries + 1] = { option[2], selected = option[1] == value, on_click = function() on_change(option[1]) end }
-  end
-  return Box {
-    ui.button { value, icon = icons.pick, id = id .. ":button",
-                on_click = function() menu.value = menu.value ~= id and id or nil end },
-    ui.menu(entries),
-  }
 end
 
 -- The colours one can pick: your palette as the login screen gets it,
@@ -2305,6 +2827,8 @@ local pages = {
   { "notifications", "Notifications", icons.notifications, notifications_page },
   { "wallpaper", "Wallpaper", icons.wallpaper, wallpaper_page },
   { "windows", "Windows", icons.windows, windows },
+  { "displays", "Displays", "monitor", displays_page },
+  { "input", "Input", icons.keyboard, input_page },
   { "screenshots", "Screenshots", icons.screenshots, screenshots },
   { "devices", "Devices", icons.devices, devices },
   { "login", "Login screen", icons.login, login_page },
@@ -2418,6 +2942,10 @@ local function search_field()
                      on_submit = function() local r = results() if r[1] then go_to(r[1]) end end }
 end
 
+-- The file a page's settings are in, for the header's Config file.
+local files_of = { windows = paths.livia, input = paths.livia, screenshots = paths.shot, login = login.conf }
+local function page_file(id) return files_of[id] or paths.callia end
+
 local title_of, icon_of = {}, {}
 for _, page in ipairs(pages) do title_of[page[1]], icon_of[page[1]] = page[2], page[3] end
 
@@ -2493,9 +3021,9 @@ return Window {
               ui.toolbar {
                 page_width() >= 640
                   and ui.button { "Config file", icon = icons.file, kind = "text", size = "small",
-                                  on_click = function() exec.run("xdg-open " .. quote(paths.callia)) end }
+                                  on_click = function() exec.run("xdg-open " .. quote(page_file(id))) end }
                   or ui.icon_button { icons.file, id = "header:file", size = 32,
-                                      on_click = function() exec.run("xdg-open " .. quote(paths.callia)) end },
+                                      on_click = function() exec.run("xdg-open " .. quote(page_file(id))) end },
                 ui.icon_button { icons.folder, id = "header:folder", size = 32,
                                  on_click = function() exec.run("xdg-open " .. quote(callia.directory)) end },
               } },

@@ -5,7 +5,7 @@
 --   ui.icon_button { icon, kind, selected, on_click, id, size, width }
 --   ui.fab { icon, label, extended, on_click, id, size }   unfolds its label on hover
 --   ui.chip { "Label", kind, selected, icon, count, on_click, on_remove, id }   kind: filter, assist, input
---   ui.switch { on, on_change, icon, id }            on_change(new_value)
+--   ui.switch { on, on_change, icon, id, disabled }  on_change(new_value)
 --   ui.checkbox { checked, on_change, id }
 --   ui.radio { selected, on_change, id }
 --   ui.slider { value, on_change, width, step, size, icon, from, to, bubble, id }   value 0 to 1; size "large" with icon
@@ -329,11 +329,12 @@ end
 function ui.switch(t)
   local on = t.on
   return Box {
-    id = t.id, width = 52, height = 32, radius = style.round(16), cursor = "pointer",
+    id = t.id, width = 52, height = 32, radius = style.round(16),
+    cursor = t.disabled and "not-allowed" or "pointer", opacity = t.disabled and 0.38 or 1,
     background = on and style.primary or style.container_high,
     border = on and 0 or 2, border_color = style.strong_outline,
-    animate = { background = style.soft },
-    on_click = function() if t.on_change then t.on_change(not on) end end,
+    animate = { background = style.soft, opacity = style.soft },
+    on_click = not t.disabled and function() if t.on_change then t.on_change(not on) end end or nil,
     Box {
       width = on and 24 or 16, height = on and 24 or 16, radius = style.round(12),
       background = on and style.on_primary or style.strong_outline,

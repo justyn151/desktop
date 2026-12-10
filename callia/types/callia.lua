@@ -579,6 +579,34 @@ function compositor.release_captures() end
 ---@return boolean
 function compositor.can_capture() end
 
+---@class callia.DisplayMode
+---@field width integer
+---@field height integer
+---@field refresh number Hz, 0 when unknown
+---@field preferred boolean
+
+---@class callia.Display
+---@field name string The output's name, as livia.conf's [monitor] names it
+---@field description string?
+---@field make string?
+---@field model string?
+---@field enabled boolean
+---@field width integer? The mode in use, when on
+---@field height integer?
+---@field refresh number?
+---@field scale number
+---@field x integer
+---@field y integer
+---@field transform integer 0 to 7, as wl_output's: 1 is 90°, 4 flipped
+---@field physical_width integer mm
+---@field physical_height integer mm
+---@field modes callia.DisplayMode[]
+
+---Every output, on or off, with its modes (wlr-output-management); nil
+---before the compositor has said, or where it can't.
+---@return callia.Display[]?
+function compositor.displays() end
+
 ---@class callia.AudioDefault
 ---@field volume number 1 is 100%
 ---@field muted boolean
