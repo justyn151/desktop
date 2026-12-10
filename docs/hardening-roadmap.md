@@ -1,0 +1,94 @@
+# Hardening roadmap
+
+Bugs, odd buttons, style that drifts between surfaces, settings that only exist in a config file, animation glitches and slow paths, across livia, callia and the apps. Started 2026-12-10, after cal 0.6 and todo 0.5, from a quick pass over the tree; each step starts with a full sweep of its area, so the lists below are a starting point, not the whole of it.
+
+No new programs here. Something found that needs a real feature (more than an afternoon) goes to its own roadmap and gets a line here pointing at it.
+
+## How it's worked
+
+- **One area at a time, in the order below.** Each step: sweep (open every surface of the area, every button, every setting, both light and dark, reduced motion on and off, at 1× and fractional scale), write what's found into the step's list, fix, tick.
+- **A finding is one line:** where (`file:line` or the surface and button), what's wrong, what's right. Ticked with the commit that fixed it.
+- **Bugs get a test where desk, livia or callia have one** (`livia/test`, `desk/test`, the headless callia runs); visual things get a screenshot before and after (`make -C apps/shot`).
+- **Sizes stay in budget:** livia under 5 MB (it's 0.98 MB today), callia 2.2 MB.
+- Papercuts noticed while using the desktop go in the **Inbox** at the bottom, dated, and get sorted into a step later.
+
+## 1. Settings: everything in a config file has a place in Settings
+
+Settings (`callia/apps/settings.lua`) covers appearance, animations, bar, workspaces, dock, clock, notifications, wallpaper, gaps, apps and session. livia.conf has sections Settings doesn't touch at all:
+
+- [ ] **Input** (`[input]`): keyboard layout, variant and options; repeat rate and delay; pointer speed and acceleration; touchpad tap to click, tap and drag, drag lock, natural scrolling, disable while typing, click method, scroll method, middle button emulation, left handed; cursor theme and size.
+- [ ] **Displays** (`[monitor]`, commented out today): resolution and refresh rate, scale, position, rotation, which is primary; a live preview with "keep these settings?" and a revert after 15 s.
+- [ ] **Keys** (`[keys]`): the bindings listed and editable, with a clash warning; the cheatsheet (`shell/cheatsheet.lua`) reads the same list so they can't disagree.
+- [ ] **Window rules** (`[rule]`): app id / title → floating, always on top, workspace, size; "Add a rule for this window" from a window's menu.
+- [ ] **Windows** (`[mode]`, `title_bar_height`, `border_width`): default layout, title bars, border width, where not already under Appearance.
+- [ ] **Missing outright, in neither place:** idle (dim, lock, screen off, suspend after), night light / colour temperature, date and time (timezone, 24-hour, first day of week; cal and the bar's clock read the same), default apps (browser, terminal, files, image viewer), sound devices (output/input default, per-app; mixer has the controls, Settings has no page).
+- [ ] Every setting is applied live, without a restart; a setting that does need one says so next to it.
+- [ ] Search in Settings finds every setting by its title and by the config key.
+
+## 2. Style: one look across the shell and the apps
+
+The shell draws with `style.*` tokens (`style.round`, `style.morph`, the colour roles); the apps drift from them.
+
+- [ ] **cal and todo use fixed corner radii** (`radius = 6`, `8`, `13`… in `callia/apps/cal.lua` 17 places, `callia/apps/todo.lua` 10) where the shell uses `style.round(...)`, so the Corners setting doesn't reach them. Same for `shell/calendar.lua`, `shell/todo.lua`, `shell/clipboard.lua`, `shell/editor.lua`, the few in `dashboard.lua`, `island.lua`, `bar.lua`, `dock.lua`.
+- [ ] **Fixed text sizes** (`size = 11`, `12` in cal and todo) next to the type scale the shell uses; one scale for all.
+- [ ] Raw colours: `shell/wallpapers.lua` and `apps/settings.lua` have one each; they become roles.
+- [ ] Every button of one kind looks and behaves the same everywhere: icon buttons (size, hover, pressed scale), text buttons, toggles, chips, sliders, list rows. Sweep each surface against the dashboard's, which follow the M3 Expressive reference (ii-p3drovfx).
+- [ ] Every popup and sheet has the same padding, corner, shadow, blur and the same open/close; the same for empty states ("Nothing here") and error lines.
+- [ ] The apps outside callia (deal, files, view, page, mark, lead, clip, shot, wall) take the shell's colours, fonts and corners from the one theme file, light and dark.
+- [ ] Words: one name for each thing across the shell, Settings, notifications and the READMEs (e.g. "panel"/"sheet"/"popup"; "Do not disturb" everywhere).
+
+## 3. Buttons that shouldn't be there, and ones that are missing
+
+- [ ] Sweep every surface for controls that do nothing, do the same as another next to them, or show when they can't act (a "Clear" on an empty list, media controls with nothing playing, Bluetooth actions with the adapter off, Wi-Fi scan while it's off). Hidden or disabled, with why on hover.
+- [ ] Sweep for the reverse: a thing shown with no way to act on it (a notification without its actions, a window in the switcher with no close, a task in cal that can't be opened in todo).
+- [ ] Every action that destroys something (delete, clear history, forget network, remove collection) asks, or can be undone from the snackbar.
+- [ ] Every control reachable by keyboard: Tab order, Enter/Space, Escape closes, focus ring drawn the same everywhere.
+- [ ] Right-click menus: same items in the same order for the same kind of thing (a window in the dock, the switcher and the overview).
+
+## 4. Animation
+
+- [ ] **Spinners step instead of turn:** `shell/bluetooth.lua:90` (once a second) and `shell/polkit.lua:16` (every 0.6 s) move a `turns` count on a timer, so the badge jumps. They become one continuous animation run by the host while visible.
+- [ ] Interrupted animations: open then close a panel before it finishes, drag while it's moving, switch workspace twice fast. Nothing jumps to its end or snaps back.
+- [ ] Reduced motion: every surface honours it (fade, no bounce, no morph), including cal, todo, Settings and the dock's bounce.
+- [ ] Each of the five per-kind switches in Settings › Animations actually turns its kind off everywhere it's used.
+- [ ] Speed and springiness reach livia's own animations (workspace slide, overview, window open/close), not only callia's.
+- [ ] No frame drawn at the wrong size: resizes, scale changes, a monitor plugged in mid-animation, a panel reopened on another output.
+
+## 5. Performance
+
+- [ ] **Timers that run while nothing is shown:** `shell/dock.lua:178` ticks every 0.26 s for the whole session whenever bounce is on; `bluetooth.lua`, `polkit.lua`, `island.lua`, `switcher.lua` check every 0.5–1 s and return. Timers start when they're needed and stop when they aren't, so an idle desktop has no wakeups (`powertop` / `perf trace` to check).
+- [ ] `shell/dock.lua:355` and `shell/switcher.lua:105` capture window thumbnails every 0.5 s while shown: capture only on damage, and only the windows on screen.
+- [ ] `bar.lua`'s CPU/memory rings read `/proc` every 2 s even when that module isn't on the bar.
+- [ ] Bindings: find functions that re-run on every frame or on unrelated changes (log re-runs per binding in a debug build; anything over a few per second while idle is a bug).
+- [ ] Startup: callia and livia to first frame, timed and kept under a number written here.
+- [ ] Memory over a day: callia, livia and deal's RSS after 8 hours of normal use against after start; leaks found with ASan builds (`make check` with sanitizers) and the headless runs.
+- [ ] Big inputs: a folder of 10,000 files in files, 5,000 clipboard entries, 2,000 notifications in history, a year of events in cal, long lines in deal and lead. Nothing freezes the shell's loop; slow work goes to the worker threads.
+- [ ] Frame times: the overview, the dashboard opening and the wallpaper browser scrolling stay under the refresh interval on the Intel GPU at 1× and at fractional scale.
+
+## 6. Bugs and robustness
+
+- [ ] Hotplug: monitors unplugged and replugged (panels move, nothing is left on a dead output), Bluetooth adapter off/on, Wi-Fi card rfkilled, headphones in/out, PipeWire restarted, NetworkManager restarted. Each service reconnects without restarting callia.
+- [ ] A Lua component that errors shows the error and leaves the others running; fixing and saving it brings it back.
+- [ ] callia restarted under a running livia (and livia's IPC gone and back) restores every panel's state that should survive.
+- [ ] Config files: a broken livia.conf or settings file is reported with the line and the rest still loads; nothing is lost when Settings writes it (comments and order kept).
+- [ ] Lock screen: suspend/resume, a monitor added while locked, wrong passwords, fingerprint-less machines; nothing on screen before it's drawn.
+- [ ] Xwayland and games (`livia/games.c`, `xwayland.c`): fullscreen, focus stealing, cursor confinement, scaling.
+- [ ] Fuzz the parsers that read outside files: desk's ical (already under `make -C desk soak`), the config parser, `.desktop` files, notification markup (`rich.c`), the greetd JSON (`greetd.c`).
+- [ ] Run the whole tree under ASan/UBSan once (`make check` in each project) and fix what it finds.
+- [ ] Upstream dwl carries `TODO`/`FIXME`s around the cursor (`dwl/dwl.c:3080`, `3957`, `5022`); check livia doesn't inherit the same cursor-at-0,0 bug after outputs are all off and back.
+
+## 7. Missing small features
+
+Small enough to do here; anything bigger goes to its own roadmap.
+
+- [ ] Every list has search or type-to-find where it's longer than a screen (Settings pages, wallpapers, clipboard, launcher's categories).
+- [ ] Every panel remembers its size/page/scroll between openings where that's what you'd expect.
+- [ ] Every notification from the desktop itself (low disk, update done, screenshot taken) has an action that opens the thing.
+- [ ] `callia` IPC: every toggle in the dashboard is also a `callia …` command, so it can be bound to a key.
+
+## Inbox
+
+Dated, one line each; sorted into a step when that step starts.
+
+| Date | Where | What happened |
+|---|---|---|
