@@ -200,12 +200,8 @@ local function password_part(n)
         on_change = function(text) password.value = text end,
         on_submit = function() submit(n) end,
       },
-      Box {
-        id = "eye", width = 30, height = 30, radius = style.round(15),
-        hovered = { background = layer_hover }, animate = { background = soft },
-        on_click = function() reveal_password.value = not reveal_password.value end,
-        Icon { reveal_password.value and icons.eye_off or icons.eye, size = 16, color = on_variant },
-      },
+      ui.icon_button { reveal_password.value and icons.eye_off or icons.eye, id = "eye", size = 32,
+                       on_click = function() reveal_password.value = not reveal_password.value end },
     },
     Row { action("join" .. n.ssid, icons.enter, "Join", function() submit(n) end, "main") },
   }
@@ -303,12 +299,8 @@ local function header()
       label("Wi-Fi", 17, on_surface, "bold"),
       here and label(here, 12, on_variant) or false,
     },
-    w.enabled and Box {
-      id = "rescan", width = 32, height = 32, radius = style.round(16),
-      hovered = { background = layer_hover }, animate = { background = soft },
-      on_click = function() act(network.scan()) end,
-      Icon { icons.refresh, size = 18, color = on_variant },
-    } or false,
+    w.enabled and ui.icon_button { icons.refresh, id = "rescan", size = 36, on_click = function() act(network.scan()) end }
+      or false,
     w.present and switch(w.enabled, function() act(network.set_wifi(not w.enabled)) end) or false,
   }
 end

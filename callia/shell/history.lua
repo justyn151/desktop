@@ -224,13 +224,8 @@ local function entry(n)
           label(when(n.time), 12, on_variant),
           Spacer {},
           -- The close only while the pointer is on the card.
-          reveal.wrap(Box {
-            id = "x" .. n.id, width = 24, height = 24, radius = style.round(12),
-            hovered = { background = layer_hover }, pressed = style.squeeze(12, 0.9),
-            animate = { radius = style.quick, background = soft, scale = quick },
-            on_click = function() notifications.dismiss(n.id) end,
-            Icon { icons.close, size = 14, color = on_variant },
-          }),
+          reveal.wrap(ui.icon_button { icons.close, id = "x" .. n.id, size = 28,
+                                       on_click = function() notifications.dismiss(n.id) end }),
         },
         n.summary ~= "" and Text {
           n.summary, font = font .. ":bold", size = 14, color = on_surface,
@@ -285,13 +280,8 @@ local function group(app, items)
           align = "center", background = style.secondary_container,
           label(tostring(#items), 11, style.on_secondary_container, "bold") },
     Spacer {},
-    Box {
-      id = "gx" .. key, width = 28, height = 28, radius = style.round(14), justify = "center", align = "center",
-      hovered = { background = layer_hover }, pressed = style.squeeze(14, 0.9),
-      animate = { radius = quick, background = soft, scale = quick },
-      on_click = function() for _, n in ipairs(items) do notifications.dismiss(n.id) end end,
-      Icon { icons.clear, size = 16, color = on_variant },
-    },
+    ui.icon_button { icons.clear, id = "gx" .. key, size = 28,
+                     on_click = function() for _, n in ipairs(items) do notifications.dismiss(n.id) end end },
     Box {
       width = 28, height = 28, radius = style.round(14), justify = "center", align = "center",
       background = open_group and style.secondary_container or style.clear, animate = { background = soft },

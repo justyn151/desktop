@@ -108,11 +108,7 @@ local function header()
   local y, m = month_shown()
   local now = os.time()
   local function arrow(id, icon, by)
-    return Box { id = id, width = 36, height = 36, radius = style.round(18), cursor = "pointer",
-                 hovered = { background = callia.alpha(style.on_surface, 0.08) }, pressed = style.squeeze(18, 0.9),
-                 animate = { background = style.soft, scale = style.quick },
-                 on_click = function() move_month(by) end,
-                 Icon { icon, size = 20, color = style.on_variant } }
+    return ui.icon_button { icon, id = id, size = 36, on_click = function() move_month(by) end }
   end
   return Row { gap = 4, align = "center", padding = { 0, 0, 0, 4 },
     Column { gap = 0, grow = 1, id = "today", cursor = "pointer",
