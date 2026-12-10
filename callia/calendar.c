@@ -634,9 +634,12 @@ static void push_range(lua_State *L, const struct item_file *files, size_t count
             bool is_override = override_of(c, &t);
             const char *uid = text_of(c, "UID");
             /* An instance that started before from but still runs counts. */
-            size_t k2 = is_override ? (first < to && first + length > from - (length == 0) ? 1 : 0)
-                                    : desk_ical_expand(c, from - length, to, starts, MAX_INSTANCES - n);
-            if (is_override && k2)
+            /* A task is where it's due now, once: a repeating one moves on
+               when it's ticked, rather than showing every time ahead. */
+            bool once = is_override || task;
+            size_t k2 = once ? (first < to && first + length > from - (length == 0) ? 1 : 0)
+                             : desk_ical_expand(c, from - length, to, starts, MAX_INSTANCES - n);
+            if (once && k2)
                 starts[0] = first;
             for (size_t s = 0; s < k2 && n < MAX_INSTANCES; ++s) {
                 if (starts[s] + length < from || (starts[s] + length == from && length > 0))

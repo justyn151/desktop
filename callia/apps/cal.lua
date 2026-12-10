@@ -44,6 +44,7 @@ local anchor = callia.keep("cal.day", first_day) -- The day shown: its month, it
 local view = callia.keep("cal.view", "month")      -- month, week or day.
 if opening_day then anchor.value, view.value = opening_day, "day" end
 local hidden = callia.keep("cal.hidden", "") -- Collections not shown, "|id|id|".
+local show_tasks = callia.keep("cal.tasks", "yes") -- Tasks with a due date shown too.
 local opened = state(nil) -- The instance in the sheet.
 local day_opened = state(nil) -- The day in the sheet: its "+N more".
 local draft = state(nil) -- A new event, before it's saved: { start, finish, all_day, summary, ... }.
@@ -110,7 +111,7 @@ local function instances(from, to)
   end
   local list = {}
   for _, i in ipairs(calendar.range(from, to)) do
-    if not is_hidden(i.collection) then list[#list + 1] = i end
+    if not is_hidden(i.collection) and (i.kind ~= "task" or show_tasks.value == "yes") then list[#list + 1] = i end
   end
   return list
 end
@@ -314,13 +315,29 @@ local function plus_days(t, days)
   return os.time(d)
 end
 
+-- A task's round box: a click ticks it (a repeating one moves on), Ctrl+Z
+-- or the card puts it back.
+local function tick_task(i)
+  local back = keep_file(i.uid)
+  calendar.done(i.uid, not i.done)
+  remember(i.done and "Not done" or "Done", back)
+end
+local function tick_box(i, id, size)
+  return Box { id = "tick:" .. id, width = size + 4, height = size + 4, justify = "center", align = "center",
+               radius = (size + 4) / 2, cursor = editable and "pointer" or "default",
+               hovered = editable and { background = callia.alpha(i.color, 0.2) } or nil,
+               on_click = editable and function() tick_task(i) end or nil,
+               Icon { i.done and "check_circle" or "radio_button_unchecked", size = size, fill = i.done and 1 or 0,
+                      color = i.color } }
+end
+
 local function chip_timed(i, id, width)
   return Box { width = width, padding = { 0, 3, 0, 3 }, Row {
     id = id, width = width - 6, height = LINE - 2, align = "center", gap = 5, padding = { 0, 6, 0, 6 }, radius = 6,
     cursor = "pointer", clip = true,
     hovered = { background = callia.alpha(style.on_surface, 0.08) },
     on_click = function() open(i) end,
-    Box { width = 7, height = 7, radius = 4, background = i.done and style.outline or i.color },
+    i.kind == "task" and tick_box(i, id, 12) or Box { width = 7, height = 7, radius = 4, background = i.color },
     ui.text(clock(i.start), { size = 11, color = style.on_variant }),
     ui.text(title_of(i), { size = 12, max_lines = 1, grow = 1, weight = "medium",
                           color = i.done and style.on_variant or style.on_surface }),
@@ -331,6 +348,16 @@ end
 -- it starts or where the week does.
 local function chip_bar(i, id, first, last, width)
   local r = 6
+  if i.kind == "task" then -- A task due that day: its box, and lighter.
+    return Box {
+      id = id, width = width, height = LINE - 2, cursor = "pointer", padding = { 0, 3, 0, 3 },
+      on_click = function() open(i) end,
+      Row { self = "stretch", grow = 1, align = "center", gap = 4, padding = { 0, 6, 0, 2 }, radius = r, clip = true,
+            background = callia.alpha(i.color, 0.14), hovered = { background = callia.alpha(i.color, 0.24) },
+        tick_box(i, id, 13),
+        ui.text(title_of(i), { size = 12, max_lines = 1, grow = 1, weight = "medium",
+                               color = i.done and style.on_variant or style.on_surface }) } }
+  end
   return Box {
     id = id, width = width, height = LINE - 2, cursor = "pointer",
     padding = { 0, last and 3 or 0, 0, first and 3 or 0 },
@@ -543,6 +570,13 @@ end
 
 -- Dropping a dragged event: moved by days and minutes, or its end moved.
 local function apply_move(i, m)
+  if i.kind == "task" then -- Its due date, by as much.
+    local due = plus_days(i.start, m.dday) + m.dmin * 60
+    local back = keep_file(i.uid)
+    calendar.save { uid = i.uid, due = due }
+    remember("Move", back)
+    return
+  end
   if m.resize then
     local finish = math.max(i.start + SNAP * 60, (i.finish or i.start) + m.dmin * 60)
     ask(i, "Change", function(scope) change(i, { finish = finish }, "Change length", scope) end)
@@ -588,6 +622,21 @@ local function block(e, day0, colw)
   local short = height < 44
   local finish = (i.finish or i.start) + ((m and m.resize) and m.dmin * 60 or 0)
   local start = i.start + ((m and not m.resize) and m.dmin * 60 or 0)
+  if i.kind == "task" then -- Due at a time: its box and title, moved by dragging; no length.
+    return Row {
+      id = "block:" .. key, width = width - 2, height = math.max(20, height - 2), translate_x = x, translate_y = top,
+      radius = 8, clip = true, gap = 4, align = "center", padding = { 0, 6, 0, 2 },
+      background = callia.alpha(i.color, m and 0.3 or 0.16), border = 1, border_color = callia.alpha(i.color, 0.5),
+      cursor = editable and "grab" or "pointer", shadow = m and style.shadow_high or nil,
+      hovered = { background = callia.alpha(i.color, 0.26) },
+      on_click = not editable and function() open(i) end or nil,
+      on_drag = editable and drag_event(i, key, false, colw) or nil,
+      tick_box(i, "block:" .. key, 14),
+      ui.text(title_of(i), { size = 12, weight = "medium", max_lines = 1, grow = 1,
+                             color = i.done and style.on_variant or style.on_surface }),
+      width > 110 and ui.text(clock(start), { size = 11, color = style.on_variant }) or false,
+    }
+  end
   return Column {
     id = "block:" .. key, width = width - 2, height = math.max(18, height - 2), translate_x = x, translate_y = top,
     radius = 8, clip = true, background = bar_fill(i.color), cursor = editable and "grab" or "pointer",
@@ -805,6 +854,11 @@ local function collections()
     rows[1] = ui.text("No calendars yet: folders in ~/.local/share/calendars", { size = 12, color = style.on_variant,
                                                                                   padding = { 4, 8, 4, 8 } })
   end
+  rows[#rows + 1] = Row { id = "collection:tasks", gap = 12, padding = { 12, 8, 4, 8 }, align = "center",
+    Icon { "task_alt", size = 18, color = style.on_variant },
+    ui.text("Tasks with a date", { size = 13, grow = 1, max_lines = 1 }),
+    ui.switch { id = "tasks:switch", on = show_tasks.value == "yes", small = true,
+                on_change = function(on) show_tasks.value = on and "yes" or "no" end } }
   return Column { gap = 0, align = "stretch",
     ui.text("Calendars", { size = 13, weight = "semibold", color = style.on_variant, padding = { 0, 8, 6, 8 } }),
     rows,
@@ -1107,6 +1161,11 @@ local function sheet()
       detail_row(i.done and "task_alt" or "radio_button_unchecked", i.kind == "task" and (i.done and "Done" or "Not done") or nil, "done"),
       detail_row("label", (i.categories and #i.categories > 0) and table.concat(i.categories, ", ") or nil, "tags"),
       detail_row("calendar_today", collection_name(i.collection), "collection"),
+      (editable and i.kind == "task" and i.uid) and Row { gap = 8, padding = { 12, 0, 0, 0 },
+        ui.button { i.done and "Not done" or "Done", kind = "tonal", icon = i.done and "undo" or "check", id = "task:done",
+                    on_click = function() tick_task(i) opened.value = nil end },
+        ui.button { "Open in Tasks", kind = "text", icon = "open_in_new", id = "task:open",
+                    on_click = function() apps.run("callia app todo") end } } or false,
     }
   end
   local t = day_opened.value

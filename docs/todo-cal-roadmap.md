@@ -109,6 +109,8 @@ Done when the corpus round-trips and every recurrence matches.
 - Each collection says whether its tasks show in cal; the sidebar's toggles hide them like events.
 - The clock panel's agenda already shows both (cal 0.4).
 
+- Done (2026-12-10): tasks come through `calendar.range` at their `DUE`, once (a repeating task isn't expanded: it's where it's due now, and ticking moves it on). In cal: a chip in the all-day row and the month's day for a date, a short block in the hours for a time (no resizing), each with a round tick box in its list's colour; ticking writes through `calendar.done` with Ctrl+Z; dragging a timed one moves `DUE` by the days and minutes dragged, with undo; the sheet has Done/Not done and Open in Tasks. Per collection: the sidebar's toggles already hide a list's tasks with its events (task-only lists are listed there too); "Tasks with a date" (`cal.tasks`) hides them all, rather than a key per collection.conf. todo shows the change at once through the watch. Checked headless: the week and month views with tasks (all day, timed, done), ticking and undoing one, dragging a 12:30 task to 13:30. Left: dragging all-day tasks (and all-day events) between days, as nothing in the all-day row drags yet.
+
 ## Reminders (cal 0.6, todo 0.5)
 
 - Alarms on events and tasks (`VALARM`, relative to the start or due time, or at a set time), chosen from a short list (at the time, 5, 15, 30 minutes, 1 hour, 1 day before) or typed.

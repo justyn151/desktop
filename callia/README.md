@@ -423,7 +423,13 @@ month on that date or that weekday, year, or a custom `RRULE`) and its end
 collections, each shown or hidden by a click. The arrows, the wheel over
 the month, Left and Right, Page Up and Down move by month; T or Home goes
 to today. `callia app cal FILE.ics` shows a file's events alone, read only,
-at its first one; `callia app cal 2026-12-15` opens at that day. `callia.conf`'s `[calendar]`: `week_start` (`monday`, or
+at its first one; `callia app cal 2026-12-15` opens at that day. Tasks
+with a due date show too, from Tasks' lists: in the all-day row (or the
+month's day) when they have no time, at their time when they do, each with
+a round box that ticks it (Ctrl+Z puts it back; a repeating one moves on).
+Dragging a timed one moves its due date; a click opens it, with Done and
+Open in Tasks. The sidebar's "Tasks with a date" switch hides them all, and
+each list's toggle hides its own. `callia.conf`'s `[calendar]`: `week_start` (`monday`, or
 `sunday`) and `clock` (`24`, or `12`).
 
 **The clock's panel** ([shell/calendar.lua](shell/calendar.lua)): a click on
