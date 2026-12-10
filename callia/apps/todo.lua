@@ -42,6 +42,8 @@ local naming_list = state(false)
 local list_draft = state("")
 local drag = state(nil) -- { uid, from, dy, target, list }
 local toasts = ui.toasts()
+local guarded = require "guarded"
+guarded.writes(toasts) -- A file changed outside asks before it's written over.
 local tick -- Ticking a task (below).
 
 local smart = {
@@ -573,7 +575,8 @@ local function sidebar()
           id = "newlist:button", hovered = { background = callia.alpha(style.on_surface, 0.08) },
           on_click = function() naming_list.value = true callia.focus("newlist") end,
           Icon { "add", size = 18, color = style.primary },
-          ui.text("New list", { size = 14, color = style.primary, weight = "medium" }) } } },
+          ui.text("New list", { size = 14, color = style.primary, weight = "medium" }) },
+        guarded.notice() } },
   }
 end
 

@@ -81,6 +81,13 @@ struct calendar_state {
     size_t collection_count;
     struct item_file *files;
     size_t file_count, file_capacity;
+    /* Files that can't be read: listed with why, left alone on disk. */
+    struct problem {
+        char *path, *error;
+        struct timespec mtime;
+        bool seen;
+    } *problems;
+    size_t problem_count;
 };
 static struct calendar_state cal = {.inotify = -1, .rescan_at = -1};
 
@@ -149,12 +156,60 @@ static struct item_file *file_find(const char *path)
     return NULL;
 }
 
+static struct problem *problem_find(const char *path)
+{
+    for (size_t i = 0; i < cal.problem_count; ++i)
+        if (strcmp(cal.problems[i].path, path) == 0)
+            return &cal.problems[i];
+    return NULL;
+}
+
+static void problem_drop(const char *path)
+{
+    struct problem *p = problem_find(path);
+    if (!p)
+        return;
+    free(p->path);
+    free(p->error);
+    *p = cal.problems[--cal.problem_count];
+}
+
+/* Says whether the list changed. */
+static bool problem_note(const char *path, const char *error, struct timespec mtime)
+{
+    struct problem *p = problem_find(path);
+    if (p) {
+        bool same = strcmp(p->error, error) == 0;
+        if (!same) {
+            free(p->error);
+            p->error = strdup(error ? error : "");
+        }
+        p->mtime = mtime;
+        p->seen = true;
+        return !same;
+    }
+    struct problem *grown = realloc(cal.problems, (cal.problem_count + 1) * sizeof *grown);
+    if (!grown)
+        return false;
+    cal.problems = grown;
+    cal.problems[cal.problem_count++] = (struct problem){strdup(path), strdup(error ? error : ""), mtime, true};
+    fprintf(stderr, "callia: %s: %s\n", path, error);
+    return true;
+}
+
 /* One .ics file: parsed again only if it changed. */
 static bool file_read(const char *path, size_t collection)
 {
     struct stat st;
-    if (stat(path, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size > (8 << 20))
+    if (stat(path, &st) != 0 || !S_ISREG(st.st_mode))
         return false;
+    struct problem *known = problem_find(path);
+    if (known && known->mtime.tv_sec == st.st_mtim.tv_sec && known->mtime.tv_nsec == st.st_mtim.tv_nsec) {
+        known->seen = true; /* Still as it was: still unreadable. */
+        return false;
+    }
+    if (st.st_size > (8 << 20))
+        return problem_note(path, "bigger than 8 MB", st.st_mtim);
     struct item_file *f = file_find(path);
     if (f && f->mtime.tv_sec == st.st_mtim.tv_sec && f->mtime.tv_nsec == st.st_mtim.tv_nsec &&
         f->size == st.st_size) {
@@ -165,7 +220,7 @@ static bool file_read(const char *path, size_t collection)
     }
     FILE *file = fopen(path, "rb");
     if (!file)
-        return false;
+        return problem_note(path, strerror(errno), st.st_mtim);
     char *text = malloc((size_t)st.st_size + 1);
     size_t length = text ? fread(text, 1, (size_t)st.st_size, file) : 0;
     fclose(file);
@@ -174,14 +229,14 @@ static bool file_read(const char *path, size_t collection)
     bool ok = text && desk_ical_parse(text, length, &root, error, sizeof error);
     free(text);
     if (!ok) {
-        if (text)
-            fprintf(stderr, "callia: %s: %s\n", path, error);
-        if (f) { /* Unreadable now: gone, until it's fixed. */
+        bool changed = text && problem_note(path, error, st.st_mtim);
+        if (f) { /* Unreadable now: its items go, until it's fixed; the file stays. */
             f->seen = false;
             return true;
         }
-        return false;
+        return changed;
     }
+    problem_drop(path); /* Readable again, if it wasn't. */
     if (!f) {
         if (cal.file_count == cal.file_capacity) {
             size_t capacity = cal.file_capacity ? cal.file_capacity * 2 : 64;
@@ -218,6 +273,8 @@ static bool rescan(void)
     bool changed = false;
     for (size_t i = 0; i < cal.file_count; ++i)
         cal.files[i].seen = false;
+    for (size_t i = 0; i < cal.problem_count; ++i)
+        cal.problems[i].seen = false;
     struct collection *found = NULL;
     size_t count = 0;
     DIR *dir = opendir(cal.base);
@@ -297,6 +354,14 @@ static bool rescan(void)
         }
     }
     cal.file_count = kept;
+    for (size_t i = 0; i < cal.problem_count;) { /* The file's gone, or fixed. */
+        if (cal.problems[i].seen) {
+            ++i;
+        } else {
+            problem_drop(cal.problems[i].path);
+            changed = true;
+        }
+    }
     return changed;
 }
 
@@ -376,6 +441,9 @@ void calendar_stop(void)
     for (size_t i = 0; i < cal.collection_count; ++i)
         collection_free(&cal.collections[i]);
     free(cal.collections);
+    while (cal.problem_count)
+        problem_drop(cal.problems[0].path);
+    free(cal.problems);
     if (cal.inotify >= 0)
         close(cal.inotify);
     free(cal.base);
@@ -847,6 +915,26 @@ static struct item_file *find_uid(const char *uid, DeskIcalComponent **item)
     return NULL;
 }
 
+/* Before a write: a file changed on disk since it was read (by a sync, an
+   editor) is read again and the write refused, so the app can ask before
+   anything is written over; one that's gone takes everything read again. */
+static void check_fresh(lua_State *L, const char *who, struct item_file *f)
+{
+    if (!f || !f->path)
+        return;
+    struct stat st;
+    bool there = stat(f->path, &st) == 0;
+    if (there && st.st_mtim.tv_sec == f->mtime.tv_sec && st.st_mtim.tv_nsec == f->mtime.tv_nsec &&
+        st.st_size == f->size)
+        return;
+    const char *slash = strrchr(f->path, '/');
+    char name[256];
+    snprintf(name, sizeof name, "%s", slash ? slash + 1 : f->path);
+    rescan(); /* Only what changed is read again. */
+    services_changed(WATCH_CALENDAR);
+    luaL_error(L, "%s: %s %s since it was read", who, name, there ? "changed on disk" : "is gone from disk");
+}
+
 static int calendar_item(lua_State *L)
 {
     script_reads(L, WATCH_CALENDAR);
@@ -1084,6 +1172,7 @@ static int calendar_save(lua_State *L)
     struct item_file *f = NULL;
     char *uid = NULL, *old_path = NULL;
     if (field(L, 1, "uid")) {
+        check_fresh(L, "calendar.save", find_uid(luaL_checkstring(L, -1), NULL));
         uid = strdup(luaL_checkstring(L, -1));
         lua_pop(L, 1);
         f = uid ? find_uid(uid, &c) : NULL;
@@ -1352,6 +1441,7 @@ static int calendar_delete(lua_State *L)
     script_no_binding(L, "calendar.delete()");
     const char *uid = luaL_checkstring(L, 1);
     ensure();
+    check_fresh(L, "calendar.delete", find_uid(uid, NULL));
     struct item_file *f = find_uid(uid, NULL);
     if (!f) {
         lua_pushboolean(L, false);
@@ -1392,6 +1482,7 @@ static int calendar_exclude(lua_State *L)
     const char *uid = luaL_checkstring(L, 1);
     int64_t instance = (int64_t)luaL_checknumber(L, 2);
     ensure();
+    check_fresh(L, "calendar.exclude", find_uid(uid, NULL));
     struct item_file *f = find_uid(uid, NULL);
     if (!f) {
         lua_pushboolean(L, false);
@@ -1471,6 +1562,7 @@ static int calendar_split(lua_State *L)
     const char *uid = luaL_checkstring(L, 1);
     int64_t instance = (int64_t)luaL_checknumber(L, 2);
     ensure();
+    check_fresh(L, "calendar.split", find_uid(uid, NULL));
     DeskIcalComponent *m;
     struct item_file *f = find_uid(uid, &m);
     int64_t first, last;
@@ -1776,6 +1868,28 @@ static int calendar_index(lua_State *L)
             return 1;
         }
     }
+    if (strcmp(key, "problems") == 0) {
+        /* { path, collection, error } of each file that can't be read. */
+        script_reads(L, WATCH_CALENDAR);
+        lua_createtable(L, (int)cal.problem_count, 0);
+        for (size_t i = 0; i < cal.problem_count; ++i) {
+            const struct problem *p = &cal.problems[i];
+            lua_newtable(L);
+            lua_pushstring(L, p->path);
+            lua_setfield(L, -2, "path");
+            lua_pushstring(L, p->error);
+            lua_setfield(L, -2, "error");
+            for (size_t k = 0; k < cal.collection_count; ++k) {
+                size_t n = strlen(cal.collections[k].path);
+                if (strncmp(p->path, cal.collections[k].path, n) == 0 && p->path[n] == '/') {
+                    lua_pushstring(L, cal.collections[k].id);
+                    lua_setfield(L, -2, "collection");
+                }
+            }
+            lua_rawseti(L, -2, (int)i + 1);
+        }
+        return 1;
+    }
     if (strcmp(key, "collections") == 0) {
         script_reads(L, WATCH_CALENDAR);
         lua_createtable(L, (int)cal.collection_count, 0);
@@ -1800,7 +1914,7 @@ static int calendar_index(lua_State *L)
         }
         return 1;
     }
-    return luaL_error(L, "calendar has collections, collection, range, file, tasks, item, save, delete, done, exclude, split, parse, raw and "
+    return luaL_error(L, "calendar has collections, problems, collection, range, file, tasks, item, save, delete, done, exclude, split, parse, raw and "
                            "write_raw, not %s", key);
 }
 
@@ -2423,6 +2537,14 @@ static void remind_action(const char *key, const char *tag)
     }
     DeskIcalComponent *c;
     struct item_file *f = uid[0] ? find_uid(uid, &c) : NULL;
+    struct stat st;
+    if (f && (stat(f->path, &st) != 0 || st.st_mtim.tv_sec != f->mtime.tv_sec ||
+              st.st_mtim.tv_nsec != f->mtime.tv_nsec || st.st_size != f->size)) {
+        /* Changed since it was read: the card acts on what's there now. */
+        if (rescan())
+            services_changed(WATCH_CALENDAR);
+        f = find_uid(uid, &c);
+    }
     if (!f)
         return;
     if (strcmp(key, "done") == 0) {

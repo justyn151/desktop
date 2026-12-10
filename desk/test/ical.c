@@ -316,7 +316,11 @@ static int fuzz(unsigned seed, long rounds, int count, char **paths)
     return 0;
 }
 
-/* Plain-word tasks, as of Thursday 10 December 2026, 10:00 UTC. */
+/* Plain-word tasks, as of Thursday 10 December 2026, 10:00 UTC; then
+   random lines of their words (`ical tasks SEED ROUNDS` for others). */
+static unsigned fuzz_seed = 7;
+static long fuzz_rounds = 200000;
+
 static int tasks(void)
 {
     setenv("TZ", "UTC", 1);
@@ -411,8 +415,8 @@ static int tasks(void)
                                         "thursday", "dec", "15th", "31", "0", "99", "12:30", "5pm", "13pm",
                                         "24:00", "1/2", "31/2/99", "2027-13-40", "#", "#x", "!!!", "!",
                                         "p1", "noon", "every", "other", "weekday", "daily", "3", ",", ".", "/", ":", "\xc3\xa9", "\xff"};
-    unsigned seed = 7;
-    for (int round = 0; round < 200000; ++round) {
+    unsigned seed = fuzz_seed;
+    for (long round = 0; round < fuzz_rounds; ++round) {
         char line[256] = "";
         int n = (int)((seed = seed * 1103515245u + 12345u) >> 16) % 9;
         for (int k = 0; k < n; ++k) {
@@ -444,8 +448,13 @@ static int tasks(void)
 
 int main(int argc, char **argv)
 {
-    if (argc == 2 && strcmp(argv[1], "tasks") == 0)
+    if ((argc == 2 || argc == 4) && strcmp(argv[1], "tasks") == 0) {
+        if (argc == 4) {
+            fuzz_seed = (unsigned)atoi(argv[2]);
+            fuzz_rounds = atol(argv[3]);
+        }
         return tasks();
+    }
     if (argc >= 5 && strcmp(argv[1], "fuzz") == 0)
         return fuzz((unsigned)atoi(argv[2]), atol(argv[3]), argc - 4, argv + 4);
     if (argc == 3 && strcmp(argv[1], "cases") == 0)
@@ -456,6 +465,7 @@ int main(int argc, char **argv)
         return rrules(argv[2]);
     if (argc == 3 && strcmp(argv[1], "zones") == 0)
         return zones(argv[2]);
-    fprintf(stderr, "usage: ical roundtrip FILE... | rrules FILE | zones FILE\n");
+    fprintf(stderr, "usage: ical cases DIR | tasks [SEED ROUNDS] | fuzz SEED ROUNDS FILE... | roundtrip FILE... |"
+                    " rrules FILE | zones FILE\n");
     return 2;
 }

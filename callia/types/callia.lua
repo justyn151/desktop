@@ -917,6 +917,7 @@ function apps.app(desktop) end
 
 ---@class callia.Calendar
 ---@field collections { id: string, name: string, color: string, events: boolean, tasks: boolean, alarm?: integer }[]
+---@field problems { path: string, collection?: string, error: string }[] Files that can't be read
 calendar = {}
 ---@param from integer
 ---@param to integer

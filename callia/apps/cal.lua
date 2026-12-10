@@ -55,6 +55,8 @@ local moving = state(nil) -- An event dragged: { key, dmin, dday, resize }.
 local making = state(nil) -- Hours dragged out on the grid: { day, a, b } in minutes.
 local repeat_open = state(false) -- The repeat's choices shown in a sheet.
 local toasts = ui.toasts()
+local guarded = require "guarded"
+guarded.writes(toasts) -- A file changed outside asks before it's written over.
 local editable = not file
 
 local function anchor_parts()
@@ -881,6 +883,7 @@ local function sidebar()
             justify = "center", align = "center",
             Icon { "calendar_month", size = 20, color = style.on_primary_container } },
       ui.text("Calendar", { size = 18, weight = "medium" }) },
+    guarded.notice(), -- Files that can't be read: where they're seen.
     agenda(),
     collections(),
   }
