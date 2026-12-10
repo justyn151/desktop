@@ -473,8 +473,13 @@ end
 
 local function add_list(g, output)
   local list = { gap = 10, align = "stretch" }
+  -- How many of each are on this screen already: they can be added again,
+  -- and say so.
+  local placed = {}
+  for _, item in ipairs(layout.on_output(layout.items(), output)) do placed[item.kind] = (placed[item.kind] or 0) + 1 end
   for _, name in ipairs(widgets.order) do
     local k = widgets.kinds[name]
+    local here = placed[name] or 0
     local chips = { gap = 4 }
     for _, size in ipairs(k.sizes) do
       chips[#chips + 1] = Box { height = 22, padding = { 0, 8 }, radius = style.round(11), justify = "center",
@@ -494,7 +499,10 @@ local function add_list(g, output)
       preview(g, name),
       Row { gap = 8, align = "center", padding = { 0, 4, 2, 6 }, width = PREVIEW_W,
         Icon { k.icon, size = 18, color = style.primary },
-        ui.text(k.title, { size = 14, weight = "semibold", grow = 1 }),
+        Column { grow = 1, gap = 0, align = "start",
+          ui.text(k.title, { size = 14, weight = "semibold" }),
+          here > 0 and ui.text(here == 1 and "On screen" or (here .. " on screen"),
+                               { size = 11, color = style.on_variant }) or nil },
         Row(chips),
         Box { width = 28, height = 28, radius = style.round(14), justify = "center", align = "center",
               background = style.primary, Icon { "add", size = 18, color = style.on_primary } } },

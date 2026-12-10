@@ -1027,6 +1027,19 @@ local function editable(name, widget, side)
       or { scale = quick, opacity = soft },
     widget,
     Box { self = "stretch", cursor = "grab", on_drag = drag_module(name, editing_at) },
+    -- Its remove badge, at the top right, over the handle.
+    not me and Column { self = "stretch", justify = "start", align = "end",
+      Box { id = "edit:remove:" .. name, width = 16, height = 16, radius = style.round(8), cursor = "pointer",
+            translate_x = 4, translate_y = -2, justify = "center", align = "center",
+            background = style.inverse,
+            hovered = { background = danger }, pressed = { scale = 0.9 },
+            animate = { background = soft, scale = quick },
+            enter = { scale = 0 },
+            on_click = function()
+              if picked.value == name then picked.value = "" callia.send("barsheet", "pick", "") end
+              save(layout.remove(sections, name))
+            end,
+            Icon { "close", size = 11, weight = 700, color = style.on_inverse } } } or nil,
   }
 end
 
@@ -1171,12 +1184,6 @@ local function bar(at)
         not side and target and target ~= at and label(target:sub(1, 1):upper() .. target:sub(2),
                                                         { color = style.on_primary_container }) or nil },
     })
-    rows[#rows + 1] = chip({
-      id = "edit:done", background = primary, hovered = { background = style.hover(primary, on_primary) },
-      on_click = function() set_editing(false) end,
-      Icon { icons.check, size = icon_size, color = on_primary },
-      not side and label("Done", { color = on_primary }) or nil,
-    }, side)
   end
   local centre = part("centre", { self = "center" })
   if look.style == "island" then
