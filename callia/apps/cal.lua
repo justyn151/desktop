@@ -46,6 +46,7 @@ local day_opened = state(nil) -- The day in the sheet: its "+N more".
 local draft = state(nil) -- A new event, before it's saved: { start, finish, all_day, summary, ... }.
 local moving = state(nil) -- An event dragged: { key, dmin, dday, resize }.
 local making = state(nil) -- Hours dragged out on the grid: { day, a, b } in minutes.
+local repeat_open = state(false) -- The repeat's choices shown in a sheet.
 local toasts = ui.toasts()
 local editable = not file
 
@@ -137,7 +138,7 @@ end
 -- The colour of a chip's text over its bar.
 local function bar_fill(color) return callia.mix(color, style.surface, 0.68) end
 
-local function open(i) day_opened.value = nil draft.value = nil opened.value = i end
+local function open(i) day_opened.value = nil draft.value = nil repeat_open.value = false opened.value = i end
 
 -- A second click on the same thing within 0.45 s.
 local pending_click
@@ -162,33 +163,116 @@ local function undo()
   toasts.show("Undone: " .. entry.what, { icon = "undo" })
 end
 
--- An event as it is, to put back.
-local function snapshot(uid)
-  local m = uid and calendar.item(uid)
-  if not m then return nil end
-  return { uid = uid, kind = m.kind, collection = m.collection, summary = m.summary or "", location = m.location or false,
-           notes = m.notes or false, start = m.start, finish = m.finish, all_day = m.all_day, rrule = m.rrule or false }
+-- Undo puts back the files a change touched, as they were.
+local function keep_file(uid)
+  local text, path = calendar.raw(uid)
+  return function()
+    calendar.delete(uid)
+    if text then calendar.write_raw(path, text) end
+  end
 end
 
+-- A repeating event's rule as its parts: the rule less its end, COUNT, UNTIL.
+local function rule_parts(rule)
+  if not rule or rule == "" then return nil end
+  local parts, count, untl = {}, nil, nil
+  for part in rule:gmatch("[^;]+") do
+    local k, v = part:match("^(%u+)=(.*)$")
+    if k == "COUNT" then count = tonumber(v) elseif k == "UNTIL" then untl = v else parts[#parts + 1] = part end
+  end
+  return table.concat(parts, ";"), count, untl
+end
+local function rule_join(base, count, untl)
+  if not base or base == "" then return false end
+  return base .. (count and (";COUNT=" .. count) or "") .. (untl and (";UNTIL=" .. untl) or "")
+end
+-- UNTIL for "up to t, not it": a date for all-day series, UTC otherwise.
+local function until_before(t, all_day)
+  if all_day then return os.date("%Y%m%d", t - 86400) end
+  return os.date("!%Y%m%dT%H%M%SZ", t - 1)
+end
+
+-- A change to a repeating event asks which: this one, this and the ones
+-- after it, or all of them.
+local asking = state(nil) -- { title, act(scope) }
+local function ask(i, title, act)
+  if i.recurring and i.instance then asking.value = { title = title, act = act }
+  else act("all") end
+end
+
+-- The series split at i (the service copies it whole from i on, a new
+-- uid), then fields applied to the new series.
+local function split(i, fields, what)
+  local master = calendar.item(i.uid)
+  if not master or not master.rrule or i.instance <= master.start then return false end
+  local text, path = calendar.raw(i.uid)
+  local uid = calendar.split(i.uid, i.instance)
+  local f = { uid = uid }
+  for k, v in pairs(fields) do f[k] = v end
+  if fields.start then f.start = i.instance + (fields.start - i.start) end
+  if fields.finish then
+    local length = (master.finish or master.start) - master.start
+    f.finish = i.instance + length + (fields.finish - (i.finish or i.start))
+  end
+  calendar.save(f)
+  remember(what, function()
+    calendar.delete(uid)
+    calendar.delete(i.uid)
+    calendar.write_raw(path, text)
+  end)
+  return true
+end
+
+-- fields (times as the occurrence's) applied as scope says.
+local function change(i, fields, what, scope)
+  if scope == "following" and split(i, fields, what) then return end
+  local back = keep_file(i.uid)
+  local f = { uid = i.uid }
+  for k, v in pairs(fields) do f[k] = v end
+  if scope == "one" then
+    f.instance = i.instance
+  elseif fields.start or fields.finish then -- The series, by as much as this one moved.
+    local master = calendar.item(i.uid)
+    if master and fields.start then f.start = master.start + (fields.start - i.start) end
+    if master and fields.finish then f.finish = (master.finish or master.start) + (fields.finish - (i.finish or i.start)) end
+  end
+  calendar.save(f)
+  remember(what, back)
+end
+
+-- A change to the whole series (its calendar, its rule).
 local function edit(what, fields)
-  local before = snapshot(fields.uid)
+  local back = keep_file(fields.uid)
   calendar.save(fields)
-  if before then remember(what, function() calendar.save(before) end) end
+  remember(what, back)
 end
 
-local function delete_event(uid)
-  local before = snapshot(uid)
-  if not before then return end
-  calendar.delete(uid)
-  opened.value = nil
-  remember("Delete", function() calendar.save(before) end)
-  local entry = history[#history]
-  toasts.show("Deleted “" .. (before.summary ~= "" and before.summary or "event") .. "”", {
-    icon = "delete", action = "Undo",
-    on_action = function()
-      if history[#history] == entry then table.remove(history) end
-      calendar.save(before)
-    end })
+local function delete_event(i)
+  ask(i, "Delete", function(scope)
+    local text, path = calendar.raw(i.uid)
+    local back = function()
+      calendar.delete(i.uid)
+      if text then calendar.write_raw(path, text) end
+    end
+    local master = calendar.item(i.uid)
+    if scope == "one" then
+      calendar.exclude(i.uid, i.instance)
+    elseif scope == "following" and master and i.instance > master.start then
+      local base, _, _ = rule_parts(master.rrule)
+      calendar.save { uid = i.uid, rrule = rule_join(base, nil, until_before(i.instance, master.all_day)) }
+    else
+      calendar.delete(i.uid)
+    end
+    opened.value = nil
+    remember("Delete", back)
+    local entry = history[#history]
+    toasts.show("Deleted “" .. title_of(i) .. "”", {
+      icon = "delete", action = "Undo",
+      on_action = function()
+        if history[#history] == entry then table.remove(history) end
+        back()
+      end })
+  end)
 end
 
 -- The calendars an event can go in.
@@ -213,7 +297,7 @@ local function commit_draft()
   draft.value = nil
   local summary = d.summary:gsub("^%s+", ""):gsub("%s+$", "")
   local uid = calendar.save { kind = "event", summary = summary ~= "" and summary or "New event", start = d.start,
-                              finish = d.finish, all_day = d.all_day, collection = d.collection,
+                              finish = d.finish, all_day = d.all_day, collection = d.collection, rrule = d.rrule or false,
                               location = d.location ~= "" and d.location or false,
                               notes = d.notes ~= "" and d.notes or false }
   remember("New event", function() calendar.delete(uid) end)
@@ -456,15 +540,13 @@ end
 
 -- Dropping a dragged event: moved by days and minutes, or its end moved.
 local function apply_move(i, m)
-  local master = snapshot(i.uid)
-  if not master then return end
   if m.resize then
     local finish = math.max(i.start + SNAP * 60, (i.finish or i.start) + m.dmin * 60)
-    edit("Change length", { uid = i.uid, finish = master.finish + (finish - (i.finish or i.start)) })
+    ask(i, "Change", function(scope) change(i, { finish = finish }, "Change length", scope) end)
   else
     local start = plus_days(i.start, m.dday) + m.dmin * 60
-    local shift = start - i.start -- A repeating event's whole series moves with it.
-    edit("Move", { uid = i.uid, start = master.start + shift, finish = (master.finish or master.start) + shift })
+    local finish = (i.finish or i.start) + (start - i.start)
+    ask(i, "Move", function(scope) change(i, { start = start, finish = finish }, "Move", scope) end)
   end
 end
 
@@ -813,6 +895,101 @@ end
 
 local function label(text) return ui.text(text, { size = 12, weight = "semibold", color = style.on_variant }) end
 
+local function ordinal(n)
+  local last = n % 10
+  local suffix = (n % 100 >= 11 and n % 100 <= 13) and "th" or last == 1 and "st" or last == 2 and "nd" or last == 3 and "rd" or "th"
+  return n .. suffix
+end
+
+-- The usual ways to repeat from a start: { rule or false, "In words" }.
+local function repeat_options(t)
+  local d = os.date("*t", t)
+  local codes = { "SU", "MO", "TU", "WE", "TH", "FR", "SA" }
+  local code, name = codes[d.wday], os.date("%A", t)
+  local nth = math.floor((d.day - 1) / 7) + 1
+  local last = os.date("*t", t + 7 * 86400).month ~= d.month
+  local words = { "first", "second", "third", "fourth", "fifth" }
+  return {
+    { false, "Doesn't repeat" },
+    { "FREQ=DAILY", "Every day" },
+    { "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR", "Every weekday" },
+    { "FREQ=WEEKLY;BYDAY=" .. code, "Every week on " .. name },
+    { "FREQ=MONTHLY;BYMONTHDAY=" .. d.day, "Every month on the " .. ordinal(d.day) },
+    { "FREQ=MONTHLY;BYDAY=" .. (last and "-1" or tostring(nth)) .. code,
+      "Every month on the " .. (last and "last" or words[nth]) .. " " .. name },
+    { "FREQ=YEARLY", "Every year on " .. date("%-d %B", t) },
+  }
+end
+
+local function until_date(untl)
+  local y, m, d = (untl or ""):match("^(%d%d%d%d)(%d%d)(%d%d)")
+  return y and { year = tonumber(y), month = tonumber(m), day = tonumber(d) } or nil
+end
+local function until_of(day, all_day) -- The end of that day.
+  local t = os.time { year = day.year, month = day.month, day = day.day, hour = 0 }
+  if all_day then return os.date("%Y%m%d", t) end
+  return os.date("!%Y%m%dT%H%M%SZ", next_day(t) - 1)
+end
+
+local function repeat_editor(id, t, rule, all_day, on_change)
+  local base, count, untl = rule_parts(rule)
+  local options = repeat_options(t)
+  local now_label
+  for _, o in ipairs(options) do if o[1] == (base or false) then now_label = o[2] end end
+  now_label = now_label or ("Custom: " .. (repeats(base) or base))
+  local rows = {
+    Row { id = id .. ":repeat", height = 44, gap = 16, align = "center", padding = { 0, 8, 0, 4 }, radius = 12,
+          cursor = "pointer", hovered = { background = callia.alpha(style.on_surface, 0.08) },
+          on_click = function() repeat_open.value = not repeat_open.value end,
+      Icon { "repeat", size = 20, color = style.on_variant },
+      ui.text(now_label, { size = 14, grow = 1, max_lines = 1 }),
+      Icon { repeat_open.value and "expand_less" or "expand_more", size = 20, color = style.on_variant } },
+  }
+  if repeat_open.value then
+    for k, o in ipairs(options) do
+      local here = o[1] == (base or false)
+      rows[#rows + 1] = Row { id = id .. ":option:" .. k, height = 36, padding = { 0, 8, 0, 40 }, radius = 10,
+        align = "center", cursor = "pointer",
+        background = here and style.secondary_container or style.clear,
+        hovered = not here and { background = callia.alpha(style.on_surface, 0.08) } or nil,
+        on_click = function()
+          repeat_open.value = false
+          on_change(o[1] and rule_join(o[1], count, untl) or false)
+        end,
+        ui.text(o[2], { size = 13 }) }
+    end
+    rows[#rows + 1] = Box { padding = { 4, 0, 4, 36 },
+      field(id .. ":custom", base or "", "Custom, as RRULE: FREQ=WEEKLY;INTERVAL=2", function(text)
+        repeat_open.value = false
+        on_change(text ~= "" and rule_join(text:upper(), count, untl) or false)
+      end) }
+  end
+  if base then
+    local ending = count and "count" or untl and "until" or "never"
+    rows[#rows + 1] = Row { gap = 6, padding = { 4, 0, 0, 40 }, align = "center",
+      ui.chip { "Forever", id = id .. ":never", kind = "filter", selected = ending == "never",
+                on_click = function() on_change(rule_join(base)) end },
+      ui.chip { count and (count .. " times") or "Times", id = id .. ":times", kind = "filter", selected = ending == "count",
+                on_click = function() on_change(rule_join(base, count or 10)) end },
+      ui.chip { untl and ("Until " .. date("%-d %b", os.time(until_date(untl) or os.date("*t")))) or "Until",
+                id = id .. ":until", kind = "filter", selected = ending == "until",
+                on_click = function()
+                  on_change(rule_join(base, nil, untl or until_of(os.date("*t", plus_days(t, 30)), all_day)))
+                end } }
+    if ending == "count" then
+      rows[#rows + 1] = Box { padding = { 4, 0, 0, 40 },
+        ui.stepper { id = id .. ":count", value = count, min = 1, max = 999, small = true,
+                     format = function(v) return v .. " times" end,
+                     on_change = function(v) on_change(rule_join(base, v)) end } }
+    elseif ending == "until" then
+      rows[#rows + 1] = Box { padding = { 4, 0, 0, 24 },
+        ui.date_picker { id = id .. ":date", value = until_date(untl),
+                         on_change = function(v) on_change(rule_join(base, nil, until_of(v, all_day))) end } }
+    end
+  end
+  return Column { gap = 2, align = "stretch", rows }
+end
+
 local function draft_sheet(d)
   local function set(key, value)
     local copy = {}
@@ -840,11 +1017,13 @@ local function draft_sheet(d)
         end
         draft.value = copy
       end } },
-    field("draft:where", d.location, "Place", nil, function(text) set("location", text) end),
-    field("draft:notes", d.notes, "Notes", nil, function(text) set("notes", text) end),
-    label("Calendar"),
-    calendar_chips(d.collection, function(id) set("collection", id) end),
-    Box { grow = 1 },
+    Scroll { grow = 1, height = 0, gap = 12, fade = style.edge_fade,
+      Column { gap = 12, align = "stretch",
+        repeat_editor("draft", d.start, d.rrule, d.all_day, function(rule) set("rrule", rule) end),
+        field("draft:where", d.location, "Place", nil, function(text) set("location", text) end),
+        field("draft:notes", d.notes, "Notes", nil, function(text) set("notes", text) end),
+        label("Calendar"),
+        calendar_chips(d.collection, function(id) set("collection", id) end) } },
     Row { gap = 8,
       ui.button { "Save", kind = "filled", icon = "check", id = "draft:save", on_click = commit_draft },
       ui.button { "Cancel", kind = "text", id = "draft:cancel", on_click = function() draft.value = nil end } },
@@ -854,29 +1033,57 @@ end
 local function event_sheet(i)
   local m = calendar.item(i.uid) or i
   local uid = i.uid
+  local function text_change(key, what, text)
+    ask(i, what, function(scope) change(i, { [key] = text }, what, scope) end)
+  end
   return ui.sheet {
-    id = "sheet", title = "Event", width = 380,
+    id = "sheet", title = i.recurring and "Repeating event" or "Event", width = 380,
     on_close = function() opened.value = nil end,
-    field("edit:title:" .. uid, m.summary, "Title", function(text)
-      if text ~= (m.summary or "") then edit("Rename", { uid = uid, summary = text ~= "" and text or "New event" }) end
+    field("edit:title:" .. uid .. ":" .. i.instance, i.summary, "Title", function(text)
+      if text ~= (i.summary or "") then text_change("summary", "Rename", text ~= "" and text or "New event") end
     end),
     detail_row("schedule", when(i), "when"),
-    detail_row("repeat", repeats(m.rrule) and (repeats(m.rrule) .. " (moving one moves them all)") or nil, "repeats"),
-    field("edit:where:" .. uid, m.location, "Place", function(text)
-      edit("Place", { uid = uid, location = text ~= "" and text or false })
-    end),
-    field("edit:notes:" .. uid, m.notes, "Notes", function(text)
-      edit("Notes", { uid = uid, notes = text ~= "" and text or false })
-    end),
-    label("Calendar"),
-    calendar_chips(m.collection, function(id)
-      if id ~= m.collection then edit("Calendar", { uid = uid, collection = id }) end
-    end),
-    ui.text("Return keeps what's typed", { size = 11, color = style.on_variant }),
-    Box { grow = 1 },
+    Scroll { grow = 1, height = 0, gap = 12, fade = style.edge_fade,
+      Column { gap = 12, align = "stretch",
+        repeat_editor("edit:" .. uid, m.start or i.start, m.rrule, m.all_day, function(rule)
+          if rule ~= (m.rrule or false) then edit("Repeat", { uid = uid, rrule = rule }) end
+        end),
+        field("edit:where:" .. uid .. ":" .. i.instance, i.location, "Place", function(text)
+          text_change("location", "Place", text ~= "" and text or false)
+        end),
+        field("edit:notes:" .. uid .. ":" .. i.instance, i.notes, "Notes", function(text)
+          text_change("notes", "Notes", text ~= "" and text or false)
+        end),
+        label("Calendar"),
+        calendar_chips(m.collection, function(id)
+          if id ~= m.collection then edit("Calendar", { uid = uid, collection = id }) end
+        end),
+        ui.text("Return keeps what's typed", { size = 11, color = style.on_variant }) } },
     Row { gap = 8,
-      ui.button { "Delete", kind = "danger", icon = "delete", id = "edit:delete", on_click = function() delete_event(uid) end } },
+      ui.button { "Delete", kind = "danger", icon = "delete", id = "edit:delete", on_click = function() delete_event(i) end } },
   }
+end
+
+-- Which of a repeating event's.
+local function question()
+  local a = asking.value
+  if not a then return false end
+  local function pick(scope) return function() asking.value = nil a.act(scope) end end
+  return Box { id = "ask", self = "stretch", grow = 1,
+    ui.scrim { on_click = function() asking.value = nil end },
+    Column { width = 380, padding = { 24, 20, 16, 20 }, gap = 6, radius = style.round(28), align = "stretch",
+             background = style.container_high, shadow = style.shadow_high, on_click = function() end,
+             enter = { opacity = 0, scale = 0.94 }, animate = { opacity = style.soft, scale = style.quick },
+      ui.text(a.title .. " a repeating event", { size = 22, padding = { 0, 4, 4, 4 } }),
+      ui.text("It happens more than once. Which of them?", { size = 13, color = style.on_variant, padding = { 0, 4, 8, 4 } }),
+      ui.row { id = "ask:one", title = "This event", leading = Icon { "event", size = 20, color = style.on_variant },
+               on_click = pick("one") },
+      ui.row { id = "ask:following", title = "This and the ones after it",
+               leading = Icon { "arrow_forward", size = 20, color = style.on_variant }, on_click = pick("following") },
+      ui.row { id = "ask:all", title = "All of them", leading = Icon { "event_repeat", size = 20, color = style.on_variant },
+               on_click = pick("all") },
+      Row { justify = "end", padding = { 8, 0, 0, 0 },
+        ui.button { "Cancel", kind = "text", id = "ask:cancel", on_click = function() asking.value = nil end } } } }
 end
 
 local function sheet()
@@ -933,10 +1140,11 @@ return Window {
     ["ctrl+z"] = undo,
     Delete = function()
       local i = opened.value
-      if editable and i and i.kind == "event" and i.uid then delete_event(i.uid) else return false end
+      if editable and i and i.kind == "event" and i.uid then delete_event(i) else return false end
     end,
     Escape = function()
-      if moving.value or making.value then moving.value, making.value = nil, nil
+      if asking.value then asking.value = nil
+      elseif moving.value or making.value then moving.value, making.value = nil, nil
       elseif draft.value then draft.value = nil
       elseif opened.value or day_opened.value then opened.value, day_opened.value = nil, nil
       else return false end
@@ -953,6 +1161,7 @@ return Window {
       },
     },
     sheet,
+    question,
     toasts.view(),
   },
 }

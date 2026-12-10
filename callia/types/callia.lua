@@ -941,3 +941,20 @@ function calendar.done(uid, done) end
 function calendar.delete(uid) end
 ---@param t { id: string, name?: string, color?: string, holds?: "events"|"tasks"|"both" }
 function calendar.collection(t) end
+--- One occurrence of a repeating item gone (an EXDATE), and its override if any.
+---@param uid string
+---@param instance integer The occurrence, as range gives it
+---@return boolean
+function calendar.exclude(uid, instance) end
+--- The series cut at an occurrence: copied whole from it on under a new uid, the old one ending before it.
+---@param uid string
+---@param instance integer
+---@return string uid The new series
+function calendar.split(uid, instance) end
+--- Its file as it is now, and the file's path; to put back with write_raw.
+---@param uid string
+---@return string? text, string? path
+function calendar.raw(uid) end
+---@param path string
+---@param text string
+function calendar.write_raw(path, text) end

@@ -22,6 +22,10 @@
      calendar.delete(uid)
      calendar.done(uid, done)
      calendar.collection{id, name, color, holds}  one made, or its conf changed
+     calendar.save{uid, instance, ...}  one occurrence of a repeating one (an override)
+     calendar.exclude(uid, instance)    one occurrence gone (EXDATE)
+     calendar.split(uid, instance)      the series cut there: a copy from it on, a new uid
+     calendar.raw(uid), .write_raw(path, text)  its file as it is, and put back (undo)
    An instance or item: uid, collection, kind ("event" or "task"), summary,
    start, finish, all_day, location, notes, rrule, recurring, done, due,
    priority, order, categories. What the file has beyond these is kept when
@@ -639,6 +643,13 @@ static void push_range(lua_State *L, const struct item_file *files, size_t count
         lua_setfield(L, -2, "start");
         lua_pushinteger(L, list[i].finish);
         lua_setfield(L, -2, "finish");
+        /* Which occurrence: an override's RECURRENCE-ID, else its start. */
+        int64_t which;
+        bool is_override = override_of(list[i].item, &which);
+        lua_pushinteger(L, is_override ? which : list[i].start);
+        lua_setfield(L, -2, "instance");
+        lua_pushboolean(L, is_override);
+        lua_setfield(L, -2, "override");
         lua_rawseti(L, -2, (int)i + 1);
     }
     free(list);
@@ -894,6 +905,54 @@ static char *collection_path(const char *id)
     return path;
 }
 
+/* The override of one occurrence of uid in f, made from the master if it
+   isn't there: its properties less the rule's, RECURRENCE-ID and DTSTART
+   at the occurrence, DTEND as long after it as the master's. */
+static DeskIcalComponent *override_for(struct item_file *f, const char *uid, int64_t instance)
+{
+    DeskIcalComponent *root = &f->root;
+    size_t master = SIZE_MAX;
+    for (size_t k = 0; k < root->child_count; ++k) {
+        DeskIcalComponent *c = &root->children[k];
+        const char *other = text_of(c, "UID");
+        int64_t t;
+        if (!is_item(c) || !other || strcmp(other, uid) != 0)
+            continue;
+        if (override_of(c, &t)) {
+            if (t == instance)
+                return c;
+        } else {
+            master = k;
+        }
+    }
+    if (master == SIZE_MAX)
+        return NULL;
+    char *kind = strdup(root->children[master].name);
+    DeskIcalComponent *o = kind ? desk_ical_add(root, kind) : NULL;
+    free(kind);
+    if (!o)
+        return NULL;
+    const DeskIcalComponent *m = &root->children[master]; /* Again: the children moved. */
+    for (size_t i = 0; i < m->prop_count; ++i) {
+        const char *name = m->props[i].name;
+        if (strcasecmp(name, "RRULE") && strcasecmp(name, "RDATE") && strcasecmp(name, "EXDATE") &&
+            strcasecmp(name, "RECURRENCE-ID"))
+            desk_ical_append(o, name, m->props[i].params, m->props[i].value);
+    }
+    const DeskIcalProperty *start = desk_ical_get(m, "DTSTART");
+    DeskIcalTime t;
+    bool date = desk_ical_time(start, &t) && t.date;
+    int64_t s0, e0;
+    bool has_end = prop_epoch(m, "DTSTART", &s0, NULL) && prop_epoch(m, "DTEND", &e0, NULL);
+    if (start)
+        desk_ical_set(o, "RECURRENCE-ID", start->params, start->value);
+    set_time(o, "RECURRENCE-ID", instance, date);
+    set_time(o, "DTSTART", instance, date);
+    if (has_end)
+        set_time(o, "DTEND", instance + (e0 - s0), date);
+    return o;
+}
+
 static bool field(lua_State *L, int table, const char *key)
 {
     lua_getfield(L, table, key);
@@ -919,6 +978,18 @@ static int calendar_save(lua_State *L)
         uid = strdup(luaL_checkstring(L, -1));
         lua_pop(L, 1);
         f = uid ? find_uid(uid, &c) : NULL;
+    }
+    /* One occurrence of a repeating one: its override. */
+    if (f && c && (desk_ical_get(c, "RRULE") || desk_ical_get(c, "RDATE")) && field(L, 1, "instance")) {
+        int64_t instance = (int64_t)luaL_checknumber(L, -1);
+        lua_pop(L, 1);
+        c = override_for(f, uid, instance);
+        if (!c) {
+            free(uid);
+            return luaL_error(L, "calendar.save: can't make that occurrence");
+        }
+        lua_pushnil(L); /* Its calendar is the series': not moved alone. */
+        lua_setfield(L, 1, "collection");
     }
     const char *kind = "event";
     if (field(L, 1, "kind")) {
@@ -1154,6 +1225,267 @@ static int calendar_delete(lua_State *L)
     return 1;
 }
 
+/* calendar.exclude(uid, instance): that occurrence of a repeating item
+   gone (an EXDATE in the form of its DTSTART), and any override of it. */
+static int calendar_exclude(lua_State *L)
+{
+    script_no_binding(L, "calendar.exclude()");
+    const char *uid = luaL_checkstring(L, 1);
+    int64_t instance = (int64_t)luaL_checknumber(L, 2);
+    ensure();
+    struct item_file *f = find_uid(uid, NULL);
+    if (!f) {
+        lua_pushboolean(L, false);
+        return 1;
+    }
+    DeskIcalComponent *root = &f->root;
+    size_t kept = 0;
+    for (size_t k = 0; k < root->child_count; ++k) {
+        DeskIcalComponent *c = &root->children[k];
+        const char *other = text_of(c, "UID");
+        int64_t t;
+        if (is_item(c) && other && strcmp(other, uid) == 0 && override_of(c, &t) && t == instance) {
+            desk_ical_free(c);
+            continue;
+        }
+        root->children[kept++] = *c;
+    }
+    root->child_count = kept;
+    DeskIcalComponent *m;
+    find_uid(uid, &m);
+    const DeskIcalProperty *start = desk_ical_get(m, "DTSTART");
+    DeskIcalTime t;
+    bool date = desk_ical_time(start, &t) && t.date;
+    DeskIcalComponent scratch = {0};
+    desk_ical_set(&scratch, "EXDATE", start ? start->params : NULL, start ? start->value : "");
+    set_time(&scratch, "EXDATE", instance, date);
+    if (scratch.prop_count)
+        desk_ical_append(m, "EXDATE", scratch.props[0].params, scratch.props[0].value);
+    desk_ical_free(&scratch);
+    stamp(m, "LAST-MODIFIED");
+    char error[512];
+    if (!write_file(f->path, root, error, sizeof error))
+        return luaL_error(L, "calendar.exclude: %s", error);
+    if (rescan())
+        services_changed(WATCH_CALENDAR);
+    lua_pushboolean(L, true);
+    return 1;
+}
+
+/* RRULE's parts less COUNT and UNTIL, with end appended (";UNTIL=..." or
+   ";COUNT=n" or ""); malloc'd. Its COUNT, 0 if none, in *count. */
+static char *rule_with_end(const char *rule, const char *end, long *count)
+{
+    size_t n = strlen(rule) + strlen(end) + 2;
+    char *out = malloc(n), *copy = strdup(rule);
+    if (!out || !copy) {
+        free(out);
+        free(copy);
+        return NULL;
+    }
+    out[0] = '\0';
+    *count = 0;
+    char *keep = NULL;
+    for (char *part = strtok_r(copy, ";", &keep); part; part = strtok_r(NULL, ";", &keep)) {
+        if (strncasecmp(part, "COUNT=", 6) == 0) {
+            *count = atol(part + 6);
+            continue;
+        }
+        if (strncasecmp(part, "UNTIL=", 6) == 0)
+            continue;
+        if (out[0])
+            strcat(out, ";");
+        strcat(out, part);
+    }
+    strcat(out, end);
+    free(copy);
+    return out;
+}
+
+/* calendar.split(uid, instance): a repeating item cut in two at that
+   occurrence. Its file is copied whole (zones, attendees, alarms, the
+   overrides from then on) under a new UID whose series starts there, and
+   the old series ends before it. Gives the new uid. */
+static int calendar_split(lua_State *L)
+{
+    script_no_binding(L, "calendar.split()");
+    const char *uid = luaL_checkstring(L, 1);
+    int64_t instance = (int64_t)luaL_checknumber(L, 2);
+    ensure();
+    DeskIcalComponent *m;
+    struct item_file *f = find_uid(uid, &m);
+    int64_t first, last;
+    bool date = false;
+    const DeskIcalProperty *rrule = f ? desk_ical_get(m, "RRULE") : NULL;
+    if (!rrule || !prop_epoch(m, "DTSTART", &first, &date) || instance <= first)
+        return luaL_error(L, "calendar.split: %s doesn't repeat past that", uid);
+    bool has_end = prop_epoch(m, "DTEND", &last, NULL);
+    char *new = new_uid(), *path = NULL, *dir = strdup(f->path), *slash = dir ? strrchr(dir, '/') : NULL;
+    size_t length;
+    char *text = desk_ical_write(&f->root, &length);
+    DeskIcalComponent copy = {0};
+    char error[512] = "out of memory";
+    bool ok = new && slash && text && desk_ical_parse(text, length, &copy, error, 256);
+    free(text);
+    if (ok) {
+        *slash = '\0';
+        path = malloc(strlen(dir) + strlen(new) + 6);
+        ok = path != NULL;
+        if (ok)
+            sprintf(path, "%s/%s.ics", dir, new);
+    }
+    /* Occurrences before the cut, for a COUNT. */
+    size_t before = 0;
+    if (ok) {
+        int64_t *starts = malloc(sizeof *starts * 100000);
+        if (starts)
+            before = desk_ical_expand(m, first, instance, starts, 100000);
+        while (before && starts[before - 1] >= instance)
+            --before;
+        free(starts);
+    }
+    /* The copy: this uid's components from the cut on, renamed; the
+       master starting at it. */
+    if (ok) {
+        size_t kept = 0;
+        for (size_t k = 0; k < copy.child_count; ++k) {
+            DeskIcalComponent *c = &copy.children[k];
+            const char *other = text_of(c, "UID");
+            int64_t t;
+            bool mine = is_item(c) && other && strcmp(other, uid) == 0;
+            if (mine && override_of(c, &t) && t < instance) {
+                desk_ical_free(c);
+                continue;
+            }
+            if (!mine && is_item(c)) { /* Another item sharing the file: it stays there. */
+                desk_ical_free(c);
+                continue;
+            }
+            if (mine) {
+                desk_ical_set(c, "UID", NULL, new);
+                stamp(c, "DTSTAMP");
+                stamp(c, "LAST-MODIFIED");
+                desk_ical_remove(c, "SEQUENCE");
+                if (!override_of(c, &t)) {
+                    set_time(c, "DTSTART", instance, date);
+                    if (has_end)
+                        set_time(c, "DTEND", instance + (last - first), date);
+                    long count;
+                    char *rule = rule_with_end(desk_ical_get(c, "RRULE")->value, "", &count);
+                    const char *u = strcasestr(desk_ical_get(c, "RRULE")->value, "UNTIL=");
+                    if (rule && (count || u)) {
+                        char end[48];
+                        if (count)
+                            snprintf(end, sizeof end, ";COUNT=%ld", count > (long)before ? count - (long)before : 1);
+                        else
+                            snprintf(end, sizeof end, ";UNTIL=%.*s", (int)strcspn(u + 6, ";"), u + 6);
+                        free(rule);
+                        rule = rule_with_end(desk_ical_get(c, "RRULE")->value, end, &count);
+                    }
+                    if (rule)
+                        desk_ical_set(c, "RRULE", NULL, rule);
+                    free(rule);
+                }
+            }
+            copy.children[kept++] = *c;
+        }
+        copy.child_count = kept;
+        ok = write_file(path, &copy, error, sizeof error);
+    }
+    /* The old series: its overrides from the cut gone, its rule ending
+       before it. */
+    if (ok) {
+        DeskIcalComponent *root = &f->root;
+        size_t kept = 0;
+        for (size_t k = 0; k < root->child_count; ++k) {
+            DeskIcalComponent *c = &root->children[k];
+            const char *other = text_of(c, "UID");
+            int64_t t;
+            if (is_item(c) && other && strcmp(other, uid) == 0 && override_of(c, &t) && t >= instance) {
+                desk_ical_free(c);
+                continue;
+            }
+            root->children[kept++] = *c;
+        }
+        root->child_count = kept;
+        find_uid(uid, &m);
+        char end[48];
+        struct tm tm;
+        if (date) {
+            wall_of(instance - 86400, NULL, &tm);
+            strftime(end, sizeof end, ";UNTIL=%Y%m%d", &tm);
+        } else {
+            time_t u = (time_t)(instance - 1);
+            gmtime_r(&u, &tm);
+            strftime(end, sizeof end, ";UNTIL=%Y%m%dT%H%M%SZ", &tm);
+        }
+        long count;
+        char *rule = rule_with_end(desk_ical_get(m, "RRULE")->value, end, &count);
+        if (rule)
+            desk_ical_set(m, "RRULE", NULL, rule);
+        free(rule);
+        stamp(m, "LAST-MODIFIED");
+        ok = write_file(f->path, root, error, sizeof error);
+    }
+    desk_ical_free(&copy);
+    free(dir);
+    free(path);
+    if (!ok) {
+        free(new);
+        return luaL_error(L, "calendar.split: %s", error);
+    }
+    if (rescan())
+        services_changed(WATCH_CALENDAR);
+    lua_pushstring(L, new);
+    free(new);
+    return 1;
+}
+
+/* calendar.raw(uid): the text of its file and the file's path, to put it
+   back as it was (undo); nil if there's none. */
+static int calendar_raw(lua_State *L)
+{
+    const char *uid = luaL_checkstring(L, 1);
+    ensure();
+    struct item_file *f = find_uid(uid, NULL);
+    size_t length;
+    char *text = f ? desk_ical_write(&f->root, &length) : NULL;
+    if (!text) {
+        lua_pushnil(L);
+        return 1;
+    }
+    lua_pushlstring(L, text, length);
+    lua_pushstring(L, f->path);
+    free(text);
+    return 2;
+}
+
+/* calendar.write_raw(path, text): a file in the collections written as it
+   was (what raw gave). */
+static int calendar_write_raw(lua_State *L)
+{
+    script_no_binding(L, "calendar.write_raw()");
+    size_t length;
+    const char *path = luaL_checkstring(L, 1), *text = luaL_checklstring(L, 2, &length);
+    ensure();
+    size_t base = cal.base ? strlen(cal.base) : 0;
+    size_t n = strlen(path);
+    if (!base || strncmp(path, cal.base, base) != 0 || path[base] != '/' || strstr(path, "/..") || n < 5 ||
+        strcmp(path + n - 4, ".ics") != 0)
+        return luaL_error(L, "calendar.write_raw: %s isn't in the collections", path);
+    DeskIcalComponent root;
+    char error[512];
+    if (!desk_ical_parse(text, length, &root, error, 256))
+        return luaL_error(L, "calendar.write_raw: %s", error);
+    bool ok = write_file(path, &root, error, sizeof error);
+    desk_ical_free(&root);
+    if (!ok)
+        return luaL_error(L, "calendar.write_raw: %s", error);
+    if (rescan())
+        services_changed(WATCH_CALENDAR);
+    return 0;
+}
+
 static int calendar_done(lua_State *L)
 {
     script_no_binding(L, "calendar.done()");
@@ -1219,7 +1551,8 @@ static int calendar_index(lua_State *L)
         lua_CFunction function;
     } functions[] = {{"range", calendar_range}, {"tasks", calendar_tasks}, {"item", calendar_item},
                      {"save", calendar_save},   {"delete", calendar_delete}, {"done", calendar_done},
-                     {"file", calendar_file}, {"collection", calendar_collection}};
+                     {"file", calendar_file}, {"collection", calendar_collection},
+                     {"exclude", calendar_exclude}, {"split", calendar_split}, {"raw", calendar_raw}, {"write_raw", calendar_write_raw}};
     for (size_t i = 0; i < sizeof functions / sizeof *functions; ++i) {
         if (strcmp(key, functions[i].name) == 0) {
             lua_pushcfunction(L, functions[i].function);
@@ -1246,7 +1579,8 @@ static int calendar_index(lua_State *L)
         }
         return 1;
     }
-    return luaL_error(L, "calendar has collections, collection, range, file, tasks, item, save, delete and done, not %s", key);
+    return luaL_error(L, "calendar has collections, collection, range, file, tasks, item, save, delete, done, exclude, split, raw and "
+                           "write_raw, not %s", key);
 }
 
 void calendar_lua(lua_State *L)

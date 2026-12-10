@@ -795,6 +795,8 @@ char *desk_ical_param(const DeskIcalProperty *property, const char *name);
 /* The first property of the name replaced (or one added): params may be NULL. */
 void desk_ical_set(DeskIcalComponent *component, const char *name, const char *params, const char *value);
 void desk_ical_remove(DeskIcalComponent *component, const char *name);
+/* One more property of the name, after the others (EXDATE, ATTENDEE). */
+void desk_ical_append(DeskIcalComponent *component, const char *name, const char *params, const char *value);
 DeskIcalComponent *desk_ical_add(DeskIcalComponent *parent, const char *name);
 /* TEXT values: \\, \; \, and \n undone, and done; malloc'd. */
 char *desk_ical_unescape(const char *value);

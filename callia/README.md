@@ -413,7 +413,11 @@ side: drag across the hours to make an event (a sheet asks its title, all
 day or not, place, notes, calendar), drag one to move it, to another day of
 the week too, or its foot to change its length, by quarters of an hour; a
 double-click on an hour, the all-day row or a day of the month makes one
-there. A repeating event moves as a whole series for now. The sidebar has today's agenda and the
+there. A change to a repeating event (moving, resizing, renaming, deleting)
+asks which: this one, this and the ones after it, or all of them. The
+sheet's repeat row sets the rule (every day, weekday, week on that day,
+month on that date or that weekday, year, or a custom `RRULE`) and its end
+(forever, N times, until a date). The sidebar has today's agenda and the
 collections, each shown or hidden by a click. The arrows, the wheel over
 the month, Left and Right, Page Up and Down move by month; T or Home goes
 to today. `callia app cal FILE.ics` shows a file's events alone, read only,
@@ -867,6 +871,8 @@ Read in a binding, these build the component again when they change.
 | `calendar.collection { id, name, color, holds }` | Make a collection (its folder and `collection.conf`), or change its conf; what's left out is kept. Not in bindings |
 | `calendar.file(path, from, to)` | A `.ics` outside the collections, its instances as `range` gives them, read only; `nil` and why when it won't read |
 | `calendar.save { ... }`, `calendar.done(uid, b)`, `calendar.delete(uid)` | Make an item (no `uid`: a new one, in `collection` or the first that holds its `kind`, else `personal` or `todo`) or change one; a field left out stays as it was, `false` clears it; returns the uid. A time keeps its form (its `TZID`'s zone, UTC); new ones are floating local, `VALUE=DATE` with `all_day`. Everything else in the file is written back as it was. Not in bindings |
+| `calendar.save { uid, instance, ... }`, `calendar.exclude(uid, instance)`, `calendar.split(uid, instance)` | One occurrence of a repeating item (`instance` as `range` gives it): changed (an override with its `RECURRENCE-ID`, made from the series), gone (an `EXDATE`), or the series cut there (its file copied whole under a new uid from that occurrence on, with what's left of a `COUNT`; the old one gets an `UNTIL` before it); split returns the new uid. Not in bindings |
+| `calendar.raw(uid)`, `calendar.write_raw(path, text)` | An item's file as text and its path, and putting it back: undo. Not in bindings |
 | `wallpaper.list()` | The wallpapers in wall.conf's `[browser] directories` (recursive unless `recursive = false`), by name: `{ path, name, hue, neutral, width, height }`. `hue` (degrees, in 30° steps) is the colour most of the picture shares, `neutral` when it has little colour; `width` and `height` its thumbnail's size, which has its shape; all come as the worker gets to each one, once, then from the cache |
 | `wallpaper.thumbnail(path [, soft])` | Its thumbnail (up to 1280×800), or with `soft` a tiny blurred one to stretch as a backdrop, or with `"tile"` a small one (up to 480×300) for a wall of many; `nil` while the worker makes it. Kept in `~/.cache/callia/wallpapers`; the 40 thumbnails and 200 tiles used last stay in memory, and those not drawn for a minute go. `wallpaper.rescan()` looks again |
 | `wallpaper.info(path)` | One wallpaper's file: `{ bytes, modified, width, height }`, `modified` in seconds since 1970, `width` and `height` the picture's own from its header (PNG, JPEG, WebP; none for an SVG); `nil` when it can't be read. Read each call, for one at a time |

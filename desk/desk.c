@@ -4670,6 +4670,16 @@ void desk_ical_set(DeskIcalComponent *c, const char *name, const char *params, c
     }
 }
 
+void desk_ical_append(DeskIcalComponent *c, const char *name, const char *params, const char *value)
+{
+    char *n = strdup(name), *v = strdup(value), *pa = params ? strdup(params) : NULL;
+    if (!n || !v || (params && !pa) || !ical_push_prop(c, n, pa, v)) {
+        free(n);
+        free(v);
+        free(pa);
+    }
+}
+
 void desk_ical_remove(DeskIcalComponent *c, const char *name)
 {
     size_t kept = 0;
