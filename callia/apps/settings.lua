@@ -40,8 +40,23 @@ local paths = {
 local watched = {}
 for name, path in pairs(paths) do watched[name] = files.read(path) end
 
+local reading -- While the index asks a row what it shows: the keys its get()s read.
 local function get(file, section, key, default)
+  if reading and type(key) == "string" then reading[#reading + 1] = "[" .. section .. "] " .. key end
   return conf.value(conf.parse(watched[file].value), section, key, default)
+end
+
+-- The config keys f() reads ("[bar] style [bar] edge"), for the search;
+-- f is a row's value(), only read.
+local function keys_of(f)
+  if type(f) ~= "function" then return nil end
+  reading = {}
+  pcall(f)
+  local found, seen, list = reading, {}, {}
+  reading = nil
+  for _, k in ipairs(found) do if not seen[k] then seen[k] = true list[#list + 1] = k end end
+  -- More than a few: it shows a mix (a preview), no key of its own.
+  return #list > 0 and #list <= 3 and table.concat(list, " ") or nil
 end
 local function set(file, section, key, value)
   conf.set(paths[file], section, key, value)
@@ -96,10 +111,11 @@ local function percent(value) return math.floor(value * 100 + 0.5) .. "%" end
 -- made (index_page says whose), with the id its row has; a result opens
 -- the page, scrolls to the row (callia.show) and lights it a moment.
 local index, index_page = {}, nil
-local function index_add(title, id, subtitle)
+-- keys: the config keys it sets, "[section] key", found by the search too.
+local function index_add(title, id, subtitle, keys)
   if not index_page or type(title) ~= "string" or title == "" then return end
   index[#index + 1] = { page = index_page, title = title, id = id,
-                        subtitle = type(subtitle) == "string" and subtitle or nil }
+                        subtitle = type(subtitle) == "string" and subtitle or nil, keys = keys }
 end
 local flash = state(nil)
 local current -- The page shown (callia.keep), made with the pages; rows that open another page set it.
@@ -121,7 +137,7 @@ end
 
 -- A row with a switch: on() reads it, set(on) writes it.
 local function switch_row(t)
-  index_add(t.title, t.id, t.subtitle)
+  index_add(t.title, t.id, t.subtitle, t.keys or keys_of(t.on))
   return function()
     local on = t.on()
     return ui.row {
@@ -136,7 +152,7 @@ end
 -- once the slider rests. What it shows while dragged runs ahead of the file,
 -- until the file changes.
 local function slider_row(t)
-  index_add(t.title, t.id, type(t.subtitle) == "string" and t.subtitle or nil)
+  index_add(t.title, t.id, type(t.subtitle) == "string" and t.subtitle or nil, t.keys or keys_of(t.value))
   local live = state(nil)
   callia.on_change(function() return watched[t.file].value or "" end, function() live.value = nil end)
   return function()
@@ -162,7 +178,7 @@ end
 
 -- A row with choices: options { { value, "Label" } }, compared as strings.
 local function choice_row(t)
-  index_add(t.title, t.id, t.subtitle)
+  index_add(t.title, t.id, t.subtitle, t.keys or keys_of(t.value))
   return function()
     return ui.row {
       id = t.id, title = t.title, leading = t.icon, info = t.info, selected = flashed(t.id),
@@ -175,7 +191,7 @@ end
 
 -- A row with a number stepper: value() reads it, set(v) writes it.
 local function stepper_row(t)
-  index_add(t.title, t.id, t.subtitle)
+  index_add(t.title, t.id, t.subtitle, t.keys or keys_of(t.value))
   return function()
     local value = math.floor(tonumber(t.value()) or t.min or 0)
     return ui.row {
@@ -215,7 +231,7 @@ end
 
 -- A row with a text field, written on Enter.
 local function field_row(t)
-  index_add(t.title, t.id, t.subtitle)
+  index_add(t.title, t.id, t.subtitle, t.keys or keys_of(t.value))
   return function()
     return ui.row {
       id = t.id, title = t.title, leading = t.icon, subtitle = t.subtitle, selected = flashed(t.id),
@@ -271,6 +287,7 @@ local function style_slider(t)
   t.file = "callia"
   t.value = function() return theme[t.id] end
   t.set = function(v) set("callia", "style", t.id, format(v)) end
+  t.keys = "[style] " .. t.id
   return slider_row(t)
 end
 
@@ -721,7 +738,19 @@ end
 
 local barlayout = require "barlayout"
 local function bar_get(section, key, default) return get("callia", section, key, default) end
-local function bar_look() return barlayout.look(bar_get) end
+local function bar_look()
+  if not reading then return barlayout.look(bar_get) end
+  -- For the search's index: the field a row reads, not every [bar] key
+  -- the look is made from.
+  local saved = reading
+  reading = nil
+  local look = barlayout.look(bar_get)
+  reading = saved
+  return setmetatable({}, { __index = function(_, k)
+    if reading then reading[#reading + 1] = "[bar] " .. k end
+    return look[k]
+  end })
+end
 local function bar_sections() return barlayout.sections(bar_get) end
 local function bar_save(sections) set("callia", "bar", barlayout.lines(sections)) end
 local section_titles = { start = "Start", centre = "Centre", ["end"] = "End" }
@@ -1019,7 +1048,7 @@ local function bar()
                    options = { { "plain", "Plain" }, { "pill", "Pill" }, { "accent", "Accent" } },
                    value = function() return get("callia", "bar", "clock_style", "plain") end,
                    set = function(v) set("callia", "bar", "clock_style", v) end },
-      choice_row { id = "hours", title = "Hours", icon = icons.clock,
+      choice_row { id = "hours", title = "Hours", icon = icons.clock, keys = "[clock] hours",
                    subtitle = function()
                      local twelve = require("timefmt").twelve()
                      local seconds = get("callia", "bar", "seconds", false)
@@ -1816,7 +1845,7 @@ function input_page()
   return {
     ui.section { "Keyboard", icon = icons.keyboard,
       (function()
-        index_add("Layout", "layout", "The keyboard's language: us, de, fr…")
+        index_add("Layout", "layout", "The keyboard's language: us, de, fr…", "[input] layout")
         return function()
           return ui.row {
             id = "layout", title = "Layout", leading = "language", selected = flashed("layout"),
@@ -2604,12 +2633,12 @@ do
                      end },
       },
       ui.section { "Shown as", icon = "today",
-        choice_row { id = "clock-hours", title = "Hours", icon = icons.clock,
+        choice_row { id = "clock-hours", title = "Hours", icon = icons.clock, keys = "[clock] hours",
                      subtitle = "The bar, the calendar, the dashboard and notifications",
                      options = { { "24", "24-hour" }, { "12", "12-hour" } },
                      value = hours_value,
                      set = function(v) set("callia", "clock", "hours", v) end },
-        choice_row { id = "week-start", title = "Weeks start on", icon = "date_range",
+        choice_row { id = "week-start", title = "Weeks start on", icon = "date_range", keys = "[clock] week_start",
                      subtitle = "The calendar panel and Calendar",
                      options = { { "monday", "Monday" }, { "sunday", "Sunday" } },
                      value = function() return timefmt.sunday_first() and "sunday" or "monday" end,
@@ -2770,7 +2799,7 @@ do
   end
 
   local function time_row(key, title, icon, subtitle, disabled)
-    index_add(title, "idle:" .. key, subtitle)
+    index_add(title, "idle:" .. key, subtitle, "[idle] " .. key)
     return function()
       local v = tostring(get("livia", "idle", key, 0))
       local off = disabled and disabled()
@@ -3765,6 +3794,7 @@ local function login_page()
     ui.section { "Who and how", icon = "person_pin",
       switch_row { id = "list-users", title = "Show the users", icon = icons.users,
                    subtitle = function(on) return on and "To choose from" or "A name is typed in instead" end,
+                   keys = "[login] list_users",
                    on = function() return login_value("list_users", true) end,
                    set = function(on) login_set("list_users", tostring(on)) end },
       function()
@@ -3808,7 +3838,7 @@ local function login_page()
                    end,
                    on = autologin_on,
                    set = function(on) autologin.value = on end },
-      choice_row { id = "numlock", title = "Num Lock", icon = icons.keyboard,
+      choice_row { id = "numlock", title = "Num Lock", icon = icons.keyboard, keys = "[login] numlock",
                    options = { { "true", "On" }, { "false", "Off" }, { "", "As it is" } },
                    value = function() return login_value("numlock", "") end,
                    set = function(v) login_set("numlock", v ~= "" and v or nil) end },
@@ -3899,10 +3929,11 @@ local pages = {
 
 -- What the panes, heroes and tiles are called, for search: they aren't rows.
 local landmarks = {
-  appearance = { { "Colours", "colours-pane", "Dark, light, auto; the scheme's variant" },
-                 { "Dark mode", "colours-pane" }, { "Light mode", "colours-pane" },
-                 { "Scheme variant", "colours-pane", "Tonal spot, vibrant, expressive, neutral, monochrome" },
-                 { "Frosted glass", "feature:glass", "The wallpaper behind the bar and panels, blurred and tinted" },
+  appearance = { { "Colours", "colours-pane", "Dark, light, auto; the scheme's variant", "[style] mode" },
+                 { "Dark mode", "colours-pane", nil, "[style] mode [style] dark" },
+                 { "Light mode", "colours-pane", nil, "[style] mode [style] light" },
+                 { "Scheme variant", "colours-pane", "Tonal spot, vibrant, expressive, neutral, monochrome", "[colors] variant" },
+                 { "Frosted glass", "feature:glass", "The wallpaper behind the bar and panels, blurred and tinted", "[style] glass" },
                  { "Glass", "feature:glass", "Its tint and blur, while frosted glass is on" },
                  { "Reduced motion", "feature:reduced", "Fades instead of movement, no waves or springs" } },
   wallpaper = { { "Wallpaper", "hero", "Choose one; the next in the folder" },
@@ -3919,7 +3950,7 @@ local built = {}
 for _, page in ipairs(pages) do
   index_page = page[1]
   index_add(page[2], nil)
-  for _, l in ipairs(landmarks[page[1]] or {}) do index_add(l[1], l[2], l[3]) end
+  for _, l in ipairs(landmarks[page[1]] or {}) do index_add(l[1], l[2], l[3], l[4]) end
   local column = { padding = { 4, 28, 28, 28 }, gap = 22, align = "stretch" }
   for _, section in ipairs(page[4]()) do column[#column + 1] = section end
   built[page[1]] = Column(column)
@@ -3934,8 +3965,24 @@ wallpaper_showing = function() return current.value == "wallpaper" end
 local query = state("")
 local function title_of_page(id) for _, page in ipairs(pages) do if page[1] == id then return page[2] end end return id end
 
+-- Whether what's typed names one of keys ("[bar] style [bar] edge"):
+-- "edge", "bar edge", "[bar] edge", "bar.edge" or "bar_edge" for [bar] edge.
+-- The matching ones, "[bar] edge", or nil.
+local function keys_match(keys, q)
+  q = q:gsub("^%s+", ""):gsub("%s+$", ""):gsub("[%[%]]", ""):gsub("[%s%.]+", " ")
+  if q == "" then return nil end
+  local matched = {}
+  for section, key in keys:lower():gmatch("%[([^%]]+)%] (%S+)") do
+    local whole = section .. " " .. key
+    if key:find(q, 1, true) or whole:find(q, 1, true) or (section .. "_" .. key):find(q, 1, true) then
+      matched[#matched + 1] = "[" .. section .. "] " .. key
+    end
+  end
+  return #matched > 0 and table.concat(matched, ", ") or nil
+end
+
 -- The index's entries for what's typed: titles that start with it first,
--- then titles that hold it, then subtitles and page names.
+-- then titles that hold it, then subtitles and config keys, then page names.
 local function results()
   local q = query.value:lower():gsub("^%s+", ""):gsub("%s+$", "")
   if q == "" then return {} end
@@ -3944,6 +3991,7 @@ local function results()
     local title = e.title:lower()
     local rank = title:sub(1, #q) == q and 0 or title:find(q, 1, true) and 1
       or (e.subtitle and e.subtitle:lower():find(q, 1, true)) and 2
+      or (e.keys and keys_match(e.keys, q)) and 2
       or title_of_page(e.page):lower():find(q, 1, true) and 3 or nil
     if rank then found[#found + 1] = { e = e, rank = rank, at = i } end
   end
@@ -4055,7 +4103,9 @@ return Window {
         for i, e in ipairs(list) do
           rows[#rows + 1] = ui.row {
             id = "result:" .. i .. ":" .. e.page .. ":" .. e.title, title = e.title, leading = icon_of[e.page],
-            subtitle = title_of[e.page] .. (e.subtitle and (" · " .. e.subtitle) or ""),
+            subtitle = title_of[e.page] .. ((e.keys and keys_match(e.keys, query.value:lower()))
+                                              and (" · " .. keys_match(e.keys, query.value:lower()))
+                                            or e.subtitle and (" · " .. e.subtitle) or ""),
             selected = i == 1, on_click = function() go_to(e) end,
             trailing = Icon { icons.chevron, size = 18, color = style.on_variant },
           }
