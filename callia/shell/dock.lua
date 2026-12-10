@@ -224,10 +224,13 @@ local inside = state(false)   -- The pointer is on the dock.
 local peek = state(false)     -- The edge was touched: shown until the pointer leaves.
 local menu_open = state(false)
 local menu_for = state(nil)   -- The app the menu is for; nil for the dock's own.
+local preview = state(nil)    -- The app whose window previews are shown, by key.
 local leave_timer
 
 local function shown()
-  if showing == "always" or menu_open.value or inside.value or peek.value or arranging.value then return true end
+  -- A preview open (the pointer on it, off the dock) holds it up too.
+  if showing == "always" or menu_open.value or inside.value or peek.value or arranging.value
+     or preview.value then return true end
   if showing == "covered" then return not screen.covered end
   return false
 end
@@ -318,7 +321,6 @@ end
 -- to another app's button shows its at once. A click on one focuses it.
 -- [dock] previews = false leaves only the tooltip.
 local previews = conf.get("dock", "previews", true) and compositor.can_capture()
-local preview = state(nil) -- The key of the app shown.
 local preview_timer
 local function preview_stop() if preview_timer then preview_timer:stop() preview_timer = nil end end
 local function capture(key)
@@ -390,7 +392,7 @@ local function preview_popup(g)
   local app = g.desktop and apps.app(g.desktop)
   local list = { gap = 4, padding = 6 }
   for _, w in ipairs(g.windows) do list[#list + 1] = preview_card(w, app) end
-  return Popup { passive = true, hover = true, place = inward, offset = 10,
+  return Popup { passive = true, hover = true, place = inward, offset = 10, along = "center",
     Box { id = "preview", radius = style.round(26), background = style.surface, shadow = style.shadow_high,
           on_hover = preview_hover(g.key),
           enter = { opacity = 0, scale = 0.94 }, exit = { opacity = 0, scale = 0.96 },

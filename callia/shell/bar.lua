@@ -189,12 +189,13 @@ end
 local hover_cards = conf.get("bar", "hover_cards", true)
 local function card_on(name) return conf.get("bar", "hover_" .. name, hover_cards) end
 local card_open = state(nil)
+local card_pinned = state(nil) -- A card a click opened (the player): it stays until a click elsewhere.
 local card_timer
 local card_quiet -- A chip clicked: its card waits until the pointer has left it.
 local function card_stop() if card_timer then card_timer:stop() card_timer = nil end end
 local function card_hover(name)
   return function(inside)
-    if not card_on(name) then return end
+    if card_pinned.value or not card_on(name) then return end -- None over a held one.
     card_stop()
     if not inside and card_quiet == name then card_quiet = nil end
     if inside and card_quiet == name then return end
@@ -221,13 +222,14 @@ end
 -- What a click, a right-click and the wheel do on each module, callia.conf's
 -- [bar] (Settings › Bar › Behaviour):
 --   click_MODULE   panel (its own: the calendar, the notifications, the
---                  Bluetooth and Wi-Fi menus, the mixer), dashboard or none
+--                  Bluetooth and Wi-Fi menus, the mixer, the player),
+--                  dashboard or none
 --   right_MODULE   switch (do not disturb, Bluetooth, Wi-Fi, mute, the next
 --                  track), panel, dashboard or none
 --   scroll_MODULE  true or false: the volume, the tracks, the workspaces
 local behaviour_defaults = {
   click = { clock = "panel", bell = "panel", bluetooth = "dashboard", network = "dashboard", volume = "dashboard",
-            battery = "dashboard", media = "dashboard" },
+            battery = "dashboard", media = "panel" },
   right = { bell = "switch", bluetooth = "switch", network = "switch", volume = "switch", media = "switch" },
 }
 local function behaviour(kind, module)
@@ -248,6 +250,15 @@ local function act(module, what)
   if what == "dashboard" then
     hide_panels("dashboard")
     dashboard(id)
+  elseif what == "panel" and module == "media" then
+    -- The player: the media card, held open.
+    hide_panels()
+    card_stop()
+    if card_pinned.value == "media" then
+      card_pinned.value, card_open.value = nil, nil
+    else
+      card_pinned.value, card_open.value = "media", "media"
+    end
   elseif what == "panel" and panel_of[module] then
     local name = panel_of[module]
     hide_panels(name)
@@ -281,6 +292,11 @@ local function card(name, width, ...)
       animate = { opacity = style.fade, scale = style.slide, translate_y = style.slide },
     }
     for _, c in ipairs(content) do column[#column + 1] = c end
+    if card_pinned.value == name then
+      -- Held open: it takes clicks, and a click elsewhere closes it.
+      return Popup { place = card_place[edge()] or "below", offset = 10,
+                     on_close = function() card_pinned.value, card_open.value = nil, nil end, Column(column) }
+    end
     return Popup { passive = true, hover = true, place = card_place[edge()] or "below", offset = 10, Column(column) }
   end
 end

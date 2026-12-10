@@ -646,7 +646,8 @@ Box { on_click = function() open.value = true end,
 
 It isn't laid out where it is: it shows in a popup surface, on the
 `place` side of the widget it's in (`below`, `above`, `right`, `left`) and
-`offset` away (6), or at the pointer where it opened (`pointer`, for a
+`offset` away (6), lined up with its start, `center` or `end` along that
+side (`along`, `start` by default), or at the pointer where it opened (`pointer`, for a
 right-click), flipped or slid to stay on screen. `passive = true` makes it
 only shown, as a tooltip: it takes no keyboard and no grab, the pointer
 goes through it, and a press outside it isn't spent closing it. `hover = true` (with or without `passive`) is the same but takes the pointer: a card shown while something is hovered, which the pointer can move into and use (the bar's hover cards). It grows and shrinks with

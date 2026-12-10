@@ -294,6 +294,7 @@ struct Node {
     bool popup;              /* A Popup: a column shown in a popup surface of its own, next to its parent. */
     int popup_place;         /* ... POPUP_* */
     float popup_offset;      /* ... this far from it. */
+    int popup_along;         /* ... lined up with its start (0), center (1) or end (2) along that side. */
     bool popup_passive;      /* ... only shown: no keyboard, no grab, the pointer goes through (a tooltip). */
     bool popup_hover;        /* ... passive, but the pointer works on it: a card shown while hovered. */
     Color scrollbar;         /* Its thumb, drawn while the content overflows. */

@@ -2031,7 +2031,7 @@ static const char *const input_keys[] = {"value", "placeholder", "font", "size",
                                          "selection_color", "cursor_color", "on_change", "on_submit", "focus",
                                          "secret", NULL};
 static const char *const scroll_keys[] = {"follow", "scrollbar", "items", "row", "key", "row_height", "start", "fade", NULL};
-static const char *const popup_keys[] = {"place", "offset", "on_close", "passive", "hover", NULL};
+static const char *const popup_keys[] = {"place", "offset", "along", "on_close", "passive", "hover", NULL};
 static const char *const arc_keys[] = {"from", "to", "thickness", "color", "track", "amplitude", "waves", "speed", NULL};
 static const char *const wave_keys[] = {"progress", "thickness", "color", "track", "amplitude", "wavelength", "speed", NULL};
 static const char *const layer_keys[] = {"layer", "anchor", "margin", "exclusive", "output",
@@ -3357,6 +3357,9 @@ static Node *read_node(Script *script, int t, uint64_t parent_key, int index)
         node->popup = true;
         node->popup_place = choice_field(script, t, "place", places, values, 5, POPUP_BELOW);
         node->popup_offset = number_field(script, t, "offset", 6, -4096, 4096);
+        static const char *const alongs[] = {"start", "center", "end"};
+        static const int along_values[] = {0, 1, 2};
+        node->popup_along = choice_field(script, t, "along", alongs, along_values, 3, 0);
         node->popup_passive = bool_field(script, t, "passive", false);
         node->popup_hover = bool_field(script, t, "hover", false);
         if (node->popup_hover)

@@ -107,7 +107,10 @@ local function hand_to(panel)
   callia.send(panel, "show")
 end
 
--- The header
+-- The header: the time and date, then editing the tiles (Done while it
+-- does), the desktop's widgets, the wallpapers and Settings.
+
+local editing = state(false) -- The tiles being arranged.
 
 local function header()
   return Row {
@@ -118,6 +121,9 @@ local function header()
                 color = style.on_surface },
       ui.text(clock.format("%A, %-d %B"), { size = 13, color = style.on_variant }),
     },
+    editing.value and ui.button { "Done", id = "tiles:done", kind = "tonal", size = "small",
+                                  on_click = function() editing.value = false end }
+      or ui.icon_button { "edit", id = "tiles:edit", kind = "tonal", on_click = function() editing.value = true end },
     ui.icon_button { icons.widgets, id = "desktop", kind = "tonal",
                      on_click = function() close() callia.send("desktop", "show") end },
     ui.icon_button { icons.wallpaper, id = "wallpapers", kind = "tonal",
@@ -350,7 +356,6 @@ local function copy(list)
   return out
 end
 
-local editing = state(false)
 local tile_page = state(1)
 local tile_drag = state(nil) -- { name, offset_x, offset_y }
 
@@ -464,7 +469,7 @@ local function tiles()
   for i, r in ipairs(rows) do
     if editing.value or (i > (at - 1) * rows_per_page and i <= at * rows_per_page) then shown[#shown + 1] = Row(r) end
   end
-  -- Under them: the page's dots, and the edit button (Done while editing).
+  -- Under them: the page's dots (the edit button is in the header).
   local dots = { gap = 6, align = "center" }
   if pages > 1 and not editing.value then
     for i = 1, pages do
@@ -474,12 +479,10 @@ local function tiles()
                               on_click = function() tile_page.value = i end }
     end
   end
-  local foot = Row {
-    id = "tiles:foot", self = "stretch", align = "center", padding = { 0, 4 },
-    Row(dots), Spacer {},
-    editing.value and ui.button { "Done", kind = "tonal", size = "small", on_click = function() editing.value = false end }
-      or ui.icon_button { "edit", id = "tiles:edit", size = 32, on_click = function() editing.value = true end },
-  }
+  local foot = #dots > 0 and Row {
+    id = "tiles:foot", self = "stretch", justify = "center", align = "center", padding = { 0, 4 },
+    Row(dots),
+  } or false
   -- While editing: the kinds not shown, to add.
   local more
   if editing.value then

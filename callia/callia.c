@@ -919,6 +919,12 @@ static void popup_where(struct surface *popup, const Node *anchor, DeskPopupPlac
     case POPUP_RIGHT: place->offset[0] = offset; break;
     default: place->offset[0] = -offset; break;
     }
+    /* Along the side: lined up with the widget's start, center or end. */
+    if (root->popup_along) {
+        bool across = root->popup_place == POPUP_BELOW || root->popup_place == POPUP_ABOVE;
+        int room = across ? place->rect[2] - width : place->rect[3] - height;
+        place->offset[across ? 0 : 1] = root->popup_along == 1 ? room / 2 : room;
+    }
 }
 
 static void popup_free(struct surface *popup)

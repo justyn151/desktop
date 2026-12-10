@@ -837,13 +837,13 @@ do
     { "volume", "Volume", "volume_up", panel = "the mixer", switch = "mute", scroll = "The wheel changes the volume",
       hover = true },
     { "battery", "Battery", "battery_full", hover = true },
-    { "media", "What's playing", "music_note", switch = "the next track", scroll = "The wheel skips tracks",
+    { "media", "What's playing", "music_note", panel = "the player", switch = "the next track", scroll = "The wheel skips tracks",
       hover = true },
     { "workspaces", "Workspaces", "space_dashboard", scroll = "The wheel steps through them", only_scroll = true },
   }
   local defaults = {
     click = { clock = "panel", bell = "panel", bluetooth = "dashboard", network = "dashboard", volume = "dashboard",
-              battery = "dashboard", media = "dashboard" },
+              battery = "dashboard", media = "panel" },
     right = { bell = "switch", bluetooth = "switch", network = "switch", volume = "switch", media = "switch" },
   }
   local function value(kind, id) return get("callia", "bar", kind .. "_" .. id, defaults[kind][id] or "none") end
