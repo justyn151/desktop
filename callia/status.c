@@ -193,10 +193,27 @@ static void network_result(enum network_kind kind, int strength, const char *ssi
     }
 }
 
+/* A read that failed for a reason other than the object being gone (a
+   timeout: callia busy past sd-bus's 3 s, the reply read too late) isn't
+   an answer: the network is read again in a second, not taken as offline
+   until NetworkManager next changes something. */
+static bool network_retry(sd_bus_message *message)
+{
+    if (!sd_bus_message_is_method_error(message, NULL) ||
+        sd_bus_message_is_method_error(message, "org.freedesktop.DBus.Error.UnknownObject") ||
+        sd_bus_message_is_method_error(message, "org.freedesktop.DBus.Error.UnknownMethod"))
+        return false;
+    network.link.refresh = true;
+    network.link.next_refresh = now_seconds() + 1;
+    return true;
+}
+
 static int access_point_reply(sd_bus_message *message, void *data, sd_bus_error *error)
 {
     (void)data, (void)error;
     network.link.request = sd_bus_slot_unref(network.link.request);
+    if (network_retry(message))
+        return 0;
     int strength = -1;
     char ssid[64] = "";
     if (sd_bus_message_enter_container(message, 'a', "{sv}") > 0) {
@@ -231,6 +248,8 @@ static int wireless_reply(sd_bus_message *message, void *data, sd_bus_error *err
 {
     (void)data, (void)error;
     network.link.request = sd_bus_slot_unref(network.link.request);
+    if (network_retry(message))
+        return 0;
     network.ap[0] = '\0';
     const char *path;
     if (sd_bus_message_read(message, "v", "o", &path) > 0 && copy_path(network.ap, path) &&
@@ -246,6 +265,8 @@ static int connection_reply(sd_bus_message *message, void *data, sd_bus_error *e
 {
     (void)data, (void)error;
     network.link.request = sd_bus_slot_unref(network.link.request);
+    if (network_retry(message))
+        return 0;
     const char *connection_type = "", *device = NULL;
     uint32_t state = 0;
     if (sd_bus_message_enter_container(message, 'a', "{sv}") > 0) {
@@ -303,6 +324,12 @@ static int network_root_reply(sd_bus_message *message, void *data, sd_bus_error 
     network.link.request = sd_bus_slot_unref(network.link.request);
     network.index = network.count = 0;
     network.other = false;
+    if (sd_bus_message_is_method_error(message, "org.freedesktop.DBus.Error.NoReply") ||
+        sd_bus_message_is_method_error(message, "org.freedesktop.DBus.Error.Timeout")) {
+        network.link.refresh = true; /* As network_retry: asked again in a second. */
+        network.link.next_refresh = now_seconds() + 1;
+        return 0;
+    }
     if (sd_bus_message_is_method_error(message, NULL)) {
         if (network.present)
             services_changed(WATCH_NETWORK);
@@ -405,6 +432,8 @@ static bool network_open(struct link *link)
 
 static int network_request(struct link *link)
 {
+    if (link->refresh && now_seconds() < link->next_refresh)
+        return 0; /* A retry, once its second is up. */
     if (link->refresh) {
         link->refresh = link->refresh_ap = false;
         return get_properties(link, NM_SERVICE, NM_ROOT, NM_SERVICE, NULL, network_root_reply);
@@ -1691,6 +1720,13 @@ static int bluetooth_reply(sd_bus_message *message, void *data, sd_bus_error *er
 {
     (void)data, (void)error;
     bluetooth.link.request = sd_bus_slot_unref(bluetooth.link.request);
+    if (sd_bus_message_is_method_error(message, "org.freedesktop.DBus.Error.NoReply") ||
+        sd_bus_message_is_method_error(message, "org.freedesktop.DBus.Error.Timeout")) {
+        /* Read too late (callia busy past the timeout): not an answer; again in a second. */
+        bluetooth.link.refresh = true;
+        bluetooth.link.next_refresh = now_seconds() + 1;
+        return 0;
+    }
     if (sd_bus_message_is_method_error(message, NULL) ||
         sd_bus_message_enter_container(message, 'a', "{oa{sa{sv}}}") <= 0) {
         bluetooth.count = 0;
