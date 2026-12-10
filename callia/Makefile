@@ -10,8 +10,8 @@ PACKAGES = wayland-client wayland-egl egl glesv2 lua54 libavformat libavcodec li
 PKG_CFLAGS = $(shell $(PKG_CONFIG) --cflags $(PACKAGES))
 PKG_LIBS = $(shell $(PKG_CONFIG) --libs $(PACKAGES))
 CFLAGS ?= -O2
-DESK_FLAGS = -DDESK_WAYLAND -DDESK_WINDOW -DDESK_LAYER -DDESK_FONT -DDESK_IMAGE -DDESK_IMAGE_GIF -DDESK_KEYBOARD -DDESK_MATERIAL -DDESK_ICAL
-CALLIA_CFLAGS = -pthread -std=c11 -Wall -Wextra -Wpedantic $(DESK_FLAGS) -I$(BUILD) -I$(DESK)
+DESK_FLAGS = -DDESK_WAYLAND -DDESK_WINDOW -DDESK_LAYER -DDESK_FONT -DDESK_IMAGE -DDESK_IMAGE_GIF -DDESK_KEYBOARD -DDESK_MATERIAL -DDESK_ICAL -DDESK_APPS
+CALLIA_CFLAGS = -pthread -std=c11 -Wall -Wextra -Wpedantic $(DESK_FLAGS) -I. -I$(BUILD) -I$(DESK)
 
 DESK = ../desk
 BUILD = .build
@@ -41,7 +41,7 @@ NAMES = xdg-shell xdg-decoration-unstable-v1 viewporter fractional-scale-v1 wlr-
 	ext-workspace-v1
 HEADERS = $(NAMES:%=$(BUILD)/%-client-protocol.h)
 PROTOCOLS = $(NAMES:%=$(BUILD)/%-protocol.c)
-SOURCES = callia.c tree.c script.c anim.c render.c rich.c compositor.c capture.c audio.c battery.c status.c apps.c widgets.c ipc.c notifications.c media.c polkit.c wallpaper.c gallery.c greetd.c share.c video.c calendar.c
+SOURCES = callia.c tree.c script.c anim.c render.c rich.c compositor.c capture.c audio.c battery.c status.c apps.c widgets.c ipc.c notifications.c media.c polkit.c wallpaper.c gallery.c greetd.c share.c video.c calendar.c modules/fs.c
 OBJECTS = $(SOURCES:%.c=$(BUILD)/%.o) $(BUILD)/desk.o $(PROTOCOLS:.c=.o)
 
 all: callia
@@ -61,8 +61,10 @@ $(BUILD)/desk.o: $(DESK)/desk.c $(DESK)/desk.h $(HEADERS) | $(BUILD)
 $(BUILD)/%-protocol.o: $(BUILD)/%-protocol.c
 	$(CC) $(CPPFLAGS) $(PKG_CFLAGS) $(CFLAGS) -std=c11 -c -o $@ $<
 
-$(BUILD):
+$(BUILD) $(BUILD)/modules:
 	mkdir -p $@
+
+$(BUILD)/modules/fs.o: | $(BUILD)/modules
 
 LIB_FILES = $(filter-out lib/style.lua,$(sort $(wildcard lib/*.lua)))
 

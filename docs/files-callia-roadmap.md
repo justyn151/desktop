@@ -34,6 +34,7 @@ files is 11,400 lines of C (`files.c` 10,176, `portal.c` 764, `files.h` 482), an
 - **`files` stays the command.** Once the Lua version replaces the C one, `files` is a small script (`exec callia app files "$@"`), so keys, desktop entries and `xdg-open` don't change.
 - **Dialogs become real windows**, which files' roadmap left for after 1.0: Delete, Empty trash and Open with as xdg dialog toplevels parented to the main window, draggable, and snapped by livia like any window. Replace and Properties don't: Replace is a side sheet in the window (below) and Properties is the details panel.
 - **The design follows ii-p3drovfx's file manager** (decided 2026-12-10, after reading [P3DROVFX/ii-p3drovfx](https://github.com/P3DROVFX/ii-p3drovfx)'s `apps/filemanager/`): its layout, its pieces and its look, described in "The look" below, in callia's `style` and shapes. Not its backend: it runs a C++ or Python helper as a new process for every call and talks JSON; `fs` stays in the app's process. Nor its extras' backends, which are Python scripts; ours are C in `fs` or desk, or a command run through desk's spawn where a tool already does the job (`git`, `gh`, `lsblk`).
+- **Folder art and file art live in `lib/`** (`lib/fileart.lua`, decided 2026-12-10), not in files, so the shell draws files the same way: the desktop's icons, the launcher's file results, the dock's folders.
 - **Tabs move into the title bar** (callia 0.10), browser style, with the toolbar below them. In livia's tiling mode, where the bar is a slim toolbar, the tabs stay.
 
 ## The look
@@ -98,6 +99,14 @@ Each goes into callia itself, for every app, not into files.
 - Measured against the C files: a 10,000-entry folder (`/usr/lib`) scrolled at the output's refresh rate, time to the first frame under 100 ms, memory next to the C version's.
 
 Done when it browses the whole tree as the C one does and meets the three numbers. If it doesn't, 2.0's fallback (several apps in one process) is decided here, before any more is written.
+
+Status (2026-12-10): built. `callia/modules/fs.c` (the listing, natural order and `fstatat` copied from files.c, a worker thread, an inotify watch per folder kept, the last 16 kept; `fs.open` through desk's `-DDESK_APPS`, now in callia's build), `require "fs"` only in apps, `lib/fileart.lua` (kinds, folder art, file tiles), `style.hue`, and `apps/files.lua` (395 lines). Checked offscreen (`--snapshot`, with fs reading in place) and in a headless livia: listing, a folder without permission, an empty one, sorting, the watch (a file made and one deleted showed in place). Not yet: double click, keys and hover by hand in the session.
+
+The three numbers, headless (pixman livia, so callia drew through llvmpipe):
+
+- **Time to the first frame:** a 10,000-file folder and `/usr/lib` (4,031) were listed within 10 ms of the script starting (the clock's step); building the rows from them takes 14 ms (`/usr/lib`) and 23 ms (10,000), the reading included. Met, for files' part; callia's own start (EGL and fonts) comes before it, the same for every app.
+- **Scrolling at the refresh rate:** only `Scroll`'s rows near the view are built, whatever the count; not measured yet, needs the real session.
+- **Memory:** not met. files in callia was 290 MB RSS, 126 MB anonymous on the 10,000-file folder; the C files 19 MB and 3.7 MB. But Tasks (`callia app todo`) is 281 MB and 116 MB in the same session: files itself costs about 10 MB, and the rest is a callia process (its heap 105 MB, LLVM and the GL drivers 125 MB, mostly shared). That's the cost 2.0's fallback is about, so it's to be decided here: measure in the real session first (the GPU's driver instead of llvmpipe), then keep one process per app or go to several apps in one process.
 
 ## 0.2: The window around it
 
@@ -167,5 +176,4 @@ files-roadmap's after-1.0 list carries over and is easier in Lua: archives as fo
 
 - Whether the icon view's thumbnails should move to the freedesktop thumbnail cache in `~/.cache/thumbnails` (shared with other apps) instead of files' own, now that it's being touched anyway.
 - Whether `fs` belongs in desk so the C apps that remain (page's Open, shot's Save) use the same code.
-- Whether the folder art and file art should go in `lib/` for the shell to use too (the desktop's icons, the launcher's file results, the dock's folders).
 - Whether the sidebar and places should become a `lib/` module that Settings' folder choosers and the wallpaper picker's folders also use.

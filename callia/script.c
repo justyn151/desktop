@@ -1691,6 +1691,8 @@ static void open_environment(Script *script)
     } else {
         luaL_openlibs(L);
         open_modules(L);
+        if (callia_app)
+            fs_preload(L);
     }
     for (size_t i = 0; i < sizeof widget_names / sizeof *widget_names; ++i) {
         lua_pushstring(L, widget_names[i]);

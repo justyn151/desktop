@@ -462,6 +462,20 @@ an event opens cal there and a task opens Tasks. Left and Right move the
 day, Escape closes it. `[bar] next_event = true` puts today's next event
 beside the time.
 
+**Files** (`callia app files [FOLDER]`) is the file manager being moved
+from files' C onto callia ([docs/files-callia-roadmap.md](../docs/files-callia-roadmap.md);
+until it's done, `files` is still the C one). So far (0.1): one folder at a
+time in a list, folders first and then files, by name in natural order
+(`file2` before `file10`), or by size or date from the column headings (a
+second click turns the order round). Folders are drawn as folders in their
+hue (Downloads, Pictures, Music and the rest each their own), files as their
+kind's symbol on a tile. The toolbar has back, forward and up, and the path
+as crumbs to go back up by; a double click or Return opens a folder there or a file
+in its application. The folder is watched: what's added fades in and what
+goes fades out, in place. Keys: Up, Down, Page Up and Down, Home and End
+choose; Backspace or Alt+Left goes back, Alt+Right forward, Alt+Up up;
+Ctrl+H shows hidden files; Ctrl+Q or Ctrl+W quits.
+
 **Tasks** (`callia app todo`, or "Tasks" in the launcher) keeps to-do lists
 in the same store: each list a collection that holds tasks (those that
 hold only tasks first, then calendars that take both), with how many are
@@ -986,7 +1000,7 @@ handlers and timers.
 | `theme.light_at`, `theme.dark_at` | `"HH:MM"`: when `auto` turns light and dark today (sunrise and sunset unless `[style]` sets them) |
 | `theme.glass`, `.tint`, `.blur`, `.opacity`, `.roundness`, `.danger` | `callia.conf`'s `[style]`, as `style` reads them; `danger` is the scheme's `error` unless `[style]` names one |
 | `fonts.families()`, `fonts.families("mono")` | The installed font families (the monospaced ones), sorted, each once; fontconfig is asked once, so a font installed later shows after callia restarts. Settings' font picker lists them |
-| `style` | The shared look, made from the Material scheme and `[style]` before the component runs (`lib/style.lua`): `style.font`, `.mono`, `.mode`, `.dark`, `.tone(t)`; the surfaces `.surface` (panels: `surface_container` at `opacity`), `.window` (an app window's, solid), `.container_lowest`, `.container_low`, `.container`, `.container_high`, with `.on_surface`, `.on_variant`, `.outline` (`outline_variant`) and `.strong_outline`; the accents in pairs, `.primary`/`.on_primary`, `.primary_container`/`.on_primary_container`, the same for `secondary` and `tertiary`, `.danger`/`.on_danger`, `.danger_container`/`.on_danger_container`, `.inverse`/`.on_inverse`, `.inverse_primary`; `.clear`, `.scrim`, `.glass_tint`; `.hover(container, content)` and `.press(...)`, Material's 8% and 12% state layers; `.glass`; `.shadow` (on the screen) and `.shadow_high` (floating); the motion: `.motion`, Material 3 Expressive's springs (`fast_spatial`, `default_spatial`, `slow_spatial` for movement, with a little bounce; `fast_effects`, `default_effects`, `slow_effects` for colour and opacity), and the names the components use, `.quick`, `.slide`, `.soft` and `.morph`; `.reduced_motion`, with which movement doesn't bounce, shapes jump and the mixer fades; `.stagger_from` and `.stagger(i, t)` for a list's items coming in one after another; `.round(r)`, a radius by `roundness`; `.type`, Material's type scale (`display_large` … `label_small`, each with an `_emphasized`, and `digits` and `digits_bold` for big narrow round numbers), each `{ size, weight, … }`; `.text(kind, t)`, a `Text` in one of them (`style.text("title_medium", { "Wi-Fi" })`); `.button(kind)`, `{ background, hovered, text }` for `"filled"`, `"tonal"`, `"danger"` or `"text"`; `.frost(radius)`, frosted glass to put first in a surface's Box that only the wallpaper is behind |
+| `style` | The shared look, made from the Material scheme and `[style]` before the component runs (`lib/style.lua`): `style.font`, `.mono`, `.mode`, `.dark`, `.tone(t)`; the surfaces `.surface` (panels: `surface_container` at `opacity`), `.window` (an app window's, solid), `.container_lowest`, `.container_low`, `.container`, `.container_high`, with `.on_surface`, `.on_variant`, `.outline` (`outline_variant`) and `.strong_outline`; the accents in pairs, `.primary`/`.on_primary`, `.primary_container`/`.on_primary_container`, the same for `secondary` and `tertiary`, `.danger`/`.on_danger`, `.danger_container`/`.on_danger_container`, `.inverse`/`.on_inverse`, `.inverse_primary`; `.clear`, `.scrim`, `.glass_tint`; `.hover(container, content)` and `.press(...)`, Material's 8% and 12% state layers; `.glass`; `.shadow` (on the screen) and `.shadow_high` (floating); the motion: `.motion`, Material 3 Expressive's springs (`fast_spatial`, `default_spatial`, `slow_spatial` for movement, with a little bounce; `fast_effects`, `default_effects`, `slow_effects` for colour and opacity), and the names the components use, `.quick`, `.slide`, `.soft` and `.morph`; `.reduced_motion`, with which movement doesn't bounce, shapes jump and the mixer fades; `.stagger_from` and `.stagger(i, t)` for a list's items coming in one after another; `.round(r)`, a radius by `roundness`; `.hue(name)`, `{ container, on_container, accent }` for telling things apart: `primary`, `secondary`, `tertiary`, or `blue`, `amber`, `rose`, `violet`, `green` and `teal` made from a seed by the same Material scheme as the wallpaper's, so they keep their contrast in light and dark; `.type`, Material's type scale (`display_large` … `label_small`, each with an `_emphasized`, and `digits` and `digits_bold` for big narrow round numbers), each `{ size, weight, … }`; `.text(kind, t)`, a `Text` in one of them (`style.text("title_medium", { "Wi-Fi" })`); `.button(kind)`, `{ background, hovered, text }` for `"filled"`, `"tonal"`, `"danger"` or `"text"`; `.frost(radius)`, frosted glass to put first in a surface's Box that only the wallpaper is behind |
 | `callia.alpha(color, a)` | The color with its alpha multiplied by `a` |
 | `callia.mix(a, b, t)` | Between two colors: `t` = 0 is `a`, 1 is `b` |
 | `callia.scheme(seed, dark, variant)` | Every Material role of the scheme for `seed` (as `media.seed`), by `theme`'s names: `{ primary, on_primary, primary_container, surface_container, ... }`; `dark` defaults to the mode, `variant` to `"tonal_spot"` (or `"neutral"`, `"vibrant"`, `"expressive"`, `"monochrome"`) |
@@ -1064,6 +1078,29 @@ and `conf`, for ini files such as `callia.conf`:
 | `conf.get(section, key, default)` | A value from `callia.conf`, as `default`'s type (a boolean, a number or a string); `default` when it's missing or isn't one |
 | `conf.parse(text)`, `conf.value(parsed, section, key, default)` | Any ini text as `{ section = { key = "value" } }`, and a value from it: with `files.read`, a file that a binding follows |
 | `conf.set(path, section, key, value)` | Change one value in a file, keeping the rest and its comments; the section is made when missing |
+
+`fileart` draws files and folders, for files and for the shell:
+
+| `local fileart = require "fileart"` | |
+|---|---|
+| `fileart.info(entry)` | `{ kind, icon, hue, label }` for an entry (`{ name, dir, exec, broken }`, as `fs.list` gives): its kind from the name (`"folder"`, `"image"`, `"code"`, about 30), a Material Symbol, and a `style.hue` name; well-known folders (Downloads, Pictures, …) their own |
+| `fileart.folder { size, hue, icon, open, sheets, dim }` | A folder `size` wide and 4/5 as high: its back and tab in a darker shade, two sheets peeking out, the front in the hue's container with the symbol. `open = true` lifts the sheets one after the other (hovered), `"drop"` further |
+| `fileart.file { size, hue, icon, radius }` | A file's tile: the symbol on the hue's container |
+| `fileart.icon { entry or info, size, open, selected }` | Whichever of the two it is; `selected` rounds a file's tile into a circle |
+
+In an app (only; the shell never loads it) `require "fs"` reads the
+filesystem: folders are read on a worker thread and kept, the last 16, each
+watched with inotify, so a change reads it again there and what read it
+builds again ([modules/fs.c](modules/fs.c)):
+
+| `local fs = require "fs"` | |
+|---|---|
+| `fs.generation(path)` | A number that changes each time the folder is read again, or `nil` while it's first read (asking starts it). Cheap: read it to know whether to call `fs.list` |
+| `fs.list(path)` | `{ path, error, generation, entries }`, or `nil` while it's read: `error` is why it can't be (`"Permission denied"`), `entries` folders first and then naturally by name, each `{ name, size, mtime, mode, dir, link, broken, hidden, exec }` (a link's size and kind are its target's) |
+| `fs.less(a, b)` | Natural order of two names |
+| `fs.open(path)` | Open the file in its default application (or the first that takes its type), in the terminal when it asks for one; `true`, or `nil` and why |
+| `fs.mime(path)` | Its MIME type |
+| `fs.home()`, `fs.parent(path)`, `fs.normal(path)` | `$HOME`; the folder a path is in; a path with `~` expanded and `.`, `..` and doubled slashes taken out (`nil` when it isn't absolute) |
 
 ### Live values
 

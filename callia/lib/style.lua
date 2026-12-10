@@ -147,6 +147,30 @@ function style.stagger(i, t)
   return t
 end
 
+-- A hue for telling things apart (folders, kinds of file, tags): the
+-- scheme's primary, secondary and tertiary, or blue, amber, rose, violet,
+-- green and teal, each made from its seed by the same Material scheme as
+-- the wallpaper's, so it holds its contrast in light and dark. Returns
+-- { container, on_container, accent }; unknown names are primary.
+local hue_seeds = { blue = "#4a8cff", amber = "#e5a034", rose = "#e85d87", violet = "#9370ff",
+                    green = "#4caf6a", teal = "#26a69a" }
+local hues = {}
+function style.hue(name)
+  local made = hues[name]
+  if made then return made end
+  local seed = hue_seeds[name]
+  if seed then
+    local s = callia.scheme(seed, theme.dark, "tonal_spot")
+    made = { container = s.primary_container, on_container = s.on_primary_container, accent = s.primary }
+  else
+    local role = (name == "secondary" or name == "tertiary") and name or "primary"
+    made = { container = theme[role .. "_container"], on_container = theme["on_" .. role .. "_container"],
+             accent = theme[role] }
+  end
+  hues[name] = made
+  return made
+end
+
 function style.hover(container, content) return callia.mix(container, content, 0.08) end
 function style.press(container, content) return callia.mix(container, content, 0.12) end
 

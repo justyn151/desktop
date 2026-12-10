@@ -3750,7 +3750,7 @@ static int loop_timeout(void)
     double services[] = {battery_deadline(), status_deadline(now), audio_deadline(), notifications_deadline(),
                          callia_greeter ? -1 : media_deadline(),
                         polkit_deadline(), wallpaper_deadline(), callia_greeter ? greetd_deadline() : -1,
-                         calendar_deadline()};
+                         calendar_deadline(), fs_deadline()};
     for (size_t i = 0; i < sizeof services / sizeof *services; ++i) {
         if (services[i] >= 0 && (soonest < 0 || services[i] < soonest))
             soonest = services[i];
@@ -3940,7 +3940,7 @@ static int run(const char *directory, const char *app)
     errors_update();
 
     enum { FD_DISPLAY, FD_INOTIFY, FD_PALETTE, FD_SIGNAL, FD_AUDIO, FD_BATTERY, FD_REPEAT, FD_IPC, FD_NOTIFY, FD_WALLPAPER, FD_GALLERY,
-           FD_GREETD, FD_OPTIONS, FD_OPTIONS_USER, FD_OPTIONS_LOCAL, FD_POLKIT, FD_POLKIT_HELPER, FD_MEDIA, FD_CALENDAR, FD_STATUS, FD_FIXED = FD_STATUS + STATUS_FDS };
+           FD_GREETD, FD_OPTIONS, FD_OPTIONS_USER, FD_OPTIONS_LOCAL, FD_POLKIT, FD_POLKIT_HELPER, FD_MEDIA, FD_CALENDAR, FD_FS, FD_FS_WATCH, FD_STATUS, FD_FIXED = FD_STATUS + STATUS_FDS };
     int status = 0;
     while (callia.running) {
         surfaces_update();
@@ -3976,6 +3976,7 @@ static int run(const char *directory, const char *app)
         polkit_pollfds(&fds[FD_POLKIT]);
         wallpaper_pollfd(&fds[FD_WALLPAPER]);
         calendar_pollfd(&fds[FD_CALENDAR]);
+        fs_pollfds(&fds[FD_FS]);
         fds[FD_GALLERY] = (struct pollfd){gallery_fd(), POLLIN, 0};
         fds[FD_GREETD] = (struct pollfd){callia_greeter ? greetd_fd() : -1, POLLIN, 0};
         if (callia_greeter)
@@ -4064,6 +4065,7 @@ static int run(const char *directory, const char *app)
             polkit_dispatch(now, fds[FD_POLKIT_HELPER].revents);
             wallpaper_dispatch(fds[FD_WALLPAPER].revents & POLLIN, now);
             calendar_dispatch(fds[FD_CALENDAR].revents & POLLIN, now);
+            fs_dispatch(&fds[FD_FS], now);
             gallery_dispatch(fds[FD_GALLERY].revents & POLLIN);
         }
         if (fds[FD_INOTIFY].revents & POLLIN)
@@ -4114,6 +4116,7 @@ static int run(const char *directory, const char *app)
     polkit_stop();
     wallpaper_stop();
     calendar_stop();
+    fs_stop();
     share_stop();
     status_stop();
     capture_finish();
@@ -4169,6 +4172,7 @@ static int snapshot(const char *path, const char *png, int width, int height, do
     /* A file in apps/ is an app's: a Window, its screen the window's size. */
     if (slash && slash - path >= 4 && strncmp(slash - 4, "apps", 4) == 0 && (slash - path == 4 || slash[-5] == '/'))
         callia_app = true;
+    fs_synchronous();
     size_t length;
     char reason[1024];
     KeepStore *keep = keep_new();
@@ -4218,6 +4222,7 @@ static int snapshot(const char *path, const char *png, int width, int height, do
     script_close(script);
     keep_free(keep);
     battery_stop();
+    fs_stop();
     render_finish();
     free(callia.palette_path);
     return status;

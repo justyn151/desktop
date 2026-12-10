@@ -561,6 +561,7 @@ enum {
     WATCH_MEDIA = 1 << 19,   /* The player shown, its track and state. */
     WATCH_SCREEN = 1 << 20,  /* screen.width or .height: what the bars leave of the output. */
     WATCH_CALENDAR = 1 << 21, /* The calendar's collections and items. */
+    WATCH_FILES = 1 << 22,   /* fs: a folder an app reads was read again. */
 };
 
 /* For services' Lua functions: what = WATCH_* was read; it counts when a
@@ -886,6 +887,14 @@ void calendar_dispatch(bool readable, double now);
 void calendar_stop(void);
 void calendar_lua(struct lua_State *L);
 int calendar_command(int argc, char **argv); /* callia todo ... */
+
+/* modules/fs.c: require "fs", an app's folders, read on a worker and watched. */
+void fs_preload(struct lua_State *L);
+void fs_pollfds(struct pollfd *fds); /* Two. */
+double fs_deadline(void);
+void fs_dispatch(const struct pollfd *fds, double now);
+void fs_stop(void);
+void fs_synchronous(void);
 void calendar_reminders(void); /* The shell's: it sends the reminders. */
 /* callia itself started again, detached (argv[0] is its name); an errno. */
 int apps_spawn_self(char *const argv[]);
