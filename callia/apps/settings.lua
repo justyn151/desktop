@@ -2619,6 +2619,143 @@ do
   end
 end
 
+-- Default apps: what opens links, folders, pictures, text, PDFs, video,
+-- music and mail (xdg-mime, ~/.config/mimeapps.list), and the terminal
+-- (livia's Super + Enter binding, as there's no xdg default for one). The
+-- choices are the apps whose desktop files say they open that kind.
+local default_apps_page
+do
+  local kinds = {
+    { "browser", "Web browser", "public", { "x-scheme-handler/https", "x-scheme-handler/http", "text/html" } },
+    { "mail", "Email", "mail", { "x-scheme-handler/mailto" } },
+    { "files", "Files", "folder", { "inode/directory" } },
+    { "images", "Pictures", "image", { "image/png", "image/jpeg", "image/gif", "image/webp", "image/svg+xml" } },
+    { "text", "Text", "description", { "text/plain" } },
+    { "pdf", "PDF documents", "picture_as_pdf", { "application/pdf" } },
+    { "video", "Video", "movie", { "video/mp4", "video/x-matroska", "video/webm" } },
+    { "music", "Music", "music_note", { "audio/mpeg", "audio/flac", "audio/ogg" } },
+  }
+  local desktop = state(nil) -- { [id] = { mime = { [type] = true }, terminal = bool, exec } }
+  local current = state({})  -- kind -> desktop id
+
+  local scan = [[
+IFS=:; for d in "${XDG_DATA_HOME:-$HOME/.local/share}" ${XDG_DATA_DIRS:-/usr/local/share:/usr/share}; do
+  [ -d "$d/applications" ] || continue
+  for f in "$d"/applications/*.desktop; do
+    [ -f "$f" ] || continue
+    awk -v id="$(basename "$f")" -F= '
+      /^\[/ { main = ($0 == "[Desktop Entry]") ; next }
+      main && $1 == "MimeType" { mime = $2 }
+      main && $1 == "Categories" { cat = $2 }
+      main && $1 == "Exec" && exec == "" { exec = substr($0, 6) }
+      main && $1 == "NoDisplay" { hide = $2 }
+      main && $1 == "Hidden" { hide = $2 }
+      END { if (hide != "true") print id "\t" mime "\t" cat "\t" exec }' "$f"
+  done
+done]]
+
+  local function ask()
+    exec.run(scan, function(out)
+      local list = {}
+      for line in (out or ""):gmatch("[^\n]+") do
+        local id, mime, cat, cmd = line:match("^([^\t]*)\t([^\t]*)\t([^\t]*)\t(.*)$")
+        if id and not list[id] then -- The first found wins, as XDG has it.
+          local types = {}
+          for m in mime:gmatch("[^;]+") do types[m] = true end
+          list[id] = { mime = types, terminal = cat:find("TerminalEmulator", 1, true) ~= nil,
+                       exec = cmd:gsub("%s*%%[fFuUdDnNickvm]", ""):gsub("^%s+", "") }
+        end
+      end
+      desktop.value = list
+    end)
+    for _, k in ipairs(kinds) do
+      exec.run("xdg-mime query default " .. k[4][1] .. " 2>/dev/null", function(out)
+        local now = {}
+        for key, v in pairs(current.value) do now[key] = v end
+        now[k[1]] = (out or ""):match("^%s*(%S+)")
+        current.value = now
+      end)
+    end
+  end
+
+  local function name_of(id)
+    local a = id and apps.app((id:gsub("%.desktop$", "")))
+    return a and a.name or (id and id:gsub("%.desktop$", "")) or "None"
+  end
+
+  local function choices_for(k)
+    local list = {}
+    for id, d in pairs(desktop.value or {}) do
+      for _, m in ipairs(k[4]) do
+        if d.mime[m] then list[#list + 1] = { id, name_of(id) } break end
+      end
+    end
+    table.sort(list, function(a, b) return a[2]:lower() < b[2]:lower() end)
+    return list
+  end
+
+  local function set_default(k, id)
+    local before = current.value[k[1]]
+    exec.run("xdg-mime default " .. quote(id) .. " " .. table.concat(k[4], " "), function()
+      ask()
+      toasts.show(k[2] .. ": " .. name_of(id), { icon = k[3], action = before and "Undo" or nil,
+        on_action = before and function() exec.run("xdg-mime default " .. quote(before) .. " " .. table.concat(k[4], " "),
+                                                   function() ask() end) end or nil })
+    end)
+  end
+
+  -- The terminal: Super + Enter's command, from the terminals installed.
+  local function terminal_now()
+    local keys = require "keys"
+    for _, b in ipairs(keys.list(watched.livia.value)) do
+      if keys.same(b.combo, "mod+return") then return (b.action:match("^spawn%s+(.*)$")) end
+    end
+  end
+
+  function default_apps_page()
+    ask()
+    for _, k in ipairs(kinds) do index_add(k[2], "default:" .. k[1], "The app that opens it") end
+    index_add("Terminal", "default:terminal", "Super + Enter")
+    return {
+      function()
+        if not desktop.value then return ui.text("Looking for apps…", { size = 13, color = style.on_variant }) end
+        local section = { "Opens with", icon = "open_in_new", id = "defaults" }
+        for _, k in ipairs(kinds) do
+          local options = choices_for(k)
+          local id = current.value[k[1]]
+          section[#section + 1] = ui.row {
+            id = "default:" .. k[1], title = k[2], leading = k[3], selected = flashed("default:" .. k[1]),
+            subtitle = #options == 0 and "No app here says it opens these" or nil,
+            trailing = #options > 0 and menu_button("default:" .. k[1], id or "", options,
+                                                     function(v) set_default(k, v) end, id and name_of(id) or "None") or nil,
+          }
+        end
+        -- The terminal.
+        local terms, shown = {}, nil
+        local now = terminal_now()
+        for id, d in pairs(desktop.value) do
+          if d.terminal and d.exec ~= "" then
+            terms[#terms + 1] = { d.exec, name_of(id) }
+            if now and (now == d.exec or now:match("^(%S+)") == d.exec:match("^(%S+)")) then shown = name_of(id) end
+          end
+        end
+        table.sort(terms, function(a, b) return a[2]:lower() < b[2]:lower() end)
+        section[#section + 1] = ui.row {
+          id = "default:terminal", title = "Terminal", leading = "terminal", selected = flashed("default:terminal"),
+          subtitle = "Super + Enter; it's a key binding in livia.conf",
+          trailing = #terms > 0 and menu_button("default:terminal", now or "", terms, function(v)
+            local before = conf.read(paths.livia)
+            set("livia", "keys", "mod+return", "spawn " .. v)
+            toasts.show("Terminal: " .. v, { icon = "terminal", action = "Undo",
+                                             on_action = function() conf.restore(paths.livia, before) end })
+          end, shown or now or "None") or nil,
+        }
+        return plain_section(section)
+      end,
+    }
+  end
+end
+
 local displays_page
 do
 
@@ -3700,6 +3837,7 @@ local pages = {
   { "rules", "Window rules", "rule", rules_page },
   { "sound", "Sound", icons.sound, sound_page },
   { "date", "Date and time", "schedule", date_page },
+  { "defaults", "Default apps", "apps", default_apps_page },
   { "screenshots", "Screenshots", icons.screenshots, screenshots },
   { "devices", "Devices", icons.devices, devices },
   { "login", "Login screen", icons.login, login_page },
