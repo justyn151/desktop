@@ -2526,7 +2526,9 @@ static void read_common(Script *script, int t, Node *node)
     node->translate_x = number_field(script, t, "translate_x", 0, -16384, 16384);
     node->translate_y = number_field(script, t, "translate_y", 0, -16384, 16384);
     node->scale = number_field(script, t, "scale", 1, 0, 100);
-    node->rotation = number_field(script, t, "rotation", 0, -36000, 36000);
+    /* Any number of turns (a spinner counting up as long as music plays): as
+       far as a float keeps a tenth of a degree. */
+    node->rotation = number_field(script, t, "rotation", 0, -1e7, 1e7);
     node->skew_x = number_field(script, t, "skew_x", 0, -80, 80);
     node->skew_y = number_field(script, t, "skew_y", 0, -80, 80);
     node->tilt = number_field(script, t, "tilt", 0, -90, 90);

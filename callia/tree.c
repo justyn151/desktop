@@ -691,7 +691,8 @@ bool node_matrix(const Node *node, double scale, float m[9])
     }
     float s = (float)scale;
     float cx = (node->x + node->w * node->origin_x) * s, cy = (node->y + node->h * node->origin_y) * s;
-    float angle = node->rotation * (float)M_PI / 180, c = cosf(angle), n = sinf(angle);
+    /* Within a turn first: cosf and sinf lose precision far from zero. */
+    float angle = fmodf(node->rotation, 360) * (float)M_PI / 180, c = cosf(angle), n = sinf(angle);
     float kx = tanf(node->skew_x * (float)M_PI / 180), ky = tanf(node->skew_y * (float)M_PI / 180);
     float tilt = node->tilt * (float)M_PI / 180;
     float distance = (node->perspective > 0 ? node->perspective : 1000) * s;
