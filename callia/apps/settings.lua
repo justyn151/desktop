@@ -102,6 +102,7 @@ local function index_add(title, id, subtitle)
                         subtitle = type(subtitle) == "string" and subtitle or nil }
 end
 local flash = state(nil)
+local current -- The page shown (callia.keep), made with the pages; rows that open another page set it.
 local function flashed(id) return id ~= nil and flash.value == id end
 
 -- ui.section's headings, as the pages make them.
@@ -2382,6 +2383,108 @@ do
   end
 end
 
+-- Sound: the outputs and microphones (the default chosen, each one's level),
+-- what apps play (their level and where), and the cards' profiles; from
+-- callia's audio service (PipeWire through Pulse), applied at once. The
+-- mixer panel has the same, from the bar.
+local sound_page
+do
+  local kind_icons = { speaker = "speaker", headphones = "headphones", headset = "headset_mic", hdmi = "tv",
+                       bluetooth = "bluetooth", usb = "usb", microphone = "mic" }
+
+  local function level_slider(id, kind, device)
+    return ui.slider { id = id, width = 180, value = math.min(1, device.volume or 0),
+                       bubble = function(f) return math.floor(f * 100 + 0.5) .. "%" end,
+                       on_change = function(f) audio.set_level(kind, device.id, f) end }
+  end
+
+  local function device_rows(kind, list)
+    local rows = {}
+    for _, d in ipairs(list) do
+      rows[#rows + 1] = ui.row {
+        id = kind .. ":" .. d.id, title = d.name or "Device", leading = kind_icons[d.kind] or "speaker",
+        subtitle = d.default and ((d.muted and "Muted" or percent(d.volume or 0)) .. ", in use")
+                   or "Click to use it",
+        selected = d.default,
+        on_click = not d.default and function() audio.set_default(kind, d.id) end or nil,
+        trailing = Row { gap = 8, align = "center",
+          ui.icon_button { d.muted and (kind == "input" and "mic_off" or "volume_off") or (kind == "input" and "mic" or "volume_up"),
+                           id = kind .. ":" .. d.id .. ":mute", selected = d.muted,
+                           on_click = function() audio.set_mute(kind, d.id) end },
+          level_slider(kind .. ":" .. d.id .. ":level", kind, d) },
+      }
+    end
+    if #rows == 0 then
+      rows[1] = ui.row { id = kind .. ":none", title = kind == "input" and "No microphone" or "No output",
+                         leading = "do_not_disturb_on" }
+    end
+    return rows
+  end
+
+  local function section(title, icon, id, rows)
+    local t = { title, icon = icon, id = id }
+    for _, r in ipairs(rows) do t[#t + 1] = r end
+    return plain_section(t)
+  end
+
+  function sound_page()
+    index_add("Output", "sound-outputs", "Speakers, headphones: which one plays")
+    index_add("Microphone", "sound-inputs", "Which one listens")
+    index_add("App volumes", "sound-apps", "Each app's level and output")
+    index_add("Sound card profiles", "sound-cards", "Stereo, surround, HDMI")
+    return {
+      function() return section("Output", "volume_up", "sound-outputs", device_rows("output", audio.outputs() or {})) end,
+      function() return section("Microphone", "mic", "sound-inputs", device_rows("input", audio.inputs() or {})) end,
+      function()
+        local rows = {}
+        local outputs = audio.outputs() or {}
+        for _, st in ipairs(audio.streams() or {}) do
+          local options = {}
+          local where = "—"
+          for _, o in ipairs(outputs) do
+            options[#options + 1] = { tostring(o.id), o.name or "Output" }
+            if o.id == st.output then where = o.name or "Output" end
+          end
+          rows[#rows + 1] = ui.row {
+            id = "stream:" .. st.id, title = st.app or "An app", leading = "music_note",
+            subtitle = st.title,
+            trailing = Row { gap = 8, align = "center",
+              #outputs > 1 and menu_button("stream:" .. st.id .. ":to", tostring(st.output), options,
+                                           function(v) audio.move_stream(st.id, tonumber(v) or v) end, where) or nil,
+              st.adjustable ~= false and level_slider("stream:" .. st.id .. ":level", "stream", st) or nil },
+          }
+        end
+        if #rows == 0 then
+          rows[1] = ui.row { id = "streams:none", title = "Nothing is playing", leading = "music_off",
+                             subtitle = "Apps playing sound show here, each with its own level" }
+        end
+        return section("Apps", "apps", "sound-apps", rows)
+      end,
+      function()
+        local rows = {}
+        for _, card in ipairs(audio.cards() or {}) do
+          local options, shown = {}, card.profile
+          for _, pr in ipairs(card.profiles or {}) do
+            if pr.available ~= false then options[#options + 1] = { pr.name, pr.label or pr.name } end
+            if pr.name == card.profile then shown = pr.label or pr.name end
+          end
+          rows[#rows + 1] = ui.row {
+            id = "card:" .. card.id, title = card.name or "Sound card", leading = "graphic_eq",
+            trailing = #options > 1 and menu_button("card:" .. card.id .. ":profile", card.profile or "", options,
+                                                    function(v) audio.set_profile(card.id, v) end, shown) or nil,
+          }
+        end
+        if #rows == 0 then return nil end
+        return section("Cards", "graphic_eq", "sound-cards", rows)
+      end,
+      plain_section { "More", icon = "tune",
+        link_row { id = "open-mixer", title = "The mixer", icon = icons.sound,
+                   subtitle = "The same, as a panel from the bar",
+                   on_click = function() exec.run("callia msg mixer show") end } },
+    }
+  end
+end
+
 local displays_page
 do
 
@@ -2709,7 +2812,7 @@ local function devices()
           id = "sound", title = "Sound", icon = icons.sound,
           subtitle = output.present and ((output.name or "Output") .. ", " .. (output.muted and "muted" or percent(output.volume)))
                      or "No output",
-          on_click = function() exec.run("callia msg mixer show") end,
+          on_click = function() current.value = "sound" end,
         }
       end,
       function()
@@ -3461,6 +3564,7 @@ local pages = {
   { "input", "Input", icons.keyboard, input_page },
   { "keys", "Keys", "keyboard_command_key", keys_page },
   { "rules", "Window rules", "rule", rules_page },
+  { "sound", "Sound", icons.sound, sound_page },
   { "screenshots", "Screenshots", icons.screenshots, screenshots },
   { "devices", "Devices", icons.devices, devices },
   { "login", "Login screen", icons.login, login_page },
@@ -3497,7 +3601,7 @@ end
 index_page = nil
 ui.section = plain_section
 
-local current = callia.keep("page", "appearance")
+current = callia.keep("page", "appearance")
 animation_showing = function() return current.value == "animation" end
 wallpaper_showing = function() return current.value == "wallpaper" end
 
