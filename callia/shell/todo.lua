@@ -87,7 +87,7 @@ local function when_text(due, all_day)
 end
 
 local function chip(icon, label, tone)
-  return Row { gap = 4, align = "center", padding = { 0, 10 }, height = 26, radius = 13,
+  return Row { gap = 4, align = "center", padding = { 0, 10 }, height = 26, radius = style.round(13),
     background = callia.alpha(tone, 0.16),
     icon and Icon { icon, size = 14, color = tone } or false,
     ui.text(label, { size = 12, color = tone, weight = "medium" }) }
@@ -153,7 +153,7 @@ return Layer {
       background = style.panel, shadow = style.shadow_high,
       clip = true, origin_y = 0,
       enter = modal.enter, exit = modal.exit, animate = modal.animate,
-      Row { height = 56, radius = 28, padding = { 0, 20, 0, 18 }, gap = 12, align = "center",
+      Row { height = 56, radius = style.round(28), padding = { 0, 20, 0, 18 }, gap = 12, align = "center",
             background = style.container_high,
         Icon { "add_task", size = 22, color = style.primary },
         function()

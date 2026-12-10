@@ -142,7 +142,7 @@ local function row(entry, index)
     Row {
     id = "e" .. entry.id .. ":content", self = "stretch", padding = { 0, 12, 0, 10 }, gap = 14, align = "center",
     Box {
-      width = 40, height = 40, radius = 20, justify = "center", align = "center",
+      width = 40, height = 40, radius = style.round(20), justify = "center", align = "center",
       background = chosen and style.primary or style.container_high,
       animate = { background = style.soft },
       Icon { kind_icons[entry.kind] or "content_paste", size = 20, fill = chosen and 1 or 0,

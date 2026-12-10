@@ -437,7 +437,7 @@ local function tiles()
           animate = { position = style.slide, scale = style.quick, opacity = style.soft },
           tile(item),
           -- Its remove badge, on the top-right corner.
-          Box { id = "remove:" .. t.name, width = 22, height = 22, radius = 11, justify = "center", align = "center",
+          Box { id = "remove:" .. t.name, width = 22, height = 22, radius = style.round(11), justify = "center", align = "center",
                 self = "start", translate_x = (t.wide and (2 * cell + 8) or cell) - 16, translate_y = -6,
                 background = style.danger, cursor = "pointer", pressed = { scale = 0.9 },
                 animate = { scale = style.quick },
@@ -567,7 +567,7 @@ local function wifi_sheet()
       local attempt = network.attempt
       local failed = attempt and attempt.state == "failed" and attempt.ssid == n.ssid
       rows[#rows + 1] = ui.row {
-        id = "net:" .. n.ssid, selected = n.connected, radius = 20,
+        id = "net:" .. n.ssid, selected = n.connected, radius = style.round(20),
         leading = (n.secure and icons.wifi_lock or icons.wifi)[level],
         title = n.ssid,
         subtitle = n.connecting and "Connecting\u{2026}" or failed and "Couldn't connect"
@@ -600,7 +600,7 @@ local function bluetooth_sheet()
   if bluetooth.powered then
     for _, d in ipairs(bluetooth.devices()) do
       rows[#rows + 1] = ui.row {
-        id = "dev:" .. d.id, selected = d.connected, radius = 20,
+        id = "dev:" .. d.id, selected = d.connected, radius = style.round(20),
         leading = device_icons[d.icon] or icons.bluetooth,
         title = d.name,
         subtitle = d.busy and (d.busy:sub(1, 1):upper() .. d.busy:sub(2) .. "\u{2026}")
@@ -635,7 +635,7 @@ local function device_rows(kind, list)
   local rows = {}
   for _, d in ipairs(list) do
     rows[#rows + 1] = ui.row {
-      id = kind .. ":" .. d.id, selected = d.default, radius = 20,
+      id = kind .. ":" .. d.id, selected = d.default, radius = style.round(20),
       leading = output_icons[d.kind] or (kind == "input" and icons.mic or icons.speaker),
       title = d.name,
       subtitle = d.muted and "Muted" or (math.floor(d.volume * 100 + 0.5) .. "%"),

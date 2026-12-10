@@ -1012,7 +1012,7 @@ function ui.date_picker(t)
       local chosen = value and value.year == y and value.month == m and value.day == d
       local today = now.year == y and now.month == m and now.day == d
       cells[#cells + 1] = Box {
-        id = key .. ":" .. d, width = 40, height = 40, radius = 20, cursor = "pointer", justify = "center", align = "center",
+        id = key .. ":" .. d, width = 40, height = 40, radius = style.round(20), cursor = "pointer", justify = "center", align = "center",
         background = chosen and style.primary or style.clear,
         border = (today and not chosen) and 1 or 0, border_color = style.primary,
         hovered = not chosen and { background = callia.alpha(style.on_surface, 0.08) } or nil,

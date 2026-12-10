@@ -344,7 +344,7 @@ end
 
 local function chip_timed(i, id, width)
   return Box { width = width, padding = { 0, 3, 0, 3 }, Row {
-    id = id, width = width - 6, height = LINE - 2, align = "center", gap = 5, padding = { 0, 6, 0, 6 }, radius = 6,
+    id = id, width = width - 6, height = LINE - 2, align = "center", gap = 5, padding = { 0, 6, 0, 6 }, radius = style.round(6),
     cursor = "pointer", clip = true,
     hovered = { background = callia.alpha(style.on_surface, 0.08) },
     on_click = function() open(i) end,
@@ -461,7 +461,7 @@ local function day_cell(t, d_slots, d_timed, width, height, in_month)
   local more = total_bars + #d_timed - shown_count
   if more > 0 then
     rows[#rows + 1] = Row {
-      id = "more:" .. key, height = LINE - 2, padding = { 0, 6, 0, 9 }, radius = 6, align = "center", cursor = "pointer",
+      id = "more:" .. key, height = LINE - 2, padding = { 0, 6, 0, 9 }, radius = style.round(6), align = "center", cursor = "pointer",
       hovered = { background = callia.alpha(style.on_surface, 0.08) },
       on_click = function() opened.value = nil day_opened.value = t end,
       ui.text("+" .. more .. " more", { size = 12, weight = "semibold", color = style.on_variant }),
@@ -479,7 +479,7 @@ local function day_cell(t, d_slots, d_timed, width, height, in_month)
     end or nil,
     Row { height = 26, width = width, padding = { 0, 6, 0, 6 },
       Box {
-        id = "open:" .. key, width = 26, height = 26, radius = 13, justify = "center", align = "center", cursor = "pointer",
+        id = "open:" .. key, width = 26, height = 26, radius = style.round(13), justify = "center", align = "center", cursor = "pointer",
         background = is_today and style.primary or style.clear,
         hovered = not is_today and { background = callia.alpha(style.on_surface, 0.08) } or nil,
         on_click = function() set_anchor(t) show_view("day") end,
@@ -636,7 +636,7 @@ local function block(e, day0, colw)
   if i.kind == "task" then -- Due at a time: its box and title, moved by dragging; no length.
     return Row {
       id = "block:" .. key, width = width - 2, height = math.max(20, height - 2), translate_x = x, translate_y = top,
-      radius = 8, clip = true, gap = 4, align = "center", padding = { 0, 6, 0, 2 },
+      radius = style.round(8), clip = true, gap = 4, align = "center", padding = { 0, 6, 0, 2 },
       background = callia.alpha(i.color, m and 0.3 or 0.16), border = 1, border_color = callia.alpha(i.color, 0.5),
       cursor = editable and "grab" or "pointer", shadow = m and style.shadow_high or nil,
       hovered = { background = callia.alpha(i.color, 0.26) },
@@ -650,7 +650,7 @@ local function block(e, day0, colw)
   end
   return Column {
     id = "block:" .. key, width = width - 2, height = math.max(18, height - 2), translate_x = x, translate_y = top,
-    radius = 8, clip = true, background = bar_fill(i.color), cursor = editable and "grab" or "pointer",
+    radius = style.round(8), clip = true, background = bar_fill(i.color), cursor = editable and "grab" or "pointer",
     shadow = m and style.shadow_high or nil,
     hovered = { background = callia.mix(i.color, style.surface, 0.55) },
     on_click = not editable and function() open(i) end or nil,
@@ -682,7 +682,7 @@ local function timegrid()
     local is_today = day_key(t) == day_key(now)
     heads[#heads + 1] = Column { width = colw, gap = 2, align = "center", padding = { 4, 0, 6, 0 },
       ui.text(os.date("%a", t):upper(), { size = 11, weight = "semibold", color = is_today and style.primary or style.on_variant }),
-      Box { id = "head:" .. k, width = 36, height = 36, radius = 18, justify = "center", align = "center", cursor = "pointer",
+      Box { id = "head:" .. k, width = 36, height = 36, radius = style.round(18), justify = "center", align = "center", cursor = "pointer",
             background = is_today and style.primary or style.clear,
             hovered = not is_today and { background = callia.alpha(style.on_surface, 0.08) } or nil,
             on_click = function() set_anchor(t) show_view("day") end,
@@ -693,7 +693,7 @@ local function timegrid()
   local depth = 0
   for d = 1, n do for s in pairs(slots[d]) do depth = math.max(depth, s) end end
   local alldays = { Box { width = GUTTER, height = math.max(1, depth) * LINE + 4, justify = "center",
-                          ui.text("all day", { size = 10, color = style.on_variant }) } }
+                          ui.text("all day", { size = 11, color = style.on_variant }) } }
   for d = 1, n do
     local rows = {}
     for s = 1, depth do
@@ -730,7 +730,7 @@ local function timegrid()
       local a, b = math.min(mk.a, mk.b), math.max(mk.a, mk.b)
       if b > a then
         layer[#layer + 1] = Column { width = colw - 6, height = (b - a) / 60 * HOUR, translate_x = 3,
-          translate_y = a / 60 * HOUR, radius = 8, background = callia.alpha(style.primary, 0.3),
+          translate_y = a / 60 * HOUR, radius = style.round(8), background = callia.alpha(style.primary, 0.3),
           border = 1, border_color = style.primary, padding = { 4, 6, 0, 6 },
           ui.text(clock(day0 + a * 60) .. " – " .. clock(day0 + b * 60), { size = 11, weight = "medium" }) }
       end
@@ -825,7 +825,7 @@ local function agenda()
   for k, i in ipairs(list) do
     if k > 6 then break end
     rows[#rows + 1] = Row {
-      id = "agenda:" .. k .. ":" .. (i.uid or ""), gap = 10, padding = { 6, 8, 6, 8 }, radius = 12, align = "center",
+      id = "agenda:" .. k .. ":" .. (i.uid or ""), gap = 10, padding = { 6, 8, 6, 8 }, radius = style.round(12), align = "center",
       cursor = "pointer", hovered = { background = callia.alpha(style.on_surface, 0.08) },
       on_click = function() open(i) end,
       Box { width = 4, height = 30, radius = 2, background = i.color },
@@ -851,10 +851,10 @@ local function collections()
   for _, c in ipairs(calendar.collections) do
     local on = not is_hidden(c.id)
     rows[#rows + 1] = Row {
-      id = "collection:" .. c.id, gap = 12, padding = { 8, 8, 8, 8 }, radius = 12, align = "center", cursor = "pointer",
+      id = "collection:" .. c.id, gap = 12, padding = { 8, 8, 8, 8 }, radius = style.round(12), align = "center", cursor = "pointer",
       hovered = { background = callia.alpha(style.on_surface, 0.08) },
       on_click = function() toggle(c.id) end,
-      Box { width = 18, height = 18, radius = 5, justify = "center", align = "center",
+      Box { width = 18, height = 18, radius = style.round(5), justify = "center", align = "center",
             background = on and c.color or style.clear, border = on and 0 or 2, border_color = c.color,
             animate = { background = style.soft },
             on and Icon { "check", size = 14, color = style.surface } or false },
@@ -1007,7 +1007,7 @@ local function repeat_editor(id, t, rule, all_day, on_change)
   for _, o in ipairs(options) do if o[1] == (base or false) then now_label = o[2] end end
   now_label = now_label or ("Custom: " .. (repeats(base) or base))
   local rows = {
-    Row { id = id .. ":repeat", height = 44, gap = 16, align = "center", padding = { 0, 8, 0, 4 }, radius = 12,
+    Row { id = id .. ":repeat", height = 44, gap = 16, align = "center", padding = { 0, 8, 0, 4 }, radius = style.round(12),
           cursor = "pointer", hovered = { background = callia.alpha(style.on_surface, 0.08) },
           on_click = function() repeat_open.value = not repeat_open.value end,
       Icon { "repeat", size = 20, color = style.on_variant },
@@ -1017,7 +1017,7 @@ local function repeat_editor(id, t, rule, all_day, on_change)
   if repeat_open.value then
     for k, o in ipairs(options) do
       local here = o[1] == (base or false)
-      rows[#rows + 1] = Row { id = id .. ":option:" .. k, height = 36, padding = { 0, 8, 0, 40 }, radius = 10,
+      rows[#rows + 1] = Row { id = id .. ":option:" .. k, height = 36, padding = { 0, 8, 0, 40 }, radius = style.round(10),
         align = "center", cursor = "pointer",
         background = here and style.secondary_container or style.clear,
         hovered = not here and { background = callia.alpha(style.on_surface, 0.08) } or nil,
@@ -1169,7 +1169,7 @@ local function sheet()
       id = "sheet", title = i.kind == "task" and "Task" or "Event", width = 380,
       on_close = function() opened.value = nil end,
       Row { gap = 14, align = "start", padding = { 4, 4, 4, 4 },
-        Box { padding = { 5, 0, 0, 0 }, Box { width = 18, height = 18, radius = 5, background = i.color } },
+        Box { padding = { 5, 0, 0, 0 }, Box { width = 18, height = 18, radius = style.round(5), background = i.color } },
         ui.text(title_of(i), { size = 22, weight = "medium", grow = 1 }) },
       detail_row("schedule", i.kind == "task" and ("Due " .. when(i)) or when(i), "when"),
       detail_row("repeat", repeats(i.rrule), "repeats"),

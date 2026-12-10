@@ -528,7 +528,7 @@ local function widgets_panel(g, output)
               background = style.primary_container,
               Icon { k.icon, size = 22, color = style.on_primary_container } },
         Column { grow = 1, gap = 0,
-          ui.text(k.title, { size = 17, weight = "bold" }),
+          ui.text(k.title, { size = 16, weight = "bold" }),
           ui.text("Column " .. chosen.col .. ", row " .. chosen.row, { size = 12, color = style.on_variant }) },
         ui.icon_button { "delete", id = "remove", kind = "danger",
                          on_click = function()

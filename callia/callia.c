@@ -4483,6 +4483,10 @@ static int check_files(int count, char **paths)
                 } else if (c[0] == '-' && c[1] == '-') {
                     if (c[2] == '[' && c[3] == '[' && !strstr(c, "]]"))
                         long_comment = true;
+                    /* "-- check: data": the line's colours are values (a
+                       setting's default), not drawn. */
+                    if (strstr(c, "check: data"))
+                        line[0] = 0;
                     *c = 0;
                     break;
                 }

@@ -528,7 +528,7 @@ local function sidebar()
   local list = current()
   local function entry(id, name, icon_or_color, count, here, target, late)
     return Row {
-      id = "list:" .. id, height = 44, gap = 12, padding = { 0, 14, 0, 14 }, radius = 22, align = "center",
+      id = "list:" .. id, height = 44, gap = 12, padding = { 0, 14, 0, 14 }, radius = style.round(22), align = "center",
       cursor = "pointer",
       background = target and style.primary_container or here and style.secondary_container or style.clear,
       animate = { background = style.soft },
@@ -553,7 +553,7 @@ local function sidebar()
                                   drag.value and drag.value.list == c.id)
   end
   if naming_list.value then
-    entries[#entries + 1] = Row { height = 44, padding = { 0, 14, 0, 14 }, radius = 22, align = "center", gap = 12,
+    entries[#entries + 1] = Row { height = 44, padding = { 0, 14, 0, 14 }, radius = style.round(22), align = "center", gap = 12,
       background = style.container_high,
       Icon { "list", size = 18, color = style.on_variant },
       Input { id = "newlist", grow = 1, value = list_draft.value, placeholder = "List name", focus = true,
@@ -571,7 +571,7 @@ local function sidebar()
     Scroll { grow = 1, height = 0, fade = style.edge_fade,
       Column { gap = 4, align = "stretch",
         entries,
-        Row { height = 44, gap = 12, padding = { 0, 14, 0, 14 }, radius = 22, align = "center", cursor = "pointer",
+        Row { height = 44, gap = 12, padding = { 0, 14, 0, 14 }, radius = style.round(22), align = "center", cursor = "pointer",
           id = "newlist:button", hovered = { background = callia.alpha(style.on_surface, 0.08) },
           on_click = function() naming_list.value = true callia.focus("newlist") end,
           Icon { "add", size = 18, color = style.primary },
@@ -721,26 +721,26 @@ local function preview()
   if #p.spans == 0 then return false end
   local chips = { gap = 8, align = "center", padding = { 0, 20, 0, 20 } }
   if p.due then
-    chips[#chips + 1] = Row { gap = 4, align = "center", padding = { 0, 10 }, height = 26, radius = 13,
+    chips[#chips + 1] = Row { gap = 4, align = "center", padding = { 0, 10 }, height = 26, radius = style.round(13),
       background = style.secondary_container,
       Icon { p.all_day and "event" or "schedule", size = 14, color = style.on_secondary_container },
       ui.text(when_text { due = p.due, all_day = p.all_day }, { size = 12, color = style.on_secondary_container, weight = "medium" }) }
   end
   if p.rrule then
-    chips[#chips + 1] = Row { gap = 4, align = "center", padding = { 0, 10 }, height = 26, radius = 13,
+    chips[#chips + 1] = Row { gap = 4, align = "center", padding = { 0, 10 }, height = 26, radius = style.round(13),
       background = style.secondary_container,
       Icon { "repeat", size = 14, color = style.on_secondary_container },
       ui.text(repeat_words(p.rrule), { size = 12, color = style.on_secondary_container, weight = "medium" }) }
   end
   if p.priority then
     local level = priority_level(p.priority)
-    chips[#chips + 1] = Row { gap = 4, align = "center", padding = { 0, 10 }, height = 26, radius = 13,
+    chips[#chips + 1] = Row { gap = 4, align = "center", padding = { 0, 10 }, height = 26, radius = style.round(13),
       background = callia.alpha(priority_color(level), 0.16),
       Icon { "flag", size = 14, fill = 1, color = priority_color(level) },
       ui.text(priorities[level + 1][2], { size = 12, color = priority_color(level), weight = "medium" }) }
   end
   for _, tag in ipairs(p.tags) do
-    chips[#chips + 1] = Row { align = "center", padding = { 0, 10 }, height = 26, radius = 13,
+    chips[#chips + 1] = Row { align = "center", padding = { 0, 10 }, height = 26, radius = style.round(13),
       background = callia.alpha(style.primary, 0.14),
       ui.text("#" .. tag, { size = 12, color = style.primary, weight = "medium" }) }
   end
@@ -799,7 +799,7 @@ local function main()
       ui.segmented { id = "sort", value = sorting(), small = true, options = sorts,
                      on_change = function(v) sort.value = v end } },
     Column { gap = 6, align = "stretch",
-      Row { id = "add", height = 52, radius = 26, padding = { 0, 18, 0, 16 }, gap = 12, align = "center",
+      Row { id = "add", height = 52, radius = style.round(26), padding = { 0, 18, 0, 16 }, gap = 12, align = "center",
             background = style.container_high, cursor = "text",
         Icon { "add", size = 22, color = style.primary },
         Input { id = "add:input", grow = 1, value = draft.value,

@@ -60,8 +60,8 @@ style = {
   glass_tint = callia.alpha(theme.surface_container_low, theme.tint),
 
   -- Shadows: under a surface on the screen, and under one that floats high.
-  shadow = { y = 2, blur = 10, color = "#00000050" },
-  shadow_high = { y = 10, blur = 36, color = "#00000066" },
+  shadow = { y = 2, blur = 10, color = callia.alpha(theme.shadow, 0x50 / 255) },
+  shadow_high = { y = 10, blur = 36, color = callia.alpha(theme.shadow, 0x66 / 255) },
 
   -- Motion.
   reduced_motion = theme.reduced_motion,

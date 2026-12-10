@@ -40,7 +40,7 @@ function M.notice()
   local problems = calendar.problems
   if #problems == 0 then return false end
   local rows = {
-    Row { id = "problems", gap = 10, align = "center", padding = { 8, 8, 8, 8 }, radius = 12, cursor = "pointer",
+    Row { id = "problems", gap = 10, align = "center", padding = { 8, 8, 8, 8 }, radius = style.round(12), cursor = "pointer",
           background = callia.alpha(style.danger, 0.12), on_click = function() open.value = not open.value end,
       Icon { "error", size = 18, color = style.danger },
       ui.text(#problems == 1 and "A file can't be read" or #problems .. " files can't be read",

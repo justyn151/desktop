@@ -648,7 +648,7 @@ local function depth_card(w, index, k, cw, ch, rise)
     thumb and Image { thumb, self = "stretch", fit = "cover", enter = { opacity = 0 }, animate = { opacity = soft } }
       or Icon { icons.image, size = 40, color = on_variant },
     -- Behind: darker the further back.
-    Box { self = "stretch", background = callia.alpha("#000000", k > 0 and math.min(0.62, 0.13 * k) or 0),
+    Box { self = "stretch", background = callia.alpha(theme.scrim, k > 0 and math.min(0.62, 0.13 * k) or 0),
           animate = { background = soft } },
     front and w.path == wallpaper.path and Column {
       self = "stretch", padding = 14, align = "start", justify = "start",

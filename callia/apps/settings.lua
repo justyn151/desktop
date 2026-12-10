@@ -1589,7 +1589,7 @@ local function wallpaper_page()
       end,
       field_row { id = "background", title = "Background", icon = icons.colour, width = 120,
                   subtitle = "Around a fitted or centred one, as #353535",
-                  value = function() return get("wall", "wallpaper", "background", "#353535") end,
+                  value = function() return get("wall", "wallpaper", "background", "#353535") end, -- check: data
                   set = function(text)
                     if not text:match("^#%x%x%x%x%x%x$") then return end
                     set("wall", "wallpaper", "background", text)
