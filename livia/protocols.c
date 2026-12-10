@@ -89,12 +89,16 @@ static void idle_wake(void)
         p.dim = NULL;
     }
     struct output *output;
+    bool woke = false;
     wl_list_for_each(output, &livia.outputs, link) {
         if (output->idle_off) {
             output->idle_off = false;
             output_power(output->wlr_output, true);
+            woke = true;
         }
     }
+    if (woke)
+        outputs_configure(); /* What livia.conf said while they were off. */
     p.stage = 0;
 }
 

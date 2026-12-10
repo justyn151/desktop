@@ -220,6 +220,10 @@ static void output_configure(struct output *output, bool added)
     struct wlr_output *wlr_output = output->wlr_output;
     const struct monitor_rule *rule = config_monitor(wlr_output->name);
     bool enabled = !rule || rule->enabled != false;
+    /* Off for [idle] (screen_off_after): it stays off until input, whatever
+       a save of livia.conf says meanwhile; its settings apply when it wakes. */
+    if (output->idle_off && enabled && !added)
+        return;
     struct wlr_output_state state;
     wlr_output_state_init(&state);
     if (added || enabled != wlr_output->enabled)
