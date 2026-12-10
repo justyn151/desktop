@@ -404,8 +404,16 @@ opens `.ics` files) shows the month as a grid of days, from the `calendar`
 service: each day's events as chips with their time, all-day and
 multi-day ones as bars across the days they cover (lined up week by week),
 "+N more" past what fits, which lists the day in a side sheet. A click on
-an event opens its details there (when, how it repeats, where, notes, its
-calendar); read only for now. The sidebar has today's agenda and the
+an event opens it there, to change its title, place, notes or calendar
+(Return keeps what's typed) or delete it (Delete too, with Undo); Ctrl+Z
+undoes the last change. **Week** and **Day** (the header's buttons, or M,
+W, D) show the hours as a grid under a row of the all-day events, opened at
+the morning, with the time now as a red line and events that overlap side by
+side: drag across the hours to make an event (a sheet asks its title, all
+day or not, place, notes, calendar), drag one to move it, to another day of
+the week too, or its foot to change its length, by quarters of an hour; a
+double-click on an hour, the all-day row or a day of the month makes one
+there. A repeating event moves as a whole series for now. The sidebar has today's agenda and the
 collections, each shown or hidden by a click. The arrows, the wheel over
 the month, Left and Right, Page Up and Down move by month; T or Home goes
 to today. `callia app cal FILE.ics` shows a file's events alone, read only,

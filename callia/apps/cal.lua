@@ -4,18 +4,27 @@
 -- at once. Run it with `callia app cal`, or from the launcher;
 -- `callia app cal FILE.ics` shows a file's events, read only.
 --
+--   views              Month, Week and Day (the header's buttons; M, W, D)
 --   the month          a day's events as chips, all-day and multi-day ones
---                      as bars across the days, "+3 more" past what fits
+--                      as bars across the days, "+3 more" past what fits;
+--                      a day's number opens it, a double-click makes an event
+--   week and day       the hours as a grid under a row of the all-day ones,
+--                      the time now as a line, events that overlap side by
+--                      side; drag across the hours to make one, drag one to
+--                      move it (to another day in the week too), its foot to
+--                      make it longer or shorter, by quarters of an hour
 --   the sidebar        today's agenda; the collections, each shown or hidden
 --   moving             the arrows in the header, the wheel over the month,
 --                      Left and Right (or Page Up and Down), T for today
---   an event           a click opens its details in a sheet (read only for
---                      now: editing comes with the week view)
+--   an event           a click opens it in a sheet, to change its title,
+--                      place, notes or calendar, or delete it (Delete too);
+--                      Ctrl+Z undoes the last change
 --
 -- callia.conf's [calendar]: week_start (monday or sunday), clock (24 or 12).
 
 local ui = require "ui"
 local conf = require "conf"
+local ticks = clock -- callia's clock, before clock() below names a time.
 
 local sunday_first = conf.get("calendar", "week_start", "monday") == "sunday"
 local twelve = tostring(conf.get("calendar", "clock", "24")) == "12"
@@ -24,28 +33,46 @@ local file = callia.args and callia.args[1] -- A .ics to show alone.
 local file_name = file and file:match("[^/]+$")
 
 local today = os.date("*t")
-local start_month = string.format("%04d-%02d", today.year, today.month)
+local first_day = os.date("%Y-%m-%d")
 if file then -- A file opens at its first event.
   local all = calendar.file(file, 0, 4102444800)
-  if all and all[1] then start_month = os.date("%Y-%m", all[1].start) end
+  if all and all[1] then first_day = os.date("%Y-%m-%d", all[1].start) end
 end
-local shown = callia.keep("cal.month", start_month)
+local anchor = callia.keep("cal.day", first_day) -- The day shown: its month, its week, or it.
+local view = callia.keep("cal.view", "month")      -- month, week or day.
 local hidden = callia.keep("cal.hidden", "") -- Collections not shown, "|id|id|".
-local opened = state(nil) -- The item in the sheet.
+local opened = state(nil) -- The instance in the sheet.
 local day_opened = state(nil) -- The day in the sheet: its "+N more".
+local draft = state(nil) -- A new event, before it's saved: { start, finish, all_day, summary, ... }.
+local moving = state(nil) -- An event dragged: { key, dmin, dday, resize }.
+local making = state(nil) -- Hours dragged out on the grid: { day, a, b } in minutes.
+local toasts = ui.toasts()
+local editable = not file
 
-local function month() local y, m = shown.value:match("(%d+)-(%d+)") return tonumber(y), tonumber(m) end
+local function anchor_parts()
+  local y, m, d = anchor.value:match("(%d+)-(%d+)-(%d+)")
+  return tonumber(y), tonumber(m), tonumber(d)
+end
+local function month() local y, m = anchor_parts() return y, m end
+local function set_anchor(t) anchor.value = os.date("%Y-%m-%d", t) end
 local function go(by)
-  local y, m = month()
-  m = m + by
-  y = y + (m > 12 and 1 or m < 1 and -1 or 0)
-  m = (m - 1) % 12 + 1
-  shown.value = string.format("%04d-%02d", y, m)
+  local y, m, d = anchor_parts()
+  if view.value == "month" then set_anchor(os.time { year = y, month = m + by, day = 1, hour = 12 })
+  elseif view.value == "week" then set_anchor(os.time { year = y, month = m, day = d + 7 * by, hour = 12 })
+  else set_anchor(os.time { year = y, month = m, day = d + by, hour = 12 }) end
 end
-local function go_today()
-  local now = os.date("*t")
-  shown.value = string.format("%04d-%02d", now.year, now.month)
+local function go_today() set_anchor(os.time()) end
+-- Week and day open at the morning: the hours scrolled until the one that
+-- puts 07:00 near the top is in view (show scrolls just far enough).
+local function morning()
+  local visible = (screen.height or 760) - 76 - 170
+  callia.show("hour:" .. math.min(23, 7 + math.floor(visible / 48)))
 end
+local function show_view(v)
+  view.value = v
+  if v ~= "month" then callia.after(0.1, morning) end -- Once the hours are built.
+end
+if view.value ~= "month" then callia.after(0.05, morning) end
 
 local function is_hidden(id) return id and hidden.value:find("|" .. id .. "|", 1, true) ~= nil end
 local function toggle(id)
@@ -110,7 +137,95 @@ end
 -- The colour of a chip's text over its bar.
 local function bar_fill(color) return callia.mix(color, style.surface, 0.68) end
 
-local function open(i) day_opened.value = nil opened.value = i end
+local function open(i) day_opened.value = nil draft.value = nil opened.value = i end
+
+-- A second click on the same thing within 0.45 s.
+local pending_click
+local function double(key)
+  if pending_click == key then pending_click = nil return true end
+  pending_click = key
+  callia.after(0.45, function() if pending_click == key then pending_click = nil end end)
+  return false
+end
+
+-- Changes, to undo (Ctrl+Z): each an undo function and what it was.
+local history = {}
+local function remember(what, undo)
+  history[#history + 1] = { what = what, undo = undo }
+  if #history > 50 then table.remove(history, 1) end
+end
+local function undo()
+  local entry = table.remove(history)
+  if not entry then toasts.show("Nothing to undo", { icon = "undo" }) return end
+  entry.undo()
+  opened.value = nil
+  toasts.show("Undone: " .. entry.what, { icon = "undo" })
+end
+
+-- An event as it is, to put back.
+local function snapshot(uid)
+  local m = uid and calendar.item(uid)
+  if not m then return nil end
+  return { uid = uid, kind = m.kind, collection = m.collection, summary = m.summary or "", location = m.location or false,
+           notes = m.notes or false, start = m.start, finish = m.finish, all_day = m.all_day, rrule = m.rrule or false }
+end
+
+local function edit(what, fields)
+  local before = snapshot(fields.uid)
+  calendar.save(fields)
+  if before then remember(what, function() calendar.save(before) end) end
+end
+
+local function delete_event(uid)
+  local before = snapshot(uid)
+  if not before then return end
+  calendar.delete(uid)
+  opened.value = nil
+  remember("Delete", function() calendar.save(before) end)
+  local entry = history[#history]
+  toasts.show("Deleted “" .. (before.summary ~= "" and before.summary or "event") .. "”", {
+    icon = "delete", action = "Undo",
+    on_action = function()
+      if history[#history] == entry then table.remove(history) end
+      calendar.save(before)
+    end })
+end
+
+-- The calendars an event can go in.
+local function event_collections()
+  local out = {}
+  for _, c in ipairs(calendar.collections) do if c.events then out[#out + 1] = c end end
+  return out
+end
+
+local function new_event(start, finish, all_day)
+  if not editable then return end
+  opened.value, day_opened.value = nil, nil
+  local first = event_collections()[1]
+  draft.value = { start = start, finish = finish, all_day = all_day or false, summary = "", location = "", notes = "",
+                  collection = first and first.id or "personal" }
+  callia.focus("draft:title")
+end
+
+local function commit_draft()
+  local d = draft.value
+  if not d then return end
+  draft.value = nil
+  local summary = d.summary:gsub("^%s+", ""):gsub("%s+$", "")
+  local uid = calendar.save { kind = "event", summary = summary ~= "" and summary or "New event", start = d.start,
+                              finish = d.finish, all_day = d.all_day, collection = d.collection,
+                              location = d.location ~= "" and d.location or false,
+                              notes = d.notes ~= "" and d.notes or false }
+  remember("New event", function() calendar.delete(uid) end)
+end
+
+-- The day t's midnight moved by days, by the calendar.
+local function plus_days(t, days)
+  local d = os.date("*t", t)
+  d.day = d.day + days
+  d.isdst = nil
+  return os.time(d)
+end
 
 local function chip_timed(i, id, width)
   return Box { width = width, padding = { 0, 3, 0, 3 }, Row {
@@ -145,16 +260,17 @@ end
 
 local function spacer(id) return Box { id = id, height = LINE - 2 } end
 
--- One week: its bars in slots that line up across its days.
+-- Days in a row (a week, or one): their bars in slots that line up across its days.
 local function week_layout(days, list)
-  local week_from, week_to = days[1], next_day(days[7])
+  local n = #days
+  local week_from, week_to = days[1], next_day(days[n])
   local bars, timed = {}, {}
-  for d = 1, 7 do timed[d] = {} end
+  for d = 1, n do timed[d] = {} end
   for _, i in ipairs(list) do
     if spans(i) then
       if i.start < week_to and last_day(i) >= week_from then bars[#bars + 1] = i end
     elseif i.start >= week_from and i.start < week_to then
-      for d = 1, 7 do
+      for d = 1, n do
         if i.start >= days[d] and i.start < next_day(days[d]) then table.insert(timed[d], i) break end
       end
     end
@@ -164,14 +280,14 @@ local function week_layout(days, list)
     return (a.finish or 0) > (b.finish or 0)
   end)
   local slots = {} -- slots[d][s] = { item, first, last, titled }
-  for d = 1, 7 do slots[d] = {} end
+  for d = 1, n do slots[d] = {} end
   for _, i in ipairs(bars) do
-    local c0, c1 = 1, 7
-    for d = 1, 7 do
+    local c0, c1 = 1, n
+    for d = 1, n do
       if i.start < next_day(days[d]) then c0 = d break end
     end
     local finish = last_day(i)
-    for d = 7, 1, -1 do
+    for d = n, 1, -1 do
       if finish >= days[d] then c1 = d break end
     end
     local s = 1
@@ -191,6 +307,7 @@ end
 
 local function day_cell(t, d_slots, d_timed, width, height, in_month)
   local key = day_key(t)
+  local number = tonumber(os.date("%d", t))
   local now = os.date("*t")
   local is_today = key == string.format("%04d-%02d-%02d", now.year, now.month, now.day)
   local capacity = math.max(1, math.floor((height - 32) / LINE))
@@ -225,15 +342,22 @@ local function day_cell(t, d_slots, d_timed, width, height, in_month)
       ui.text("+" .. more .. " more", { size = 12, weight = "semibold", color = style.on_variant }),
     }
   end
-  local number = tonumber(os.date("%d", t))
   return Column {
     id = "day:" .. key, width = width, height = height, gap = 2, align = "start",
     padding = { 4, 0, 4, 0 },
     background = in_month and style.clear or callia.alpha(style.on_surface, 0.025),
+    on_click = editable and function()
+      if double("day:" .. key) then
+        new_event(os.time { year = tonumber(os.date("%Y", t)), month = tonumber(os.date("%m", t)), day = number, hour = 9 },
+                  os.time { year = tonumber(os.date("%Y", t)), month = tonumber(os.date("%m", t)), day = number, hour = 10 })
+      end
+    end or nil,
     Row { height = 26, width = width, padding = { 0, 6, 0, 6 },
       Box {
-        width = 26, height = 26, radius = 13, justify = "center", align = "center",
+        id = "open:" .. key, width = 26, height = 26, radius = 13, justify = "center", align = "center", cursor = "pointer",
         background = is_today and style.primary or style.clear,
+        hovered = not is_today and { background = callia.alpha(style.on_surface, 0.08) } or nil,
+        on_click = function() set_anchor(t) show_view("day") end,
         ui.text(number == 1 and date("%b %-d", t) or tostring(number), {
           size = 12, weight = is_today and "bold" or "medium",
           color = is_today and style.on_primary or in_month and style.on_surface or style.on_variant }),
@@ -283,15 +407,263 @@ local function grid()
   }
 end
 
+-- Week and day: the hours as a grid.
+local HOUR = 48 -- An hour's height.
+local GUTTER = 56 -- The hours' labels.
+local SNAP = 15 -- Minutes.
+
+local function snap(minutes) return math.floor(minutes / SNAP + 0.5) * SNAP end
+
+local function view_days()
+  local y, m, d = anchor_parts()
+  if view.value == "day" then return { midnight(y, m, d) } end
+  local weekday = tonumber(os.date("%u", midnight(y, m, d)))
+  local lead = sunday_first and (weekday % 7) or (weekday - 1)
+  local days = {}
+  for k = 0, 6 do days[#days + 1] = midnight(y, m, d - lead + k) end
+  return days
+end
+
+-- A day's timed events, side by side where they overlap: each { item, a,
+-- b (its part of the day), col, of }.
+local function placed(list, day0, day1)
+  local evs = {}
+  for _, i in ipairs(list) do
+    if not spans(i) then
+      local a, b = math.max(i.start, day0), math.min(math.max(i.finish or i.start, i.start + 900), day1)
+      if a < day1 and b > day0 then evs[#evs + 1] = { item = i, a = a, b = math.max(b, a + 900) } end
+    end
+  end
+  table.sort(evs, function(x, y) if x.a ~= y.a then return x.a < y.a end return x.b > y.b end)
+  local cluster, cluster_end, columns = {}, nil, {}
+  local function close()
+    for _, e in ipairs(cluster) do e.of = #columns end
+    cluster, columns = {}, {}
+  end
+  for _, e in ipairs(evs) do
+    if cluster_end and e.a >= cluster_end then close() cluster_end = nil end
+    local col
+    for c, last in ipairs(columns) do if last <= e.a then col = c break end end
+    col = col or #columns + 1
+    columns[col] = e.b
+    e.col = col
+    cluster[#cluster + 1] = e
+    cluster_end = math.max(cluster_end or e.b, e.b)
+  end
+  close()
+  return evs
+end
+
+-- Dropping a dragged event: moved by days and minutes, or its end moved.
+local function apply_move(i, m)
+  local master = snapshot(i.uid)
+  if not master then return end
+  if m.resize then
+    local finish = math.max(i.start + SNAP * 60, (i.finish or i.start) + m.dmin * 60)
+    edit("Change length", { uid = i.uid, finish = master.finish + (finish - (i.finish or i.start)) })
+  else
+    local start = plus_days(i.start, m.dday) + m.dmin * 60
+    local shift = start - i.start -- A repeating event's whole series moves with it.
+    edit("Move", { uid = i.uid, start = master.start + shift, finish = (master.finish or master.start) + shift })
+  end
+end
+
+local drag_origin
+local function drag_event(i, key, resize, colw)
+  return function(_, _, phase, sx, sy)
+    if phase == "start" then
+      drag_origin = { sx = sx, sy = sy }
+      moving.value = { key = key, dmin = 0, dday = 0, resize = resize }
+    elseif phase == "move" and drag_origin then
+      local dmin = snap((sy - drag_origin.sy) / HOUR * 60)
+      local dday = (resize or view.value ~= "week") and 0 or math.floor((sx - drag_origin.sx) / colw + 0.5)
+      local m = moving.value
+      if not m or m.dmin ~= dmin or m.dday ~= dday then
+        moving.value = { key = key, dmin = dmin, dday = dday, resize = resize }
+      end
+    elseif phase == "end" then
+      local m = moving.value
+      moving.value, drag_origin = nil, nil
+      if not m or (m.dmin == 0 and m.dday == 0) then open(i) return end -- A click.
+      apply_move(i, m)
+    end
+  end
+end
+
+local function block(e, day0, colw)
+  local i = e.item
+  local key = (i.uid or "") .. ":" .. i.start
+  local m = moving.value and moving.value.key == key and moving.value or nil
+  local width = math.floor((colw - 6) / e.of)
+  local x = 3 + (e.col - 1) * width
+  local top = (e.a - day0) / 3600 * HOUR
+  local height = (e.b - e.a) / 3600 * HOUR
+  if m and m.resize then height = math.max(SNAP / 60 * HOUR, height + m.dmin / 60 * HOUR)
+  elseif m then top, x = top + m.dmin / 60 * HOUR, x + m.dday * colw end
+  local short = height < 44
+  local finish = (i.finish or i.start) + ((m and m.resize) and m.dmin * 60 or 0)
+  local start = i.start + ((m and not m.resize) and m.dmin * 60 or 0)
+  return Column {
+    id = "block:" .. key, width = width - 2, height = math.max(18, height - 2), translate_x = x, translate_y = top,
+    radius = 8, clip = true, background = bar_fill(i.color), cursor = editable and "grab" or "pointer",
+    shadow = m and style.shadow_high or nil,
+    hovered = { background = callia.mix(i.color, style.surface, 0.55) },
+    on_click = not editable and function() open(i) end or nil,
+    on_drag = editable and drag_event(i, key, false, colw) or nil,
+    Row { grow = 1, self = "stretch", gap = 6, align = "stretch",
+      Box { width = 3, background = i.color },
+      Column { grow = 1, gap = 0, padding = { 3, 4, 0, 0 },
+        ui.text(title_of(i), { size = 12, weight = "medium", max_lines = short and 1 or 2 }),
+        not short and ui.text(clock(start) .. " – " .. clock(finish), { size = 11, color = style.on_variant }) or false,
+      },
+    },
+    editable and Box { id = "resize:" .. key, height = 6, self = "stretch", cursor = "grab",
+                       on_drag = drag_event(i, key, true, colw) } or false,
+  }
+end
+
+local function timegrid()
+  local days = view_days()
+  local n = #days
+  local list, problem = instances(days[1], next_day(days[n]))
+  local gw = (screen.width or 1100) - SIDEBAR - 24
+  local colw = math.floor((gw - GUTTER - 12) / n)
+  ticks.format("%H:%M") -- The now line follows the minute.
+  local now = os.time()
+
+  -- The days' names, and the all-day row.
+  local heads = { Box { width = GUTTER } }
+  for k, t in ipairs(days) do
+    local is_today = day_key(t) == day_key(now)
+    heads[#heads + 1] = Column { width = colw, gap = 2, align = "center", padding = { 4, 0, 6, 0 },
+      ui.text(os.date("%a", t):upper(), { size = 11, weight = "semibold", color = is_today and style.primary or style.on_variant }),
+      Box { id = "head:" .. k, width = 36, height = 36, radius = 18, justify = "center", align = "center", cursor = "pointer",
+            background = is_today and style.primary or style.clear,
+            hovered = not is_today and { background = callia.alpha(style.on_surface, 0.08) } or nil,
+            on_click = function() set_anchor(t) show_view("day") end,
+            ui.text(tostring(tonumber(os.date("%d", t))), { size = 18, weight = is_today and "bold" or "regular",
+                    color = is_today and style.on_primary or style.on_surface }) } }
+  end
+  local slots = week_layout(days, list)
+  local depth = 0
+  for d = 1, n do for s in pairs(slots[d]) do depth = math.max(depth, s) end end
+  local alldays = { Box { width = GUTTER, height = math.max(1, depth) * LINE + 4, justify = "center",
+                          ui.text("all day", { size = 10, color = style.on_variant }) } }
+  for d = 1, n do
+    local rows = {}
+    for s = 1, depth do
+      local b = slots[d][s]
+      rows[#rows + 1] = (b and b.titled) and chip_bar(b.item, "allday:" .. d .. ":" .. s, b.first, b.last, colw * b.span)
+        or spacer("allgap:" .. d .. ":" .. s)
+    end
+    local t = days[d]
+    alldays[#alldays + 1] = Column { width = colw, gap = 2, align = "start", padding = { 2, 0, 2, 0 },
+      height = math.max(1, depth) * LINE + 4,
+      on_click = editable and function()
+        if double("allday:" .. d) then new_event(t, next_day(t), true) end
+      end or nil,
+      rows }
+  end
+
+  -- The hours.
+  local labels = {}
+  for h = 0, 23 do
+    labels[#labels + 1] = Box { id = "hour:" .. h, width = GUTTER, height = HOUR, align = "start",
+      h > 0 and ui.text(twelve and ((h % 12 == 0 and 12 or h % 12) .. (h < 12 and " am" or " pm")) or string.format("%02d:00", h),
+                        { size = 10, color = style.on_variant, translate_y = -7, padding = { 0, 8, 0, 0 } }) or false }
+  end
+  local columns = {}
+  for d, day0 in ipairs(days) do
+    local day1 = next_day(day0)
+    local layer = {}
+    for h = 1, 23 do
+      layer[#layer + 1] = Box { width = colw, height = 1, translate_y = h * HOUR,
+                                background = callia.alpha(style.outline, 0.22) }
+    end
+    local mk = making.value
+    if mk and mk.day == d then
+      local a, b = math.min(mk.a, mk.b), math.max(mk.a, mk.b)
+      if b > a then
+        layer[#layer + 1] = Column { width = colw - 6, height = (b - a) / 60 * HOUR, translate_x = 3,
+          translate_y = a / 60 * HOUR, radius = 8, background = callia.alpha(style.primary, 0.3),
+          border = 1, border_color = style.primary, padding = { 4, 6, 0, 6 },
+          ui.text(clock(day0 + a * 60) .. " – " .. clock(day0 + b * 60), { size = 11, weight = "medium" }) }
+      end
+    end
+    for _, e in ipairs(placed(list, day0, day1)) do layer[#layer + 1] = block(e, day0, colw) end
+    if now >= day0 and now < day1 then
+      local y = (now - day0) / 3600 * HOUR
+      layer[#layer + 1] = Box { width = colw, height = 2, translate_y = y - 1, background = style.danger }
+      layer[#layer + 1] = Box { width = 10, height = 10, radius = 5, translate_x = -5, translate_y = y - 5,
+                                background = style.danger }
+    end
+    columns[#columns + 1] = Box {
+      id = "column:" .. d, width = colw, height = 24 * HOUR, align = "start",
+      background = day_key(day0) == day_key(now) and callia.alpha(style.primary, 0.03) or style.clear,
+      cursor = "default",
+      on_drag = editable and function(_, fy, phase)
+        local minute = math.max(0, math.min(1440, snap(fy * 1440)))
+        if phase == "start" then
+          making.value = { day = d, a = minute, b = minute }
+        elseif phase == "move" and making.value then
+          if making.value.b ~= minute then making.value = { day = d, a = making.value.a, b = minute } end
+        elseif phase == "end" then
+          local m = making.value
+          making.value = nil
+          if not m then return end
+          local a, b = math.min(m.a, m.b), math.max(m.a, m.b)
+          if b - a < SNAP then -- A click: a double-click makes an hour there.
+            if not double("slot:" .. d .. ":" .. math.floor(a / 60)) then return end
+            a = math.floor(a / 60) * 60
+            b = a + 60
+          end
+          local y, mo, dd = tonumber(os.date("%Y", day0)), tonumber(os.date("%m", day0)), tonumber(os.date("%d", day0))
+          new_event(os.time { year = y, month = mo, day = dd, hour = 0, min = a },
+                    os.time { year = y, month = mo, day = dd, hour = 0, min = b })
+        end
+      end or nil,
+      layer,
+    }
+    columns[#columns + 1] = Box { width = 1, height = 24 * HOUR, background = callia.alpha(style.outline, 0.22) }
+  end
+  table.remove(columns)
+  return Column {
+    id = "week", grow = 1, align = "stretch", gap = 0, clip = true,
+    background = style.container_lowest, radius = style.round(24), padding = { 6, 0, 0, 0 },
+    problem and ui.text(problem, { size = 12, color = style.danger }) or false,
+    Row { gap = 0, heads },
+    Row { gap = 0, alldays },
+    Box { height = 1, self = "stretch", background = callia.alpha(style.outline, 0.35) },
+    Scroll { id = "hours", grow = 1, height = 0, gap = 0, fade = style.edge_fade,
+      Row { gap = 0, align = "start", padding = { 8, 0, 8, 0 },
+        Column { gap = 0, labels },
+        columns } },
+  }
+end
+
 local function header()
-  local y, m = month()
-  local first = midnight(y, m, 1)
+  local y, m, d = anchor_parts()
+  local title, under
+  if view.value == "month" then
+    title, under = os.date("%B", midnight(y, m, 1)), tostring(y)
+  elseif view.value == "week" then
+    local days = view_days()
+    local a, b = days[1], days[#days]
+    title = os.date("%m", a) == os.date("%m", b) and (date("%-d", a) .. " – " .. date("%-d %B", b))
+      or (date("%-d %b", a) .. " – " .. date("%-d %b", b))
+    under = os.date("%Y", b) .. " · week " .. tonumber(os.date("%V", a))
+  else
+    local t = midnight(y, m, d)
+    title, under = os.date("%A", t), date("%-d %B %Y", t)
+  end
   return Row {
     height = HEADER, align = "center", gap = 8, padding = { 0, 4, 0, 8 },
     Column { grow = 1, gap = 0,
-      ui.text(os.date("%B", first), { size = 30, weight = "regular" }),
-      ui.text(file_name and (tostring(y) .. " · " .. file_name) or tostring(y), { size = 13, color = style.on_variant }),
+      ui.text(title, { size = 30, weight = "regular", max_lines = 1 }),
+      ui.text(file_name and (under .. " · " .. file_name) or under, { size = 13, color = style.on_variant }),
     },
+    ui.segmented { id = "views", value = view.value, small = true, on_change = show_view,
+                   options = { { "month", "Month" }, { "week", "Week" }, { "day", "Day" } } },
     ui.button { "Today", kind = "outlined", id = "today", on_click = go_today },
     ui.toolbar {
       ui.icon_button { "chevron_left", id = "previous", on_click = function() go(-1) end },
@@ -422,8 +794,95 @@ local function collection_name(id)
   return file_name or id
 end
 
+local function field(id, value, placeholder, on_submit, on_change, focus)
+  return Row { height = 44, padding = { 0, 12, 0, 12 }, radius = style.round(12), align = "center",
+               background = style.container_high, cursor = "text",
+    Input { id = id, grow = 1, value = value or "", placeholder = placeholder, focus = focus,
+            font = style.font, size = 14, color = style.on_surface, placeholder_color = style.on_variant,
+            cursor_color = style.primary, on_submit = on_submit, on_change = on_change } }
+end
+
+local function calendar_chips(chosen, on_pick)
+  local chips = {}
+  for _, c in ipairs(event_collections()) do
+    chips[#chips + 1] = ui.chip { c.name, id = "cal:" .. c.id, kind = "filter", selected = c.id == chosen,
+                                  on_click = function() on_pick(c.id) end }
+  end
+  return Column { gap = 6, align = "start", chips }
+end
+
+local function label(text) return ui.text(text, { size = 12, weight = "semibold", color = style.on_variant }) end
+
+local function draft_sheet(d)
+  local function set(key, value)
+    local copy = {}
+    for k, v in pairs(draft.value or {}) do copy[k] = v end
+    copy[key] = value
+    draft.value = copy
+  end
+  return ui.sheet {
+    id = "sheet", title = "New event", width = 380,
+    on_close = function() draft.value = nil end,
+    field("draft:title", d.summary, "Title", commit_draft, function(text) set("summary", text) end, true),
+    detail_row("schedule", when { start = d.start, finish = d.finish, all_day = d.all_day }, "draft:when"),
+    Row { gap = 12, align = "center", padding = { 0, 4, 0, 4 },
+      Icon { "wb_sunny", size = 20, color = style.on_variant },
+      ui.text("All day", { size = 14, grow = 1 }),
+      ui.switch { id = "draft:allday", on = d.all_day, on_change = function(on)
+        local copy = {}
+        for k, v in pairs(draft.value) do copy[k] = v end
+        copy.all_day = on
+        if on then
+          local t = os.date("*t", d.start)
+          copy.start = midnight(t.year, t.month, t.day)
+          copy.finish = math.max(next_day(copy.start), copy.finish)
+          if not d.all_day then copy.finish = next_day(copy.start) end
+        end
+        draft.value = copy
+      end } },
+    field("draft:where", d.location, "Place", nil, function(text) set("location", text) end),
+    field("draft:notes", d.notes, "Notes", nil, function(text) set("notes", text) end),
+    label("Calendar"),
+    calendar_chips(d.collection, function(id) set("collection", id) end),
+    Box { grow = 1 },
+    Row { gap = 8,
+      ui.button { "Save", kind = "filled", icon = "check", id = "draft:save", on_click = commit_draft },
+      ui.button { "Cancel", kind = "text", id = "draft:cancel", on_click = function() draft.value = nil end } },
+  }
+end
+
+local function event_sheet(i)
+  local m = calendar.item(i.uid) or i
+  local uid = i.uid
+  return ui.sheet {
+    id = "sheet", title = "Event", width = 380,
+    on_close = function() opened.value = nil end,
+    field("edit:title:" .. uid, m.summary, "Title", function(text)
+      if text ~= (m.summary or "") then edit("Rename", { uid = uid, summary = text ~= "" and text or "New event" }) end
+    end),
+    detail_row("schedule", when(i), "when"),
+    detail_row("repeat", repeats(m.rrule) and (repeats(m.rrule) .. " (moving one moves them all)") or nil, "repeats"),
+    field("edit:where:" .. uid, m.location, "Place", function(text)
+      edit("Place", { uid = uid, location = text ~= "" and text or false })
+    end),
+    field("edit:notes:" .. uid, m.notes, "Notes", function(text)
+      edit("Notes", { uid = uid, notes = text ~= "" and text or false })
+    end),
+    label("Calendar"),
+    calendar_chips(m.collection, function(id)
+      if id ~= m.collection then edit("Calendar", { uid = uid, collection = id }) end
+    end),
+    ui.text("Return keeps what's typed", { size = 11, color = style.on_variant }),
+    Box { grow = 1 },
+    Row { gap = 8,
+      ui.button { "Delete", kind = "danger", icon = "delete", id = "edit:delete", on_click = function() delete_event(uid) end } },
+  }
+end
+
 local function sheet()
+  if draft.value then return draft_sheet(draft.value) end
   local i = opened.value
+  if i and editable and i.kind == "event" and i.uid then return event_sheet(i) end
   if i then
     return ui.sheet {
       id = "sheet", title = i.kind == "task" and "Task" or "Event", width = 380,
@@ -470,8 +929,16 @@ return Window {
     Left = function() go(-1) end, Right = function() go(1) end,
     Page_Up = function() go(-1) end, Page_Down = function() go(1) end,
     t = go_today, Home = go_today,
+    m = function() show_view("month") end, w = function() show_view("week") end, d = function() show_view("day") end,
+    ["ctrl+z"] = undo,
+    Delete = function()
+      local i = opened.value
+      if editable and i and i.kind == "event" and i.uid then delete_event(i.uid) else return false end
+    end,
     Escape = function()
-      if opened.value or day_opened.value then opened.value, day_opened.value = nil, nil
+      if moving.value or making.value then moving.value, making.value = nil, nil
+      elseif draft.value then draft.value = nil
+      elseif opened.value or day_opened.value then opened.value, day_opened.value = nil, nil
       else return false end
     end,
   },
@@ -482,9 +949,10 @@ return Window {
       sidebar,
       Column { grow = 1, align = "stretch", gap = 0, padding = { 0, 0, 0, 0 },
         header,
-        grid,
+        function() return view.value == "month" and grid() or timegrid() end,
       },
     },
     sheet,
+    toasts.view(),
   },
 }
