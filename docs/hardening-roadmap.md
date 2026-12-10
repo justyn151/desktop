@@ -51,11 +51,11 @@ The shell draws with `style.*` tokens (`style.round`, `style.morph`, the colour 
 
 ## 3. Buttons that shouldn't be there, and ones that are missing
 
-- [ ] Sweep every surface for controls that do nothing, do the same as another next to them, or show when they can't act (a "Clear" on an empty list, media controls with nothing playing, Bluetooth actions with the adapter off, Wi-Fi scan while it's off). Hidden or disabled, with why on hover.
-- [ ] Sweep for the reverse: a thing shown with no way to act on it (a notification without its actions, a window in the switcher with no close, a task in cal that can't be opened in todo).
-- [ ] Every action that destroys something (delete, clear history, forget network, remove collection) asks, or can be undone from the snackbar.
-- [ ] Every control reachable by keyboard: Tab order, Enter/Space, Escape closes, focus ring drawn the same everywhere.
-- [ ] Right-click menus: same items in the same order for the same kind of thing (a window in the dock, the switcher and the overview).
+- [x] Sweep every surface for controls that do nothing, do the same as another next to them, or show when they can't act (a "Clear" on an empty list, media controls with nothing playing, Bluetooth actions with the adapter off, Wi-Fi scan while it's off). Hidden or disabled, with why on hover. Swept: Clear shows only with something to clear (clipboard, history, todo's done); media controls follow can_next/can_previous/can_seek; Bluetooth off shows Turn on in place of its list; Wi-Fi's rescan only while it's on. Nothing to change.
+- [x] Sweep for the reverse: a thing shown with no way to act on it (a notification without its actions, a window in the switcher with no close, a task in cal that can't be opened in todo). Notification actions are on the cards and in the history; the switcher's × had no key (Delete or q now); "Open in Tasks" opened Tasks at whatever list, now at the task (dbad6d6).
+- [x] Every action that destroys something (delete, clear history, forget network, remove collection) asks, or can be undone from the snackbar. Forget (Wi-Fi, Bluetooth), the clipboard's Clear all and the login picture's Remove asked nothing; they ask once now, as todo's Clear (3ac9191). The rest ask or have Undo.
+- [x] Every control reachable by keyboard: Tab order, Enter/Space, Escape closes, focus ring drawn the same everywhere. Swept: every panel that takes keys closes on Escape; Tab, Enter/Space and the focus ring are callia's, for anything clickable.
+- [x] Right-click menus: same items in the same order for the same kind of thing (a window in the dock, the switcher and the overview). Only the dock has a window menu; the switcher has its × and keys, and livia's overview none. Nothing to line up.
 
 ## 4. Animation
 
