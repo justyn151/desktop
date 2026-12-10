@@ -885,7 +885,8 @@ static int calendar_tasks(lua_State *L)
             list[n++] = (struct task_ref){f, c, order ? atol(order) : LONG_MAX, due, text_of(c, "SUMMARY")};
         }
     }
-    qsort(list, n, sizeof *list, by_order);
+    if (n) /* qsort wants a list, even of none. */
+        qsort(list, n, sizeof *list, by_order);
     lua_createtable(L, (int)n, 0);
     for (size_t i = 0; i < n; ++i) {
         lua_newtable(L);
