@@ -35,12 +35,16 @@ local function date(pattern, t) -- os.date with %-d, which Lua's doesn't take.
   return (os.date((pattern:gsub("%%%-d", tostring(tonumber(os.date("%d", t))))), t))
 end
 
+local origin = state(nil) -- The clock's place (ui.origin): it opens under it and grows out of it.
+place.follow(function() return origin.value end, width, "card")
+
 local function show(on)
   if on and not open.value then shown.value, picked.value = nil, nil end
   open.value = on
 end
 
-callia.on_message(function(what)
+callia.on_message(function(what, ...)
+  if (what == "toggle" or what == "show") and not open.value then origin.value = ui.origin(...) end
   if what == "toggle" then show(not open.value)
   elseif what == "show" then show(true)
   elseif what == "hide" then show(false) end
@@ -274,29 +278,29 @@ return Layer {
 
   Column {
     self = "stretch",
-    -- Under the clock: centred at the top or the bottom, beside a side bar.
-    align = function() return place.align() == "start" and "start" or "center" end,
-    justify = place.justify, padding = place.padding,
+    -- Under the clock, wherever it is on the bar (lib/barlayout.lua).
+    align = place.align, justify = place.justify, padding = place.padding,
     on_click = function() show(false) end,
     cursor = "default",
-    -- Centred under the clock, it drops from the bar rather than growing
-    -- out of a corner as the side panels do.
-    Column {
-      origin_x = 0.5, origin_y = function() return place.justify() == "end" and 1 or 0 end,
-      enter = function() return { opacity = 0, scale = 0.92, translate_y = place.justify() == "end" and 12 or -12 } end,
-      exit = function() return { opacity = 0, scale = 0.95, translate_y = place.justify() == "end" and 8 or -8 } end,
-      animate = { opacity = style.fade, scale = style.slide, translate_y = style.slide },
-      id = "card", align = "stretch",
-      width = width, padding = pad, gap = 12, radius = style.round(28),
+    Column(ui.motion("panel", {
+      origin = function() return origin.value end, corner = place.corner,
+      bottom = function() return place.corner().bottom ~= nil end,
+    }, {
+      id = "card", align = "start", -- While it grows, the content's corner shows.
+      width = width, padding = pad, radius = style.round(28),
       background = style.panel,
       shadow = style.shadow_high,
       clip = true,
       on_click = function() end,
-      header,
-      grid,
-      Box { height = 1, background = style.outline_variant or callia.alpha(style.on_surface, 0.1) },
-      agenda,
-      footer,
-    },
+      -- The content at its own width, so it doesn't reflow as the card grows.
+      Column {
+        width = width - 2 * pad, gap = 12, align = "stretch",
+        header,
+        grid,
+        Box { height = 1, background = style.outline_variant or callia.alpha(style.on_surface, 0.1) },
+        agenda,
+        footer,
+      },
+    })),
   },
 }

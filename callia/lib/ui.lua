@@ -1725,7 +1725,10 @@ end
 --     back into it (ui.grow_from). origin: the opener's place (ui.origin's,
 --     nil for none: then it grows out of the bar's corner); bottom: true when
 --     the bar is at the bottom; side: "right" (default) or "left"; inset: the
---     card's gap from the corner (6).
+--     card's gap from the corner (6). corner: a function giving where the
+--     card's corner is ({ left = 120, top = 6 }), for a card placed under
+--     its opener (barlayout.panel's place.corner); side and inset then
+--     aren't used.
 --   "modal": in the middle of the screen (the launcher, the switcher, a
 --     dialog); scales and fades in place. rise: how far it moves up as it
 --     comes (0; negative for down).
@@ -1737,6 +1740,7 @@ local motions = {}
 function motions.panel(o)
   local inset = o.inset or 6
   local function at()
+    if o.corner then return o.corner() end
     local bottom = read(o.bottom)
     local corner = { bottom = bottom and inset or nil, top = not bottom and inset or nil }
     if o.side == "left" then corner.left = inset else corner.right = inset end
@@ -1748,7 +1752,10 @@ function motions.panel(o)
     return { opacity = 0, scale = leaving and 0.92 or 0.88, translate_y = bottom and reach or -reach }
   end
   return {
-    origin_x = o.side == "left" and 0 or 1,
+    origin_x = function()
+      if o.corner then return o.corner().left and 0 or 1 end
+      return o.side == "left" and 0 or 1
+    end,
     origin_y = function() return read(o.bottom) and 1 or 0 end,
     enter = function() return ui.grow_from(read(o.origin), at()) or fallback(false) end,
     exit = function() return ui.grow_from(read(o.origin), at(), true) or fallback(true) end,

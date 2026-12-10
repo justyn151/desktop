@@ -60,6 +60,7 @@ end
 local open = state(false)
 callia.on_change(function() return open.value end, function(on) if on then ui.only("history") end end) -- One open at a time.
 local origin = state(nil) -- Where it opened from (ui.origin), to grow out of it and back.
+place.follow(function() return origin.value end, function() return width end, "card") -- Under what opened it.
 
 local function set_open(on)
   open.value = on
@@ -389,7 +390,8 @@ return Layer {
     on_click = function() set_open(false) end,
     cursor = "default",
     Column(ui.motion("panel", {
-      origin = function() return origin.value end,
+      origin = function() return origin.value end, corner = place.corner,
+      bottom = function() return place.corner().bottom ~= nil end,
     }, {
       id = "card", align = "start", -- While it grows, the content's corner shows.
       width = width, padding = pad, gap = 12, radius = style.round(28),

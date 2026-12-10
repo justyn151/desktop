@@ -211,11 +211,11 @@ local function both(a, b) return function(inside) a(inside) b(inside) end end
 
 -- The clock opens its panel (calendar.lua): the month and the agenda. Its
 -- hover card goes, and stays away until the pointer leaves the clock.
-local function calendar_panel()
+local function calendar_panel(id)
   card_stop()
   card_quiet = "clock"
   card_open.value = nil
-  callia.send("calendar", "toggle")
+  callia.send("calendar", "toggle", ui.from(id or "clock"))
 end
 
 -- What a click, a right-click and the wheel do on each module, callia.conf's
@@ -251,7 +251,7 @@ local function act(module, what)
   elseif what == "panel" and panel_of[module] then
     local name = panel_of[module]
     hide_panels(name)
-    if name == "calendar" then calendar_panel()
+    if name == "calendar" then calendar_panel(id)
     elseif name == "mixer" then callia.send("mixer", "toggle", "output", ui.from(id))
     else callia.send(name, "toggle", ui.from(id)) end
   elseif what == "switch" and switches[module] then

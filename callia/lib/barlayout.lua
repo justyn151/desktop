@@ -246,17 +246,52 @@ end
 -- Where a panel opening from the bar goes, as bindings for its Column on a
 -- fill layer: at the top on the right, under the bar; over it on the
 -- bottom; beside it on a side. Tiling keeps the bar at the top.
+-- A bar panel's place: on the bar's edge, in its corner; or, once
+-- place.follow(origin, width, id) says what opened it (ui.origin's, read
+-- when it opens) and the card's width (a number or a function) and id,
+-- under the opener: centred on it along the bar, kept on the screen, beside
+-- it on a side bar. The panel's Column takes align, justify and padding;
+-- ui.motion("panel") takes corner, so the card grows out of the opener.
 function barlayout.panel(get)
   local look = barlayout.look(get)
   local function at() return compositor.mode() == "floating" and look.edge or "top" end
-  return {
-    justify = function() return at() == "bottom" and "end" or "start" end,
-    align = function() return at() == "left" and "start" or "end" end,
-    padding = function()
-      local a = at()
-      return a == "bottom" and { 0, 6, 6, 0 } or a == "left" and { 6, 0, 0, 6 } or { 6, 6, 0, 0 }
-    end,
-  }
+  local place = {}
+  local function read(v) if type(v) == "function" then return v() end return v end
+
+  -- Where the card's corner goes in the area the bars leave: { left|right, top|bottom }.
+  function place.corner()
+    local a = at()
+    local o = place.origin and place.origin()
+    local corner = { top = a ~= "bottom" and 6 or nil, bottom = a == "bottom" and 6 or nil }
+    if a == "left" then corner.left = 6 else corner.right = 6 end
+    if not o or not o.right then return corner end
+    local area_w, area_h = o.x + o.width + o.right, o.y + o.height + o.bottom
+    if a == "top" or a == "bottom" then
+      local w = read(place.width) or 0
+      corner.right = nil
+      corner.left = math.floor(math.max(6, math.min(o.x + o.width / 2 - w / 2, area_w - w - 6)))
+    else
+      local b = place.id and callia.bounds(place.id)
+      local h = b and b.height or 420 -- Before it was ever shown: about a panel's.
+      corner.top = math.floor(math.max(6, math.min(o.y + o.height / 2 - h / 2, area_h - h - 6)))
+    end
+    return corner
+  end
+
+  function place.follow(origin, width, id)
+    place.origin, place.width, place.id = origin, width, id
+  end
+
+  place.justify = function() return at() == "bottom" and "end" or "start" end
+  place.align = function()
+    local c = place.corner()
+    return c.left and "start" or "end"
+  end
+  place.padding = function()
+    local c = place.corner()
+    return { c.top or 0, c.right or 0, c.bottom or 0, c.left or 0 }
+  end
+  return place
 end
 
 return barlayout

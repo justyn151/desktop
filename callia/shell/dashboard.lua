@@ -86,6 +86,7 @@ end
 -- What opened it, when it says (ui.from: a chip on the bar): the card grows
 -- out of it and shrinks back into it.
 local origin = state(nil)
+place.follow(function() return origin.value end, function() return width end, "card") -- Under what opened it.
 
 callia.on_message(function(what, which, ...)
   if what == "toggle" then
@@ -719,7 +720,8 @@ return Layer {
     on_click = close,
     cursor = "default",
     Column(ui.motion("panel", {
-      origin = function() return origin.value end,
+      origin = function() return origin.value end, corner = place.corner,
+      bottom = function() return place.corner().bottom ~= nil end,
     }, {
       id = "card",
       width = width, padding = pad, gap = 10, radius = style.round(32),
