@@ -4,8 +4,8 @@ Roadmap for the custom Arch Linux + dwl desktop in `~/Projects/desktop`.
 
 Ground rules that apply to every phase:
 
-- One `.c` and one `.h` per app, with as few external libraries as possible.
-- Shared code lives in `desk/` (one `.c`/`.h` pair) once Phase 3 starts.
+- As few external libraries as possible.
+- Shared code lives in `desk/` once Phase 3 starts.
 - Each stage gets built and manually tested before the next one starts.
 - Build on working code. Don't reset it.
 
@@ -450,7 +450,7 @@ The versions, from 0.1 to 1.0, are in [docs/compositor-roadmap.md](docs/composit
 
 What it has to be:
 
-- **Light.** No limit on the number of files (an exception to the one `.c`/`.h` rule), but the window manager itself under 5,000 lines if possible. For scale: sxwm fits in about that on X11, and dwl is 5,348 lines in `dwl.c` alone. Like dwl, it builds on wlroots and its scene graph; writing our own renderer, input and DRM handling is out, since that alone would be far past the budget.
+- **Light.** The window manager itself under 5,000 lines if possible. For scale: sxwm fits in about that on X11, and dwl is 5,348 lines in `dwl.c` alone. Like dwl, it builds on wlroots and its scene graph; writing our own renderer, input and DRM handling is out, since that alone would be far past the budget.
 - **What the budget counts.** The effects (animations, blur, later rounded corners and shadows) have no line limit: they live in their own files and don't count toward the 5,000. On Wayland they run in the same program as the window manager, so the split is by file, not by process. Generated protocol headers don't count, and the taskbar is bar's code.
 - **No input methods.** dwl's `ime.h` (639 lines) relays an input method like fcitx5 for typing Chinese, Japanese or Korean. English and Indonesian both type straight from the US layout, so it's left out; keyboard layouts through xkb still work. It can come back if that ever changes.
 - **Floating first, tiling second.** Windows float by default, and a key (and an IPC command for bar) switches the whole desktop between floating and tiling, like swapping one window manager for another: the mode is global, not per tag, so bar doesn't jump between top and bottom when changing tags. Windows that float in dwl today (dialogs, page, blue, rule-floated apps) still float over the tiles in tiling mode, as they do now. Floating gets the care: moving and resizing with the mouse and keys (super + left drag moves a window, super + right drag resizes it, as in most window managers), snapping like Windows (below), remembered positions per app. Tiling keeps what dwl has now: master and stack, directional focus and swap, gaps.
