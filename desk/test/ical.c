@@ -326,43 +326,53 @@ static int tasks(void)
         const char *text, *title, *due; /* due: "" none, "YYYY-MM-DD" a day, or "YYYY-MM-DD HH:MM". */
         int priority;
         const char *tags; /* Joined with spaces. */
+        const char *rrule;
     } list[] = {
-        {"buy milk", "buy milk", "", 0, ""},
-        {"buy milk tomorrow 17:00", "buy milk", "2026-12-11 17:00", 0, ""},
-        {"report fri", "report", "2026-12-11", 0, ""},
-        {"report on friday", "report", "2026-12-11", 0, ""},
-        {"call mum thursday", "call mum", "2026-12-10", 0, ""},
-        {"call mum next thursday", "call mum", "2026-12-17", 0, ""},
-        {"call mum next mon", "call mum", "2026-12-14", 0, ""},
-        {"call mum next sunday", "call mum", "2026-12-20", 0, ""},
-        {"#work plan Q1 !!", "plan Q1", "", 5, "work"},
-        {"pay rent p1 #home #money", "pay rent", "", 1, "home money"},
-        {"water plants !", "water plants", "", 9, ""},
-        {"dentist 15 dec at 9", "dentist", "2026-12-15 09:00", 0, ""},
-        {"dentist dec 15th 9:30am", "dentist", "2026-12-15 09:30", 0, ""},
-        {"party 3 jan", "party", "2027-01-03", 0, ""},
-        {"party 3 january 2028", "party", "2028-01-03", 0, ""},
-        {"visa 2027-02-01", "visa", "2027-02-01", 0, ""},
-        {"visa 1/2", "visa", "2027-02-01", 0, ""},
-        {"visa 20/12/26", "visa", "2026-12-20", 0, ""},
-        {"lunch noon", "lunch", "2026-12-10 12:00", 0, ""},
-        {"call 9am", "call", "2026-12-11 09:00", 0, ""},
-        {"call 5pm", "call", "2026-12-10 17:00", 0, ""},
-        {"read tonight", "read", "2026-12-10 20:00", 0, ""},
-        {"tea in 2 hours", "tea", "2026-12-10 12:00", 0, ""},
-        {"tea in 30 min", "tea", "2026-12-10 10:30", 0, ""},
-        {"renew in 3 weeks", "renew", "2026-12-31", 0, ""},
-        {"renew in a month", "renew", "2027-01-10", 0, ""},
-        {"clean weekend", "clean", "2026-12-12", 0, ""},
-        {"plan next week", "plan", "2026-12-14", 0, ""},
-        {"plan next month", "plan", "2027-01-01", 0, ""},
-        {"sun cream sat", "sun cream sat", "", 0, ""},
-        {"at the shop", "at the shop", "", 0, ""},
-        {"read 3 books", "read 3 books", "", 0, ""},
-        {"tickets, tomorrow.", "tickets,", "2026-12-11", 0, ""},
-        {"#", "#", "", 0, ""},
-        {"", "", "", 0, ""},
-        {"Meet Ana TODAY 14:00", "Meet Ana", "2026-12-10 14:00", 0, ""},
+        {"buy milk", "buy milk", "", 0, "", ""},
+        {"buy milk tomorrow 17:00", "buy milk", "2026-12-11 17:00", 0, "", ""},
+        {"report fri", "report", "2026-12-11", 0, "", ""},
+        {"report on friday", "report", "2026-12-11", 0, "", ""},
+        {"call mum thursday", "call mum", "2026-12-10", 0, "", ""},
+        {"call mum next thursday", "call mum", "2026-12-17", 0, "", ""},
+        {"call mum next mon", "call mum", "2026-12-14", 0, "", ""},
+        {"call mum next sunday", "call mum", "2026-12-20", 0, "", ""},
+        {"#work plan Q1 !!", "plan Q1", "", 5, "work", ""},
+        {"pay rent p1 #home #money", "pay rent", "", 1, "home money", ""},
+        {"water plants !", "water plants", "", 9, "", ""},
+        {"dentist 15 dec at 9", "dentist", "2026-12-15 09:00", 0, "", ""},
+        {"dentist dec 15th 9:30am", "dentist", "2026-12-15 09:30", 0, "", ""},
+        {"party 3 jan", "party", "2027-01-03", 0, "", ""},
+        {"party 3 january 2028", "party", "2028-01-03", 0, "", ""},
+        {"visa 2027-02-01", "visa", "2027-02-01", 0, "", ""},
+        {"visa 1/2", "visa", "2027-02-01", 0, "", ""},
+        {"visa 20/12/26", "visa", "2026-12-20", 0, "", ""},
+        {"lunch noon", "lunch", "2026-12-10 12:00", 0, "", ""},
+        {"call 9am", "call", "2026-12-11 09:00", 0, "", ""},
+        {"call 5pm", "call", "2026-12-10 17:00", 0, "", ""},
+        {"read tonight", "read", "2026-12-10 20:00", 0, "", ""},
+        {"tea in 2 hours", "tea", "2026-12-10 12:00", 0, "", ""},
+        {"tea in 30 min", "tea", "2026-12-10 10:30", 0, "", ""},
+        {"renew in 3 weeks", "renew", "2026-12-31", 0, "", ""},
+        {"renew in a month", "renew", "2027-01-10", 0, "", ""},
+        {"clean weekend", "clean", "2026-12-12", 0, "", ""},
+        {"plan next week", "plan", "2026-12-14", 0, "", ""},
+        {"plan next month", "plan", "2027-01-01", 0, "", ""},
+        {"sun cream sat", "sun cream sat", "", 0, "", ""},
+        {"at the shop", "at the shop", "", 0, "", ""},
+        {"read 3 books", "read 3 books", "", 0, "", ""},
+        {"tickets, tomorrow.", "tickets,", "2026-12-11", 0, "", ""},
+        {"#", "#", "", 0, "", ""},
+        {"", "", "", 0, "", ""},
+        {"Meet Ana TODAY 14:00", "Meet Ana", "2026-12-10 14:00", 0, "", ""},
+        {"water plants every 3 days", "water plants", "2026-12-10", 0, "", "FREQ=DAILY;INTERVAL=3"},
+        {"bins every mon", "bins", "2026-12-14", 0, "", "FREQ=WEEKLY;BYDAY=MO"},
+        {"bins every sat 8am", "bins", "2026-12-12 08:00", 0, "", "FREQ=WEEKLY;BYDAY=SA"},
+        {"stand-up every weekday 9:30", "stand-up", "2026-12-10 09:30", 0, "", "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR"},
+        {"rent monthly 1/1", "rent", "2027-01-01", 0, "", "FREQ=MONTHLY"},
+        {"review every other week", "review", "2026-12-10", 0, "", "FREQ=WEEKLY;INTERVAL=2"},
+        {"gym daily 7pm", "gym", "2026-12-10 19:00", 0, "", "FREQ=DAILY"},
+        {"every time", "every time", "", 0, "", ""},
+        {"call every 2 fri", "call", "2026-12-11", 0, "", "FREQ=WEEKLY;INTERVAL=2;BYDAY=FR"},
     };
     int failures = 0;
     for (size_t i = 0; i < sizeof list / sizeof *list; ++i) {
@@ -386,10 +396,10 @@ static int tasks(void)
             strncat(tags, t.tags[k], sizeof tags - strlen(tags) - 2);
         }
         if (strcmp(t.title, list[i].title) || strcmp(due, list[i].due) || t.priority != list[i].priority ||
-            strcmp(tags, list[i].tags)) {
-            printf("tasks: \"%s\": got \"%s\" due \"%s\" p%d [%s]; wanted \"%s\" due \"%s\" p%d [%s]\n",
-                   list[i].text, t.title, due, t.priority, tags, list[i].title, list[i].due, list[i].priority,
-                   list[i].tags);
+            strcmp(tags, list[i].tags) || strcmp(t.rrule, list[i].rrule)) {
+            printf("tasks: \"%s\": got \"%s\" due \"%s\" p%d [%s] %s; wanted \"%s\" due \"%s\" p%d [%s] %s\n",
+                   list[i].text, t.title, due, t.priority, tags, t.rrule, list[i].title, list[i].due,
+                   list[i].priority, list[i].tags, list[i].rrule);
             ++failures;
         }
         desk_task_text_free(&t);
@@ -400,7 +410,7 @@ static int tasks(void)
                                         "weekend", "this", "week", "month", "days", "hours", "min", "fri",
                                         "thursday", "dec", "15th", "31", "0", "99", "12:30", "5pm", "13pm",
                                         "24:00", "1/2", "31/2/99", "2027-13-40", "#", "#x", "!!!", "!",
-                                        "p1", "noon", ",", ".", "/", ":", "\xc3\xa9", "\xff"};
+                                        "p1", "noon", "every", "other", "weekday", "daily", "3", ",", ".", "/", ":", "\xc3\xa9", "\xff"};
     unsigned seed = 7;
     for (int round = 0; round < 200000; ++round) {
         char line[256] = "";

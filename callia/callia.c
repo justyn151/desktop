@@ -4400,6 +4400,7 @@ static void usage(FILE *stream)
             "       callia msg COMPONENT [WORD...]\n"
                     "       callia check FILE...\n"
             "       callia app NAME [-d DIRECTORY] [ARGUMENT...]\n"
+            "       callia todo add [-l LIST] TEXT... | list [LIST] | done ID\n"
             "       callia greeter [--test | --check [-o PREVIEW.png]] [-t THEME]\n"
             "       callia --snapshot COMPONENT.lua OUT.png [-w WIDTH] [-H HEIGHT] [-s SCALE]\n"
             "       callia --defaults [COMPONENT [--print]] [-d DIRECTORY]\n"
@@ -4411,6 +4412,8 @@ static void usage(FILE *stream)
             "                        (its callia.on_message), as `callia msg launcher toggle`;\n"
             "                        with no words, succeed if COMPONENT is loaded\n"
             "  app NAME              run DIRECTORY/apps/NAME.lua, a Window, as an app of its own\n"
+            "  todo add|list|done    tasks from a script or a key: add [-l LIST] TEXT (in plain\n"
+            "                        words: buy milk tomorrow 17:00 #home !!), list [LIST], done ID\n"
                     "  check FILE...         warn where a component gets the design wrong by hand: a\n"
                     "                        colour written out, the old palette's roles\n"
             "  greeter               the login screen, under greetd (in livia --greeter): the\n"
@@ -4552,6 +4555,8 @@ int main(int argc, char **argv)
         }
         return check_files(argc - 2, argv + 2);
     }
+    if (argc >= 2 && strcmp(argv[1], "todo") == 0)
+        return calendar_command(argc - 2, argv + 2);
     if (argc >= 2 && strcmp(argv[1], "msg") == 0) {
         if (argc < 3) {
             fprintf(stderr, "Usage: callia msg COMPONENT [WORD...]\n");

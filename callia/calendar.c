@@ -968,6 +968,51 @@ static DeskIcalComponent *override_for(struct item_file *f, const char *uid, int
     return o;
 }
 
+static char *rule_with_end(const char *rule, const char *end, long *count);
+
+/* A task done, or not. A repeating one (RRULE) done moves on instead, the
+   way phones do: its DUE (and DTSTART) to the next occurrence, open still,
+   a COUNT one less; the last one is done. */
+static void mark_done(DeskIcalComponent *c, bool done)
+{
+    const DeskIcalProperty *rrule = desk_ical_get(c, "RRULE");
+    int64_t first, due;
+    bool date = false;
+    bool has_start = prop_epoch(c, "DTSTART", &first, &date);
+    bool has_due = prop_epoch(c, "DUE", &due, has_start ? NULL : &date);
+    if (done && rrule && (has_start || has_due)) {
+        int64_t from = has_start ? first : due, next;
+        if (desk_ical_expand(c, from + 1, from + 400LL * 86400 * 30, &next, 1) == 1) {
+            int64_t by = next - from;
+            if (has_start)
+                set_time(c, "DTSTART", first + by, date);
+            if (has_due)
+                set_time(c, "DUE", due + by, date);
+            long count;
+            char *rule = rule_with_end(rrule->value, "", &count);
+            if (rule && count > 1) {
+                char end[32];
+                snprintf(end, sizeof end, ";COUNT=%ld", count - 1);
+                free(rule);
+                rule = rule_with_end(desk_ical_get(c, "RRULE")->value, end, &count);
+                if (rule)
+                    desk_ical_set(c, "RRULE", NULL, rule);
+            }
+            free(rule);
+            done = false;
+        }
+    }
+    if (done) {
+        desk_ical_set(c, "STATUS", NULL, "COMPLETED");
+        stamp(c, "COMPLETED");
+        desk_ical_set(c, "PERCENT-COMPLETE", NULL, "100");
+    } else {
+        desk_ical_set(c, "STATUS", NULL, "NEEDS-ACTION");
+        desk_ical_remove(c, "COMPLETED");
+        desk_ical_remove(c, "PERCENT-COMPLETE");
+    }
+}
+
 static bool field(lua_State *L, int table, const char *key)
 {
     lua_getfield(L, table, key);
@@ -1107,15 +1152,7 @@ static int calendar_save(lua_State *L)
         lua_pop(L, 1);
     }
     if (field(L, 1, "done")) {
-        if (lua_toboolean(L, -1)) {
-            desk_ical_set(c, "STATUS", NULL, "COMPLETED");
-            stamp(c, "COMPLETED");
-            desk_ical_set(c, "PERCENT-COMPLETE", NULL, "100");
-        } else {
-            desk_ical_set(c, "STATUS", NULL, "NEEDS-ACTION");
-            desk_ical_remove(c, "COMPLETED");
-            desk_ical_remove(c, "PERCENT-COMPLETE");
-        }
+        mark_done(c, lua_toboolean(L, -1));
         lua_pop(L, 1);
     }
     if (field(L, 1, "priority")) {
@@ -1500,13 +1537,17 @@ static int calendar_parse(lua_State *L)
         lua_pushinteger(L, t.priority);
         lua_setfield(L, -2, "priority");
     }
+    if (t.rrule[0]) {
+        lua_pushstring(L, t.rrule);
+        lua_setfield(L, -2, "rrule");
+    }
     lua_createtable(L, (int)t.tag_count, 0);
     for (size_t i = 0; i < t.tag_count; ++i) {
         lua_pushstring(L, t.tags[i]);
         lua_rawseti(L, -2, (int)i + 1);
     }
     lua_setfield(L, -2, "tags");
-    static const char *const kinds[] = {"", "when", "priority", "tag"};
+    static const char *const kinds[] = {"", "when", "priority", "tag", "repeat"};
     lua_createtable(L, (int)t.span_count, 0);
     for (size_t i = 0; i < t.span_count; ++i) {
         lua_createtable(L, 0, 3);
@@ -1673,4 +1714,314 @@ void calendar_lua(lua_State *L)
     lua_setfield(L, -2, "__index");
     lua_setmetatable(L, -2);
     lua_setglobal(L, "calendar");
+}
+
+/* The command line: callia todo add [-l LIST] TEXT..., list [LIST],
+   done ID. It writes the files itself; a running todo or cal sees them
+   through its watch. */
+
+static size_t task_lists(size_t *out, size_t max)
+{
+    size_t n = 0;
+    for (int pass = 0; pass < 2; ++pass) /* Those that hold only tasks first. */
+        for (size_t i = 0; i < cal.collection_count && n < max; ++i)
+            if (cal.collections[i].tasks && cal.collections[i].events == (pass == 1))
+                out[n++] = i;
+    return n;
+}
+
+static long list_of(const char *name)
+{
+    size_t lists[256], n = task_lists(lists, 256);
+    for (size_t k = 0; k < n; ++k) {
+        const struct collection *c = &cal.collections[lists[k]];
+        if (strcasecmp(c->id, name) == 0 || (c->name && strcasecmp(c->name, name) == 0))
+            return (long)lists[k];
+    }
+    return -1;
+}
+
+static void when_words(int64_t t, bool date, char *out, size_t size)
+{
+    struct tm tm;
+    time_t u = (time_t)t;
+    localtime_r(&u, &tm);
+    strftime(out, size, date ? "%a %d %b" : "%a %d %b %H:%M", &tm);
+}
+
+static int todo_add(int argc, char **argv)
+{
+    const char *list_name = NULL;
+    if (argc >= 2 && (strcmp(argv[0], "-l") == 0 || strcmp(argv[0], "--list") == 0)) {
+        list_name = argv[1];
+        argc -= 2, argv += 2;
+    }
+    size_t length = 1;
+    for (int i = 0; i < argc; ++i)
+        length += strlen(argv[i]) + 1;
+    char *text = calloc(1, length);
+    if (!text)
+        return 1;
+    for (int i = 0; i < argc; ++i) {
+        if (i)
+            strcat(text, " ");
+        strcat(text, argv[i]);
+    }
+    DeskTaskText t;
+    if (!text[0] || !desk_task_parse(text, (int64_t)time(NULL), &t)) {
+        fprintf(stderr, "Usage: callia todo add [-l LIST] TEXT...\n");
+        free(text);
+        return 2;
+    }
+    long which = -1;
+    if (list_name) {
+        which = list_of(list_name);
+        if (which < 0) {
+            fprintf(stderr, "callia todo: no list %s\n", list_name);
+            desk_task_text_free(&t);
+            free(text);
+            return 1;
+        }
+    } else {
+        size_t lists[1];
+        if (task_lists(lists, 1) == 1)
+            which = (long)lists[0];
+    }
+    if (which < 0) {
+        fprintf(stderr, "callia todo: no task lists yet: make one in Tasks\n");
+        desk_task_text_free(&t);
+        free(text);
+        return 1;
+    }
+    const struct collection *list = &cal.collections[which];
+    long order = 0;
+    for (size_t i = 0; i < cal.file_count; ++i) {
+        if (cal.files[i].collection != (size_t)which)
+            continue;
+        const DeskIcalComponent *root = &cal.files[i].root;
+        for (size_t k = 0; k < root->child_count; ++k) {
+            const char *o = text_of(&root->children[k], "X-DESK-ORDER");
+            if (o && atol(o) > order)
+                order = atol(o);
+        }
+    }
+    char *uid = new_uid();
+    DeskIcalComponent root = {0};
+    root.name = strdup("VCALENDAR");
+    desk_ical_set(&root, "VERSION", NULL, "2.0");
+    desk_ical_set(&root, "PRODID", NULL, "-//desk//callia//EN");
+    DeskIcalComponent *c = desk_ical_add(&root, "VTODO");
+    char error[512] = "out of memory";
+    bool ok = uid && c && root.name;
+    if (ok) {
+        desk_ical_set(c, "UID", NULL, uid);
+        stamp(c, "CREATED");
+        stamp(c, "DTSTAMP");
+        stamp(c, "LAST-MODIFIED");
+        set_text(c, "SUMMARY", t.title[0] ? t.title : text);
+        desk_ical_set(c, "STATUS", NULL, "NEEDS-ACTION");
+        if (t.has_date)
+            set_time(c, "DUE", t.due, !t.has_time);
+        if (t.priority) {
+            char p[8];
+            snprintf(p, sizeof p, "%d", t.priority);
+            desk_ical_set(c, "PRIORITY", NULL, p);
+        }
+        if (t.tag_count) {
+            size_t n = 1;
+            for (size_t k = 0; k < t.tag_count; ++k)
+                n += strlen(t.tags[k]) * 2 + 1;
+            char *joined_tags = calloc(1, n);
+            for (size_t k = 0; joined_tags && k < t.tag_count; ++k) {
+                char *e = desk_ical_escape(t.tags[k]);
+                if (k)
+                    strcat(joined_tags, ",");
+                if (e)
+                    strcat(joined_tags, e);
+                free(e);
+            }
+            if (joined_tags)
+                desk_ical_set(c, "CATEGORIES", NULL, joined_tags);
+            free(joined_tags);
+        }
+        if (t.rrule[0])
+            desk_ical_set(c, "RRULE", NULL, t.rrule);
+        char o[24];
+        snprintf(o, sizeof o, "%ld", order + 1);
+        desk_ical_set(c, "X-DESK-ORDER", NULL, o);
+        char name[96];
+        snprintf(name, sizeof name, "%s.ics", uid);
+        char *path = joined(list->path, name);
+        ok = path && write_file(path, &root, error, sizeof error);
+        free(path);
+    }
+    if (ok) {
+        char due[48] = "";
+        if (t.has_date) {
+            strcpy(due, ", due ");
+            when_words(t.due, !t.has_time, due + 6, sizeof due - 6);
+        }
+        printf("Added “%s” to %s%s%s\n", t.title[0] ? t.title : text, list->name ? list->name : list->id, due,
+               t.rrule[0] ? ", repeating" : "");
+    } else {
+        fprintf(stderr, "callia todo: %s\n", error);
+    }
+    desk_ical_free(&root);
+    free(uid);
+    desk_task_text_free(&t);
+    free(text);
+    return ok ? 0 : 1;
+}
+
+struct listed {
+    const DeskIcalComponent *c;
+    size_t list;
+    long order;
+};
+
+static int by_listed(const void *a, const void *b)
+{
+    const struct listed *x = a, *y = b;
+    if (x->list != y->list)
+        return x->list < y->list ? -1 : 1;
+    return (x->order > y->order) - (x->order < y->order);
+}
+
+static int todo_list(int argc, char **argv)
+{
+    long only = -1;
+    if (argc >= 1) {
+        only = list_of(argv[0]);
+        if (only < 0) {
+            fprintf(stderr, "callia todo: no list %s\n", argv[0]);
+            return 1;
+        }
+    }
+    size_t lists[256], n_lists = task_lists(lists, 256);
+    size_t rank[256] = {0};
+    for (size_t k = 0; k < n_lists; ++k)
+        rank[lists[k] % 256] = k;
+    struct listed *all = NULL;
+    size_t n = 0;
+    for (size_t i = 0; i < cal.file_count; ++i) {
+        size_t list = cal.files[i].collection;
+        if (list >= cal.collection_count || !cal.collections[list].tasks || (only >= 0 && list != (size_t)only))
+            continue;
+        const DeskIcalComponent *root = &cal.files[i].root;
+        for (size_t k = 0; k < root->child_count; ++k) {
+            const DeskIcalComponent *c = &root->children[k];
+            if (strcasecmp(c->name, "VTODO") != 0 || task_done(c))
+                continue;
+            struct listed *grown = realloc(all, (n + 1) * sizeof *all);
+            if (!grown)
+                break;
+            all = grown;
+            const char *o = text_of(c, "X-DESK-ORDER");
+            all[n++] = (struct listed){c, rank[list % 256] * 4096 + list, o ? atol(o) : 1000000};
+        }
+    }
+    qsort(all, n, sizeof *all, by_listed);
+    size_t shown_list = SIZE_MAX;
+    for (size_t i = 0; i < n; ++i) {
+        size_t list = all[i].list % 4096;
+        if (all[i].list != shown_list) {
+            const struct collection *col = &cal.collections[list];
+            printf("%s%s\n", i ? "\n" : "", col->name ? col->name : col->id);
+            shown_list = all[i].list;
+        }
+        const DeskIcalComponent *c = all[i].c;
+        const char *uid = text_of(c, "UID");
+        char *summary = text_of(c, "SUMMARY") ? desk_ical_unescape(text_of(c, "SUMMARY")) : NULL;
+        printf("  %-8.8s  %s", uid ? uid : "?", summary && summary[0] ? summary : "(No title)");
+        free(summary);
+        int64_t due;
+        bool date = false;
+        if (prop_epoch(c, "DUE", &due, &date)) {
+            char words[40];
+            when_words(due, date, words, sizeof words);
+            printf("  · %s%s", words, due < (int64_t)time(NULL) && (!date || due + 86400 <= (int64_t)time(NULL)) ? " (late)" : "");
+        }
+        if (desk_ical_get(c, "RRULE"))
+            printf("  ↻");
+        const char *priority = text_of(c, "PRIORITY");
+        int p = priority ? atoi(priority) : 0;
+        if (p)
+            printf("  %s", p <= 4 ? "!!!" : p == 5 ? "!!" : "!");
+        const char *categories = text_of(c, "CATEGORIES");
+        if (categories) {
+            char *tags = desk_ical_unescape(categories);
+            for (char *tag = tags ? strtok(tags, ",") : NULL; tag; tag = strtok(NULL, ","))
+                printf("  #%s", tag);
+            free(tags);
+        }
+        printf("\n");
+    }
+    if (!n)
+        printf("Nothing to do\n");
+    free(all);
+    return 0;
+}
+
+static int todo_done(int argc, char **argv)
+{
+    if (argc < 1 || !argv[0][0]) {
+        fprintf(stderr, "Usage: callia todo done ID\n");
+        return 2;
+    }
+    size_t length = strlen(argv[0]);
+    struct item_file *found = NULL;
+    DeskIcalComponent *task = NULL;
+    int matches = 0;
+    for (size_t i = 0; i < cal.file_count; ++i) {
+        DeskIcalComponent *root = &cal.files[i].root;
+        for (size_t k = 0; k < root->child_count; ++k) {
+            DeskIcalComponent *c = &root->children[k];
+            const char *uid = text_of(c, "UID");
+            int64_t t;
+            if (strcasecmp(c->name, "VTODO") == 0 && uid && strncmp(uid, argv[0], length) == 0 && !override_of(c, &t)) {
+                if (!found || task != c)
+                    ++matches;
+                found = &cal.files[i];
+                task = c;
+            }
+        }
+    }
+    if (matches != 1) {
+        fprintf(stderr, matches ? "callia todo: %s is more than one task: give more of its ID\n"
+                                : "callia todo: no task %s (see callia todo list)\n", argv[0]);
+        return 1;
+    }
+    mark_done(task, true);
+    stamp(task, "DTSTAMP");
+    stamp(task, "LAST-MODIFIED");
+    char error[512];
+    if (!write_file(found->path, &found->root, error, sizeof error)) {
+        fprintf(stderr, "callia todo: %s\n", error);
+        return 1;
+    }
+    char *summary = text_of(task, "SUMMARY") ? desk_ical_unescape(text_of(task, "SUMMARY")) : NULL;
+    int64_t due;
+    bool date = false;
+    if (!task_done(task) && prop_epoch(task, "DUE", &due, &date)) {
+        char words[40];
+        when_words(due, date, words, sizeof words);
+        printf("Done “%s”; next %s\n", summary ? summary : "", words);
+    } else {
+        printf("Done “%s”\n", summary ? summary : "");
+    }
+    free(summary);
+    return 0;
+}
+
+int calendar_command(int argc, char **argv)
+{
+    ensure();
+    if (argc >= 1 && strcmp(argv[0], "add") == 0)
+        return todo_add(argc - 1, argv + 1);
+    if (argc >= 1 && (strcmp(argv[0], "list") == 0 || strcmp(argv[0], "ls") == 0))
+        return todo_list(argc - 1, argv + 1);
+    if (argc >= 1 && strcmp(argv[0], "done") == 0)
+        return todo_done(argc - 1, argv + 1);
+    fprintf(stderr, "Usage: callia todo add [-l LIST] TEXT... | list [LIST] | done ID\n");
+    return 2;
 }

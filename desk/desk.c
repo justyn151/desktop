@@ -5649,7 +5649,61 @@ bool desk_task_parse(const char *text, int64_t now, DeskTaskText *out)
         size_t took = 0;
         int kind = DESK_TASK_WHEN;
         int wd, mo, md, tm;
-        if (w[0] == '#' && w[1]) {
+        static const char *const codes[] = {"SU", "MO", "TU", "WE", "TH", "FR", "SA"};
+        static const char *const every_unit[][2] = {{"day", "DAILY"},   {"days", "DAILY"},   {"week", "WEEKLY"},
+                                                    {"weeks", "WEEKLY"}, {"month", "MONTHLY"}, {"months", "MONTHLY"},
+                                                    {"year", "YEARLY"},  {"years", "YEARLY"}};
+        static const char *const adverbs[][2] = {{"daily", "DAILY"}, {"weekly", "WEEKLY"}, {"monthly", "MONTHLY"},
+                                                 {"yearly", "YEARLY"}, {"annually", "YEARLY"}};
+        const char *freq = NULL;
+        for (size_t k = 0; k < sizeof adverbs / sizeof *adverbs && !freq; ++k)
+            if (strcmp(w, adverbs[k][0]) == 0)
+                freq = adverbs[k][1];
+        if (freq) {
+            snprintf(out->rrule, sizeof out->rrule, "FREQ=%s", freq);
+            took = 1, kind = DESK_TASK_REPEAT;
+        } else if (strcmp(w, "every") == 0 && next[0]) {
+            long n = 1;
+            const char *unit = next;
+            size_t words = 2;
+            if (strcmp(next, "other") == 0)
+                n = 2, unit = third, words = 3;
+            else if (isdigit((unsigned char)next[0]))
+                n = strtol(next, NULL, 10), unit = third, words = 3;
+            /* Any weekday after "every", sat and sun too. */
+            static const char *const days[] = {"sun", "mon", "tue", "wed", "thu", "fri", "sat"};
+            int day_of = task_weekday(unit);
+            for (int k = 0; k < 7 && day_of < 0; ++k)
+                if (strcmp(unit, days[k]) == 0)
+                    day_of = k;
+            for (size_t k = 0; k < sizeof every_unit / sizeof *every_unit && !freq; ++k)
+                if (strcmp(unit, every_unit[k][0]) == 0)
+                    freq = every_unit[k][1];
+            if (n >= 1 && n < 1000 && freq) {
+                if (n > 1)
+                    snprintf(out->rrule, sizeof out->rrule, "FREQ=%s;INTERVAL=%ld", freq, n);
+                else
+                    snprintf(out->rrule, sizeof out->rrule, "FREQ=%s", freq);
+                took = words, kind = DESK_TASK_REPEAT;
+            } else if (words == 2 && (strcmp(unit, "weekday") == 0 || strcmp(unit, "weekdays") == 0)) {
+                snprintf(out->rrule, sizeof out->rrule, "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR");
+                took = 2, kind = DESK_TASK_REPEAT;
+                if (day < 0) {
+                    int ahead = today.tm_wday == 6 ? 2 : today.tm_wday == 0 ? 1 : 0;
+                    day = task_day(today.tm_year + 1900, today.tm_mon + 1, today.tm_mday + ahead);
+                }
+            } else if (day_of >= 0) {
+                if (n > 1)
+                    snprintf(out->rrule, sizeof out->rrule, "FREQ=WEEKLY;INTERVAL=%ld;BYDAY=%s", n, codes[day_of]);
+                else
+                    snprintf(out->rrule, sizeof out->rrule, "FREQ=WEEKLY;BYDAY=%s", codes[day_of]);
+                took = words, kind = DESK_TASK_REPEAT;
+                if (day < 0) {
+                    int ahead = (day_of - today.tm_wday + 7) % 7;
+                    day = task_day(today.tm_year + 1900, today.tm_mon + 1, today.tm_mday + ahead);
+                }
+            }
+        } else if (w[0] == '#' && w[1]) {
             char **grown = realloc(out->tags, (out->tag_count + 1) * sizeof *grown);
             char *tag = grown ? strndup(text + t->start + 1, t->end - t->start - 1) : NULL;
             if (grown)
@@ -5755,6 +5809,8 @@ bool desk_task_parse(const char *text, int64_t now, DeskTaskText *out)
         task_span(out, t->start, tokens[i + took - 1].end, kind);
         i += took - 1;
     }
+    if (out->rrule[0] && day < 0 && minutes < 0 && moment < 0) /* Repeating from today. */
+        day = task_day(today.tm_year + 1900, today.tm_mon + 1, today.tm_mday);
     if (moment >= 0) {
         out->due = moment;
         out->has_date = out->has_time = true;

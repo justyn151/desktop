@@ -829,11 +829,13 @@ size_t desk_ical_expand(const DeskIcalComponent *item, int64_t from, int64_t to,
    the weekend, in N days, weeks, months, hours or minutes, 15 dec, dec 15,
    15/12, 15/12/2027, 2027-12-15) and a time (17:00, 5pm, 5:30pm, at 17,
    noon, midnight), its priority (!!! or p1 high, !! or p2 medium, ! or p3
-   low: 1, 5, 9 as PRIORITY has them), its tags (#word). What's left is the
-   title. A time alone is today's, or tomorrow's once it's past; a weekday
+   low: 1, 5, 9 as PRIORITY has them), its tags (#word), how it repeats
+   (daily, weekly, monthly, yearly, every day, every 2 weeks, every other
+   month, every weekday, every mon: an RRULE; with no date it's due at the
+   first, today or that weekday). What's left is the title. A time alone is today's, or tomorrow's once it's past; a weekday
    is the next one, today included; "next" one is in the week after this
    (Monday to Sunday). Local time. */
-enum { DESK_TASK_WHEN = 1, DESK_TASK_PRIORITY, DESK_TASK_TAG };
+enum { DESK_TASK_WHEN = 1, DESK_TASK_PRIORITY, DESK_TASK_TAG, DESK_TASK_REPEAT };
 typedef struct {
     size_t start, end; /* Bytes of the text it took. */
     int kind;
@@ -843,6 +845,7 @@ typedef struct {
     bool has_date, has_time;
     int64_t due; /* Its moment; with no time, the day's midnight. */
     int priority; /* 0 for none. */
+    char rrule[64]; /* "" for none. */
     char **tags;
     size_t tag_count;
     DeskTaskSpan spans[32];

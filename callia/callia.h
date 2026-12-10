@@ -878,6 +878,7 @@ double calendar_deadline(void);
 void calendar_dispatch(bool readable, double now);
 void calendar_stop(void);
 void calendar_lua(struct lua_State *L);
+int calendar_command(int argc, char **argv); /* callia todo ... */
 
 /* video.c: videos played as images, and their poster frames. */
 struct video;

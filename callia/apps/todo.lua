@@ -41,6 +41,7 @@ local naming_list = state(false)
 local list_draft = state("")
 local drag = state(nil) -- { uid, from, dy, target, list }
 local toasts = ui.toasts()
+local tick -- Ticking a task (below).
 
 local smart = {
   { "@today", "Today", "today" },
@@ -216,7 +217,7 @@ local function add()
   if not due and list.id == "@today" then due, all_day = midnight(), true end
   calendar.save { kind = "task", collection = collection, summary = p.title ~= "" and p.title or text,
                   due = due or false, all_day = all_day or false, priority = p.priority or false,
-                  categories = p.tags, order = next_order(collection) }
+                  categories = p.tags, rrule = p.rrule or false, order = next_order(collection) }
   draft.value = ""
   callia.focus("add:input")
 end
@@ -231,7 +232,8 @@ end
 local function snapshot(t)
   return { uid = t.uid, kind = "task", collection = t.collection, summary = t.summary or "", notes = t.notes or false,
            done = t.done or false, order = t.order, due = t.due or false, all_day = t.all_day or false,
-           priority = t.priority or false, categories = t.categories, parent = t.parent or false }
+           priority = t.priority or false, categories = t.categories, parent = t.parent or false,
+           rrule = t.rrule or false }
 end
 
 -- A task goes with its subtasks.
@@ -315,6 +317,27 @@ local function overdue(t)
   return t.due < os.time()
 end
 
+-- A rule in words: "Every day", "Every 2 weeks on Mon, Fri", "Every weekday".
+local function repeat_words(rule)
+  if not rule or rule == "" then return nil end
+  local parts = {}
+  for k, v in rule:gmatch("(%u+)=([^;]+)") do parts[k] = v end
+  local units = { DAILY = "day", WEEKLY = "week", MONTHLY = "month", YEARLY = "year" }
+  local unit = units[parts.FREQ]
+  if not unit then return "Repeats" end
+  local n = tonumber(parts.INTERVAL or "1") or 1
+  if parts.BYDAY == "MO,TU,WE,TH,FR" and n == 1 then return "Every weekday" end
+  local words = n == 1 and ("Every " .. unit) or ("Every " .. n .. " " .. unit .. "s")
+  if parts.BYDAY then
+    local names = { MO = "Mon", TU = "Tue", WE = "Wed", TH = "Thu", FR = "Fri", SA = "Sat", SU = "Sun" }
+    local days = {}
+    for d in parts.BYDAY:gmatch("[^,]+") do days[#days + 1] = names[d:sub(-2)] or d end
+    words = words .. " on " .. table.concat(days, ", ")
+  end
+  if parts.COUNT then words = words .. ", " .. parts.COUNT .. " more" end
+  return words
+end
+
 local priorities = { { 0, "None" }, { 9, "Low" }, { 5, "Medium" }, { 1, "High" } }
 local function priority_level(p) -- 0 none, 1 low, 2 medium, 3 high.
   if not p or p == 0 then return 0 end
@@ -390,6 +413,22 @@ local function shift_of(i)
   return 0
 end
 
+-- Ticking a task; a repeating one moves on to its next due date and stays
+-- open, which a card says, with Undo.
+tick = function(t, on)
+  if not (on and t.rrule) then calendar.done(t.uid, on) return end
+  local text, path = calendar.raw(t.uid)
+  calendar.done(t.uid, true)
+  local after = find(t.uid)
+  if after and not after.done then
+    local next_time = (when_text(after) or ""):gsub("^Today", "today"):gsub("^Tomorrow", "tomorrow")
+    toasts.show("“" .. (t.summary or "Task") .. "” next " .. next_time,
+                { icon = "event_repeat", action = "Undo", on_action = function()
+                  if text then calendar.write_raw(path, text) end
+                end })
+  end
+end
+
 -- The line under a title: when, tags, subtasks, notes.
 local function meta(t, list)
   local parts = { gap = 10, align = "center" }
@@ -398,7 +437,8 @@ local function meta(t, list)
     local late = overdue(t)
     parts[#parts + 1] = Row { gap = 3, align = "center",
       Icon { t.all_day and "event" or "schedule", size = 13, color = late and style.danger or style.on_variant },
-      ui.text(w, { size = 12, color = late and style.danger or style.on_variant, weight = late and "semibold" or nil }) }
+      ui.text(w, { size = 12, color = late and style.danger or style.on_variant, weight = late and "semibold" or nil }),
+      t.rrule and Icon { "repeat", size = 13, color = style.on_variant } or false }
   end
   for _, tag in ipairs(t.categories or {}) do
     parts[#parts + 1] = ui.text("#" .. tag, { size = 12, color = style.primary })
@@ -470,7 +510,7 @@ local function task_row(r, i, width, list, rows)
       end,
       Icon { "drag_indicator", size = 18, color = callia.alpha(style.on_variant, 0.6) },
     } or Box { width = 24 },
-    ui.checkbox { id = "check:" .. t.uid, checked = t.done, on_change = function(on) calendar.done(t.uid, on) end },
+    ui.checkbox { id = "check:" .. t.uid, checked = t.done, on_change = function(on) tick(t, on) end },
     Column { grow = 1, gap = 2, justify = "center",
       title,
       meta(t, list),
@@ -607,6 +647,17 @@ local function pane()
                   if p.due then calendar.save { uid = t.uid, due = p.due, all_day = p.all_day } end
                 end, "event", t.due and function() calendar.save { uid = t.uid, due = false } end or nil),
           Row { gap = 6, due_chips }),
+        section("Repeat",
+          field("repeat:" .. t.uid .. ":" .. tostring(t.rrule), repeat_words(t.rrule) or "",
+                "every day, every 2 weeks, every mon…", function(text)
+                  if trim(text) == "" then calendar.save { uid = t.uid, rrule = false } return end
+                  local p = calendar.parse(text)
+                  if p.rrule then
+                    local f = { uid = t.uid, rrule = p.rrule }
+                    if not t.due then f.due, f.all_day = p.due or midnight(), p.due and p.all_day or true end
+                    calendar.save(f)
+                  end
+                end, "repeat", t.rrule and function() calendar.save { uid = t.uid, rrule = false } end or nil)),
         section("Priority",
           ui.segmented { id = "priority", value = level_value, small = true,
                          options = priorities,
@@ -641,7 +692,7 @@ local function pane()
         section("List", Column { gap = 6, align = "start", moves }) } },
     Row { gap = 8, padding = { 12, 8, 0, 4 },
       ui.button { t.done and "Not done" or "Done", kind = "tonal", icon = t.done and "undo" or "check",
-                  id = "pane:done", on_click = function() calendar.done(t.uid, not t.done) end },
+                  id = "pane:done", on_click = function() tick(t, not t.done) end },
       ui.button { "Delete", kind = "danger", icon = "delete", id = "pane:delete", on_click = function() delete(t.uid) end } },
   }
 end
@@ -659,6 +710,12 @@ local function preview()
       background = style.secondary_container,
       Icon { p.all_day and "event" or "schedule", size = 14, color = style.on_secondary_container },
       ui.text(when_text { due = p.due, all_day = p.all_day }, { size = 12, color = style.on_secondary_container, weight = "medium" }) }
+  end
+  if p.rrule then
+    chips[#chips + 1] = Row { gap = 4, align = "center", padding = { 0, 10 }, height = 26, radius = 13,
+      background = style.secondary_container,
+      Icon { "repeat", size = 14, color = style.on_secondary_container },
+      ui.text(repeat_words(p.rrule), { size = 12, color = style.on_secondary_container, weight = "medium" }) }
   end
   if p.priority then
     local level = priority_level(p.priority)

@@ -77,7 +77,7 @@ callia --defaults [COMPONENT [--print]] [-d DIRECTORY]
 
 `callia` loads every `*.lua` in `~/.config/callia/` (or `DIRECTORY`) in name
 order and draws each on its layer surfaces. The shipped components
-([shell/](shell/): `bar.lua`, `bluetooth.lua`, `cheatsheet.lua`, `clipboard.lua`, `calendar.lua`, `dashboard.lua`, `island.lua`, `history.lua`, `launcher.lua`,
+([shell/](shell/): `bar.lua`, `bluetooth.lua`, `cheatsheet.lua`, `clipboard.lua`, `calendar.lua`, `dashboard.lua`, `island.lua`, `history.lua`, `todo.lua`, `launcher.lua`,
 `mixer.lua`, `notifications.lua`, `osd.lua`, `polkit.lua`, `snackbar.lua`, `switcher.lua`, `wallpaper.lua`, `wallpapers.lua`, `wifi.lua`) are written there
 the first time a callia that has them starts. The directory's `.shipped`
 lists them with a hash of what was written: a new callia adds the components
@@ -457,7 +457,23 @@ Undo). A click selects a task: its title turns into a field in place
 (Return keeps it), and a pane beside the list has its due date (typed in
 words, or Today, Tomorrow, Next week; × clears it), priority, tags,
 subtasks (`RELATED-TO`, one level, shown under their task), notes, its list
-as chips, Done and Delete (with Undo; its subtasks go with it). Its handle drags it: up and down to
+as chips, Done and Delete (with Undo; its subtasks go with it). A task
+repeats when typed so (`water plants every 3 days`, `bins every mon`,
+`stand-up every weekday 9:30`, daily, weekly, monthly, every other week),
+or set in the pane's Repeat field (the same words); ticking it moves it to
+its next due date and keeps it open (a card says when, with Undo), a
+`COUNT` one less, the last one done.
+
+**Quick add** ([shell/todo.lua](shell/todo.lua)): `callia msg todo add`
+(livia's Super+Shift+T), or `callia msg todo add LIST`, opens a field over
+everything. The same plain words, what it took shown under it; Tab picks
+the list, Return adds and closes, Escape closes.
+
+**From scripts**: `callia todo add [-l LIST] TEXT...` adds a task the same
+way (to the first task list, or LIST by its name or folder), `callia todo
+list [LIST]` prints the open ones with the start of each one's ID, and
+`callia todo done ID` ticks one (a repeating one moves on). They write the
+files themselves; a running todo or cal shows the change at once. Its handle drags it: up and down to
 order the list (`X-DESK-ORDER`), onto another list in the sidebar to move
 it there. A task with a due date shows on the calendar too.
 
