@@ -36,7 +36,7 @@ local icons = {
   bell = "notifications", bell_off = "notifications_off", bell_check = "notifications_active", close = "close",
   clear = "clear_all", info = "info", warning = "warning", error = "error",
   mail = "mail", download = "download", battery = "battery_full", wifi = "wifi",
-  bluetooth = "bluetooth", music = "music_note", camera = "photo_camera", calendar = "calendar_today",
+  bluetooth = "bluetooth", music = "music_note", camera = "photo_camera", calendar = "calendar_today", task = "task_alt",
   update = "update", chat = "chat", check = "check",
 }
 
@@ -45,7 +45,7 @@ local glyphs = {
   { "^mail", icons.mail }, { "download", icons.download }, { "^battery", icons.battery },
   { "^network", icons.wifi }, { "wifi", icons.wifi }, { "bluetooth", icons.bluetooth },
   { "^audio", icons.music }, { "^media", icons.music }, { "camera", icons.camera },
-  { "calendar", icons.calendar }, { "appointment", icons.calendar }, { "update", icons.update },
+  { "calendar", icons.calendar }, { "appointment", icons.calendar }, { "^task", icons.task }, { "update", icons.update },
   { "^im%-", icons.chat }, { "emblem%-ok", icons.check },
 }
 

@@ -81,6 +81,10 @@ struct note {
     uint64_t seq;     /* Shown order; the highest is the newest. */
     bool timed;
     double deadline, remaining; /* Monotonic seconds; remaining while held. */
+    /* Posted from inside callia (notifications_post): its actions come
+       here with its tag, not over the bus. */
+    void (*on_action)(const char *key, const char *tag);
+    char *tag;
 };
 
 static struct {
@@ -168,6 +172,7 @@ static void note_free(struct note *note)
     free(note->icon);
     free(note->desktop);
     free(note->category);
+    free(note->tag);
     for (int i = 0; i < note->action_count; ++i) {
         free(note->actions[i].key);
         free(note->actions[i].label);
@@ -727,6 +732,66 @@ static void free_strv(char **strv)
 
 /* D-Bus methods */
 
+/* A new note shown (or kept in the history under do not disturb), or in
+   place of the one it replaces; its ID, 0 when out of memory (it's freed). */
+static uint32_t note_place(struct note *note, uint32_t replaces)
+{
+    struct note *old = replaces ? note_find(replaces) : NULL;
+    struct note *kept = replaces && !old ? history_find(replaces) : NULL;
+    uint32_t reuse = 0;
+    if (kept && !kept->closed_sent) {
+        /* Replacing one in history brings it back under its own ID. */
+        reuse = kept->id;
+        kept->closed_sent = true; /* No signal: it lives on as the new one. */
+        history_remove(kept, CLOSE_DISMISSED);
+    }
+    if (!old && n.dnd && note->urgency != URGENCY_CRITICAL) {
+        note->id = reuse ? reuse : next_id();
+        uint32_t id = note->id;
+        history_add(note, true);
+        changed();
+        return id;
+    }
+    if (old) {
+        /* Replaced in place: same ID, same place. */
+        note->id = old->id;
+        note->shown = old->shown;
+        note->seq = old->seq;
+        for (size_t i = 0; i < n.count; ++i)
+            if (n.notes[i] == old)
+                n.notes[i] = note;
+        note_free(old);
+        if (note->shown) {
+            note_start_timer(note);
+            if (n.held)
+                note->remaining = note_timeout(note);
+        }
+    } else {
+        struct note **notes = grow(n.notes, &n.capacity, n.count + 1, sizeof *notes);
+        if (!notes) {
+            note_free(note);
+            return 0;
+        }
+        n.notes = notes;
+        note->id = reuse ? reuse : next_id();
+        n.notes[n.count++] = note;
+        promote();
+        /* A flood is bounded: the oldest waiting ones go to history. */
+        size_t waiting = n.count - shown_count();
+        for (size_t i = 0; waiting > MAX_WAITING && i < n.count;) {
+            if (!n.notes[i]->shown && n.notes[i] != note) {
+                note_close(n.notes[i], CLOSE_UNDEFINED);
+                --waiting;
+            } else {
+                ++i;
+            }
+        }
+    }
+    uint32_t id = note->id;
+    changed();
+    return id;
+}
+
 static int method_notify(sd_bus_message *m, void *data, sd_bus_error *error)
 {
     (void)data, (void)error;
@@ -763,60 +828,26 @@ static int method_notify(sd_bus_message *m, void *data, sd_bus_error *error)
         return r;
     }
 
-    struct note *old = replaces ? note_find(replaces) : NULL;
-    struct note *kept = replaces && !old ? history_find(replaces) : NULL;
-    uint32_t reuse = 0;
-    if (kept && !kept->closed_sent) {
-        /* Replacing one in history brings it back under its own ID. */
-        reuse = kept->id;
-        kept->closed_sent = true; /* No signal: it lives on as the new one. */
-        history_remove(kept, CLOSE_DISMISSED);
-    }
-    if (!old && n.dnd && note->urgency != URGENCY_CRITICAL) {
-        note->id = reuse ? reuse : next_id();
-        uint32_t id = note->id;
-        history_add(note, true);
-        changed();
-        return sd_bus_reply_method_return(m, "u", id);
-    }
-    if (old) {
-        /* Replaced in place: same ID, same place. */
-        note->id = old->id;
-        note->shown = old->shown;
-        note->seq = old->seq;
-        for (size_t i = 0; i < n.count; ++i)
-            if (n.notes[i] == old)
-                n.notes[i] = note;
-        note_free(old);
-        if (note->shown) {
-            note_start_timer(note);
-            if (n.held)
-                note->remaining = note_timeout(note);
-        }
-    } else {
-        struct note **notes = grow(n.notes, &n.capacity, n.count + 1, sizeof *notes);
-        if (!notes) {
-            note_free(note);
-            return -ENOMEM;
-        }
-        n.notes = notes;
-        note->id = reuse ? reuse : next_id();
-        n.notes[n.count++] = note;
-        promote();
-        /* A flood is bounded: the oldest waiting ones go to history. */
-        size_t waiting = n.count - shown_count();
-        for (size_t i = 0; waiting > MAX_WAITING && i < n.count;) {
-            if (!n.notes[i]->shown && n.notes[i] != note) {
-                note_close(n.notes[i], CLOSE_UNDEFINED);
-                --waiting;
-            } else {
-                ++i;
-            }
-        }
-    }
-    uint32_t id = note->id;
-    changed();
+    uint32_t id = note_place(note, replaces);
+    if (!id)
+        return -ENOMEM;
     return sd_bus_reply_method_return(m, "u", id);
+}
+
+uint32_t notifications_post(const char *app, const char *icon, const char *summary, const char *body,
+                            const char *const *actions, bool critical, const char *tag,
+                            void (*on_action)(const char *key, const char *tag))
+{
+    struct hints hints = {.urgency = critical ? URGENCY_CRITICAL : URGENCY_NORMAL};
+    struct note *note = calloc(1, sizeof *note);
+    if (!note || !note_fill(note, app, icon, summary, body, (char **)actions, &hints, 0)) {
+        if (note)
+            note_free(note);
+        return 0;
+    }
+    note->on_action = on_action;
+    note->tag = tag ? strdup(tag) : NULL;
+    return note_place(note, 0);
 }
 
 static int method_close(sd_bus_message *m, void *data, sd_bus_error *error)
@@ -1220,7 +1251,10 @@ static int notifications_invoke(lua_State *L)
         known |= strcmp(target->actions[i].key, key) == 0;
     if (!known)
         return luaL_error(L, "notification %d has no action %s", (int)id, key);
-    if (n.bus)
+    /* An internal one's callback runs last: it may post another card. */
+    void (*on_action)(const char *, const char *) = target->on_action;
+    char *action = on_action ? strdup(key) : NULL, *tag = on_action && target->tag ? strdup(target->tag) : NULL;
+    if (!on_action && n.bus)
         sd_bus_emit_signal(n.bus, PATH, NAME, "ActionInvoked", "us", id, key);
     if (note && !note->resident) {
         note_close(note, CLOSE_INVOKED);
@@ -1229,6 +1263,10 @@ static int notifications_invoke(lua_State *L)
         history_remove(kept, CLOSE_INVOKED);
     }
     changed();
+    if (on_action && action)
+        on_action(action, tag);
+    free(action);
+    free(tag);
     return 0;
 }
 

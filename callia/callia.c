@@ -3912,6 +3912,7 @@ static int run(const char *directory, const char *app)
     if (!callia_app && !callia_greeter) { /* One notification server and one wallpaper: the shell's. */
         notifications_start();
         wallpaper_start();
+        calendar_reminders();
     } else if (callia_app) {
         wallpaper_watch();
     }

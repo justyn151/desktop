@@ -741,6 +741,12 @@ void notifications_pollfd(struct pollfd *fd);
 double notifications_deadline(void);
 void notifications_dispatch(double now);
 void notifications_lua(struct lua_State *L);
+/* A card from inside callia (reminders): actions are key, label pairs,
+   NULL ended ("default" for a click); they come to on_action with tag.
+   It stays until it's dismissed or acted on. */
+uint32_t notifications_post(const char *app, const char *icon, const char *summary, const char *body,
+                            const char *const *actions, bool critical, const char *tag,
+                            void (*on_action)(const char *key, const char *tag));
 
 /* media.c: MPRIS players on the session bus, as `media`. */
 void media_pollfd(struct pollfd *fd);
@@ -879,6 +885,9 @@ void calendar_dispatch(bool readable, double now);
 void calendar_stop(void);
 void calendar_lua(struct lua_State *L);
 int calendar_command(int argc, char **argv); /* callia todo ... */
+void calendar_reminders(void); /* The shell's: it sends the reminders. */
+/* callia itself started again, detached (argv[0] is its name); an errno. */
+int apps_spawn_self(char *const argv[]);
 
 /* video.c: videos played as images, and their poster frames. */
 struct video;

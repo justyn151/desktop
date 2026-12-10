@@ -25,6 +25,7 @@
 -- Keys: Ctrl+N adds, Escape lets go of the task, Ctrl+Q quits.
 
 local ui = require "ui"
+local reminders = require "reminders"
 
 local ROW = 56 -- A task's row; its pitch is ROW + GAP.
 local GAP = 2
@@ -438,7 +439,8 @@ local function meta(t, list)
     parts[#parts + 1] = Row { gap = 3, align = "center",
       Icon { t.all_day and "event" or "schedule", size = 13, color = late and style.danger or style.on_variant },
       ui.text(w, { size = 12, color = late and style.danger or style.on_variant, weight = late and "semibold" or nil }),
-      t.rrule and Icon { "repeat", size = 13, color = style.on_variant } or false }
+      t.rrule and Icon { "repeat", size = 13, color = style.on_variant } or false,
+      t.alarms and #t.alarms > 0 and Icon { "notifications", size = 13, color = style.on_variant } or false }
   end
   for _, tag in ipairs(t.categories or {}) do
     parts[#parts + 1] = ui.text("#" .. tag, { size = 12, color = style.primary })
@@ -575,6 +577,11 @@ local function sidebar()
   }
 end
 
+-- A list's own reminder, for tasks with none (minutes before), or nil.
+local function list_alarm(id)
+  for _, c in ipairs(calendar.collections) do if c.id == id then return c.alarm end end
+end
+
 local function section(title, ...)
   return Column { gap = 6, align = "stretch",
     ui.text(title, { size = 12, weight = "semibold", color = style.on_variant }), ... }
@@ -658,6 +665,11 @@ local function pane()
                     calendar.save(f)
                   end
                 end, "repeat", t.rrule and function() calendar.save { uid = t.uid, rrule = false } end or nil)),
+        section("Reminder",
+          t.due and reminders.editor { id = "remind:" .. t.uid, alarms = t.alarms, all_day = t.all_day,
+                                       default = list_alarm(t.collection),
+                                       on_change = function(list) calendar.save { uid = t.uid, alarms = list } end }
+          or ui.text("A task with a due date can have one.", { size = 13, color = style.on_variant })),
         section("Priority",
           ui.segmented { id = "priority", value = level_value, small = true,
                          options = priorities,

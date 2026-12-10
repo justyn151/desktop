@@ -913,9 +913,10 @@ function apps.app(desktop) end
 ---@field order? integer
 ---@field categories string[]
 ---@field parent? string A subtask's task (RELATED-TO)
+---@field alarms integer[] Reminders, minutes before the start (a task's due); saving replaces them
 
 ---@class callia.Calendar
----@field collections { id: string, name: string, color: string, events: boolean, tasks: boolean }[]
+---@field collections { id: string, name: string, color: string, events: boolean, tasks: boolean, alarm?: integer }[]
 calendar = {}
 ---@param from integer
 ---@param to integer
@@ -942,7 +943,7 @@ function calendar.done(uid, done) end
 ---@param uid string
 ---@return boolean
 function calendar.delete(uid) end
----@param t { id: string, name?: string, color?: string, holds?: "events"|"tasks"|"both" }
+---@param t { id: string, name?: string, color?: string, holds?: "events"|"tasks"|"both", alarm?: integer|false }
 function calendar.collection(t) end
 --- One occurrence of a repeating item gone (an EXDATE), and its override if any.
 ---@param uid string

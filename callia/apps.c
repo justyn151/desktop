@@ -1583,6 +1583,11 @@ static int spawn_command(const char *path, char *const argv[], const char *direc
     return got == (ssize_t)sizeof error ? error : 0;
 }
 
+int apps_spawn_self(char *const argv[])
+{
+    return spawn_command("/proc/self/exe", argv, NULL);
+}
+
 static void launch(struct launcher *run, const char *path, char *const argv[],
                    const char *directory)
 {

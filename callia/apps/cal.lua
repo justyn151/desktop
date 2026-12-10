@@ -19,11 +19,14 @@
 --   an event           a click opens it in a sheet, to change its title,
 --                      place, notes or calendar, or delete it (Delete too);
 --                      Ctrl+Z undoes the last change
+--   reminders          chosen in the sheet (lib/reminders.lua); the shell
+--                      sends them as cards, with Snooze and Open
 --
 -- callia.conf's [calendar]: week_start (monday or sunday), clock (24 or 12).
 
 local ui = require "ui"
 local conf = require "conf"
+local reminders = require "reminders"
 local ticks = clock -- callia's clock, before clock() below names a time.
 
 local sunday_first = conf.get("calendar", "week_start", "monday") == "sunday"
@@ -295,6 +298,11 @@ local function new_event(start, finish, all_day)
   callia.focus("draft:title")
 end
 
+-- A collection's own reminder, for items with none (minutes before), or nil.
+local function collection_alarm(id)
+  for _, c in ipairs(calendar.collections) do if c.id == id then return c.alarm end end
+end
+
 local function commit_draft()
   local d = draft.value
   if not d then return end
@@ -303,7 +311,7 @@ local function commit_draft()
   local uid = calendar.save { kind = "event", summary = summary ~= "" and summary or "New event", start = d.start,
                               finish = d.finish, all_day = d.all_day, collection = d.collection, rrule = d.rrule or false,
                               location = d.location ~= "" and d.location or false,
-                              notes = d.notes ~= "" and d.notes or false }
+                              notes = d.notes ~= "" and d.notes or false, alarms = d.alarms }
   remember("New event", function() calendar.delete(uid) end)
 end
 
@@ -1077,6 +1085,8 @@ local function draft_sheet(d)
     Scroll { grow = 1, height = 0, gap = 12, fade = style.edge_fade,
       Column { gap = 12, align = "stretch",
         repeat_editor("draft", d.start, d.rrule, d.all_day, function(rule) set("rrule", rule) end),
+        reminders.editor { id = "draft", alarms = d.alarms, all_day = d.all_day,
+                           default = collection_alarm(d.collection), on_change = function(list) set("alarms", list) end },
         field("draft:where", d.location, "Place", nil, function(text) set("location", text) end),
         field("draft:notes", d.notes, "Notes", nil, function(text) set("notes", text) end),
         label("Calendar"),
@@ -1105,6 +1115,9 @@ local function event_sheet(i)
         repeat_editor("edit:" .. uid, m.start or i.start, m.rrule, m.all_day, function(rule)
           if rule ~= (m.rrule or false) then edit("Repeat", { uid = uid, rrule = rule }) end
         end),
+        reminders.editor { id = "edit:" .. uid, alarms = m.alarms, all_day = m.all_day,
+                           default = collection_alarm(m.collection),
+                           on_change = function(list) edit("Reminder", { uid = uid, alarms = list }) end },
         field("edit:where:" .. uid .. ":" .. i.instance, i.location, "Place", function(text)
           text_change("location", "Place", text ~= "" and text or false)
         end),

@@ -59,6 +59,7 @@ struct collection {
     char *name;
     char *color;
     bool events, tasks;
+    int alarm; /* Minutes before, for items with no alarm of their own; -1 none. */
 };
 
 struct item_file {
@@ -112,6 +113,10 @@ static void conf_line(void *data, const char *section, const char *key, const ch
     } else if ((strcmp(key, "color") == 0 || strcmp(key, "colour") == 0) && value[0]) {
         free(c->color);
         c->color = strdup(value);
+    } else if (strcmp(key, "alarm") == 0) {
+        char *end;
+        long minutes = strtol(value, &end, 10);
+        c->alarm = value[0] && end != value && minutes >= 0 && minutes < 100000 ? (int)minutes : -1;
     } else if (strcmp(key, "holds") == 0) {
         c->events = strstr(value, "event") || strcmp(value, "both") == 0;
         c->tasks = strstr(value, "task") || strcmp(value, "both") == 0;
@@ -235,7 +240,7 @@ static bool rescan(void)
             }
             found = grown;
             struct collection *c = &found[count++];
-            *c = (struct collection){.id = strdup(d->d_name), .path = path, .events = true, .tasks = true};
+            *c = (struct collection){.id = strdup(d->d_name), .path = path, .events = true, .tasks = true, .alarm = -1};
             char *conf = joined(path, "collection.conf");
             if (conf)
                 desk_ini_load(conf, conf_line, c);
@@ -321,10 +326,18 @@ void calendar_pollfd(struct pollfd *fd)
     *fd = (struct pollfd){cal.inotify, POLLIN, 0};
 }
 
+static double remind_deadline(void);
+
 double calendar_deadline(void)
 {
+    double r = remind_deadline();
+    if (r >= 0 && (cal.rescan_at < 0 || r < cal.rescan_at))
+        return r;
     return cal.rescan_at;
 }
+
+static void remind_changed(double now);
+static void remind_due(double now);
 
 void calendar_dispatch(bool readable, double now)
 {
@@ -345,9 +358,12 @@ void calendar_dispatch(bool readable, double now)
     }
     if (cal.rescan_at >= 0 && now >= cal.rescan_at) {
         cal.rescan_at = -1;
-        if (cal.base && rescan())
+        if (cal.base && rescan()) {
             services_changed(WATCH_CALENDAR);
+            remind_changed(now);
+        }
     }
+    remind_due(now);
 }
 
 void calendar_stop(void)
@@ -452,6 +468,23 @@ static void field_text(lua_State *L, const DeskIcalComponent *c, const char *pro
 
 /* The item's fields into the table on top; start and finish its first
    instance's (range sets its own). */
+/* A VALARM shown before its item, by minutes (after it: negative). */
+static bool relative_alarm(const DeskIcalComponent *alarm, int64_t *minutes)
+{
+    if (strcasecmp(alarm->name, "VALARM") != 0 || text_of(alarm, "X-DESK-SNOOZE"))
+        return false;
+    const DeskIcalProperty *trigger = desk_ical_get(alarm, "TRIGGER");
+    if (!trigger)
+        return false;
+    char *value = desk_ical_param(trigger, "VALUE"), *related = desk_ical_param(trigger, "RELATED");
+    bool relative = !(value && strcasecmp(value, "DATE-TIME") == 0) && !(related && strcasecmp(related, "END") == 0);
+    free(value);
+    free(related);
+    if (relative)
+        *minutes = -duration(trigger->value) / 60;
+    return relative;
+}
+
 static void push_item_fields(lua_State *L, const struct item_file *f, const DeskIcalComponent *c)
 {
     bool task = strcasecmp(c->name, "VTODO") == 0;
@@ -564,6 +597,19 @@ static void push_item_fields(lua_State *L, const struct item_file *f, const Desk
             break;
         }
     }
+    /* Its reminders: minutes before the start (a task's due), sooner first;
+       an absolute one or a snooze isn't listed. */
+    lua_newtable(L);
+    int alarms = 0;
+    for (size_t a = 0; a < c->child_count; ++a) {
+        const DeskIcalComponent *alarm = &c->children[a];
+        int64_t minutes;
+        if (relative_alarm(alarm, &minutes)) {
+            lua_pushinteger(L, minutes);
+            lua_rawseti(L, -2, ++alarms);
+        }
+    }
+    lua_setfield(L, -2, "alarms");
 }
 
 struct instance {
@@ -1203,6 +1249,43 @@ static int calendar_save(lua_State *L)
             desk_ical_append(c, "RELATED-TO", NULL, luaL_checkstring(L, -1));
         lua_pop(L, 1);
     }
+    if (field(L, 1, "alarms")) {
+        /* The listed ones go, and these take their place. */
+        size_t kept = 0;
+        for (size_t a = 0; a < c->child_count; ++a) {
+            int64_t minutes;
+            if (relative_alarm(&c->children[a], &minutes)) {
+                desk_ical_free(&c->children[a]);
+                continue;
+            }
+            c->children[kept++] = c->children[a];
+        }
+        c->child_count = kept;
+        int list = lua_gettop(L);
+        lua_Integer count = lua_istable(L, list) ? luaL_len(L, list) : 0;
+        for (lua_Integer i = 1; i <= count && i <= 16; ++i) {
+            lua_rawgeti(L, list, i);
+            lua_Integer minutes = lua_tointeger(L, -1);
+            lua_pop(L, 1);
+            DeskIcalComponent *alarm = desk_ical_add(c, "VALARM");
+            if (!alarm)
+                break;
+            char trigger[48];
+            lua_Integer m = minutes < 0 ? -minutes : minutes;
+            if (m == 0)
+                snprintf(trigger, sizeof trigger, "PT0M");
+            else if (m % 1440 == 0)
+                snprintf(trigger, sizeof trigger, "%sP%lldD", minutes > 0 ? "-" : "", (long long)(m / 1440));
+            else if (m % 60 == 0)
+                snprintf(trigger, sizeof trigger, "%sPT%lldH", minutes > 0 ? "-" : "", (long long)(m / 60));
+            else
+                snprintf(trigger, sizeof trigger, "%sPT%lldM", minutes > 0 ? "-" : "", (long long)m);
+            desk_ical_set(alarm, "ACTION", NULL, "DISPLAY");
+            desk_ical_set(alarm, "DESCRIPTION", NULL, "Reminder");
+            desk_ical_set(alarm, "TRIGGER", NULL, trigger);
+        }
+        lua_pop(L, 1);
+    }
     if (field(L, 1, "categories")) {
         int list = lua_gettop(L);
         lua_Integer count = lua_istable(L, list) ? luaL_len(L, list) : 0;
@@ -1626,7 +1709,7 @@ static int calendar_done(lua_State *L)
     return calendar_save(L);
 }
 
-/* calendar.collection{ id, name, color, holds }: a collection made, or its
+/* calendar.collection{ id, name, color, holds, alarm }: a collection made, or its
    collection.conf written again with what's given (the rest kept). */
 static int calendar_collection(lua_State *L)
 {
@@ -1650,13 +1733,21 @@ static int calendar_collection(lua_State *L)
     const char *holds = lua_isstring(L, -1) ? lua_tostring(L, -1)
                         : old ? (old->events && old->tasks ? "both" : old->tasks ? "tasks" : "events")
                               : "both";
+    /* alarm: minutes before, for items with none of their own; false for none. */
+    lua_getfield(L, 1, "alarm");
+    int alarm = lua_isnil(L, -1) ? (old ? old->alarm : -1)
+                : lua_isinteger(L, -1) && lua_tointeger(L, -1) >= 0 && lua_tointeger(L, -1) < 100000 ? (int)lua_tointeger(L, -1)
+                                                                                                     : -1;
     char *path = joined(folder, "collection.conf");
     free(folder);
     DeskAtomic atomic;
     int e = path ? desk_atomic_open(&atomic, path, 0600) : ENOMEM;
     if (e == 0) {
         fprintf(atomic.file, "# A collection of cal and todo's: its name, colour and what it holds\n"
-                             "# (events, tasks or both).\nname = %s\ncolor = %s\nholds = %s\n", name, color, holds);
+                             "# (events, tasks or both), and a reminder this many minutes before\n"
+                             "# for items with none of their own.\nname = %s\ncolor = %s\nholds = %s\n", name, color, holds);
+        if (alarm >= 0)
+            fprintf(atomic.file, "alarm = %d\n", alarm);
         e = desk_atomic_commit(&atomic, true);
         desk_atomic_abort(&atomic);
     }
@@ -1701,6 +1792,10 @@ static int calendar_index(lua_State *L)
             lua_setfield(L, -2, "events");
             lua_pushboolean(L, c->tasks);
             lua_setfield(L, -2, "tasks");
+            if (c->alarm >= 0) {
+                lua_pushinteger(L, c->alarm);
+                lua_setfield(L, -2, "alarm");
+            }
             lua_rawseti(L, -2, (int)i + 1);
         }
         return 1;
@@ -2027,4 +2122,372 @@ int calendar_command(int argc, char **argv)
         return todo_done(argc - 1, argv + 1);
     fprintf(stderr, "Usage: callia todo add [-l LIST] TEXT... | list [LIST] | done ID\n");
     return 2;
+}
+
+/* Reminders: the shell's callia sends each VALARM (DISPLAY or AUDIO, or a
+   collection's default for items with none) as a card when its time comes:
+   Open (a click), Snooze 10 min, and Done for a task. What's been dealt with
+   is one time, kept in $XDG_STATE_HOME/callia/reminders: anything due after
+   it and by now goes out, and it moves on. So what came while callia wasn't
+   running (up to a week) goes out at start, folded into one card when it's
+   more than one. */
+
+#define REMIND_BACK (7 * 86400)   /* Missed ones looked for this far. */
+#define REMIND_AHEAD (2 * 86400)  /* The next one looked for this far. */
+#define REMIND_LEAD (8 * 86400)   /* An alarm this far from its item at most. */
+#define SNOOZE 600
+
+struct alarm_hit {
+    struct item_file *file;
+    DeskIcalComponent *item;
+    int64_t start, fire;
+    bool task, snooze;
+};
+
+static struct {
+    bool on;
+    char *path;
+    int64_t checked;
+    double next; /* Monotonic; -1 none. */
+} rem = {.next = -1};
+
+static void remind_save(void)
+{
+    if (!rem.path)
+        return;
+    char *dir = strdup(rem.path), *slash = dir ? strrchr(dir, '/') : NULL;
+    if (slash) {
+        *slash = '\0';
+        desk_mkdirs(dir, 0700);
+    }
+    free(dir);
+    DeskAtomic atomic;
+    if (desk_atomic_open(&atomic, rem.path, 0600) == 0) {
+        fprintf(atomic.file, "checked %lld\n", (long long)rem.checked);
+        desk_atomic_commit(&atomic, true);
+        desk_atomic_abort(&atomic);
+    }
+}
+
+/* Each alarm of the items (open tasks; events' instances) that fires in
+   (lo, hi], to fn; the soonest after hi into *after (if it's sooner). */
+static void each_alarm(int64_t lo, int64_t hi, int64_t *after, void (*fn)(const struct alarm_hit *, void *), void *data)
+{
+    int64_t *starts = malloc(MAX_INSTANCES * sizeof *starts);
+    if (!starts)
+        return;
+    for (size_t i = 0; i < cal.file_count; ++i) {
+        struct item_file *f = &cal.files[i];
+        const struct collection *col = f->collection < cal.collection_count ? &cal.collections[f->collection] : NULL;
+        for (size_t k = 0; k < f->root.child_count; ++k) {
+            DeskIcalComponent *c = &f->root.children[k];
+            if (!is_item(c))
+                continue;
+            bool task = strcasecmp(c->name, "VTODO") == 0;
+            if (task && task_done(c))
+                continue;
+            int64_t first, end;
+            bool date = false;
+            if (!prop_epoch(c, task ? "DUE" : "DTSTART", &first, &date))
+                continue;
+            int64_t length = 0;
+            if (!task && prop_epoch(c, "DTEND", &end, NULL))
+                length = end - first;
+            else if (!task && text_of(c, "DURATION"))
+                length = duration(text_of(c, "DURATION"));
+            int64_t t;
+            bool is_override = override_of(c, &t);
+            const char *uid = text_of(c, "UID");
+            size_t n = 1;
+            starts[0] = first;
+            bool expanded = !task && !is_override && (desk_ical_get(c, "RRULE") || desk_ical_get(c, "RDATE"));
+            if (expanded)
+                n = desk_ical_expand(c, lo - REMIND_LEAD, hi + REMIND_AHEAD + REMIND_LEAD, starts, MAX_INSTANCES);
+            bool any = false;
+            for (size_t a = 0; a < c->child_count; ++a)
+                any |= strcasecmp(c->children[a].name, "VALARM") == 0;
+            for (size_t s = 0; s < n; ++s) {
+                if (expanded && uid && overridden(cal.files, cal.file_count, uid, starts[s]))
+                    continue;
+                int64_t fires[32];
+                bool snoozes[32];
+                size_t count = 0;
+                for (size_t a = 0; a < c->child_count && count < 32; ++a) {
+                    DeskIcalComponent *alarm = &c->children[a];
+                    if (strcasecmp(alarm->name, "VALARM") != 0)
+                        continue;
+                    const char *action = text_of(alarm, "ACTION");
+                    if (action && strcasecmp(action, "DISPLAY") && strcasecmp(action, "AUDIO"))
+                        continue;
+                    const DeskIcalProperty *trigger = desk_ical_get(alarm, "TRIGGER");
+                    if (!trigger)
+                        continue;
+                    char *value = desk_ical_param(trigger, "VALUE"), *related = desk_ical_param(trigger, "RELATED");
+                    int64_t fire;
+                    bool absolute = value && strcasecmp(value, "DATE-TIME") == 0;
+                    if (absolute) {
+                        if (!prop_epoch(alarm, "TRIGGER", &fire, NULL) || s > 0) {
+                            free(value), free(related);
+                            continue; /* An absolute one goes once, not per instance. */
+                        }
+                    } else {
+                        bool at_end = related && strcasecmp(related, "END") == 0;
+                        fire = starts[s] + (at_end ? length : 0) + duration(trigger->value);
+                    }
+                    free(value), free(related);
+                    snoozes[count] = text_of(alarm, "X-DESK-SNOOZE") != NULL;
+                    fires[count++] = fire;
+                }
+                /* A collection's default, for one with a time and none of its own. */
+                if (!any && !date && col && col->alarm >= 0) {
+                    snoozes[count] = false;
+                    fires[count++] = starts[s] - (int64_t)col->alarm * 60;
+                }
+                for (size_t a = 0; a < count; ++a) {
+                    if (fires[a] > lo && fires[a] <= hi) {
+                        struct alarm_hit hit = {f, c, starts[s], fires[a], task, snoozes[a]};
+                        fn(&hit, data);
+                    } else if (fires[a] > hi && after && (*after < 0 || fires[a] < *after)) {
+                        *after = fires[a];
+                    }
+                }
+            }
+        }
+    }
+    free(starts);
+}
+
+struct hits {
+    struct alarm_hit *list;
+    size_t count;
+};
+
+static void collect_hit(const struct alarm_hit *hit, void *data)
+{
+    struct hits *h = data;
+    struct alarm_hit *grown = realloc(h->list, (h->count + 1) * sizeof *grown);
+    if (grown) {
+        h->list = grown;
+        h->list[h->count++] = *hit;
+    }
+}
+
+static void remind_action(const char *key, const char *tag);
+
+static char *summary_of(const DeskIcalComponent *c)
+{
+    const char *s = text_of(c, "SUMMARY");
+    char *text = s ? desk_ical_unescape(s) : NULL;
+    if (!text || !text[0]) {
+        free(text);
+        text = strdup("(No title)");
+    }
+    return text;
+}
+
+static void remind_one(const struct alarm_hit *hit, int64_t now)
+{
+    char *title = summary_of(hit->item);
+    const char *uid = text_of(hit->item, "UID");
+    char body[512], when[64], tag[256];
+    DeskIcalTime t;
+    bool date = desk_ical_time(desk_ical_get(hit->item, hit->task ? "DUE" : "DTSTART"), &t) && t.date;
+    struct tm tm;
+    time_t u = (time_t)hit->start;
+    localtime_r(&u, &tm);
+    strftime(when, sizeof when, date ? "%A %d %B" : "%H:%M", &tm);
+    int64_t left = hit->start - now;
+    char lead[48];
+    if (date)
+        snprintf(lead, sizeof lead, "%s", hit->task ? "Due" : "On");
+    else if (left > 90)
+        snprintf(lead, sizeof lead, left < 3600 ? "In %lld min ·" : "In %lld h ·",
+                 (long long)(left < 3600 ? (left + 30) / 60 : (left + 1800) / 3600));
+    else if (left > -90)
+        snprintf(lead, sizeof lead, "%s", hit->task ? "Due now ·" : "Now ·");
+    else
+        snprintf(lead, sizeof lead, "%s", hit->task ? "Was due" : "Started");
+    char *place = text_of(hit->item, "LOCATION") ? desk_ical_unescape(text_of(hit->item, "LOCATION")) : NULL;
+    snprintf(body, sizeof body, "%s %s%s%s", lead, when, place && place[0] ? " · " : "", place ? place : "");
+    free(place);
+    snprintf(tag, sizeof tag, "%s\n%lld\n%s", hit->task ? "task" : "event", (long long)hit->start, uid ? uid : "");
+    const char *event_actions[] = {"default", "Open", "snooze", "Snooze 10 min", NULL};
+    const char *task_actions[] = {"default", "Open", "done", "Done", "snooze", "Snooze 10 min", NULL};
+    notifications_post("Calendar", hit->task ? "task-due" : "appointment-soon", title, body,
+                       hit->task ? task_actions : event_actions, false, tag, remind_action);
+    free(title);
+}
+
+/* A snoozed alarm that has gone off is taken out of its item. */
+static void drop_snoozes(struct item_file *f, DeskIcalComponent *c, int64_t now)
+{
+    size_t kept = 0;
+    bool dropped = false;
+    for (size_t a = 0; a < c->child_count; ++a) {
+        DeskIcalComponent *alarm = &c->children[a];
+        int64_t fire;
+        if (strcasecmp(alarm->name, "VALARM") == 0 && text_of(alarm, "X-DESK-SNOOZE") &&
+            prop_epoch(alarm, "TRIGGER", &fire, NULL) && fire <= now) {
+            desk_ical_free(alarm);
+            dropped = true;
+            continue;
+        }
+        c->children[kept++] = *alarm;
+    }
+    c->child_count = kept;
+    char error[512];
+    if (dropped && !write_file(f->path, &f->root, error, sizeof error))
+        fprintf(stderr, "callia: reminders: %s\n", error);
+}
+
+/* What's due goes out; the next one is planned. */
+static void remind_run(double mono_now)
+{
+    int64_t now = (int64_t)time(NULL);
+    int64_t from = rem.checked ? rem.checked : now;
+    if (from < now - REMIND_BACK)
+        from = now - REMIND_BACK;
+    bool starting = rem.next < 0;
+    struct hits h = {0};
+    int64_t after = -1;
+    if (from < now)
+        each_alarm(from, now, &after, collect_hit, &h);
+    else
+        each_alarm(now, now, &after, collect_hit, &h);
+    /* Missed ones at start (gone off more than a minute ago), folded. */
+    size_t missed = 0;
+    for (size_t i = 0; i < h.count; ++i)
+        missed += h.list[i].fire < now - 60;
+    if (starting && missed > 1) {
+        char body[1024] = "";
+        size_t shown = 0;
+        for (size_t i = 0; i < h.count; ++i) {
+            if (h.list[i].fire >= now - 60)
+                continue;
+            if (shown == 6) {
+                strncat(body, "…", sizeof body - strlen(body) - 1);
+                break;
+            }
+            char *title = summary_of(h.list[i].item);
+            char line[160], when[32];
+            struct tm tm;
+            time_t u = (time_t)h.list[i].start;
+            localtime_r(&u, &tm);
+            strftime(when, sizeof when, "%a %H:%M", &tm);
+            snprintf(line, sizeof line, "%s%s %s", shown ? "\n" : "", when, title);
+            strncat(body, line, sizeof body - strlen(body) - 1);
+            free(title);
+            ++shown;
+        }
+        char summary[64];
+        snprintf(summary, sizeof summary, "%zu reminders missed", missed);
+        const char *actions[] = {"default", "Open", NULL};
+        notifications_post("Calendar", "appointment-missed", summary, body, actions, false, "missed\n0\n",
+                           remind_action);
+    }
+    for (size_t i = 0; i < h.count; ++i) {
+        if (starting && missed > 1 && h.list[i].fire < now - 60)
+            continue;
+        remind_one(&h.list[i], now);
+    }
+    for (size_t i = 0; i < h.count; ++i)
+        if (h.list[i].snooze)
+            drop_snoozes(h.list[i].file, h.list[i].item, now);
+    free(h.list);
+    rem.checked = now;
+    remind_save();
+    /* Next: the soonest after now, or a look again in a while. */
+    if (after < 0 || after > now + REMIND_AHEAD)
+        after = now + 6 * 3600;
+    rem.next = mono_now + (double)(after - now);
+}
+
+static void remind_action(const char *key, const char *tag)
+{
+    char kind[16] = "", uid[192] = "";
+    long long start = 0;
+    if (!tag || sscanf(tag, "%15[^\n]\n%lld\n%191[^\n]", kind, &start, uid) < 2)
+        return;
+    if (strcmp(key, "default") == 0) {
+        char day[16];
+        time_t u = (time_t)(start ? start : time(NULL));
+        struct tm tm;
+        localtime_r(&u, &tm);
+        strftime(day, sizeof day, "%Y-%m-%d", &tm);
+        char *argv[] = {"callia", "app", strcmp(kind, "task") == 0 ? "todo" : "cal",
+                        strcmp(kind, "task") == 0 ? NULL : day, NULL};
+        int e = apps_spawn_self(argv);
+        if (e)
+            fprintf(stderr, "callia: reminders: can't open: %s\n", strerror(e));
+        return;
+    }
+    DeskIcalComponent *c;
+    struct item_file *f = uid[0] ? find_uid(uid, &c) : NULL;
+    if (!f)
+        return;
+    if (strcmp(key, "done") == 0) {
+        mark_done(c, true);
+        stamp(c, "LAST-MODIFIED");
+    } else if (strcmp(key, "snooze") == 0) {
+        /* Written back as an alarm of its own, at a time. */
+        DeskIcalComponent *alarm = desk_ical_add(c, "VALARM");
+        if (!alarm)
+            return;
+        find_uid(uid, &c); /* add may have moved the children. */
+        alarm = &c->children[c->child_count - 1];
+        desk_ical_set(alarm, "ACTION", NULL, "DISPLAY");
+        desk_ical_set(alarm, "DESCRIPTION", NULL, "Reminder");
+        char value[32];
+        time_t u = time(NULL) + SNOOZE;
+        struct tm tm;
+        gmtime_r(&u, &tm);
+        strftime(value, sizeof value, "%Y%m%dT%H%M%SZ", &tm);
+        desk_ical_set(alarm, "TRIGGER", ";VALUE=DATE-TIME", value);
+        desk_ical_set(alarm, "X-DESK-SNOOZE", NULL, "TRUE");
+    } else {
+        return;
+    }
+    char error[512];
+    if (!write_file(f->path, &f->root, error, sizeof error))
+        fprintf(stderr, "callia: reminders: %s\n", error);
+    if (rescan())
+        services_changed(WATCH_CALENDAR);
+    remind_run(now_seconds()); /* The snooze is the next one. */
+}
+
+void calendar_reminders(void)
+{
+    rem.on = true;
+    const char *state = getenv("XDG_STATE_HOME"), *home = getenv("HOME");
+    if (state && state[0] == '/')
+        asprintf(&rem.path, "%s/callia/reminders", state);
+    else if (home)
+        asprintf(&rem.path, "%s/.local/state/callia/reminders", home);
+    FILE *file = rem.path ? fopen(rem.path, "r") : NULL;
+    if (file) {
+        long long checked;
+        if (fscanf(file, "checked %lld", &checked) == 1)
+            rem.checked = checked;
+        fclose(file);
+    }
+    ensure();
+    remind_run(now_seconds());
+}
+
+static double remind_deadline(void)
+{
+    return rem.on ? rem.next : -1;
+}
+
+/* The files changed: what's next may have. */
+static void remind_changed(double now)
+{
+    if (rem.on)
+        remind_run(now);
+}
+
+static void remind_due(double now)
+{
+    if (rem.on && rem.next >= 0 && now >= rem.next)
+        remind_run(now);
 }
