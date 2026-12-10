@@ -22,7 +22,7 @@ local slider_width = inner - 2 * row_pad - badge - 12 - 12 - percent_width
 local column_width = slider_width + 12 + percent_width -- Beside the badge.
 
 local tone = style.tone
-local surface = style.surface
+local surface = style.panel -- Glass with the compositor's blur, when panels have it.
 local container = style.container
 local container_high = style.container_high
 local on_surface = style.on_surface

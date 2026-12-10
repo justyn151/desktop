@@ -208,7 +208,7 @@ return Layer {
         id = "pill",
         width = width, padding = open and { 14, 16, 0, 12 } or { 0, 16, 0, 12 }, align = "stretch",
         radius = style.round(open and 28 or height / 2),
-        background = style.container,
+        background = style.fill("osd", style.container),
         shadow = style.shadow_high,
         on_hover = hover, on_click = function() end,
         enter = transient.enter, exit = transient.exit,

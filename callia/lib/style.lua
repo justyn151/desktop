@@ -281,5 +281,25 @@ function style.text(kind, t)
   return Text(t)
 end
 
+-- Glass, surface by surface: [style] glass turns it on for them all, and
+-- glass_bar, glass_dock, glass_panels, glass_notifications,
+-- glass_launcher and glass_osd (true by default) each one's own.
+local conf_ok, conf = pcall(require, "conf")
+function style.glass_on(name)
+  if not style.glass then return false end
+  if not (conf_ok and conf.get) then return true end
+  return conf.get("style", "glass_" .. name, true)
+end
+
+-- A floating surface's fill: see-through over what the compositor blurs
+-- behind it, when glass is on for that kind of surface; else base as it is.
+-- Surfaces only the wallpaper is behind (the bar, the dock) use frost.
+function style.fill(name, base)
+  if style.compositor_blur and style.glass_on(name) then
+    return callia.alpha(base, math.min(0.74, theme.opacity))
+  end
+  return base
+end
+
 -- A panel's surface: solid, or glass when the compositor blurs behind it.
-style.panel = (style.glass and style.compositor_blur) and callia.alpha(style.surface, 0.74) or style.surface
+style.panel = style.fill("panels", style.surface)

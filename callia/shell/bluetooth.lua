@@ -22,7 +22,7 @@ local row_pad = 10
 local text_width = inner - 2 * row_pad - badge - 12 - 12 - 32 -- Beside the badge and the arrow.
 
 local tone = style.tone
-local surface = style.surface
+local surface = style.panel -- Glass with the compositor's blur, when panels have it.
 local container = style.container
 local container_high = style.container_high
 local on_surface = style.on_surface

@@ -1083,8 +1083,8 @@ local latch = look.style == "latch"
 -- A theme other than the surface fills it, glass or not.
 local themed = look.theme ~= "surface"
 local fill = look.background == "none" and clear
-  or (look.background == "glass" and not latch and not themed) and clear or colors.fill
-local frost = look.background == "glass" and not latch and not themed and style.frost(look.radius) or nil
+  or (look.background == "glass" and style.glass_on("bar") and not latch and not themed) and clear or colors.fill
+local frost = look.background == "glass" and style.glass_on("bar") and not latch and not themed and style.frost(look.radius) or nil
 local function surface_box(t, at)
   local slide = at == "top" and { translate_y = -(thickness + look.gap) }
     or at == "bottom" and { translate_y = thickness + look.gap }

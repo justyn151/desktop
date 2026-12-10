@@ -222,8 +222,18 @@ already has the session, callia says so on stderr and leaves it be;
   # livia blurs what's behind callia's surfaces (livia.conf's [effects]
   # blur = callia): glass then shows the windows behind it, not the
   # wallpaper blurred ahead of time, and the launcher, dashboard, clipboard
-  # and cheatsheet turn glass too.
+  # and cheatsheet turn glass too. Settings › Appearance › Glass sets both.
   compositor_blur = false
+  # Glass for each kind of surface, under glass (all true by default): the
+  # bar (with its background = glass) and the dock over the wallpaper; the
+  # panels, notification cards, launcher and the OSD over the windows, with
+  # compositor_blur.
+  glass_bar = true
+  glass_dock = true
+  glass_panels = true
+  glass_notifications = true
+  glass_launcher = true
+  glass_osd = true
 
   [bar]
   # floating (one bar along the edge, a gap from it), island (each capsule
@@ -268,8 +278,17 @@ already has the session, callia says so on stderr and leaves it be;
   clock_style = plain
   battery_style = icon
   # A card beside the bar while the pointer rests on the clock, battery,
-  # network, volume or what's playing.
+  # network, volume or what's playing; hover_clock, hover_battery,
+  # hover_network, hover_volume, hover_media each one's own.
   hover_cards = true
+  # What a click on each module does: panel (its own: the calendar, the
+  # notifications, the Bluetooth or Wi-Fi menu, the mixer), dashboard or
+  # none; click_clock, click_bell, click_bluetooth, click_network,
+  # click_volume, click_battery, click_media. right_MODULE the same for a
+  # right-click, with switch (do not disturb, Bluetooth, Wi-Fi, mute, the
+  # next track); scroll_volume, scroll_media, scroll_workspaces true or false.
+  click_network = dashboard
+  right_network = switch
   # The weather module's place, for wttr.in; empty for where the
   # connection seems to be. Asked every half hour, only while it's on the bar.
   weather_place =

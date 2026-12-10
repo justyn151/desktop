@@ -748,8 +748,8 @@ local function offset()
   return edge == "left" and -d or d, 0
 end
 
-local frost = not full and style.frost(thickness / 2) or nil
-local fill = (style.glass and not full) and style.clear or style.surface
+local frost = not full and style.glass_on("dock") and style.frost(thickness / 2) or nil
+local fill = (style.glass_on("dock") and not full) and style.clear or style.surface
 
 -- Coming, the slow spring: it settles into place. Going, a tween slow at
 -- both ends, fading as it nears the edge: the spring, starting from rest,

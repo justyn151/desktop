@@ -553,12 +553,51 @@ local function appearance()
                               describe = function(v)
                                 return percent(v) .. (v < 0.1 and ", nearly sharp" or v > 0.75 and ", only colour shows" or "")
                               end }
+  -- Blur what's behind, windows too: callia's [style] compositor_blur and
+  -- livia's [effects] blur, which only work together, set together.
+  local function blurring()
+    return get("callia", "style", "compositor_blur", false) == true
+           and tostring(get("livia", "effects", "blur", "")):match("callia") ~= nil
+  end
+  local behind = switch_row {
+    id = "compositor-blur", title = "Blur the windows behind", icon = "blur_linear",
+    info = "livia blurs what's under callia's surfaces, so glass shows the windows behind it, not only the wallpaper. It costs the GPU a little; other compositors ignore it.",
+    subtitle = function(on) return on and "Panels, cards and the launcher show what's behind them, blurred"
+                                     or "Only the bar and the dock, over the wallpaper" end,
+    on = blurring,
+    set = function(on)
+      set("callia", "style", "compositor_blur", tostring(on))
+      set("livia", "effects", "blur", on and "callia" or "")
+    end,
+  }
+  -- Each kind of surface's own switch; the floating ones need the windows blurred.
+  local function surface_switch(id, title, icon, floating, subtitle)
+    return switch_row {
+      id = "glass-" .. id, title = title, icon = icon,
+      subtitle = function(on)
+        if floating and not blurring() then return "Glass once the windows behind are blurred" end
+        return on and subtitle or "Solid"
+      end,
+      on = function() return get("callia", "style", "glass_" .. id, true) end,
+      set = function(on) set("callia", "style", "glass_" .. id, tostring(on)) end,
+    }
+  end
+  local surfaces = {
+    surface_switch("bar", "The bar", icons.bar, false, "When its Background is Glass (the Bar page)"),
+    surface_switch("dock", "The dock", icons.dock, false, "The pill, over the wallpaper"),
+    surface_switch("panels", "Panels", "dashboard", true, "The dashboard, calendar, menus and the mixer"),
+    surface_switch("notifications", "Notifications", icons.notifications, true, "The cards as they come"),
+    surface_switch("launcher", "The launcher", "apps", true, "And the clipboard's"),
+    surface_switch("osd", "Volume and brightness", "volume_up", true, "The pill as a level changes"),
+  }
   return {
     colours_pane,
     feature_tiles,
     function()
       if not theme.glass then return nil end
-      return ui.section { "Glass", icon = "blur_on", tint, blur }
+      local list = { "Glass", icon = "blur_on", id = "glass-section", tint, blur, behind }
+      for _, row in ipairs(surfaces) do list[#list + 1] = row end
+      return ui.section(list)
     end,
     ui.section { "Surfaces", icon = "layers",
       style_slider { id = "opacity", bubble = percent, title = "Panel opacity", icon = icons.opacity, low = 0.5, high = 1,

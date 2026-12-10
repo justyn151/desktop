@@ -115,7 +115,8 @@ local function card(n)
                                         kind = a.key == "delete" and "danger" or "tonal",
                                         on_click = function() notifications.invoke(n.id, a.key) end }
   end
-  local background = critical and callia.mix(style.container, style.danger_container, 0.5) or style.container
+  local background = critical and callia.mix(style.container, style.danger_container, 0.5)
+                     or style.fill("notifications", style.container)
   -- Dragged to the right, off the screen's edge, it goes.
   local swipe = ui.swipe("n" .. n.id, width, function() notifications.dismiss(n.id) end)
   return Column {
