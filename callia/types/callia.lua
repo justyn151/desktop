@@ -332,7 +332,7 @@ function callia.on_message(f) end
 function callia.focus(id) end
 ---Where the widget with this id is on its output, as last laid out; nil when it isn't shown.
 ---@param id string
----@return { x: number, y: number, width: number, height: number, output_width: number, output_height: number, area: { x: number, y: number, width: number, height: number } }?
+---@return { x: number, y: number, width: number, height: number, output_width: number, output_height: number, area: { x: number, y: number, width: number, height: number }, scroll: number? }?
 function callia.bounds(id) end
 ---In an app: close its window and end it.
 function callia.quit() end

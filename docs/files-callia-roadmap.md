@@ -136,6 +136,10 @@ Checked offscreen (list, icons with thumbnails, split with a list and icons, the
 - Hover and tooltips; the keys from files-roadmap's 0.3 (F2, Delete, Ctrl+C and the rest).
 - The selection bar with the actions that suit each kind of file.
 
+Status (2026-12-11): built. Each pane keeps a chosen set beside its cursor; click, Ctrl+click, Shift+click (from the last clicked), Shift with the moving keys, Ctrl+A and type to select (the same letter again goes on to the next) choose, and a drag from empty space is a rubber band over the Scroll's content (`callia.bounds` now gives a Scroll's `scroll`, and works in a Window, on it). The right-click menu is one `ui.menu` at the pointer whose pages (Open with's applications, Sort by) take its place with a way back, since callia shows no popup in a popup; it has the C menus' items that don't wait for 0.4 (Open, Open in new tab, Open with, Run, Copy path, Add to and Remove from sidebar, Select all, Properties; New folder and file, Show hidden files, Sort by, the view, Refresh), and the sidebar's places have one. "Other application…" is a side sheet of `fs.all_apps()` with a search, and "Always use" writes the default through desk (`fs.set_default`). `fs.run` starts executables, scripts in the terminal. The selection bar shows the count, View, Play or Open by what's chosen, Open with, Copy path, Properties, the menu and a close button; in a narrow pane the New button gives it the bottom. Tooltips on the toolbar name the keys. Callia fixes on the way: a box that draws and handles nothing lets the pointer through (0.2's New button took the list's clicks and wheel), and keys no longer go to passive popups (the path's suggestions took them).
+
+Checked in a headless livia driven by livia's probe (clicks, Ctrl and Shift clicks, the band, the menus, the keys), offscreen for the sheet, the bar and several chosen in the details, and `fs.set_default`, `fs.run` and the bookmarks against a scratch config. Copy path goes through `wl-copy` until callia has a clipboard of its own (0.4's cut, copy and paste need one).
+
 ## 0.4: Doing things
 
 - Cut, copy, paste through the clipboard, also with other apps.

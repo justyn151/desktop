@@ -823,7 +823,7 @@ static int callia_send(lua_State *L)
 static int callia_bounds(lua_State *L)
 {
     const char *id = luaL_checkstring(L, 1);
-    float r[10];
+    float r[11];
     if (!component_bounds(script_of(L), id, r)) {
         lua_pushnil(L);
         return 1;
@@ -841,6 +841,11 @@ static int callia_bounds(lua_State *L)
         lua_setfield(L, -2, keys[i]);
     }
     lua_setfield(L, -2, "area");
+    /* A Scroll's: how far it's scrolled down. */
+    if (r[10] >= 0) {
+        lua_pushnumber(L, r[10]);
+        lua_setfield(L, -2, "scroll");
+    }
     return 1;
 }
 

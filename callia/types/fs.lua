@@ -103,6 +103,21 @@ function fs.list(path) end
 ---@return boolean
 function fs.less(a, b) end
 
+---Every application to choose from, by name.
+---@return fs.App[]
+function fs.all_apps() end
+
+---id opens files of path's type from now on (mimeapps.list).
+---@param path string
+---@param id string
+---@return true|nil ok, string? why
+function fs.set_default(path, id) end
+
+---Start an executable in its folder; a script in the terminal.
+---@param path string
+---@return true|nil ok, string? why
+function fs.run(path) end
+
 ---Open in the default application, or id's.
 ---@param path string
 ---@param id? string

@@ -4,8 +4,11 @@
 -- managers); then the drives mounted where removable ones go. Read in a
 -- binding, it follows the bookmarks file, user-dirs.dirs and the mounts.
 --
---   places.list()  { { heading = "Places" }, { name, path, icon, hue, drive }, ... }
---   places.trash   the trash's files folder
+--   places.list()              { { heading = "Places" }, { name, path, icon, hue, drive }, ... }
+--   places.trash               the trash's files folder
+--   places.bookmarked(path)    whether it's a bookmark
+--   places.bookmark(path, on)  add it to the bookmarks (at the end) or take it out; nil and why when the
+--                              file can't be written
 
 local fs = require "fs"
 
@@ -90,6 +93,46 @@ function places.list()
     end
   end
   return list
+end
+
+-- The bookmarks file's lines, as they are (a label after a space kept).
+local function lines()
+  local out = {}
+  for line in (bookmarks.value or ""):gmatch("[^\r\n]+") do out[#out + 1] = line end
+  return out
+end
+
+local function line_path(line)
+  local uri = line:match("^(%S+)")
+  return uri and decode(uri)
+end
+
+function places.bookmarked(path)
+  for _, line in ipairs(lines()) do if line_path(line) == path then return true end end
+  return false
+end
+
+-- Written to a file beside it and renamed over it, so a reader never sees
+-- half; the gtk-3.0 folder made when it isn't there.
+function places.bookmark(path, on)
+  local kept = {}
+  for _, line in ipairs(lines()) do
+    if line_path(line) ~= path then kept[#kept + 1] = line end
+  end
+  if on then kept[#kept + 1] = places.uri(path) end
+  local folder = bookmarks_path:match("^(.*)/[^/]+$")
+  if not is_dir(folder) then
+    local made, why = fs.make(fs.parent(folder), folder:match("([^/]+)$"), "folder")
+    if not made then return nil, why end
+  end
+  local temp = bookmarks_path .. ".callia-" .. tostring(os.time())
+  local file, why = io.open(temp, "w")
+  if not file then return nil, why end
+  file:write(table.concat(kept, "\n"), #kept > 0 and "\n" or "")
+  file:close()
+  local ok, err = os.rename(temp, bookmarks_path)
+  if not ok then os.remove(temp) return nil, err end
+  return true
 end
 
 return places

@@ -1741,6 +1741,86 @@ static int lua_open(lua_State *L)
     return 1;
 }
 
+/* all_apps(): every application a person would choose from, by name. */
+static int compare_app_names(const void *a, const void *b)
+{
+    const DeskApp *x = *(const DeskApp *const *)a, *y = *(const DeskApp *const *)b;
+    return strcasecmp(x->name ? x->name : x->id, y->name ? y->name : y->id);
+}
+
+static int lua_all_apps(lua_State *L)
+{
+    size_t count = 0;
+    const DeskApp **list = NULL;
+    if (load_apps() && fs.apps.app_count) {
+        list = malloc(sizeof *list * fs.apps.app_count);
+        if (!list)
+            return luaL_error(L, "out of memory");
+        for (size_t i = 0; i < fs.apps.app_count; ++i)
+            if (!fs.apps.apps[i].no_display && fs.apps.apps[i].exec)
+                list[count++] = &fs.apps.apps[i];
+        qsort(list, count, sizeof *list, compare_app_names);
+    }
+    lua_createtable(L, (int)count, 0);
+    for (size_t i = 0; i < count; ++i) {
+        lua_createtable(L, 0, 2);
+        set_string(L, "id", list[i]->id);
+        set_string(L, "name", list[i]->name ? list[i]->name : list[i]->id);
+        lua_rawseti(L, -2, (lua_Integer)i + 1);
+    }
+    free(list);
+    return 1;
+}
+
+/* set_default(path, id): id opens files of path's type from now on
+   (mimeapps.list, as other desktops read it); read again after. */
+static int lua_set_default(lua_State *L)
+{
+    char path[PATH_MAX];
+    check_path(L, 1, path, sizeof path);
+    const char *id = luaL_checkstring(L, 2);
+    script_no_binding(L, "fs.set_default");
+    char mime[256];
+    snprintf(mime, sizeof mime, "%s", mime_of(path)); /* The database's: copied before it's read again. */
+    int error = desk_mimeapps_set_default(mime, id);
+    if (error) {
+        lua_pushnil(L);
+        lua_pushstring(L, strerror(error));
+        return 2;
+    }
+    if (fs.apps_loaded)
+        desk_apps_free(&fs.apps);
+    fs.apps_loaded = false;
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
+/* run(path): an executable started in its folder, a script (a text file)
+   inside the terminal, as the C files' Run. */
+static int lua_run(lua_State *L)
+{
+    char path[PATH_MAX];
+    check_path(L, 1, path, sizeof path);
+    script_no_binding(L, "fs.run");
+    const char *mime = mime_of(path);
+    bool script = strncmp(mime, "text/", 5) == 0 || strstr(mime, "script") != NULL;
+    char directory[PATH_MAX];
+    snprintf(directory, sizeof directory, "%s", path);
+    char *slash = strrchr(directory, '/');
+    if (slash)
+        slash[slash == directory] = '\0';
+    const char *terminal = getenv("CALLIA_TERMINAL");
+    char *argv[] = {path, NULL};
+    int error = desk_spawn(argv, script ? (terminal && terminal[0] ? terminal : "deal -e") : NULL, directory);
+    if (error) {
+        lua_pushnil(L);
+        lua_pushstring(L, strerror(error));
+        return 2;
+    }
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
 static int lua_home(lua_State *L)
 {
     const char *home = getenv("HOME");
@@ -1773,7 +1853,8 @@ static int fs_open(lua_State *L)
     static const luaL_Reg functions[] = {
         {"generation", lua_generation}, {"list", lua_list}, {"thumbnail", lua_thumbnail}, {"size", lua_size},
         {"mounts", lua_mounts}, {"usage", lua_usage}, {"stat", lua_stat}, {"make", lua_make},
-        {"apps", lua_apps}, {"open", lua_open}, {"less", lua_less}, {"mime", lua_mime},
+        {"apps", lua_apps}, {"all_apps", lua_all_apps}, {"set_default", lua_set_default}, {"run", lua_run},
+        {"open", lua_open}, {"less", lua_less}, {"mime", lua_mime},
         {"home", lua_home}, {"parent", lua_parent}, {"normal", lua_normal}, {NULL, NULL},
     };
     luaL_newlib(L, functions);

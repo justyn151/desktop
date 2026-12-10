@@ -808,7 +808,7 @@ static const Node *node_with_id(const Node *node, const char *id)
 /* callia.bounds: the widget with this id in the script's surface (the one
    the pointer is over, when it has several), on its output: x, y, width,
    height in logical pixels, as it was last laid out. */
-bool component_bounds(const Script *script, const char *id, float out[10])
+bool component_bounds(const Script *script, const char *id, float out[11])
 {
     struct component *component;
     wl_list_for_each(component, &callia.components, link) {
@@ -827,15 +827,23 @@ bool component_bounds(const Script *script, const char *id, float out[10])
         }
         double x, y;
         int ow, oh;
-        const struct output *output;
-        if (!node || !surface_position(best, &x, &y, &ow, &oh, &output))
+        const struct output *output = NULL;
+        if (!node)
             return false;
+        if (!surface_position(best, &x, &y, &ow, &oh, &output)) {
+            /* A window: where it is isn't known, so where on it, and no output. */
+            if (!surface_tree((struct surface *)best)->layer.window)
+                return false;
+            x = y = 0, ow = oh = 0, output = NULL;
+        }
         out[0] = (float)x + node->x, out[1] = (float)y + node->y, out[2] = node->w, out[3] = node->h;
         out[4] = (float)ow, out[5] = (float)oh;
         int zone[4] = {0};
-        output_zones(output, NULL, zone);
+        if (output)
+            output_zones(output, NULL, zone);
         out[6] = (float)zone[3], out[7] = (float)zone[0];
         out[8] = (float)(ow - zone[1] - zone[3]), out[9] = (float)(oh - zone[0] - zone[2]);
+        out[10] = node->kind == NODE_SCROLL ? node->scroll_y : -1;
         return true;
     }
     return false;

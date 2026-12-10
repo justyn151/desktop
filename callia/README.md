@@ -464,7 +464,7 @@ beside the time.
 
 **Files** (`callia app files [FOLDER]`) is the file manager being moved
 from files' C onto callia ([docs/files-callia-roadmap.md](../docs/files-callia-roadmap.md);
-until it's done, `files` is still the C one). So far (0.2): a folder in a
+until it's done, `files` is still the C one). So far (0.3): a folder in a
 list (name, size and modified; folders' sizes counted in the background) or
 in icons, with thumbnails of images; folders first and then files, by name
 in natural order (`file2` before `file10`), or by size or date from the
@@ -481,7 +481,20 @@ file. Split (F3) shows two folders side by side in a tab, each with its own
 header and history, the swap button trading them; the details panel
 (Alt+Enter) shows what's chosen, or the folder: a preview, its size, where
 it is, its dates, owner and permissions, and what opens it. The folder is
-watched: what's added fades in and what goes fades out, in place. It reads
+watched: what's added fades in and what goes fades out, in place. A click
+chooses one, Ctrl+click adds or takes one away, Shift+click chooses from
+the last one to there, a drag from empty space draws a rubber band, Ctrl+A
+chooses all, and typing letters jumps to the first name starting with them.
+While anything's chosen, a bar over the bottom of the view counts it and
+offers what suits it (View, Play or Open), Open with, Copy path, Properties
+and the rest. A right click opens a menu for what's chosen (Open, Open
+with and its applications, Run for an executable, Copy path, Add to
+sidebar, Properties), for the folder (New folder and file, hidden files,
+sorting, the view, Add to sidebar) or for a place in the sidebar; Open
+with's "Other application…" lists every application in a side sheet, and
+"Always use for this kind of file" makes it the default
+(`~/.config/mimeapps.list`). Bookmarks go in GTK's file, so GTK's dialogs
+show them too. The mouse's side buttons go back and forward. It reads
 and writes the C files' settings, sizes and per-folder views
 (`~/.config/files/files.conf`, `~/.local/state/files/`). Keys: Up, Down
 (and Left, Right in icons), Page Up and Down, Home and End choose; Return
@@ -490,7 +503,9 @@ Alt+Home home; Ctrl+T, Ctrl+W, Ctrl+Tab, Ctrl+Shift+Tab, Alt+1 … 9 for
 tabs (a middle click closes one, or opens a folder in one); Ctrl+F search;
 Ctrl+H hidden files; Ctrl+1 and Ctrl+2 list and icons; Ctrl+plus, minus,
 0 and Ctrl+wheel zoom, crossing from one view to the other at the ends;
-Ctrl+Shift+N a new folder; F5 refresh; F9 the sidebar; Ctrl+Q quits.
+Ctrl+Shift+N a new folder; F5 refresh; F9 the sidebar; Shift with the
+moving keys chooses as it goes; Menu or Shift+F10 the right-click menu;
+Ctrl+Q quits.
 
 **Tasks** (`callia app todo`, or "Tasks" in the launcher) keeps to-do lists
 in the same store: each list a collection that holds tasks (those that
@@ -1126,6 +1141,9 @@ builds again ([modules/fs.c](modules/fs.c)):
 | `fs.make(folder, name, kind)` | Make a `"folder"` or a `"file"`, never over something there: `"name 2"` (before the extension) and so on; its name, or `nil` and why |
 | `fs.less(a, b)` | Natural order of two names |
 | `fs.apps(path)` | The applications that open its type, the default first: `{ id, name }` |
+| `fs.all_apps()` | Every application there is to choose from (not those hidden from lists), by name: `{ id, name }` |
+| `fs.set_default(path, id)` | `id` opens files of its type from now on, in `~/.config/mimeapps.list` as other desktops read it; `true`, or `nil` and why |
+| `fs.run(path)` | Start an executable in its folder, a script (a text file) in the terminal; `true`, or `nil` and why |
 | `fs.open(path[, id])` | Open the file in its default application (or the first that takes its type, or `id`'s), in the terminal when it asks for one; `true`, or `nil` and why |
 | `fs.mime(path)` | Its MIME type |
 | `fs.home()`, `fs.parent(path)`, `fs.normal(path)` | `$HOME`; the folder a path is in; a path with `~` expanded and `.`, `..` and doubled slashes taken out (`nil` when it isn't absolute) |
@@ -1166,7 +1184,7 @@ pops up when the volume changes:
 |---|---|
 | `callia.on_change(source, f)` | `source()` runs again whenever what it read changes: a service, a state (`state`, `callia.keep`, `exec.poll`, `exec.watch`, a watched file); when its value is different, `f(now, before)` runs. Not for the first value |
 | `callia.on_message(f)` | `f(word, ...)` gets what `callia msg NAME word ...` sends; an error in it is the sender's error too |
-| `callia.bounds(id)` | Where the widget with this `id` is on its output, `{ x, y, width, height, output_width, output_height, area }` as last laid out, `area` being `{ x, y, width, height }`, what callia's bars leave of the output (where a surface that keeps clear of them is, as the mixer's) (on the surface the pointer is over, when there are several), or nil. Sent with a message, it lets a panel grow out of what opened it: the bar sends the volume chip's to the mixer |
+| `callia.bounds(id)` | Where the widget with this `id` is on its output, `{ x, y, width, height, output_width, output_height, area }` as last laid out, `area` being `{ x, y, width, height }`, what callia's bars leave of the output (where a surface that keeps clear of them is, as the mixer's) (on the surface the pointer is over, when there are several), or nil. Sent with a message, it lets a panel grow out of what opened it: the bar sends the volume chip's to the mixer. In a `Window`, where the window is isn't known: `x` and `y` are on the window, and the output's size 0. A Scroll's has `scroll` too, how far down it's scrolled (files' rubber band, drawn over its content) |
 | `callia.show(id)` | The widget with this `id` (any widget) is scrolled into view in every `Scroll` it's in, once it's built and laid out: a search result on a page that has only just opened |
 | `callia.focus(id)` | The widget with this `id` takes the keyboard's focus, with its ring, after the next build; `ui.segmented` moves it with Left and Right this way |
 | `callia.quit()` | In an app: its window closes and the app ends. Settings binds it to Ctrl+Q and Ctrl+W |

@@ -61,7 +61,7 @@ local show_sidebar = state(store.flag("show_sidebar", true))
 local list_zoom = state(store.zoom("list_zoom", store.list_zooms, 3))
 local icon_zoom = state(store.zoom("icon_size", store.icon_sizes, 4))
 local details_open = state(false)
-local ctrl_held = false
+local mods_held = {} -- The modifiers held, from on_mods: a click with Ctrl or Shift.
 local toasts = ui.toasts()
 local hovered = state(nil) -- "pane:name" under the pointer.
 
@@ -81,7 +81,10 @@ end
 local serial = 0
 local function new_pane(path)
   serial = serial + 1
+  -- selected is the cursor (what the keys move and the details show),
+  -- chosen the set of names selected, anchor where a Shift range starts.
   return { id = serial, path = state(path), back = {}, forward = {}, remembered = {}, selected = state(nil),
+           chosen = state({}), anchor = nil, band = state(nil),
            search = state(nil), kind = state(nil), editing = state(nil) }
 end
 
@@ -104,6 +107,9 @@ local function go(p, to, chosen)
   p.remembered[p.path.value] = p.selected.value
   p.path.value = to
   p.selected.value = chosen or p.remembered[to]
+  -- The folder come up from is chosen, so the keys go on from it.
+  p.chosen.value = chosen and { [chosen] = true } or {}
+  p.anchor = p.selected.value
   p.search.value = nil
   p.kind.value = nil
 end
@@ -374,12 +380,73 @@ local function double(key)
   return false
 end
 
-local function click_entry(p, entry, button)
+-- Selecting: the chosen set, kept as a new table each time it changes.
+
+local function chosen_entries(p)
+  local list = rows(p)
+  local out, set = {}, p.chosen.value
+  if not list or not next(set) then return out end
+  for _, e in ipairs(list) do if set[e.name] then out[#out + 1] = e end end
+  return out
+end
+
+local function choose(p, set, cursor)
+  p.chosen.value = set
+  if cursor then p.selected.value = cursor end
+end
+
+local function choose_one(p, name)
+  choose(p, name and { [name] = true } or {}, name)
+  p.anchor = name
+end
+
+-- From the anchor to name, in the order shown; added to base.
+local function choose_range(p, name, base)
+  local list = rows(p) or {}
+  local a, b = index_of(list, p.anchor or name), index_of(list, name)
+  if not a or not b then choose_one(p, name) return end
+  local set = {}
+  for k in pairs(base or {}) do set[k] = true end
+  for i = math.min(a, b), math.max(a, b) do set[list[i].name] = true end
+  choose(p, set, name)
+end
+
+local function choose_all(p)
+  local set = {}
+  for _, e in ipairs(rows(p) or {}) do set[e.name] = true end
+  choose(p, set)
+end
+
+local function activate(p)
   local t = tab()
+  for i, q in ipairs(t.panes) do if q == p and t.active.value ~= i then t.active.value = i end end
+end
+
+local open_menu -- The right-click menu, below.
+local band_drag, band_view, click_empty, selection_bar -- The view's, below.
+
+local function click_entry(p, entry, button)
   if button == "middle" and entry.dir then open_tab(join(p.path.value, entry.name)) return end
+  if button == "back" then go_back(p) return end
+  if button == "forward" then go_forward(p) return end
+  activate(p)
+  if button == "right" then
+    -- On something not chosen, that alone; on the chosen, all of them.
+    if not p.chosen.value[entry.name] then choose_one(p, entry.name) else p.selected.value = entry.name end
+    open_menu(p, "entries")
+    return
+  end
   if button ~= "left" then return end
-  for i, q in ipairs(t.panes) do if q == p then t.active.value = i end end
-  p.selected.value = entry.name
+  if mods_held.ctrl then
+    local set = {}
+    for k in pairs(p.chosen.value) do set[k] = true end
+    set[entry.name] = not set[entry.name] or nil
+    choose(p, set, entry.name)
+    p.anchor = entry.name
+    return
+  end
+  if mods_held.shift then choose_range(p, entry.name) return end
+  choose_one(p, entry.name)
   if single_click or double("entry:" .. p.id .. ":" .. p.path.value .. "/" .. entry.name) then open(p, entry) end
 end
 
@@ -408,7 +475,7 @@ end
 local function list_row(item)
   local p, entry = item.pane, item.entry
   local h = row_height()
-  local on = p.selected.value == entry.name
+  local on = p.chosen.value[entry.name] == true
   local over = hovered.value == p.id .. ":" .. entry.name
   local ink = on and style.on_secondary_container or style.on_surface
   local quiet = on and callia.alpha(style.on_secondary_container, 0.72) or style.on_variant
@@ -436,18 +503,21 @@ local function list_row(item)
   }
 end
 
+-- Sort by that; by what it's sorted already, the other way round.
+local function set_sort(by, down)
+  if down == nil then down = sort_by.value == by and not descending.value or false end
+  sort_by.value, descending.value = by, down
+  store.set("sort", by == "modified" and "Modified" or by == "size" and "Size" or "Name")
+  store.set("sort_reverse", down)
+end
+
 local function heading(label, by, width, grow)
   local on = sort_by.value == by
   return Row {
     width = width, grow = grow, height = 32, radius = style.round(16), padding = { 0, 10 }, gap = 4, align = "center",
     justify = (by == "name") and "start" or "end", cursor = "pointer", id = "sort:" .. by,
     hovered = { background = callia.alpha(style.on_surface, 0.06) }, animate = { background = style.soft },
-    on_click = function()
-      if on then descending.value = not descending.value
-      else sort_by.value, descending.value = by, false end
-      store.set("sort", by == "modified" and "Modified" or by == "size" and "Size" or "Name")
-      store.set("sort_reverse", descending.value)
-    end,
+    on_click = function() set_sort(by) end,
     Text { label, size = 12, font = style.font, weight = on and 700 or 500, color = on and style.primary or style.on_variant },
     on and Icon { descending.value and "arrow_downward" or "arrow_upward", size = 14, color = style.primary } or nil,
   }
@@ -462,7 +532,7 @@ local function pill(text)
 end
 
 local function tile(p, entry, size, width, height)
-  local on = p.selected.value == entry.name
+  local on = p.chosen.value[entry.name] == true
   local over = hovered.value == p.id .. ":" .. entry.name
   local fresh = entry.born and os.time() - entry.born <= FRESH
   local image = thumbnails_on and entry.info.kind == "image"
@@ -602,7 +672,7 @@ local function make(p, kind)
   local name, why = fs.make(p.path.value, kind == "folder" and "New folder" or "New file", kind)
   if not name then toasts.show("Couldn't make it: " .. tostring(why), { icon = "error" }) return end
   p.search.value, p.kind.value = nil, nil
-  p.selected.value = name
+  choose_one(p, name)
 end
 
 local new_open = state(nil) -- The pane whose New menu is open.
@@ -620,6 +690,98 @@ local function new_button(p)
         { "New file", icon = "note_add", on_click = function() make(p, "file") end } },
     },
   }
+end
+
+-- The rubber band: a drag from empty space chooses what it covers (with
+-- Ctrl, added to what was chosen). In the Scroll's content, so the list
+-- may scroll under it.
+
+local function scroll_id(p)
+  return (view_of(p) == "icons" and "grid:" or "list:") .. p.id .. ":" .. p.path.value
+end
+
+-- What [x0, x1] by [y0, y1] (the content's pixels) covers.
+local function covered(p, x0, y0, x1, y1)
+  local list = rows(p) or {}
+  local set = {}
+  if view_of(p) == "icons" then
+    local _, columns = grid_items(p, list)
+    local g = grids[p.id]
+    local item = g and g.items[1]
+    if not item then return set end
+    local px, py = item.width + 8, item.height + 8
+    for i, e in ipairs(list) do
+      local x, y = ((i - 1) % columns) * px, math.floor((i - 1) / columns) * py
+      if x < x1 and x + item.width > x0 and y < y1 and y + item.height > y0 then set[e.name] = true end
+    end
+  else
+    local h = row_height()
+    local pitch = h + GAP
+    for i, e in ipairs(list) do
+      local y = (i - 1) * pitch
+      if y < y1 and y + h > y0 then set[e.name] = true end
+    end
+  end
+  return set
+end
+
+local dragged = {} -- Panes whose last press on empty space was a drag: no click after it.
+
+band_drag = function(p)
+  local start
+  return function(fx, fy, phase)
+    local b, sb = callia.bounds("view:" .. p.id), callia.bounds(scroll_id(p))
+    if not b then return end
+    local scroll, dy = sb and sb.scroll or 0, sb and sb.y - b.y or 0
+    local x = math.max(0, math.min(b.width, fx * b.width))
+    local y = math.max(0, math.min(b.height, fy * b.height)) - dy + scroll
+    if phase == "start" then
+      activate(p)
+      local base = {}
+      if mods_held.ctrl or mods_held.shift then for k in pairs(p.chosen.value) do base[k] = true end end
+      start = { x = x, y = y, base = base }
+      dragged[p.id] = false
+      return
+    end
+    if not start then return end
+    if phase == "end" then
+      start = nil
+      p.band.value = nil
+      return
+    end
+    if not dragged[p.id] and math.abs(x - start.x) + math.abs(y - start.y) < 4 then return end
+    dragged[p.id] = true
+    local x0, x1 = math.min(start.x, x), math.max(start.x, x)
+    local y0, y1 = math.min(start.y, y), math.max(start.y, y)
+    local set = covered(p, x0, y0, x1, y1)
+    for k in pairs(start.base) do set[k] = true end
+    p.chosen.value = set
+    p.band.value = { x = x0, y = y0 - scroll + dy, width = x1 - x0, height = y1 - y0 }
+  end
+end
+
+band_view = function(p)
+  return function()
+    local b = p.band.value
+    if not b then return nil end
+    return Column { self = "stretch", align = "start", justify = "start",
+      Box { width = math.max(1, b.width), height = math.max(1, b.height), translate_x = b.x, translate_y = b.y,
+            radius = style.round(8), background = callia.alpha(style.primary, 0.14),
+            border = 1, border_color = callia.alpha(style.primary, 0.7) } }
+  end
+end
+
+click_empty = function(p, button)
+  if button == "back" then go_back(p) return end
+  if button == "forward" then go_forward(p) return end
+  activate(p)
+  if button == "right" then
+    choose_one(p, nil)
+    open_menu(p, "folder")
+    return
+  end
+  if button == "left" and not dragged[p.id] then choose_one(p, nil) end
+  dragged[p.id] = false
 end
 
 local function pane_header(t, i, p)
@@ -654,7 +816,7 @@ local function pane_view(t, i, p)
     padding = { split and 0 or 8, 8, 4, 8 }, gap = 4, align = "stretch",
     on_press = function() if t.active.value ~= i then t.active.value = i end end,
     on_scroll = function(down)
-      if ctrl_held then t.active.value = i zoom(p, down > 0 and -1 or 1) end
+      if mods_held.ctrl then t.active.value = i zoom(p, down > 0 and -1 or 1) end
     end,
     split and pane_header(t, i, p) or nil,
     chips(p),
@@ -665,8 +827,16 @@ local function pane_view(t, i, p)
         heading("Name", "name", nil, 1), heading("Size", "size", SIZE_W), heading("Modified", "modified", DATE_W) }
     end,
     Stack { grow = 1, self = "stretch", align = "stretch",
-      Column { self = "stretch", align = "stretch", folder_view(p) },
-      new_button(p),
+      Column { id = "view:" .. p.id, self = "stretch", align = "stretch",
+               on_drag = band_drag(p), on_click = function(button) click_empty(p, button) end,
+        folder_view(p) },
+      band_view(p),
+      function()
+        -- A narrow pane: the selection bar takes the bottom alone.
+        if next(p.chosen.value) and pane_width() < 800 then return nil end
+        return new_button(p)
+      end,
+      selection_bar(p),
     },
   }
 end
@@ -683,11 +853,60 @@ local function info_row(label, value, on_click)
   }
 end
 
+-- Several chosen: how many of what, and how big together.
+local function details_of_several(p, entries)
+  local folders, files, bytes, counting = 0, 0, 0, false
+  for _, e in ipairs(entries) do
+    if e.dir then
+      folders = folders + 1
+      local b = folder_bytes(p, e)
+      if b then bytes = bytes + b else counting = true end
+    else
+      files = files + 1
+      bytes = bytes + (e.size or 0)
+    end
+  end
+  local parts = {}
+  if folders > 0 then parts[#parts + 1] = folders .. (folders == 1 and " folder" or " folders") end
+  if files > 0 then parts[#parts + 1] = files .. (files == 1 and " file" or " files") end
+  local names = {}
+  for i, e in ipairs(entries) do
+    if i > 8 then names[#names + 1] = "and " .. (#entries - 8) .. " more" break end
+    names[#names + 1] = e.name
+  end
+  local stack = { width = 200, height = 150, self = "center" }
+  for i = math.min(3, #entries), 1, -1 do
+    -- The first three, fanned out.
+    stack[#stack + 1] = Box { translate_x = (i - 2) * 34, translate_y = (i - 1) * -6, rotation = (i - 2) * 8,
+      art(p, entries[i], 96, false, false) }
+  end
+  return Column {
+    width = DETAILS_W, self = "stretch", radius = style.round(28), background = style.container_low, clip = true,
+    enter = { opacity = 0, translate_x = 40 }, exit = { opacity = 0, translate_x = 40 },
+    animate = { opacity = style.fade, translate_x = style.slide },
+    Row { height = 56, padding = { 0, 8, 0, 20 }, align = "center",
+      Text { "Details", grow = 1, size = 16, weight = 600, font = style.font, color = style.on_surface },
+      ui.icon_button { "close", size = 36, id = "details:close", on_click = function() details_open.value = false end } },
+    Scroll { grow = 1, height = 0, fade = style.edge_fade,
+      Column { padding = { 0, 20, 20, 20 }, gap = 14, align = "stretch",
+        Box(stack),
+        Column { gap = 2, align = "start",
+          Text { #entries .. " items", size = 18, weight = 600, font = style.font, color = style.on_surface },
+          Text { table.concat(parts, ", "), size = 13, font = style.font, color = style.on_variant } },
+        Column { gap = 0, align = "stretch",
+          info_row("Size", bytes_text(bytes) .. (counting and " so far, counting…" or "")),
+          info_row("Location", tilde(p.path.value)),
+          info_row("Chosen", table.concat(names, "\n")) },
+      } },
+  }
+end
+
 local function details()
   local p = pane()
   local here = p.path.value
-  local list = rows(p)
-  local entry = list and list[index_of(list, p.selected.value) or 0]
+  local chosen = chosen_entries(p)
+  if #chosen > 1 then return details_of_several(p, chosen) end
+  local entry = chosen[1]
   local path = entry and join(here, entry.name) or here
   local s = fs.stat(path)
   if not s then return nil end
@@ -750,6 +969,274 @@ local function details()
   }
 end
 
+-- Doing things with what's chosen
+
+local function quote(text) return "'" .. text:gsub("'", "'\\''") .. "'" end
+
+local function copy_text(text, what)
+  exec.run("wl-copy -- " .. quote(text))
+  toasts.show(what .. " copied", { icon = "content_copy" })
+end
+
+local function paths_of(p, entries)
+  local out = {}
+  for i, e in ipairs(entries) do out[i] = join(p.path.value, e.name) end
+  return out
+end
+
+-- Opened: one folder in the pane, more in tabs; files in their applications.
+local function open_entries(p, entries)
+  local folders = 0
+  for _, e in ipairs(entries) do if e.dir then folders = folders + 1 end end
+  for _, e in ipairs(entries) do
+    if e.dir and folders > 1 then open_tab(join(p.path.value, e.name)) else open(p, e) end
+  end
+end
+
+local function open_with(path, id)
+  local ok, why = fs.open(path, id)
+  if not ok then toasts.show(tostring(why), { icon = "error" }) end
+end
+
+local function run(path)
+  local ok, why = fs.run(path)
+  if not ok then toasts.show("Couldn't run it: " .. tostring(why), { icon = "error" }) end
+end
+
+local function set_bookmark(path, on)
+  local ok, why = places.bookmark(path, on)
+  if not ok then toasts.show("Couldn't change the bookmarks: " .. tostring(why), { icon = "error" }) return end
+  toasts.show(on and "Added to the sidebar" or "Taken out of the sidebar", { icon = on and "bookmark_add" or "bookmark_remove" })
+end
+
+-- What the selection bar offers first: what suits them all.
+local function suited(entries)
+  local kinds = {}
+  for _, e in ipairs(entries) do kinds[e.dir and "folder" or e.info.kind] = true end
+  local only = next(kinds)
+  if next(kinds, only) then only = nil end
+  if only == "image" or only == "vector" then return "View", "visibility" end
+  if only == "video" or only == "audio" then return "Play", "play_arrow" end
+  if only == "folder" then return "Open", "folder_open" end
+  return "Open", "open_in_new"
+end
+
+-- "Other application…": every application, searched, in a side sheet; with
+-- "Always use" it becomes the default for that kind of file.
+local other = state(nil)        -- { path, name }
+local other_query = state("")
+local other_always = state(true)
+
+local function choose_other(path, name)
+  other_query.value, other_always.value = "", true
+  other.value = { path = path, name = name }
+  callia.focus("other:search:input")
+end
+
+-- The right-click menu: for what's chosen ("entries"), the folder ("folder")
+-- or a place in the sidebar ("place"); a page of it (the applications, the
+-- sorting) takes its place, with a way back.
+local menu = state(nil)
+
+open_menu = function(p, what, page, item)
+  menu.value = { pane = p, what = what, page = page or "main", item = item }
+end
+
+local function to_page(m, page)
+  return function() menu.value = { pane = m.pane, what = m.what, item = m.item, page = page } end
+end
+
+local function menu_items(m)
+  local p = m.pane
+  local here = p.path.value
+  local items = {}
+  local function add(item) items[#items + 1] = item end
+  local entries = m.what == "entries" and chosen_entries(p) or {}
+  local one = #entries == 1 and entries[1]
+  local one_path = one and join(here, one.name)
+  if m.page == "apps" then
+    local path = one_path or here
+    add { "Open with", icon = "arrow_back", on_click = to_page(m, "main") }
+    add "-"
+    for i, app in ipairs(fs.apps(path)) do
+      if i > 8 then break end
+      add { app.name, icon = i == 1 and "star" or "apps", trailing = i == 1 and "Default" or nil,
+            on_click = function() open_with(path, app.id) end }
+    end
+    add "-"
+    add { "Other application…", icon = "more_horiz", on_click = function() choose_other(path, one and one.name or here) end }
+    return items
+  end
+  if m.page == "sort" then
+    add { "Sort by", icon = "arrow_back", on_click = to_page(m, "main") }
+    add "-"
+    for _, by in ipairs { { "name", "Name", "sort_by_alpha" }, { "size", "Size", "straighten" },
+                          { "modified", "Modified", "schedule" } } do
+      add { by[2], icon = by[3], selected = sort_by.value == by[1], on_click = function() set_sort(by[1], descending.value) end }
+    end
+    add "-"
+    add { "Reversed", icon = descending.value and "check_box" or "check_box_outline_blank",
+          on_click = function() set_sort(sort_by.value, not descending.value) end }
+    return items
+  end
+  if m.what == "place" then
+    local path = m.item.path
+    add { "Open", icon = "folder_open", on_click = function() visit(p, path) end }
+    add { "Open in new tab", icon = "tab", on_click = function() open_tab(path) end }
+    add { "Copy path", icon = "content_copy", on_click = function() copy_text(path, "The path") end }
+    if m.item.bookmark then
+      add "-"
+      add { "Remove from sidebar", icon = "bookmark_remove", on_click = function() set_bookmark(path, false) end }
+    end
+    return items
+  end
+  if m.what == "entries" and #entries > 0 then
+    local label = suited(entries)
+    add { #entries > 1 and (label .. " " .. #entries .. " items") or label, icon = "open_in_new",
+          trailing = "Enter", on_click = function() open_entries(p, entries) end }
+    if one and one.dir then
+      add { "Open in new tab", icon = "tab", on_click = function() open_tab(one_path) end }
+    elseif one then
+      add { "Open with", icon = "apps", trailing = "›", on_click = to_page(m, "apps") }
+      if one.exec then add { "Run", icon = "terminal", on_click = function() run(one_path) end } end
+    end
+    add "-"
+    add { #entries > 1 and "Copy paths" or "Copy path", icon = "content_copy",
+          on_click = function()
+            copy_text(table.concat(paths_of(p, entries), "\n"), #entries > 1 and "The paths" or "The path")
+          end }
+    if one and one.dir then
+      local marked = places.bookmarked(one_path)
+      add { marked and "Remove from sidebar" or "Add to sidebar", icon = marked and "bookmark_remove" or "bookmark_add",
+            on_click = function() set_bookmark(one_path, not marked) end }
+    end
+    add { "Select all", icon = "select_all", trailing = "Ctrl+A", on_click = function() choose_all(p) end }
+    add "-"
+    add { "Properties", icon = "info", trailing = "Alt+Enter", on_click = function() details_open.value = true end }
+    return items
+  end
+  local marked = places.bookmarked(here)
+  add { "New folder", icon = "create_new_folder", trailing = "Ctrl+Shift+N", on_click = function() make(p, "folder") end }
+  add { "New file", icon = "note_add", on_click = function() make(p, "file") end }
+  add "-"
+  add { "Show hidden files", icon = hidden.value and "check_box" or "check_box_outline_blank", trailing = "Ctrl+H",
+        on_click = function() hidden.value = not hidden.value end }
+  add { "Sort by", icon = "sort", trailing = "›", on_click = to_page(m, "sort") }
+  local icons = view_of(p) == "icons"
+  add { icons and "View as a list" or "View as icons", icon = icons and "view_list" or "grid_view",
+        trailing = icons and "Ctrl+1" or "Ctrl+2", on_click = function() set_view(p, icons and "list" or "icons") end }
+  add { "Refresh", icon = "refresh", trailing = "F5", on_click = function() shown[p.id] = nil rebuild() end }
+  add "-"
+  add { marked and "Remove from sidebar" or "Add to sidebar", icon = marked and "bookmark_remove" or "bookmark_add",
+        on_click = function() set_bookmark(here, not marked) end }
+  add { "Copy path", icon = "content_copy", on_click = function() copy_text(here, "The path") end }
+  add { "Select all", icon = "select_all", trailing = "Ctrl+A", on_click = function() choose_all(p) end }
+  add { "Properties", icon = "info", trailing = "Alt+Enter", on_click = function() details_open.value = true end }
+  return items
+end
+
+-- ui.menu's open state, as it reads and closes it: the menu's.
+local menu_open = setmetatable({}, {
+  __index = function(_, k) if k == "value" then return menu.value ~= nil end end,
+  __newindex = function(_, k, v) if k == "value" and not v then menu.value = nil end end,
+})
+
+local function context_menu()
+  local m = menu.value
+  if not m then return nil end
+  local spec = { open = menu_open, place = "pointer", width = 260, id = "context" }
+  for _, item in ipairs(menu_items(m)) do spec[#spec + 1] = item end
+  return ui.menu(spec)()
+end
+
+-- The selection bar: over the bottom of the view while anything's chosen,
+-- the count, what suits them first, then the usual.
+selection_bar = function(p)
+  return function()
+    local entries = chosen_entries(p)
+    if #entries == 0 then return nil end
+    local label, icon = suited(entries)
+    local one = #entries == 1 and entries[1]
+    local ink = style.on_primary_container
+    local function action(name, tip, on_click)
+      return ui.tooltip { tip, id = "selbar:" .. p.id .. ":" .. name, place = "above",
+        Box { width = 40, height = 40, radius = style.round(20), cursor = "pointer", align = "center",
+              hovered = { background = callia.alpha(ink, 0.1) }, animate = { background = style.soft },
+              on_click = on_click,
+          Icon { name, size = 20, color = ink } } }
+    end
+    return Column { self = "stretch", align = "center", justify = "end", padding = { 0, 16, 16, 16 },
+      Row {
+        id = "selbar:" .. p.id, height = 54, radius = style.round(27), background = style.primary_container,
+        shadow = style.shadow, padding = { 0, 7, 0, 22 }, gap = 4, align = "center",
+        enter = { translate_y = 90, opacity = 0 }, exit = { translate_y = 90, opacity = 0 },
+        animate = { translate_y = style.slide, opacity = style.fade },
+        Text { tostring(#entries), size = 26, weight = 750, font = style.font, color = ink },
+        Box { width = 8 },
+        Text { #entries == 1 and "item" or "items", size = 13, weight = 500, font = style.font,
+               color = callia.alpha(ink, 0.8) },
+        Box { width = 10 },
+        ui.button { label, icon = icon, kind = "filled", size = "small", id = "selbar:" .. p.id .. ":main",
+                    on_click = function() open_entries(p, entries) end },
+        Box { width = 4 },
+        (one and not one.dir) and action("apps", "Open with", function() open_menu(p, "entries", "apps") end) or nil,
+        action("content_copy", #entries > 1 and "Copy paths" or "Copy path", function()
+          copy_text(table.concat(paths_of(p, entries), "\n"), #entries > 1 and "The paths" or "The path")
+        end),
+        action("info", "Properties", function() details_open.value = true end),
+        action("more_vert", "More", function() open_menu(p, "entries") end),
+        Box { width = 1, height = 24, background = callia.alpha(ink, 0.2) },
+        action("close", "Choose nothing", function() choose_one(p, nil) end),
+      },
+    }
+  end
+end
+
+local function other_sheet()
+  local o = other.value
+  if not o then return nil end
+  local query = other_query.value:lower()
+  local list = {}
+  for _, app in ipairs(fs.all_apps()) do
+    if query == "" or app.name:lower():find(query, 1, true)
+       or app.id:lower():gsub("%.desktop$", ""):find(query, 1, true) then
+      list[#list + 1] = app
+    end
+  end
+  local function close() other.value = nil end
+  local function pick(app)
+    if other_always.value then
+      local ok, why = fs.set_default(o.path, app.id)
+      if not ok then toasts.show("Couldn't make it the default: " .. tostring(why), { icon = "error" }) end
+    end
+    close()
+    open_with(o.path, app.id)
+  end
+  return ui.sheet { id = "other", title = "Open with", width = 420, on_close = close,
+    Text { "An application for “" .. o.name:match("([^/]*)$") .. "”", wrap = true, size = 14, font = style.font,
+           color = style.on_variant },
+    ui.search { id = "other:search", value = other_query.value, placeholder = "Search applications",
+                on_change = function(v) other_query.value = v end,
+                on_submit = function() if list[1] then pick(list[1]) end end },
+    #list == 0 and ui.empty { icon = "search_off", title = "No application", text = "None is called that", compact = true }
+      or Scroll { grow = 1, height = 0, gap = 2, fade = style.edge_fade, items = list, row_height = 48,
+                  key = function(app) return app.id end,
+                  row = function(app)
+                    return Row { id = "otherapp:" .. app.id, height = 48, padding = { 0, 14 }, gap = 14, align = "center",
+                      self = "stretch", radius = style.round(16), cursor = "pointer",
+                      hovered = { background = callia.alpha(style.on_surface, 0.08) }, animate = { background = style.soft },
+                      on_click = function() pick(app) end,
+                      Icon { "apps", size = 20, color = style.primary },
+                      Text { app.name, grow = 1, max_lines = 1, size = 14, font = style.font, color = style.on_surface } }
+                  end },
+    Row { gap = 4, align = "center", self = "stretch",
+      ui.checkbox { id = "other:always", checked = other_always.value,
+                    on_change = function(v) other_always.value = v end },
+      Text { "Always use for this kind of file", size = 14, font = style.font, color = style.on_surface,
+             grow = 1, cursor = "pointer", on_click = function() other_always.value = not other_always.value end } },
+  }
+end
+
 -- The sidebar
 
 local function place_row(item, narrow, here)
@@ -759,6 +1246,8 @@ local function place_row(item, narrow, here)
   local icon = Icon { item.icon, size = 20, fill = on and 1 or 0, color = on and style.on_secondary_container or hue.accent }
   local go_there = function(button)
     if button == "middle" then open_tab(item.path) return end
+    if button == "right" then open_menu(pane(), "place", nil, item) return end
+    if button ~= "left" then return end
     visit(pane(), item.path)
   end
   local look = {
@@ -972,9 +1461,10 @@ end
 local function search_box(p)
   local value = p.search.value
   if not value then
-    return ui.icon_button { "search", id = "search:open", on_click = function()
-      p.search.value = "" callia.focus("search:input")
-    end }
+    return ui.tooltip { "Search in this folder (Ctrl+F)", id = "tip:search",
+      ui.icon_button { "search", id = "search:open", on_click = function()
+        p.search.value = "" callia.focus("search:input")
+      end } }
   end
   return ui.search { id = "search", value = value, placeholder = "Search in this folder", width = 260, height = 44,
                      background = style.container,
@@ -988,17 +1478,20 @@ local function toolbar()
     height = 64, radius = style.round(26), background = style.container_low, padding = { 0, 10 }, gap = 8,
     align = "center", self = "stretch",
     Row { gap = 3, align = "center",
-      nav("arrow_back", #p.back > 0, function() go_back(p) end, "back"),
-      nav("arrow_forward", #p.forward > 0, function() go_forward(p) end, "forward"),
-      nav("arrow_upward", p.path.value ~= "/", function() go_up(p) end, "up") },
+      ui.tooltip { "Back (Alt+Left)", id = "tip:back", nav("arrow_back", #p.back > 0, function() go_back(p) end, "back") },
+      ui.tooltip { "Forward (Alt+Right)", id = "tip:forward",
+                   nav("arrow_forward", #p.forward > 0, function() go_forward(p) end, "forward") },
+      ui.tooltip { "Up (Backspace)", id = "tip:up", nav("arrow_upward", p.path.value ~= "/", function() go_up(p) end, "up") } },
     crumbs(p),
     search_box(p),
     ui.segmented { id = "view", small = true, value = view_of(p),
                    options = { { "list", nil, "view_list" }, { "icons", nil, "grid_view" } },
                    on_change = function(v) set_view(p, v) end },
-    ui.icon_button { "vertical_split", id = "split", selected = #t.panes == 2, on_click = toggle_split },
-    ui.icon_button { "info", id = "details", selected = details_open.value,
-                     on_click = function() details_open.value = not details_open.value end },
+    ui.tooltip { "Split (F3)", id = "tip:split",
+      ui.icon_button { "vertical_split", id = "split", selected = #t.panes == 2, on_click = toggle_split } },
+    ui.tooltip { "Details (Alt+Enter)", id = "tip:details",
+      ui.icon_button { "info", id = "details", selected = details_open.value,
+                       on_click = function() details_open.value = not details_open.value end } },
   }
 end
 
@@ -1047,13 +1540,14 @@ local function tab_bar()
     end
   end
   row[#row + 1] = Box { padding = { 0, 0, 8, 4 },
-    ui.icon_button { "add", size = 32, id = "newtab", on_click = function() open_tab() end } }
+    ui.tooltip { "New tab (Ctrl+T)", id = "tip:newtab", place = "right",
+      ui.icon_button { "add", size = 32, id = "newtab", on_click = function() open_tab() end } } }
   return Row(row)
 end
 
 -- Keys
 
-local function move(by)
+local function move(by, extend)
   local p = pane()
   local list = rows(p)
   if not list or #list == 0 then return end
@@ -1068,14 +1562,41 @@ local function move(by)
   elseif step == "end" then i = #list
   elseif not i then i = step > 0 and 1 or #list
   else i = math.max(1, math.min(#list, i + step)) end
-  p.selected.value = list[i].name
+  -- With Shift, from the anchor to there.
+  if extend then choose_range(p, list[i].name) else choose_one(p, list[i].name) end
 end
 
 local function open_selected()
   local p = pane()
+  local entries = chosen_entries(p)
+  if #entries > 0 then open_entries(p, entries) return end
   local list = rows(p)
   local i = list and index_of(list, p.selected.value)
   if i then open(p, list[i]) end
+end
+
+-- Typing letters jumps to the first name starting with them; what's typed
+-- starts over after a second without a key. The same letter again goes on
+-- to the next name starting with it.
+local typed, typed_serial = "", 0
+local function type_to_select(text)
+  local p = pane()
+  local list = rows(p)
+  if not list or #list == 0 then return end
+  typed_serial = typed_serial + 1
+  local mine = typed_serial
+  callia.after(1, function() if typed_serial == mine then typed = "" end end)
+  typed = typed .. text:lower()
+  local from = 1
+  if #typed > 1 and typed == string.rep(typed:sub(1, 1), #typed) then
+    -- One letter pressed again: the next name with it.
+    typed = typed:sub(1, 1)
+    from = (index_of(list, p.selected.value) or 0) + 1
+  end
+  for k = 0, #list - 1 do
+    local e = list[(from - 1 + k) % #list + 1]
+    if e.lower:sub(1, #typed) == typed then choose_one(p, e.name) return end
+  end
 end
 
 local function refresh()
@@ -1113,13 +1634,22 @@ local shortcuts = ui.keys {
   Page_Up = function() move(-10) end, Page_Down = function() move(10) end,
   Home = function() move("home") end, End = function() move("end") end,
   Return = open_selected,
+  ["ctrl+a"] = function() choose_all(pane()) end,
+  ["shift+Up"] = function() move("up", true) end, ["shift+Down"] = function() move("down", true) end,
+  ["shift+Left"] = function() if view_of(pane()) == "icons" then move(-1, true) else return false end end,
+  ["shift+Right"] = function() if view_of(pane()) == "icons" then move(1, true) else return false end end,
+  ["shift+Page_Up"] = function() move(-10, true) end, ["shift+Page_Down"] = function() move(10, true) end,
+  ["shift+Home"] = function() move("home", true) end, ["shift+End"] = function() move("end", true) end,
+  Menu = function() local p = pane() open_menu(p, next(p.chosen.value) and "entries" or "folder") end,
+  ["shift+F10"] = function() local p = pane() open_menu(p, next(p.chosen.value) and "entries" or "folder") end,
   Escape = function()
     local p = pane()
-    if new_open.value then new_open.value = nil
+    if other.value then other.value = nil
+    elseif new_open.value then new_open.value = nil
     elseif p.editing.value then p.editing.value = nil
     elseif p.search.value then p.search.value = nil
     elseif p.kind.value then p.kind.value = nil
-    elseif p.selected.value then p.selected.value = nil
+    elseif next(p.chosen.value) then choose_one(p, nil)
     else return false end
   end,
 }
@@ -1131,7 +1661,14 @@ local function on_key(key, mods, text)
     tab_at.value = n == 9 and #tabs.value or math.min(n, #tabs.value)
     return true
   end
-  return shortcuts(key, mods, text)
+  if shortcuts(key, mods, text) then return true end
+  -- What's left that types something: type to select (not with the sheet open).
+  if text and text ~= "" and text:match("^%S$") and not mods.ctrl and not mods.alt and not mods.super
+     and not other.value then
+    type_to_select(text)
+    return true
+  end
+  return false
 end
 
 local function panes()
@@ -1150,7 +1687,7 @@ return Window {
   size = { 1200, 760 },
   min_size = { 640, 420 },
   on_key = on_key,
-  on_mods = function(mods) ctrl_held = mods.ctrl end,
+  on_mods = function(mods) mods_held = mods end,
 
   Box { self = "stretch",
     Row {
@@ -1166,6 +1703,8 @@ return Window {
         },
       },
     },
+    other_sheet,
+    context_menu,
     toasts.view(),
   },
 }
