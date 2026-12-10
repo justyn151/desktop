@@ -79,15 +79,15 @@ The shell draws with `style.*` tokens (`style.round`, `style.morph`, the colour 
 
 ## 6. Bugs and robustness
 
-- [ ] Hotplug: monitors unplugged and replugged (panels move, nothing is left on a dead output), Bluetooth adapter off/on, Wi-Fi card rfkilled, headphones in/out, PipeWire restarted, NetworkManager restarted. Each service reconnects without restarting callia.
-- [ ] A Lua component that errors shows the error and leaves the others running; fixing and saving it brings it back.
-- [ ] callia restarted under a running livia (and livia's IPC gone and back) restores every panel's state that should survive.
-- [ ] Config files: a broken livia.conf or settings file is reported with the line and the rest still loads; nothing is lost when Settings writes it (comments and order kept).
-- [ ] Lock screen: suspend/resume, a monitor added while locked, wrong passwords, fingerprint-less machines; nothing on screen before it's drawn.
-- [ ] Xwayland and games (`livia/games.c`, `xwayland.c`): fullscreen, focus stealing, cursor confinement, scaling.
-- [ ] Fuzz the parsers that read outside files: desk's ical (already under `make -C desk soak`), the config parser, `.desktop` files, notification markup (`rich.c`), the greetd JSON (`greetd.c`).
-- [ ] Run the whole tree under ASan/UBSan once (`make check` in each project) and fix what it finds.
-- [ ] Upstream dwl carries `TODO`/`FIXME`s around the cursor (`dwl/dwl.c:3080`, `3957`, `5022`); check livia doesn't inherit the same cursor-at-0,0 bug after outputs are all off and back.
+- [x] Hotplug: monitors unplugged and replugged (panels move, nothing is left on a dead output), Bluetooth adapter off/on, Wi-Fi card rfkilled, headphones in/out, PipeWire restarted, NetworkManager restarted. Each service reconnects without restarting callia. Checked headless: an output taken out of the layout and back (the shell stays whole on the other, comes back on it). NetworkManager, BlueZ and PipeWire coming back are handled (owner changes, a context retry); found and fixed: a read that timed out while callia was busy left the bar saying offline or no adapter until the next change (140db16). Not done by hand: unplugging a real monitor, rfkill, restarting the real services.
+- [x] A Lua component that errors shows the error and leaves the others running; fixing and saving it brings it back. Checked headless: the error card shows, the rest keeps running, saving the fix brings it back.
+- [x] callia restarted under a running livia (and livia's IPC gone and back) restores every panel's state that should survive. Do not disturb comes back; the history lives as long as callia does (README, by design). Found and fixed: a callia started right after another was stopped was turned away for seconds while the old one shut down (dde2391).
+- [x] Config files: a broken livia.conf or settings file is reported with the line and the rest still loads; nothing is lost when Settings writes it (comments and order kept). livia's check suite covers a bad line reported and the rest kept; callia.conf reports bad lines with their numbers; conf.set_blocks keeps comments and order (Settings' tests). Found and fixed: saving livia.conf turned screens off for [idle] back on (84fbf2b).
+- [ ] Lock screen: suspend/resume, a monitor added while locked, wrong passwords, fingerprint-less machines; nothing on screen before it's drawn. Waits for lock itself (login roadmap, project 10): there's no locker yet; livia's lock is covered by its check suite.
+- [ ] Xwayland and games (`livia/games.c`, `xwayland.c`): fullscreen, focus stealing, cursor confinement, scaling. By hand, in a real session.
+- [ ] Fuzz the parsers that read outside files: desk's ical (already under `make -C desk soak`), the config parser, `.desktop` files, notification markup (`rich.c`), the greetd JSON (`greetd.c`). desk's ical: `make -C desk soak` (hours: yours to run). The config parser, `.desktop` files, `rich.c` and the greetd JSON have no fuzz harness yet.
+- [x] Run the whole tree under ASan/UBSan once (`make check` in each project) and fix what it finds. livia's `make check` (ASan, all passed), desk's and mark's; callia built with ASan/UBSan and run headless through every panel, Settings, cal and todo: one finding, fixed (aa1b90a).
+- [x] Upstream dwl carries `TODO`/`FIXME`s around the cursor (`dwl/dwl.c:3080`, `3957`, `5022`); check livia doesn't inherit the same cursor-at-0,0 bug after outputs are all off and back. livia turns outputs off through output power, which keeps them in the layout, so the cursor keeps its place; [idle]'s screens off and on again checked headless.
 
 ## 7. Missing small features
 
