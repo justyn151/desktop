@@ -1021,14 +1021,15 @@ local function bar()
                    set = function(v) set("callia", "bar", "clock_style", v) end },
       choice_row { id = "hours", title = "Hours", icon = icons.clock,
                    subtitle = function()
-                     local twelve = get("callia", "bar", "hours", 24) == 12
+                     local twelve = require("timefmt").twelve()
                      local seconds = get("callia", "bar", "seconds", false)
                      return "Now " .. clock.format((twelve and "%-I:%M" or "%H:%M") .. (seconds and ":%S" or "")
                                                    .. (twelve and " %p" or ""))
                    end,
                    options = { { "24", "24-hour" }, { "12", "12-hour" } },
-                   value = function() return get("callia", "bar", "hours", 24) end,
-                   set = function(v) set("callia", "bar", "hours", v) end },
+                   -- [clock] hours, as everywhere (Date and time sets it too).
+                   value = function() return require("timefmt").twelve() and "12" or "24" end,
+                   set = function(v) set("callia", "clock", "hours", v) end },
       switch_row { id = "seconds", title = "Seconds", icon = icons.seconds,
                    on = function() return get("callia", "bar", "seconds", false) end,
                    set = function(on) set("callia", "bar", "seconds", tostring(on)) end },
@@ -2485,6 +2486,139 @@ do
   end
 end
 
+-- Date and time: the time zone and network time (timedatectl, which asks
+-- for the password through polkit), and how times and weeks are shown
+-- everywhere: callia.conf's [clock] hours and week_start (lib/timefmt.lua),
+-- which the bar, the calendar panel, cal, the dashboard and the
+-- notifications all read.
+local date_page
+do
+  local timefmt = require "timefmt"
+  local zone = state(nil)       -- The time zone now.
+  local ntp = state(nil)        -- Whether the clock follows network time.
+  local zones = state(nil)      -- Every zone, asked when the sheet first opens.
+  local zone_search = state("")
+  local busy = state(nil)
+
+  local function ask()
+    exec.run("timedatectl show -p Timezone --value 2>/dev/null || readlink /etc/localtime | sed 's|.*zoneinfo/||'",
+             function(out) zone.value = (out or ""):match("^%s*(%S+)") or "" end)
+    exec.run("timedatectl show -p NTP --value 2>/dev/null", function(out) ntp.value = (out or ""):match("yes") ~= nil end)
+  end
+
+  local function set_zone(name)
+    local before = zone.value
+    busy.value = "zone"
+    exec.run("timedatectl set-timezone " .. quote(name) .. " 2>&1", function(out, status)
+      busy.value = nil
+      ask()
+      if status == 0 then
+        toasts.show("Time zone: " .. name:gsub("_", " "), { icon = "public", action = before and "Undo" or nil,
+                    on_action = before and function() set_zone(before) end or nil })
+      else
+        toasts.show("The time zone wasn't changed" .. ((out or ""):match("%S") and (": " .. out:gsub("%s+$", "")) or ""),
+                    { icon = icons.warning })
+      end
+    end)
+  end
+
+  local function zone_choice(name)
+    local chosen = zone.value == name
+    return Row {
+      height = 44, padding = { 0, 14 }, gap = 12, radius = style.round(22), cursor = "pointer",
+      background = chosen and style.secondary_container or style.clear,
+      hovered = { background = style.hover(chosen and style.secondary_container or style.container_high,
+                                           chosen and style.on_secondary_container or style.on_surface) },
+      animate = { background = style.soft },
+      on_click = function() if not chosen then set_zone(name) end end,
+      Icon { chosen and "check" or "public", size = 20,
+             color = chosen and style.on_secondary_container or style.on_variant },
+      ui.text((name:gsub("_", " "):gsub("/", " / ")), { size = 14, grow = 1, max_lines = 1,
+              color = chosen and style.on_secondary_container or style.on_surface }),
+    }
+  end
+
+  sheets.zone = function()
+    return {
+      title = "Time zone",
+      subtitle = zone.value or "",
+      ui.search { id = "zone-search", height = 44, placeholder = "Search: a city or a region", focus = true,
+                  value = zone_search.value, background = style.container_high,
+                  on_change = function(t) zone_search.value = t end },
+      function()
+        local list = zones.value
+        if not list then return ui.text("Looking…", { size = 13, color = style.on_variant }) end
+        local q = zone_search.value:lower():gsub(" ", "_")
+        local found = {}
+        for _, z in ipairs(list) do if q == "" or z:lower():find(q, 1, true) then found[#found + 1] = z end end
+        if #found == 0 then
+          return ui.empty { icon = "public_off", title = "No zone is called that", text = "Zones are named by a city: Asia/Jakarta" }
+        end
+        local at
+        for i, z in ipairs(found) do if z == zone.value then at = i end end
+        return Scroll { id = "zones:" .. zone_search.value, grow = 1, fade = style.edge_fade, gap = 2, items = found,
+                        row = zone_choice, key = function(z) return z end, row_height = 44, start = at }
+      end,
+    }
+  end
+
+  local function hours_value() return timefmt.twelve() and "12" or "24" end
+
+  function date_page()
+    ask()
+    return {
+      ui.section { "Time", icon = "schedule",
+        function()
+          clock.format("%M")
+          return ui.row { id = "date-now", title = clock.format(timefmt.time()), leading = "schedule",
+                          subtitle = clock.format("%A %-d %B %Y") .. (zone.value and zone.value ~= "" and ("  ·  " .. zone.value:gsub("_", " ")) or "") }
+        end,
+        (function()
+          index_add("Time zone", "zone", "Where you are: the clock's offset")
+          return function()
+            return ui.row {
+              id = "zone", title = "Time zone", leading = "public", selected = flashed("zone"),
+              subtitle = busy.value == "zone" and "Changing… (it may ask for your password)" or "timedatectl; it may ask for your password",
+              on_click = function()
+                zone_search.value = ""
+                if not zones.value then
+                  exec.run("timedatectl list-timezones 2>/dev/null", function(out)
+                    local list = {}
+                    for z in (out or ""):gmatch("[^\n]+") do list[#list + 1] = z end
+                    zones.value = list
+                  end)
+                end
+                picking.value = picking.value ~= "zone" and "zone" or nil
+              end,
+              trailing = Row { gap = 8, align = "center",
+                ui.text(((zone.value or "…"):gsub("_", " ")), { size = 14, color = style.on_variant }),
+                Icon { icons.chevron, size = 18, color = style.on_variant } },
+            }
+          end
+        end)(),
+        switch_row { id = "ntp", title = "Set automatically", icon = "sync",
+                     subtitle = function(on) return on and "From network time servers" or "Off: the clock keeps its own time" end,
+                     on = function() return ntp.value == true end,
+                     set = function(on)
+                       exec.run("timedatectl set-ntp " .. (on and "true" or "false") .. " 2>&1", function() ask() end)
+                     end },
+      },
+      ui.section { "Shown as", icon = "today",
+        choice_row { id = "clock-hours", title = "Hours", icon = icons.clock,
+                     subtitle = "The bar, the calendar, the dashboard and notifications",
+                     options = { { "24", "24-hour" }, { "12", "12-hour" } },
+                     value = hours_value,
+                     set = function(v) set("callia", "clock", "hours", v) end },
+        choice_row { id = "week-start", title = "Weeks start on", icon = "date_range",
+                     subtitle = "The calendar panel and Calendar",
+                     options = { { "monday", "Monday" }, { "sunday", "Sunday" } },
+                     value = function() return timefmt.sunday_first() and "sunday" or "monday" end,
+                     set = function(v) set("callia", "clock", "week_start", v) end },
+      },
+    }
+  end
+end
+
 local displays_page
 do
 
@@ -3565,6 +3699,7 @@ local pages = {
   { "keys", "Keys", "keyboard_command_key", keys_page },
   { "rules", "Window rules", "rule", rules_page },
   { "sound", "Sound", icons.sound, sound_page },
+  { "date", "Date and time", "schedule", date_page },
   { "screenshots", "Screenshots", icons.screenshots, screenshots },
   { "devices", "Devices", icons.devices, devices },
   { "login", "Login screen", icons.login, login_page },

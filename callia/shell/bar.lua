@@ -35,6 +35,7 @@
 -- callia.conf's [bar] (Settings sets them):
 local conf = require "conf"
 local ui = require "ui"
+local timefmt = require "timefmt"
 local player = require "player"
 local layout = require "barlayout"
 local look = layout.look()                                         -- Style, edge, sizes: lib/barlayout.lua.
@@ -55,7 +56,7 @@ local show = {
   next_event = conf.get("bar", "next_event", false),                -- Today's next event beside the time.
 }
 local media_mode = conf.get("bar", "media", "island")             -- What's playing: "island" (island.lua), "bar" or "off".
-local twelve = conf.get("bar", "hours", 24) == 12
+local twelve = timefmt.twelve() -- [clock] hours, lib/timefmt.lua.
 local time_format = (twelve and "%-I:%M" or "%H:%M")
   .. (conf.get("bar", "seconds", false) and ":%S" or "")
   .. (twelve and " %p" or "")

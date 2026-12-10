@@ -2128,6 +2128,10 @@ static void clock_tick(void)
     unsigned what = (now != callia.second ? WATCH_SECOND : 0) | (minute != callia.minute ? WATCH_MINUTE : 0);
     callia.second = now;
     callia.minute = minute;
+    /* A new time zone (Settings › Date and time, timedatectl): glibc reads
+       /etc/localtime again on tzset when it changed; localtime_r alone doesn't. */
+    if (what & WATCH_MINUTE)
+        tzset();
     if ((what & WATCH_MINUTE) && callia.look.mode == MODE_AUTO && callia.theme.count && mode_dark() != callia.theme.dark)
         palette_changed(); /* auto's time to turn light or dark. */
     if (!what)

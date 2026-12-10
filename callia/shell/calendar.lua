@@ -11,6 +11,7 @@
 
 local place = require("barlayout").panel()
 local ui = require "ui"
+local timefmt = require "timefmt"
 local conf = require "conf"
 local font = style.font
 
@@ -19,8 +20,8 @@ local pad = 16
 local inner = width - 2 * pad
 local cell = math.floor(inner / 7)
 
-local sunday_first = conf.get("calendar", "week_start", "monday") == "sunday"
-local twelve = tostring(conf.get("calendar", "clock", "24")) == "12"
+local sunday_first = timefmt.sunday_first() -- [clock], lib/timefmt.lua.
+local twelve = timefmt.twelve()
 
 local open = state(false)
 callia.on_change(function() return open.value end, function(on) if on then ui.only("calendar") end end)

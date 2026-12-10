@@ -25,12 +25,13 @@
 -- callia.conf's [calendar]: week_start (monday or sunday), clock (24 or 12).
 
 local ui = require "ui"
+local timefmt = require "timefmt"
 local conf = require "conf"
 local reminders = require "reminders"
 local ticks = clock -- callia's clock, before clock() below names a time.
 
-local sunday_first = conf.get("calendar", "week_start", "monday") == "sunday"
-local twelve = tostring(conf.get("calendar", "clock", "24")) == "12"
+local sunday_first = timefmt.sunday_first() -- [clock], lib/timefmt.lua.
+local twelve = timefmt.twelve()
 
 local arg = callia.args and callia.args[1]
 local opening_day = arg and arg:match("^%d%d%d%d%-%d%d%-%d%d$") -- A day: cal opens at it (the clock panel).

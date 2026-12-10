@@ -16,6 +16,7 @@ local history = conf.get("notifications", "history", 100)       -- Kept in the h
 notifications.setup { timeout = timeout, max_visible = max_visible, history = history }
 
 local ui = require "ui"
+local timefmt = require "timefmt"
 local transient = ui.motion("transient", { edge = "right" }) -- Cards come in from the side and go back out.
 local font = style.font
 local width = 380       -- A card.
@@ -72,7 +73,7 @@ local function when(t)
   if ago < 60 then return "now" end
   if ago < 3600 then return (ago // 60) .. " min" end
   if ago < 6 * 3600 then return (ago // 3600) .. " h" end
-  return os.date("%H:%M", t)
+  return timefmt.at(t)
 end
 
 -- A screenshot's image is shown whole under the text, not as the picture.

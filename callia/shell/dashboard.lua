@@ -18,6 +18,7 @@
 
 local place = require("barlayout").panel()
 local ui = require "ui"
+local timefmt = require "timefmt"
 local conf = require "conf"
 local player = require "player"
 
@@ -112,7 +113,7 @@ local function header()
     align = "center", gap = 4, padding = { 0, 4 },
     Column {
       grow = 1, gap = 0,
-      ui.roll { clock.format("%H:%M"), id = "time", font = style.font, size = 34, weight = 700, stretch = 62, round = 100,
+      ui.roll { clock.format(timefmt.twelve() and "%-I:%M" or "%H:%M"), id = "time", font = style.font, size = 34, weight = 700, stretch = 62, round = 100,
                 color = style.on_surface },
       ui.text(clock.format("%A, %-d %B"), { size = 13, color = style.on_variant }),
     },

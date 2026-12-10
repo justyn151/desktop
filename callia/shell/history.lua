@@ -11,6 +11,7 @@
 
 local place = require("barlayout").panel()
 local ui = require "ui"
+local timefmt = require "timefmt"
 local font = style.font
 local width = 400       -- The card.
 local pad = 16
@@ -133,8 +134,8 @@ local function when(t)
   local ago = os.time() - t
   if ago < 60 then return "now" end
   if ago < 3600 then return (ago // 60) .. " min" end
-  if os.date("%j", t) == os.date("%j") then return os.date("%H:%M", t) end
-  return os.date("%a %H:%M", t)
+  if os.date("%j", t) == os.date("%j") then return timefmt.at(t) end
+  return timefmt.at(t, "%a ")
 end
 
 -- A screenshot's image is shown whole under the text, not as the picture.
