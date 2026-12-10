@@ -333,6 +333,8 @@ void input_grab(struct window *window, enum grab mode, uint32_t edges, bool swal
 
 void input_grab_end(void)
 {
+    /* An X11 window's last size, held back while it drew the one before. */
+    struct window *resized = livia.grab.mode == GRAB_RESIZE ? livia.grab.window : NULL;
     if (livia.grab.outline)
         wlr_scene_node_destroy(&livia.grab.outline->node);
     livia.grab.outline = NULL;
@@ -340,6 +342,10 @@ void input_grab_end(void)
     livia.grab.window = NULL;
     livia.grab.zone = 0;
     livia.grab.split_across = livia.grab.split_down = NULL;
+    if (resized && resized->xsurface && resized->resize_waiting) {
+        resized->resize_waiting = false;
+        window_resize(resized, resized->resize_want_width, resized->resize_want_height);
+    }
 }
 
 #define DRAG_THRESHOLD 4 /* Pixels the pointer moves before a press is a drag. */

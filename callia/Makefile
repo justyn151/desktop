@@ -33,10 +33,12 @@ CAPTURE_SOURCE_XML = $(P)/staging/ext-image-capture-source/ext-image-capture-sou
 COPY_CAPTURE_XML = $(P)/staging/ext-image-copy-capture/ext-image-copy-capture-v1.xml
 DMABUF_XML = $(P)/stable/linux-dmabuf/linux-dmabuf-v1.xml
 OUTPUT_MANAGEMENT_XML = $(WLR_PROTOCOLS_DIR)/unstable/wlr-output-management-unstable-v1.xml
+EXT_WORKSPACE_XML = $(P)/staging/ext-workspace/ext-workspace-v1.xml
 
 NAMES = xdg-shell xdg-decoration-unstable-v1 viewporter fractional-scale-v1 wlr-layer-shell-unstable-v1 cursor-shape-v1 tablet-v2 \
 	dwl-ipc-unstable-v2 xdg-output-unstable-v1 livia-mode-v1 xdg-activation-v1 wlr-foreign-toplevel-management-unstable-v1 \
-	ext-foreign-toplevel-list-v1 ext-image-capture-source-v1 ext-image-copy-capture-v1 linux-dmabuf-v1 wlr-output-management-unstable-v1
+	ext-foreign-toplevel-list-v1 ext-image-capture-source-v1 ext-image-copy-capture-v1 linux-dmabuf-v1 wlr-output-management-unstable-v1 \
+	ext-workspace-v1
 HEADERS = $(NAMES:%=$(BUILD)/%-client-protocol.h)
 PROTOCOLS = $(NAMES:%=$(BUILD)/%-protocol.c)
 SOURCES = callia.c tree.c script.c anim.c render.c rich.c compositor.c capture.c audio.c battery.c status.c apps.c widgets.c ipc.c notifications.c media.c polkit.c wallpaper.c gallery.c greetd.c share.c video.c calendar.c
@@ -128,6 +130,7 @@ $(BUILD)/ext-foreign-toplevel-list-v1-client-protocol.h $(BUILD)/ext-foreign-top
 $(BUILD)/ext-image-capture-source-v1-client-protocol.h $(BUILD)/ext-image-capture-source-v1-protocol.c: $(CAPTURE_SOURCE_XML)
 $(BUILD)/ext-image-copy-capture-v1-client-protocol.h $(BUILD)/ext-image-copy-capture-v1-protocol.c: $(COPY_CAPTURE_XML)
 $(BUILD)/linux-dmabuf-v1-client-protocol.h $(BUILD)/linux-dmabuf-v1-protocol.c: $(DMABUF_XML)
+$(BUILD)/ext-workspace-v1-client-protocol.h $(BUILD)/ext-workspace-v1-protocol.c: $(EXT_WORKSPACE_XML)
 $(BUILD)/wlr-output-management-unstable-v1-client-protocol.h \
 $(BUILD)/wlr-output-management-unstable-v1-protocol.c: $(OUTPUT_MANAGEMENT_XML)
 

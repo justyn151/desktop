@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <wlr/types/wlr_compositor.h>
 #include <wlr/types/wlr_cursor.h>
+#include <wlr/types/wlr_output_layout.h>
 #include <wlr/types/wlr_scene.h>
 #include <wlr/types/wlr_seat.h>
 #include <wlr/types/wlr_xcursor_manager.h>
@@ -32,6 +33,38 @@ static bool wants_title_bar(struct wlr_xwayland_surface *xsurface)
 {
     return xsurface->decorations == WLR_XWAYLAND_SURFACE_DECORATIONS_ALL &&
            !wlr_xwayland_surface_has_window_type(xsurface, WLR_XWAYLAND_NET_WM_WINDOW_TYPE_SPLASH);
+}
+
+/* The output a rectangle covers exactly, or NULL. */
+static struct wlr_output *covered_output(int left, int top, int width, int height)
+{
+    struct wlr_output *output = output_at(left + width / 2.0, top + height / 2.0);
+    struct wlr_box box = {0};
+    if (output)
+        wlr_output_layout_get_box(livia.layout, output, &box);
+    return output && box.x == left && box.y == top && box.width == width && box.height == height ? output : NULL;
+}
+
+/* Fullscreen the old way: a window without decorations covering a whole
+   output, never asking for _NET_WM_STATE_FULLSCREEN (ETS2's xlib backend,
+   older games). It's fullscreen as if it had asked, over the bar; its box
+   stays its floating one, moved onto that output. */
+static bool x_legacy_fullscreen(struct window *window, int left, int top, int width, int height)
+{
+    struct wlr_output *output;
+    if (window->decorated || window->fullscreen || window->xsurface->parent ||
+        !(output = covered_output(left, top, width, height)))
+        return false;
+    struct wlr_box area;
+    wlr_output_layout_get_box(livia.layout, output, &area);
+    if (output_at(window->box.x + window->box.width / 2.0, window->box.y + window->box.height / 2.0) != output) {
+        window->box.x = area.x + (area.width - window->box.width) / 2;
+        window->box.y = area.y + (area.height - window->box.height) / 2;
+    }
+    window_set_fullscreen(window, true);
+    window->legacy_fullscreen = true;
+    window_arrange(window);
+    return true;
 }
 
 static void x_map(struct wl_listener *listener, void *data)
@@ -61,6 +94,8 @@ static void x_map(struct wl_listener *listener, void *data)
         width = window->box.width, height = window->box.height - window_box_title(window);
     window_show(window, parent, width, height, xsurface->maximized_vert && xsurface->maximized_horz,
                 xsurface->fullscreen);
+    if (!window->placed)
+        x_legacy_fullscreen(window, xsurface->x, xsurface->y, xsurface->width, xsurface->height);
 }
 
 static void x_unmap(struct wl_listener *listener, void *data)
@@ -72,9 +107,16 @@ static void x_unmap(struct wl_listener *listener, void *data)
 static void x_commit(struct wl_listener *listener, void *data)
 {
     struct window *window = wl_container_of(listener, window, commit);
-    struct wlr_surface *surface = window->xsurface->surface;
+    struct wlr_xwayland_surface *xs = window->xsurface;
+    struct wlr_surface *surface = xs->surface;
     if (window->mapped)
         window_committed(window, surface->current.width, surface->current.height);
+    /* Drawn at the size it was sent while resized: the one wanted since. */
+    if (window->resize_waiting && surface->current.width == xs->width && surface->current.height == xs->height) {
+        window->resize_waiting = false;
+        if (window->resize_want_width != xs->width || window->resize_want_height != xs->height)
+            window_resize(window, window->resize_want_width, window->resize_want_height);
+    }
 }
 
 static void x_associate(struct wl_listener *listener, void *data)
@@ -107,6 +149,21 @@ static void x_request_configure(struct wl_listener *listener, void *data)
     struct wlr_xwayland_surface_configure_event *event = data;
     if (!window->mapped) {
         wlr_xwayland_surface_configure(window->xsurface, event->x, event->y, event->width, event->height);
+        return;
+    }
+    /* Not a window shown filling its output already (maximized, snapped or
+       tiled with no bar), asking for where it is. */
+    struct wlr_xwayland_surface *shown = window->xsurface;
+    bool where_it_is = event->x == shown->x && event->y == shown->y && event->width == shown->width &&
+                       event->height == shown->height;
+    if (!(where_it_is && (window->maximized || window->snap || window_tiled(window))) &&
+        x_legacy_fullscreen(window, event->x, event->y, event->width, event->height))
+        return;
+    if (window->legacy_fullscreen && !covered_output(event->x, event->y, event->width, event->height)) {
+        /* Windowed again, the old way too: where and how big it asks. */
+        int title = window_box_title(window);
+        window->box = (struct wlr_box){event->x, event->y - title, event->width, event->height + title};
+        window_set_fullscreen(window, false);
         return;
     }
     if (window->maximized || window->fullscreen || window->snap) {
@@ -199,6 +256,14 @@ static void x_set_decorations(struct wl_listener *listener, void *data)
     /* The window keeps its size; the frame grows or shrinks by the bar. */
     window->box.height += decorated ? TITLE_HEIGHT : -TITLE_HEIGHT;
     window->decorated = decorated;
+    /* Decorations back on a window fullscreen the old way: windowed. */
+    if (decorated && window->legacy_fullscreen) {
+        window_set_fullscreen(window, false);
+        return;
+    }
+    struct wlr_xwayland_surface *xs = window->xsurface;
+    if (!decorated && x_legacy_fullscreen(window, xs->x, xs->y, xs->width, xs->height))
+        return;
     window_arrange(window);
 }
 

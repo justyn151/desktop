@@ -88,7 +88,7 @@ PROBE_PROTOCOLS = $(BUILD)/xdg-shell-client-protocol.h $(BUILD)/xdg-shell-protoc
 	$(BUILD)/xdg-decoration-unstable-v1-client-protocol.h $(BUILD)/xdg-decoration-unstable-v1-protocol.c \
 	$(BUILD)/wlr-layer-shell-unstable-v1-client-protocol.h $(BUILD)/wlr-layer-shell-unstable-v1-protocol.c \
 	$(BUILD)/ext-session-lock-v1-client-protocol.h $(BUILD)/ext-session-lock-v1-protocol.c \
-	$(BUILD)/dwl-ipc-unstable-v2-client-protocol.h $(BUILD)/dwl-ipc-unstable-v2-protocol.c \
+	$(BUILD)/ext-workspace-v1-client-protocol.h $(BUILD)/ext-workspace-v1-protocol.c \
 	$(BUILD)/wlr-foreign-toplevel-management-unstable-v1-client-protocol.h \
 	$(BUILD)/wlr-foreign-toplevel-management-unstable-v1-protocol.c \
 	$(BUILD)/xdg-activation-v1-client-protocol.h $(BUILD)/xdg-activation-v1-protocol.c \
@@ -113,7 +113,7 @@ $(BUILD)/probe: test/probe.c $(PROBE_PROTOCOLS)
 		$(BUILD)/xdg-shell-protocol.c $(BUILD)/virtual-keyboard-unstable-v1-protocol.c \
 		$(BUILD)/wlr-virtual-pointer-unstable-v1-protocol.c $(BUILD)/xdg-decoration-unstable-v1-protocol.c \
 		$(BUILD)/wlr-layer-shell-unstable-v1-protocol.c $(BUILD)/ext-session-lock-v1-protocol.c \
-		$(BUILD)/dwl-ipc-unstable-v2-protocol.c $(BUILD)/pointer-constraints-unstable-v1-protocol.c \
+		$(BUILD)/ext-workspace-v1-protocol.c $(BUILD)/pointer-constraints-unstable-v1-protocol.c \
 		$(BUILD)/relative-pointer-unstable-v1-protocol.c $(BUILD)/livia-mode-v1-protocol.c \
 		$(BUILD)/wlr-foreign-toplevel-management-unstable-v1-protocol.c $(BUILD)/xdg-activation-v1-protocol.c \
 		`$(PKG_CONFIG) --libs wayland-client xkbcommon`
@@ -130,6 +130,10 @@ $(BUILD)/xdg-activation-v1-client-protocol.h: | $(BUILD)
 	$(WAYLAND_SCANNER) client-header $(WAYLAND_PROTOCOLS)/staging/xdg-activation/xdg-activation-v1.xml $@
 $(BUILD)/xdg-activation-v1-protocol.c: | $(BUILD)
 	$(WAYLAND_SCANNER) private-code $(WAYLAND_PROTOCOLS)/staging/xdg-activation/xdg-activation-v1.xml $@
+$(BUILD)/ext-workspace-v1-client-protocol.h: | $(BUILD)
+	$(WAYLAND_SCANNER) client-header $(WAYLAND_PROTOCOLS)/staging/ext-workspace/ext-workspace-v1.xml $@
+$(BUILD)/ext-workspace-v1-protocol.c: | $(BUILD)
+	$(WAYLAND_SCANNER) private-code $(WAYLAND_PROTOCOLS)/staging/ext-workspace/ext-workspace-v1.xml $@
 $(BUILD)/ext-session-lock-v1-client-protocol.h: | $(BUILD)
 	$(WAYLAND_SCANNER) client-header $(WAYLAND_PROTOCOLS)/staging/ext-session-lock/ext-session-lock-v1.xml $@
 $(BUILD)/ext-session-lock-v1-protocol.c: | $(BUILD)

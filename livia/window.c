@@ -5,6 +5,7 @@
 
 #include <limits.h>
 #include <stdlib.h>
+#include <time.h>
 #include <wlr/types/wlr_cursor.h>
 #include <wlr/types/wlr_output_layout.h>
 #include <wlr/types/wlr_scene.h>
@@ -88,6 +89,17 @@ void window_resize(struct window *window, int width, int height)
         xcb_size_hints_t *hints = window->xsurface->size_hints;
         width = limit(width, hints ? hints->min_width : 0, hints ? hints->max_width : 0);
         height = limit(height, hints ? hints->min_height : 0, hints ? hints->max_height : 0);
+        if (livia.grab.mode == GRAB_RESIZE && livia.grab.window == window) {
+            window->resize_want_width = width, window->resize_want_height = height;
+            struct timespec now;
+            clock_gettime(CLOCK_MONOTONIC, &now);
+            long ms = now.tv_sec * 1000L + now.tv_nsec / 1000000;
+            /* Sent when it has drawn the last one, or a quarter second on. */
+            if (window->resize_waiting && ms - window->resize_sent_ms < 250)
+                return;
+            window->resize_waiting = width != window->xsurface->width || height != window->xsurface->height;
+            window->resize_sent_ms = ms;
+        }
         struct wlr_box target = window_target(window);
         int border = window_border(window);
         wlr_xwayland_surface_configure(window->xsurface, (int16_t)(target.x + border),
@@ -373,7 +385,8 @@ void window_arrange(struct window *window)
         return;
     struct wlr_box target = window_target(window);
     if (window->xsurface) {
-        wlr_xwayland_surface_set_fullscreen(window->xsurface, window->fullscreen);
+        /* Fullscreen the old way, it isn't told it's fullscreen: it never asked. */
+        wlr_xwayland_surface_set_fullscreen(window->xsurface, window->fullscreen && !window->legacy_fullscreen);
         wlr_xwayland_surface_set_maximized(window->xsurface, window->maximized && !window->fullscreen,
                                            window->maximized && !window->fullscreen);
         int border = window_border(window), height = target.height - window_title_height(window) - 2 * border,
@@ -474,7 +487,7 @@ void window_restore_under(struct window *window, double x, double y)
         down = window->box.height / 2.0;
     window->box.x = (int)(x - across * window->box.width);
     window->box.y = (int)(y - down);
-    window->maximized = window->fullscreen = false;
+    window->maximized = window->fullscreen = window->legacy_fullscreen = false;
     window->snap = 0;
     window_arrange(window);
 }
@@ -544,7 +557,7 @@ void window_snap(struct window *window, uint32_t zone, struct wlr_output *output
     }
     window->box.x = clamp_start(window->box.x, window->box.width, area.x, area.width);
     window->box.y = clamp_start(window->box.y, window->box.height, area.y, area.height);
-    window->fullscreen = false;
+    window->fullscreen = window->legacy_fullscreen = false;
     window->maximized = zone == SNAP_MAXIMIZE;
     window->snap = zone == SNAP_MAXIMIZE ? 0 : zone;
     window_arrange(window);
@@ -925,6 +938,7 @@ void window_set_floating(struct window *window, bool floating)
     window->floating = floating;
     window_layout_or(window);
     input_pointer_focus(0);
+    workspaces_changed();
 }
 
 /* Floating or tiling for the whole desktop. Every window keeps its
@@ -972,6 +986,7 @@ void window_set_fullscreen(struct window *window, bool fullscreen)
 {
     workspaces_changed();
     window->fullscreen = fullscreen;
+    window->legacy_fullscreen = false;
     window_layout_or(window);
 }
 
@@ -1010,6 +1025,10 @@ void window_set_minimized(struct window *window, bool minimized)
     window->minimized = minimized;
     if (minimized)
         window->minimized_order = ++livia.minimized_count;
+    /* X told too (WM_STATE Iconic or Normal): a game that minimized itself
+       on losing focus (Unity through Wine) waits for it before it goes on. */
+    if (window->xsurface)
+        wlr_xwayland_surface_set_minimized(window->xsurface, minimized);
     wlr_scene_node_set_enabled(&window->tree->node, window_visible(window));
     window_layout();
     if (minimized && window_focused() == window)

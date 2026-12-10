@@ -27,8 +27,11 @@
    probe lock                lock the session, with a surface on the first
                              output, printing locked, configure W H and what
                              a window prints; Escape unlocks
-   probe ipc                 dwl's IPC: "ipc A=SHOWN O=OCCUPIED TITLE" each
-                             frame, the tags as digits, the focused title
+   probe workspaces          the workspaces as callia reads them
+                             (ext-workspace-v1, the window list and
+                             livia-mode-v1's place): "ws A=SHOWN O=OCCUPIED
+                             TITLE" as it changes, the workspaces as digits,
+                             the focused window's title
    probe mode [MODE]         livia's mode, "mode floating" or "mode tiling" as
                              it changes; MODE (floating, tiling) asked for
    probe toplevels [ACTION TITLE]
@@ -36,9 +39,11 @@
                              "toplevel TITLE", then "state TITLE [activated]
                              [minimized] [maximized] [fullscreen]" as it
                              changes, "urgent TITLE 1|0" (livia-mode-v1) and
-                             "closed TITLE"; with ACTION (activate,
-                             minimize, restore, close) asked of TITLE's
-                             window, then it exits
+                             "closed TITLE", "place TITLE WORKSPACE
+                             floating|tiled" (livia-mode-v1); with ACTION
+                             (activate, minimize, restore, close,
+                             workspace N) asked of TITLE's window, then it
+                             exits
    probe globals             print the globals, "global NAME VERSION" each
    probe input               read commands from stdin and send them through
                              a virtual keyboard and pointer, in the first
@@ -67,7 +72,7 @@
 
 #include "virtual-keyboard-unstable-v1-client-protocol.h"
 #include "wlr-virtual-pointer-unstable-v1-client-protocol.h"
-#include "dwl-ipc-unstable-v2-client-protocol.h"
+#include "ext-workspace-v1-client-protocol.h"
 #include "wlr-foreign-toplevel-management-unstable-v1-client-protocol.h"
 #include "xdg-activation-v1-client-protocol.h"
 #include "livia-mode-v1-client-protocol.h"
@@ -88,7 +93,8 @@ static struct zwlr_virtual_pointer_manager_v1 *pointer_manager;
 static struct zxdg_decoration_manager_v1 *decoration_manager;
 static struct zwlr_layer_shell_v1 *layer_shell;
 static struct ext_session_lock_manager_v1 *lock_manager;
-static struct zdwl_ipc_manager_v2 *ipc_manager;
+static struct ext_workspace_manager_v1 *workspace_manager;
+static uint32_t mode_version = 2; /* 6 for the window list's places. */
 static struct zwp_pointer_constraints_v1 *constraints;
 static struct livia_mode_manager_v1 *mode_manager;
 static struct zwp_relative_pointer_manager_v1 *relative_manager;
@@ -171,7 +177,8 @@ static void registry_global(void *data, struct wl_registry *registry, uint32_t i
     else if (strcmp(interface, zxdg_decoration_manager_v1_interface.name) == 0)
         decoration_manager = wl_registry_bind(registry, id, &zxdg_decoration_manager_v1_interface, 1);
     else if (strcmp(interface, livia_mode_manager_v1_interface.name) == 0)
-        mode_manager = wl_registry_bind(registry, id, &livia_mode_manager_v1_interface, version < 2 ? version : 2);
+        mode_manager = wl_registry_bind(registry, id, &livia_mode_manager_v1_interface,
+                                        version < mode_version ? version : mode_version);
     else if (strcmp(interface, zwlr_foreign_toplevel_manager_v1_interface.name) == 0)
         toplevel_manager = wl_registry_bind(registry, id, &zwlr_foreign_toplevel_manager_v1_interface, 3);
     else if (strcmp(interface, xdg_activation_v1_interface.name) == 0)
@@ -180,8 +187,8 @@ static void registry_global(void *data, struct wl_registry *registry, uint32_t i
         constraints = wl_registry_bind(registry, id, &zwp_pointer_constraints_v1_interface, 1);
     else if (strcmp(interface, zwp_relative_pointer_manager_v1_interface.name) == 0)
         relative_manager = wl_registry_bind(registry, id, &zwp_relative_pointer_manager_v1_interface, 1);
-    else if (strcmp(interface, zdwl_ipc_manager_v2_interface.name) == 0)
-        ipc_manager = wl_registry_bind(registry, id, &zdwl_ipc_manager_v2_interface, 2);
+    else if (strcmp(interface, ext_workspace_manager_v1_interface.name) == 0)
+        workspace_manager = wl_registry_bind(registry, id, &ext_workspace_manager_v1_interface, 1);
     else if (strcmp(interface, ext_session_lock_manager_v1_interface.name) == 0)
         lock_manager = wl_registry_bind(registry, id, &ext_session_lock_manager_v1_interface, 1);
     else if (strcmp(interface, zwlr_layer_shell_v1_interface.name) == 0)
@@ -683,58 +690,6 @@ static int layer(int argc, char **argv, struct wl_display *display)
     return 0;
 }
 
-/* probe ipc: dwl's IPC on the first output, "ipc A=SHOWN O=OCCUPIED TITLE" a
-   frame: the shown and occupied tags as digits, the focused window's title. */
-
-static uint32_t ipc_active_mask, ipc_occupied;
-static char ipc_title[256];
-
-static void ipc_toggle_visibility(void *data, struct zdwl_ipc_output_v2 *o) {}
-static void ipc_active(void *data, struct zdwl_ipc_output_v2 *o, uint32_t active) {}
-static void ipc_tag(void *data, struct zdwl_ipc_output_v2 *o, uint32_t tag, uint32_t state, uint32_t clients,
-                    uint32_t focused)
-{
-    uint32_t bit = 1u << tag;
-    ipc_active_mask = state & ZDWL_IPC_OUTPUT_V2_TAG_STATE_ACTIVE ? ipc_active_mask | bit : ipc_active_mask & ~bit;
-    ipc_occupied = clients ? ipc_occupied | bit : ipc_occupied & ~bit;
-}
-static void ipc_layout(void *data, struct zdwl_ipc_output_v2 *o, uint32_t layout) {}
-static void ipc_title_event(void *data, struct zdwl_ipc_output_v2 *o, const char *title)
-{
-    snprintf(ipc_title, sizeof ipc_title, "%s", title);
-}
-static void ipc_appid(void *data, struct zdwl_ipc_output_v2 *o, const char *app_id) {}
-static void ipc_layout_symbol(void *data, struct zdwl_ipc_output_v2 *o, const char *symbol) {}
-static void ipc_frame(void *data, struct zdwl_ipc_output_v2 *o)
-{
-    char active[10] = "", occupied[10] = "";
-    for (int tag = 0, a = 0, o = 0; tag < 9; ++tag) {
-        if (ipc_active_mask & (1u << tag))
-            active[a++] = (char)('1' + tag);
-        if (ipc_occupied & (1u << tag))
-            occupied[o++] = (char)('1' + tag);
-    }
-    say("A=%s O=%s %s", active, occupied, ipc_title[0] ? ipc_title : "-");
-}
-static void ipc_fullscreen(void *data, struct zdwl_ipc_output_v2 *o, uint32_t fullscreen) {}
-static void ipc_floating(void *data, struct zdwl_ipc_output_v2 *o, uint32_t floating) {}
-static void ipc_geometry(void *data, struct zdwl_ipc_output_v2 *o, int32_t x, int32_t y, int32_t w, int32_t h) {}
-
-static const struct zdwl_ipc_output_v2_listener ipc_listener = {
-    .toggle_visibility = ipc_toggle_visibility, .active = ipc_active, .tag = ipc_tag, .layout = ipc_layout,
-    .title = ipc_title_event, .appid = ipc_appid, .layout_symbol = ipc_layout_symbol, .frame = ipc_frame,
-    .fullscreen = ipc_fullscreen, .floating = ipc_floating, .focused_geometry = ipc_geometry,
-};
-
-static int ipc(struct wl_display *display)
-{
-    struct zdwl_ipc_output_v2 *o = zdwl_ipc_manager_v2_get_output(ipc_manager, output);
-    zdwl_ipc_output_v2_add_listener(o, &ipc_listener, NULL);
-    while (running && wl_display_dispatch(display) != -1)
-        ;
-    return 0;
-}
-
 /* probe mode [floating|tiling]: livia's mode, printed as it changes; with a
    mode, asked for first. */
 
@@ -771,6 +726,7 @@ struct handle {
     char state[64];
     char said[200];
     bool announced;
+    int workspace; /* livia-mode-v1's place; -1 until said. */
 };
 
 static struct handle handles[32];
@@ -825,8 +781,17 @@ static void handle_state(void *data, struct zwlr_foreign_toplevel_handle_v1 *h, 
     }
 }
 
+static void workspaces_say(void);
+static bool following_workspaces;
+
 static void handle_done(void *data, struct zwlr_foreign_toplevel_handle_v1 *h)
 {
+    if (following_workspaces) {
+        if (handle_of(h))
+            handle_of(h)->announced = true;
+        workspaces_say();
+        return;
+    }
     struct handle *handle = handle_of(h);
     if (!handle)
         return;
@@ -846,10 +811,13 @@ static void handle_closed(void *data, struct zwlr_foreign_toplevel_handle_v1 *h)
 {
     struct handle *handle = handle_of(h);
     if (handle) {
-        say("closed %s", handle->title);
+        if (!following_workspaces)
+            say("closed %s", handle->title);
         handle->handle = NULL;
     }
     zwlr_foreign_toplevel_handle_v1_destroy(h);
+    if (following_workspaces)
+        workspaces_say();
 }
 
 static void handle_parent(void *data, struct zwlr_foreign_toplevel_handle_v1 *h,
@@ -875,7 +843,7 @@ static void manager_toplevel(void *data, struct zwlr_foreign_toplevel_manager_v1
         zwlr_foreign_toplevel_handle_v1_destroy(h);
         return;
     }
-    handles[handle_count++] = (struct handle){.handle = h};
+    handles[handle_count++] = (struct handle){.handle = h, .workspace = -1};
     zwlr_foreign_toplevel_handle_v1_add_listener(h, &handle_listener, NULL);
 }
 
@@ -890,7 +858,7 @@ static void toplevels_urgent(void *data, struct livia_mode_manager_v1 *m, struct
                              uint32_t urgent)
 {
     struct handle *handle = handle_of(h);
-    if (handle)
+    if (handle && !following_workspaces)
         say("urgent %s %u", handle->title, urgent);
 }
 
@@ -898,8 +866,26 @@ static void toplevels_mode(void *data, struct livia_mode_manager_v1 *m, uint32_t
 {
 }
 
-static const struct livia_mode_manager_v1_listener toplevels_mode_listener = {.mode = toplevels_mode,
-                                                                               .urgent = toplevels_urgent};
+static void toplevels_identifier(void *data, struct livia_mode_manager_v1 *m,
+                                 struct zwlr_foreign_toplevel_handle_v1 *h, const char *identifier)
+{
+}
+
+static void toplevels_place(void *data, struct livia_mode_manager_v1 *m, struct zwlr_foreign_toplevel_handle_v1 *h,
+                            uint32_t workspace, uint32_t floating)
+{
+    struct handle *handle = handle_of(h);
+    if (!handle)
+        return;
+    handle->workspace = (int)workspace;
+    if (following_workspaces)
+        workspaces_say();
+    else
+        say("place %s %u %s", handle->title, workspace + 1, floating ? "floating" : "tiled");
+}
+
+static const struct livia_mode_manager_v1_listener toplevels_mode_listener = {
+    .mode = toplevels_mode, .urgent = toplevels_urgent, .identifier = toplevels_identifier, .place = toplevels_place};
 
 static int toplevels(int argc, char **argv, struct wl_display *display)
 {
@@ -921,10 +907,113 @@ static int toplevels(int argc, char **argv, struct wl_display *display)
                 zwlr_foreign_toplevel_handle_v1_unset_minimized(h);
             else if (strcmp(argv[2], "close") == 0)
                 zwlr_foreign_toplevel_handle_v1_close(h);
+            else if (strcmp(argv[2], "workspace") == 0 && argc > 4 && mode_manager)
+                livia_mode_manager_v1_set_workspace(mode_manager, h, (uint32_t)(atoi(argv[4]) - 1));
         }
         wl_display_roundtrip(display);
         return 0;
     }
+    while (running && wl_display_dispatch(display) != -1)
+        ;
+    return 0;
+}
+
+/* probe workspaces: what callia's workspaces show, from ext-workspace-v1
+   (shown, by coordinate) and the window list with livia-mode-v1's places
+   (occupied, and the focused window's title). */
+
+struct probe_workspace {
+    struct ext_workspace_handle_v1 *handle;
+    int index; /* Its coordinate; -1 until said. */
+    bool active;
+};
+
+static struct probe_workspace probe_workspaces[16];
+static int probe_workspace_count;
+static bool workspaces_ready;
+
+static void workspaces_say(void)
+{
+    if (!workspaces_ready)
+        return;
+    char active[17] = "", occupied[17] = "";
+    const char *title = "-";
+    int a = 0, o = 0;
+    for (int index = 0; index < 9; ++index) {
+        for (int i = 0; i < probe_workspace_count; ++i) {
+            if (probe_workspaces[i].handle && probe_workspaces[i].index == index && probe_workspaces[i].active)
+                active[a++] = (char)('1' + index);
+        }
+        for (int i = 0; i < handle_count; ++i) {
+            if (handles[i].handle && handles[i].announced && handles[i].workspace == index) {
+                occupied[o++] = (char)('1' + index);
+                break;
+            }
+        }
+    }
+    for (int i = 0; i < handle_count; ++i) {
+        if (handles[i].handle && strstr(handles[i].state, " activated"))
+            title = handles[i].title;
+    }
+    static char last[200];
+    char line[200];
+    snprintf(line, sizeof line, "A=%s O=%s %s", active, occupied, title);
+    if (strcmp(line, last) != 0) {
+        snprintf(last, sizeof last, "%s", line);
+        say("%s", line);
+    }
+}
+
+static void ws_id(void *data, struct ext_workspace_handle_v1 *h, const char *id) {}
+static void ws_name(void *data, struct ext_workspace_handle_v1 *h, const char *n) {}
+static void ws_coordinates(void *data, struct ext_workspace_handle_v1 *h, struct wl_array *coordinates)
+{
+    struct probe_workspace *workspace = data;
+    if (coordinates->size >= sizeof(uint32_t))
+        workspace->index = (int)*(uint32_t *)coordinates->data;
+}
+static void ws_state(void *data, struct ext_workspace_handle_v1 *h, uint32_t state)
+{
+    ((struct probe_workspace *)data)->active = state & EXT_WORKSPACE_HANDLE_V1_STATE_ACTIVE;
+}
+static void ws_capabilities(void *data, struct ext_workspace_handle_v1 *h, uint32_t capabilities) {}
+static void ws_removed(void *data, struct ext_workspace_handle_v1 *h)
+{
+    ((struct probe_workspace *)data)->handle = NULL;
+    ext_workspace_handle_v1_destroy(h);
+}
+
+static const struct ext_workspace_handle_v1_listener ws_listener = {
+    .id = ws_id, .name = ws_name, .coordinates = ws_coordinates, .state = ws_state,
+    .capabilities = ws_capabilities, .removed = ws_removed};
+
+static void wm_group(void *data, struct ext_workspace_manager_v1 *m, struct ext_workspace_group_handle_v1 *g) {}
+static void wm_workspace(void *data, struct ext_workspace_manager_v1 *m, struct ext_workspace_handle_v1 *h)
+{
+    if (probe_workspace_count == (int)(sizeof probe_workspaces / sizeof *probe_workspaces)) {
+        ext_workspace_handle_v1_destroy(h);
+        return;
+    }
+    struct probe_workspace *workspace = &probe_workspaces[probe_workspace_count++];
+    *workspace = (struct probe_workspace){.handle = h, .index = -1};
+    ext_workspace_handle_v1_add_listener(h, &ws_listener, workspace);
+}
+static void wm_done(void *data, struct ext_workspace_manager_v1 *m)
+{
+    workspaces_ready = true;
+    workspaces_say();
+}
+static void wm_finished(void *data, struct ext_workspace_manager_v1 *m) {}
+
+static const struct ext_workspace_manager_v1_listener wm_listener = {
+    .workspace_group = wm_group, .workspace = wm_workspace, .done = wm_done, .finished = wm_finished};
+
+static int workspaces(struct wl_display *display)
+{
+    following_workspaces = true;
+    zwlr_foreign_toplevel_manager_v1_add_listener(toplevel_manager, &toplevel_manager_listener, NULL);
+    livia_mode_manager_v1_add_listener(mode_manager, &toplevels_mode_listener, NULL);
+    ext_workspace_manager_v1_add_listener(workspace_manager, &wm_listener, NULL);
     while (running && wl_display_dispatch(display) != -1)
         ;
     return 0;
@@ -1133,7 +1222,7 @@ int main(int argc, char **argv)
 {
     bool usage = argc < 2 || (strcmp(argv[1], "window") != 0 && strcmp(argv[1], "input") != 0 &&
                               strcmp(argv[1], "layer") != 0 && strcmp(argv[1], "globals") != 0 &&
-                              strcmp(argv[1], "lock") != 0 && strcmp(argv[1], "ipc") != 0 &&
+                              strcmp(argv[1], "lock") != 0 && strcmp(argv[1], "workspaces") != 0 &&
                               strcmp(argv[1], "mode") != 0 && strcmp(argv[1], "toplevels") != 0) ||
                  (strcmp(argv[1], "window") == 0 && argc < 3) || (strcmp(argv[1], "layer") == 0 && argc < 7);
     if (usage) {
@@ -1142,9 +1231,9 @@ int main(int argc, char **argv)
                         "       probe input\n"
                         "       probe globals\n"
                         "       probe lock\n"
-                        "       probe ipc\n"
+                        "       probe workspaces\n"
                         "       probe mode [floating|tiling]\n"
-                        "       probe toplevels [activate|minimize|restore|close TITLE]\n");
+                        "       probe toplevels [activate|minimize|restore|close TITLE | workspace TITLE N]\n");
         return 2;
     }
     struct wl_display *display = wl_display_connect(NULL);
@@ -1153,6 +1242,8 @@ int main(int argc, char **argv)
         return 1;
     }
     list_globals = strcmp(argv[1], "globals") == 0;
+    if (strcmp(argv[1], "toplevels") == 0 || strcmp(argv[1], "workspaces") == 0)
+        mode_version = 6;
     struct wl_registry *registry = wl_display_get_registry(display);
     wl_registry_add_listener(registry, &registry_listener, NULL);
     wl_display_roundtrip(display);
@@ -1180,13 +1271,13 @@ int main(int argc, char **argv)
             return 1;
         }
         status = toplevels(argc, argv, display);
-    } else if (strcmp(argv[1], "ipc") == 0) {
-        name = "ipc";
-        if (!ipc_manager || !output) {
+    } else if (strcmp(argv[1], "workspaces") == 0) {
+        name = "ws";
+        if (!workspace_manager || !toplevel_manager || !mode_manager) {
             fprintf(stderr, "probe: missing a global\n");
             return 1;
         }
-        status = ipc(display);
+        status = workspaces(display);
     } else if (strcmp(argv[1], "lock") == 0) {
         name = "lock";
         if (!compositor || !shm || !lock_manager || !seat || !output) {

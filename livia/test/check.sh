@@ -506,24 +506,31 @@ for global in zwlr_layer_shell_v1 ext_session_lock_manager_v1 zwlr_screencopy_ma
 done
 [ -z "$missing" ] && pass "every protocol the desktop uses is offered" || fail "protocols missing:$missing"
 
-# The tags as workspaces, through dwl's IPC (callia's backend today). Tags
-# 5 and 6, which the earlier checks leave empty.
+# The tags as workspaces, as callia reads them: ext-workspace-v1 for the one
+# shown, the window list and livia-mode-v1's places for the occupied ones.
+# Tags 5 and 6, which the earlier checks leave empty.
 send "key super+5"
-"$PROBE" ipc > "$D/ipc.log" 2>&1 &
+"$PROBE" workspaces > "$D/ws.log" 2>&1 &
 pids="$pids $!"
-check "dwl's IPC: tag 5 shown and empty" "$D/ipc.log" "ipc A=5 O=[0-46-9]* -"
+check "workspaces: 5 shown and empty" "$D/ws.log" "ws A=5 O=[0-46-9]* -"
 "$PROBE" window V 200 100 > "$D/V.log" 2>&1 &
 pids="$pids $!"
-check "a window opened: tag 5 occupied, its title" "$D/ipc.log" "ipc A=5 O=[0-9]*5[0-9]* V"
+check "a window opened: 5 occupied, its title" "$D/ws.log" "ws A=5 O=[0-9]*5[0-9]* V"
+"$PROBE" toplevels > "$D/places.log" 2>&1 &
+pids="$pids $!"
+check "its place: workspace 5, floating" "$D/places.log" "toplevels place V 5 floating"
 send "key super+6"
-check "tag 6 shown: tag 5 still occupied, no title" "$D/ipc.log" "ipc A=6 O=[0-9]*5[0-9]* -"
+check "6 shown: 5 still occupied, no title" "$D/ws.log" "ws A=6 O=[0-9]*5[0-9]* -"
 send "key super+5"
 send "key super+shift+6"
-check "the window sent to tag 6" "$D/ipc.log" "ipc A=5 O=[0-46-9]*6[0-9]* -"
-send "key super+6"
-wait_for "$D/ipc.log" "ipc A=6 O=[0-9]* V" || fail "tag 6 shown with V"
+check "the window sent to 6" "$D/ws.log" "ws A=5 O=[0-46-9]*6[0-9]* -"
+check "its place follows" "$D/places.log" "toplevels place V 6 floating"
+"$PROBE" toplevels workspace V 7 > /dev/null 2>&1
+check "moved to 7 by livia-mode-v1's set_workspace" "$D/places.log" "toplevels place V 7 floating"
+send "key super+7"
+wait_for "$D/ws.log" "ws A=7 O=[0-9]* V" || fail "7 shown with V"
 send "key super+q"
-check "closed: tags 5 and 6 empty" "$D/ipc.log" "ipc A=6 O=[0-4789]* -"
+check "closed: 5, 6 and 7 empty" "$D/ws.log" "ws A=7 O=[0-489]* -"
 send "key super+1"
 
 # The layer shell.
@@ -746,6 +753,43 @@ exec 4>&-
 send "move $cx $cy"; send "click left"
 send "key super+q"
 check "the game closes" "$D/XF.log" "XF close"
+
+# A game fullscreen the old way (ETS2): no decorations, sized and placed over
+# the whole output, never asking for fullscreen. Over the bar like one that
+# asks; windowed again by asking for a window's size.
+mkfifo "$D/XL.in"
+"$XPROBE" XL 640 480 nodeco < "$D/XL.in" > "$D/XL.log" 2>&1 &
+pids="$pids $!"
+exec 4> "$D/XL.in"
+check "a game without decorations opens" "$D/XL.log" "XL focus"
+m=$(mark "$D/XL.log")
+echo "place 0 0 $W $H" >&4
+check_since "it covers the output" "$D/XL.log" "$m" "XL configure 0 0 $W $H"
+sleep 0.3
+m=$(mark "$D/XL.log")
+send "move $cx 10"; send "click left"
+check_since "over the bar: a click on the bar's place is its" "$D/XL.log" "$m" "XL button 1 $cx 10"
+m=$(mark "$D/XL.log")
+echo "place 100 100 640 480" >&4
+check_since "windowed again where it asked" "$D/XL.log" "$m" "XL configure 100 100 640 480"
+# Minimizing itself (Wine, a game losing focus): X is told, and told again
+# when it's brought back.
+m=$(mark "$D/XL.log")
+echo "iconify" >&4
+check_since "minimizing itself, X says it's iconic" "$D/XL.log" "$m" "XL state iconic"
+"$PROBE" toplevels activate XL > /dev/null
+check_since "brought back, X says it's normal" "$D/XL.log" "$m" "XL state normal"
+check_since "and it has the focus" "$D/XL.log" "$m" "XL focus"
+# Resized by the user: the size where the drag ends, whatever was held back
+# while it drew.
+m=$(mark "$D/XL.log")
+send "down super"; send "move 700 540"; send "press right"
+for step in 1 2 3 4 5 6 7 8 9 10; do send "move $((700 + step * 10)) $((540 + step * 5))"; done
+send "release right"; send "up super"
+check_since "resized: the size where the drag ended" "$D/XL.log" "$m" "XL configure 100 100 740 530"
+exec 4>&-
+send "key super+q"
+check "it closes" "$D/XL.log" "XL close"
 fi
 
 # Games: the pointer locked, its motion as it is.

@@ -897,7 +897,7 @@ Read in a binding, these build the component again when they change.
 | `compositor.window()` | The focused window on the screen, `{ title, app_id, fullscreen, floating }`, or `nil` |
 | `compositor.layout()`, `compositor.focused()` | The layout's symbol, such as `[]=`; whether the screen has focus |
 | `compositor.available()` | Whether the compositor's workspaces are there to read |
-| `compositor.view(i)`, `toggle_view(i)`, `move_window(i)`, `set_layout(i)` | Show workspace `i` alone; add or take it from the view; move the focused window there; dwl's layout by number |
+| `compositor.view(i)`, `toggle_view(i)`, `move_window(i)`, `set_layout(i)` | Show workspace `i` alone; add or take it from the view (livia shows one at a time, so there it's `view`); move the focused window there; the layout by number (livia: 1 floating, 2 tiling) |
 | `compositor.mode()`, `compositor.set_mode(name)` | livia's mode, `"floating"` or `"tiling"` (`nil` under another compositor), and switching it, through `livia-mode-v1` |
 | `compositor.windows()` | Every window, in the order they opened: `{ id, title, app_id, focused, minimized, maximized, fullscreen, urgent, recent }`, from foreign toplevel management (livia; empty under dwl), `urgent` through `livia-mode-v1` version 2; `recent` is higher for the more recently focused (livia-mode-v1 version 3 gives the order from before callia started), and a captured window has `thumbnail` (an image name for `Image`), `thumbnail_width` and `thumbnail_height` |
 | `compositor.focus(id)`, `minimize(id)`, `restore(id)`, `close(id)` | Bring a window forward (restored, its workspace shown), minimize it, restore it, ask it to close |
@@ -966,9 +966,12 @@ Read in a binding, these build the component again when they change.
 | `audio.set_level(kind, id, v)`, `set_mute(kind, id, b)`, `set_default(kind, id)` | `kind` is `"output"`, `"input"` or `"stream"` (not for `set_default`); `v` up to 1.5; `set_mute` toggles when `b` is nil |
 | `audio.move_stream(id, output)`, `audio.set_profile(card, name)` | Play a stream on another output; switch a card's profile |
 
-The compositor service speaks dwl's IPC (`dwl-ipc-unstable-v2`); on the new
-compositor it will speak ext-workspace and foreign toplevels, and components
-won't see the difference. Actions are refused in bindings: call them from
+Under livia the compositor service reads standard protocols: the
+workspaces from `ext-workspace-v1`, the windows from foreign toplevel
+management, and from `livia-mode-v1` the mode, urgency and (version 6)
+which workspace each window is on, which fills in each workspace's
+windows. Under dwl it speaks dwl's IPC (`dwl-ipc-unstable-v2`). Components
+don't see the difference. Actions are refused in bindings: call them from
 handlers and timers.
 
 ### What a component can use

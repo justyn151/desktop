@@ -225,6 +225,7 @@ void toplevels_sync(void)
             window->handle_output = output;
         }
     }
+    mode_places();
 }
 
 /* Asking for attention: marked, or cleared once it has the focus. */

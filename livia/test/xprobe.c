@@ -10,11 +10,15 @@
 
    Lines on its input, as a game changing modes: "windowed W H" asks for W
    by H, then to leave fullscreen; "fullscreen" asks for it; "remap W H"
-   unmaps, takes fullscreen off its state, sizes itself and maps again.
+   unmaps, takes fullscreen off its state, sizes itself and maps again;
+   "place X Y W H" moves and sizes itself there (fullscreen the old way,
+   over a whole output, as ETS2 does); "iconify" asks to be minimized
+   (WM_CHANGE_STATE, as Wine does for a game losing focus).
 
    Prints: mapped, configure X Y W H (root coordinates of the window's
    inside), focus, unfocus, pointer (entered), key CODE, button N X Y,
-   close (asked to, and quits), gone. */
+   state iconic|normal (WM_STATE, as the window manager sets it), close
+   (asked to, and quits), gone. */
 #define _GNU_SOURCE
 #include <stdarg.h>
 #include <stdbool.h>
@@ -58,7 +62,7 @@ static xcb_window_t create(xcb_screen_t *screen, int16_t x, int16_t y, uint16_t 
         override ? 0x3060c0u : 0xc06030u,
         override,
         XCB_EVENT_MASK_STRUCTURE_NOTIFY | XCB_EVENT_MASK_FOCUS_CHANGE | XCB_EVENT_MASK_KEY_PRESS |
-            XCB_EVENT_MASK_BUTTON_PRESS | XCB_EVENT_MASK_ENTER_WINDOW,
+            XCB_EVENT_MASK_BUTTON_PRESS | XCB_EVENT_MASK_ENTER_WINDOW | XCB_EVENT_MASK_PROPERTY_CHANGE,
     };
     xcb_create_window(c, XCB_COPY_FROM_PARENT, id, screen->root, x, y, w, h, 0, XCB_WINDOW_CLASS_INPUT_OUTPUT,
                       screen->root_visual, mask, values);
@@ -78,7 +82,7 @@ static void report_geometry(xcb_window_t from)
     free(t);
 }
 
-static xcb_atom_t net_wm_state, state_fullscreen;
+static xcb_atom_t net_wm_state, state_fullscreen, wm_state, wm_change_state;
 
 /* _NET_WM_STATE's fullscreen, asked of the window manager while mapped. */
 static void ask_fullscreen(xcb_screen_t *screen, bool on)
@@ -99,12 +103,25 @@ static void resize(int w, int h)
 
 static void command(xcb_screen_t *screen, const char *line)
 {
-    int w, h;
+    int x, y, w, h;
     if (sscanf(line, "windowed %d %d", &w, &h) == 2) {
         resize(w, h);
         ask_fullscreen(screen, false);
     } else if (strncmp(line, "fullscreen", 10) == 0) {
         ask_fullscreen(screen, true);
+    } else if (sscanf(line, "place %d %d %d %d", &x, &y, &w, &h) == 4) {
+        uint32_t values[] = {(uint32_t)x, (uint32_t)y, (uint32_t)w, (uint32_t)h};
+        xcb_configure_window(c, window,
+                             XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y | XCB_CONFIG_WINDOW_WIDTH |
+                                 XCB_CONFIG_WINDOW_HEIGHT,
+                             values);
+    } else if (strncmp(line, "iconify", 7) == 0) {
+        xcb_client_message_event_t message = {
+            .response_type = XCB_CLIENT_MESSAGE, .format = 32, .window = window, .type = wm_change_state,
+            .data.data32 = {3 /* IconicState */, 0, 0, 0, 0},
+        };
+        xcb_send_event(c, 0, screen->root, XCB_EVENT_MASK_SUBSTRUCTURE_REDIRECT | XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY,
+                       (const char *)&message);
     } else if (sscanf(line, "remap %d %d", &w, &h) == 2) {
         xcb_unmap_window(c, window);
         xcb_delete_property(c, window, net_wm_state);
@@ -149,6 +166,7 @@ int main(int argc, char **argv)
         xcb_change_property(c, XCB_PROP_MODE_REPLACE, window, motif, motif, 32, 5, hints);
     }
     net_wm_state = atom("_NET_WM_STATE"), state_fullscreen = atom("_NET_WM_STATE_FULLSCREEN");
+    wm_state = atom("WM_STATE"), wm_change_state = atom("WM_CHANGE_STATE");
     if (fullscreen)
         xcb_change_property(c, XCB_PROP_MODE_REPLACE, window, net_wm_state, XCB_ATOM_ATOM, 32, 1, &state_fullscreen);
     xcb_map_window(c, window);
@@ -217,6 +235,22 @@ int main(int argc, char **argv)
             if (((xcb_focus_out_event_t *)event)->mode != XCB_NOTIFY_MODE_GRAB)
                 say(((xcb_focus_out_event_t *)event)->event, "unfocus");
             break;
+        case XCB_PROPERTY_NOTIFY: {
+            xcb_property_notify_event_t *e = (void *)event;
+            if (e->window != window || e->atom != wm_state || e->state != XCB_PROPERTY_NEW_VALUE)
+                break;
+            xcb_get_property_reply_t *p =
+                xcb_get_property_reply(c, xcb_get_property(c, 0, window, wm_state, wm_state, 0, 2), NULL);
+            if (p && xcb_get_property_value_length(p) >= 4) {
+                static int said = -1;
+                int value = (int)*(uint32_t *)xcb_get_property_value(p);
+                if (value != said && (value == 1 || value == 3))
+                    say(window, "state %s", value == 3 ? "iconic" : "normal");
+                said = value;
+            }
+            free(p);
+            break;
+        }
         case XCB_ENTER_NOTIFY: say(((xcb_enter_notify_event_t *)event)->event, "pointer"); break;
         case XCB_KEY_PRESS: say(((xcb_key_press_event_t *)event)->event, "key %u", ((xcb_key_press_event_t *)event)->detail); break;
         case XCB_BUTTON_PRESS: {

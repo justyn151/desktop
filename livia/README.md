@@ -18,6 +18,11 @@ ext-foreign-toplevel-list identifier in `livia-mode-v1` version 3, most
 recently focused first, so callia's switcher shows live thumbnails in the
 order they were used.
 
+`livia-mode-v1` version 6 says which workspace each window is on and
+whether it floats (`place`), and moves one (`set_workspace`):
+ext-workspace says which workspace is shown and which is urgent, but not
+what's on each, so with this callia's workspaces need no dwl IPC.
+
 For callia's dock (1.7.1), `livia-mode-v1` version 5 says whether windows
 cover a layer surface: a client asks for one of its own surfaces
 (`get_cover`) and hears `covered 1` or `0` as windows come over it or
@@ -64,7 +69,8 @@ covers goes straight to the screen.
 TTY, with callia as its shell. callia's bar, wallpaper, launcher, cards and
 panels go in the layer shell's four layers, the bar's room kept clear of
 maximized and snapped windows, and the panels that want the keyboard get it.
-callia's workspace pill follows the tags, through dwl's IPC for now. lock
+callia's workspace pill follows the tags, through ext-workspace and
+`livia-mode-v1` version 6 (dwl's IPC until 2026-12-10). lock
 locks it: every output covered, and a crashed locker leaves it covered
 until another unlocks. shot and grim capture it; clip and callia keep the
 clipboard; a playing video keeps the screen awake; `wlr-randr` changes
@@ -95,7 +101,14 @@ Windows maximize and go fullscreen and come back to their box; dragging a
 maximized one puts it back under the pointer. A fullscreen window is over
 the bar and the other windows until another on its output is focused
 (Alt+Tab out of a game), and over them again when it's focused. An X11 game
-going windowed gets the size it asked for. Nine tags work like virtual
+going windowed gets the size it asked for. One that goes fullscreen the old
+way, taking off its decorations and covering a whole output without asking
+(ETS2), is fullscreen all the same, over the bar, until it asks for a
+window's size or its decorations back. X hears when a window is minimized
+and restored (WM_STATE), which Wine's games wait for after minimizing
+themselves on losing focus. While an X11 window is resized by the user, it
+gets the next size once it has drawn the last (or a quarter second on), so
+a game doesn't rebuild its swapchain on every motion. Nine tags work like virtual
 desktops, one view for the whole desktop. A window can be kept always on
 top, or sticky (on every tag). Focus and swap go by direction. Keys come
 from `livia.conf`, read again whenever it's saved.
@@ -295,12 +308,15 @@ snapped and closed; an override-redirect menu where X put it, over the
 window, with the pointer and the click; a game mapped fullscreen, under a
 window focused after it and over everything once focused again, going
 windowed at the size it asked for while fullscreen, and mapped again at its
-own size, not its last place's. And a Wayland window's pointer lock,
+own size, not its last place's; one fullscreen the old way over the bar and
+windowed again, minimizing itself with X told iconic and then normal when
+brought back, and resized to where the drag ended. And a Wayland window's pointer lock,
 holding against the mouse with the motion sent as it is. For 0.5: every protocol the desktop uses
 offered; layer surfaces in each layer, exclusive zones shrinking what
 maximize and snapping use and given back when they go, exclusive and
-on-demand keyboard focus; the workspaces seen through dwl's IPC as tags
-are shown, filled and emptied; and the lock, which holds the keys and the
+on-demand keyboard focus; the workspaces as callia reads them
+(ext-workspace and `livia-mode-v1`'s places) shown, filled and emptied, and
+a window moved by `set_workspace`; and the lock, which holds the keys and the
 pointer, stays locked when its locker is killed, and is unlocked by
 another. For login 0.1, `--greeter`: livia exits as its command did (128 +
 the signal when it's killed), writes no config, gives the command no X

@@ -199,6 +199,16 @@ struct window {
     struct wlr_ext_image_capture_source_v1 *capture_source;
     struct wl_listener handle_maximize, handle_minimize, handle_activate, handle_fullscreen, handle_close;
     bool urgent; /* Asked for focus without the user's say: shown, not focused. */
+    int placed_workspace, placed_floating; /* Last sent in livia-mode-v1's place; -1 for none yet. */
+    /* X11: fullscreen the old way, without _NET_WM_STATE_FULLSCREEN: no
+       decorations and a size and place covering a whole output (ETS2). */
+    bool legacy_fullscreen;
+    /* X11, while resized by the user: a size sent that the app hasn't drawn
+       yet, and the one wanted since, sent once it has (no swapchain rebuilt
+       on every motion). */
+    bool resize_waiting;
+    int resize_want_width, resize_want_height;
+    long resize_sent_ms;
 };
 
 /* What's under a point. */
@@ -345,6 +355,7 @@ bool mode_setup(void);
 void mode_changed(void);
 void mode_urgent(struct window *window);
 void mode_window_added(struct window *window);
+void mode_places(void);
 void mode_covers(void);
 
 bool toplevels_setup(void);

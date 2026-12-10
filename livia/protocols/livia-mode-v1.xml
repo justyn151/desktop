@@ -4,7 +4,7 @@
     Part of livia, the desktop's compositor. Free to use, copy and change.
   </copyright>
 
-  <interface name="livia_mode_manager_v1" version="5">
+  <interface name="livia_mode_manager_v1" version="6">
     <description summary="the desktop's mode: floating or tiling">
       livia lays the whole desktop out one of two ways: windows floating,
       or tiled as Hyprland's dwindle. A client binds this global to follow the
@@ -26,6 +26,12 @@
       Since version 5 a client can ask whether windows cover one of its
       layer surfaces (a dock that hides while a window is over it), without
       being told where the windows are.
+
+      Since version 6 it says which workspace each window is on, and
+      whether it floats, which ext-workspace-v1 and
+      wlr-foreign-toplevel-management have no way to say, and a client can
+      move a window to another workspace. With ext-workspace-v1's states
+      this is all a workspace switcher needs.
     </description>
 
     <enum name="mode">
@@ -108,9 +114,34 @@
       <arg name="id" type="new_id" interface="livia_cover_v1"/>
       <arg name="surface" type="object" interface="wl_surface"/>
     </request>
+
+    <event name="place" since="6">
+      <description summary="the workspace a window is on, and whether it floats">
+        Sent for each window when a client binds and as it's added to the
+        list, and again whenever either changes, for the window's handle
+        from this client's zwlr_foreign_toplevel_manager_v1. The workspace
+        is its index from 0, the same as its coordinate in ext-workspace-v1.
+        A sticky window, shown on every workspace, is still on one.
+        Floating is 1 when the window isn't tiled: every window in floating
+        mode, and those over the tiles in tiling mode.
+      </description>
+      <arg name="toplevel" type="object" interface="zwlr_foreign_toplevel_handle_v1"/>
+      <arg name="workspace" type="uint"/>
+      <arg name="floating" type="uint" summary="1 floating, 0 tiled"/>
+    </event>
+
+    <request name="set_workspace" since="6">
+      <description summary="move a window to a workspace">
+        The window stays where it is on its output; the workspace shown
+        doesn't change. A workspace past the last, or a handle that's no
+        longer a window, is ignored.
+      </description>
+      <arg name="toplevel" type="object" interface="zwlr_foreign_toplevel_handle_v1"/>
+      <arg name="workspace" type="uint"/>
+    </request>
   </interface>
 
-  <interface name="livia_cover_v1" version="5">
+  <interface name="livia_cover_v1" version="6">
     <description summary="whether windows cover a layer surface">
       Sends covered once the surface is placed, and again whenever it
       changes. When the surface goes, it stops: nothing more is sent.

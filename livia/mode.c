@@ -3,7 +3,9 @@
    version 3 each window's ext-foreign-toplevel-list identifier, for
    capturing it, since version 4 the greeter's keyboard, and since
    version 5 whether windows cover a layer surface (callia's dock hiding
-   while one is over it) (protocols/livia-mode-v1.xml). */
+   while one is over it), and since version 6 each window's workspace and
+   whether it floats, with a request to move it (callia's workspaces)
+   (protocols/livia-mode-v1.xml). */
 #include "livia.h"
 
 #include <stdlib.h>
@@ -132,9 +134,34 @@ void mode_covers(void)
     }
 }
 
+/* The window a client's handle names: its own handle, from its foreign
+   toplevel manager. */
+static struct window *window_of_handle(struct wl_resource *handle)
+{
+    struct window *window;
+    wl_list_for_each(window, &livia.windows, link) {
+        if (!window->mapped || !window->handle)
+            continue;
+        struct wl_resource *resource;
+        wl_resource_for_each(resource, &window->handle->resources) {
+            if (resource == handle)
+                return window;
+        }
+    }
+    return NULL;
+}
+
+static void set_workspace(struct wl_client *client, struct wl_resource *resource, struct wl_resource *handle,
+                          uint32_t workspace)
+{
+    struct window *window = handle ? window_of_handle(handle) : NULL;
+    if (window && workspace < TAG_COUNT && !livia.locked && !livia.greeter)
+        window_tag(window, (int)workspace);
+}
+
 static const struct livia_mode_manager_v1_interface implementation = {
     .destroy = destroy, .set_mode = set_mode, .set_keyboard = set_keyboard, .set_layout = set_layout,
-    .set_numlock = set_numlock, .get_cover = get_cover};
+    .set_numlock = set_numlock, .get_cover = get_cover, .set_workspace = set_workspace};
 
 static void unbind(struct wl_resource *resource)
 {
@@ -179,11 +206,52 @@ static void send_identifier(struct wl_resource *resource, struct window *window)
         livia_mode_manager_v1_send_identifier(resource, handle, window->ext_handle->identifier);
 }
 
-/* A window in the list now: its identifier to every client. */
+/* A window's workspace: its tag's index from 0. */
+static uint32_t window_workspace(const struct window *window)
+{
+    for (uint32_t tag = 0; tag < TAG_COUNT; ++tag)
+        if (window->tags & (1u << tag))
+            return tag;
+    return 0;
+}
+
+static void send_place(struct wl_resource *resource, struct window *window)
+{
+    if (wl_resource_get_version(resource) < LIVIA_MODE_MANAGER_V1_PLACE_SINCE_VERSION)
+        return;
+    struct wl_resource *handle = client_handle(resource, window);
+    if (handle)
+        livia_mode_manager_v1_send_place(resource, handle, window_workspace(window), !window_tiled(window));
+}
+
+/* A window in the list now: its identifier and place to every client. */
 void mode_window_added(struct window *window)
 {
+    window->placed_workspace = (int)window_workspace(window);
+    window->placed_floating = !window_tiled(window);
     struct wl_resource *resource;
-    wl_resource_for_each(resource, &resources) send_identifier(resource, window);
+    wl_resource_for_each(resource, &resources) {
+        send_identifier(resource, window);
+        send_place(resource, window);
+    }
+}
+
+/* Every window's place, to every client, where it changed: called with the
+   window list's sync. */
+void mode_places(void)
+{
+    struct window *window;
+    wl_list_for_each(window, &livia.windows, link) {
+        if (!window->mapped || !window->handle)
+            continue;
+        int workspace = (int)window_workspace(window), floating = !window_tiled(window);
+        if (workspace == window->placed_workspace && floating == window->placed_floating)
+            continue;
+        window->placed_workspace = workspace;
+        window->placed_floating = floating;
+        struct wl_resource *resource;
+        wl_resource_for_each(resource, &resources) send_place(resource, window);
+    }
 }
 
 void mode_urgent(struct window *window)
@@ -205,6 +273,8 @@ static void bind(struct wl_client *client, void *data, uint32_t version, uint32_
     struct window *window;
     wl_list_for_each(window, &livia.windows, link) { /* The most recently focused first. */
         send_identifier(resource, window);
+        if (window->mapped)
+            send_place(resource, window);
         if (window->urgent)
             send_urgent(resource, window);
     }
@@ -218,5 +288,5 @@ void mode_changed(void)
 
 bool mode_setup(void)
 {
-    return wl_global_create(livia.display, &livia_mode_manager_v1_interface, 5, NULL, bind) != NULL;
+    return wl_global_create(livia.display, &livia_mode_manager_v1_interface, 6, NULL, bind) != NULL;
 }

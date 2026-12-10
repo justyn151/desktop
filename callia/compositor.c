@@ -10,16 +10,21 @@
 #include <wayland-client.h>
 
 #include "dwl-ipc-unstable-v2-client-protocol.h"
+#include "ext-workspace-v1-client-protocol.h"
 #include "livia-mode-v1-client-protocol.h"
 #include "wlr-foreign-toplevel-management-unstable-v1-client-protocol.h"
 #include "wlr-output-management-unstable-v1-client-protocol.h"
 
 /* The compositor service: workspaces, the focused window and the layout,
    per output, and every window. Components see only the `compositor`
-   table. Workspaces come over dwl-ipc-unstable-v2, which dwl and livia
-   both speak; the window list over wlr-foreign-toplevel-management, which
-   livia has (from 0.8), with each window's urgency from livia-mode-v1
-   version 2. */
+   table.
+
+   Under livia, the workspaces come over ext-workspace-v1 (which is shown,
+   which is urgent, activating one), the window list over
+   wlr-foreign-toplevel-management, and from livia-mode-v1 the mode, each
+   window's urgency (version 2) and its workspace and whether it floats
+   (version 6), which together give each workspace's windows. Under dwl,
+   everything but the window list comes over dwl-ipc-unstable-v2. */
 
 #define MAX_TAGS 32
 
@@ -193,6 +198,157 @@ static void monitor_watch(struct monitor *monitor)
     zdwl_ipc_output_v2_add_listener(monitor->ipc, &ipc_listener, monitor);
 }
 
+/* ext-workspace-v1: livia's workspaces, one group over every output. */
+
+struct workspace {
+    struct wl_list link; /* ext.workspaces */
+    struct ext_workspace_handle_v1 *handle;
+    uint32_t index; /* Its first coordinate, from 0; UINT32_MAX until said. */
+    bool active, urgent;
+};
+
+struct workspace_group {
+    struct wl_list link; /* ext.groups */
+    struct ext_workspace_group_handle_v1 *handle;
+};
+
+static struct {
+    struct ext_workspace_manager_v1 *manager;
+    struct wl_list workspaces, groups;
+    bool ready; /* The first done has come. */
+} ext = {.workspaces = {&ext.workspaces, &ext.workspaces}, .groups = {&ext.groups, &ext.groups}};
+
+static void workspace_id(void *data, struct ext_workspace_handle_v1 *handle, const char *id)
+{
+    (void)data, (void)handle, (void)id;
+}
+
+static void workspace_name(void *data, struct ext_workspace_handle_v1 *handle, const char *name)
+{
+    (void)data, (void)handle, (void)name;
+}
+
+static void workspace_coordinates(void *data, struct ext_workspace_handle_v1 *handle, struct wl_array *coordinates)
+{
+    (void)handle;
+    struct workspace *workspace = data;
+    if (coordinates->size >= sizeof(uint32_t))
+        workspace->index = *(uint32_t *)coordinates->data;
+}
+
+static void workspace_state(void *data, struct ext_workspace_handle_v1 *handle, uint32_t state)
+{
+    (void)handle;
+    struct workspace *workspace = data;
+    workspace->active = state & EXT_WORKSPACE_HANDLE_V1_STATE_ACTIVE;
+    workspace->urgent = state & EXT_WORKSPACE_HANDLE_V1_STATE_URGENT;
+}
+
+static void workspace_capabilities(void *data, struct ext_workspace_handle_v1 *handle, uint32_t capabilities)
+{
+    (void)data, (void)handle, (void)capabilities;
+}
+
+static void workspace_free(struct workspace *workspace)
+{
+    ext_workspace_handle_v1_destroy(workspace->handle);
+    wl_list_remove(&workspace->link);
+    free(workspace);
+}
+
+static void workspace_removed(void *data, struct ext_workspace_handle_v1 *handle)
+{
+    (void)handle;
+    workspace_free(data);
+    services_changed(WATCH_COMPOSITOR);
+}
+
+static const struct ext_workspace_handle_v1_listener workspace_listener = {
+    .id = workspace_id, .name = workspace_name, .coordinates = workspace_coordinates,
+    .state = workspace_state, .capabilities = workspace_capabilities, .removed = workspace_removed,
+};
+
+static void group_capabilities(void *data, struct ext_workspace_group_handle_v1 *handle, uint32_t capabilities)
+{
+    (void)data, (void)handle, (void)capabilities;
+}
+
+static void group_output(void *data, struct ext_workspace_group_handle_v1 *handle, struct wl_output *output)
+{
+    (void)data, (void)handle, (void)output;
+}
+
+static void group_workspace(void *data, struct ext_workspace_group_handle_v1 *handle,
+                            struct ext_workspace_handle_v1 *workspace)
+{
+    (void)data, (void)handle, (void)workspace;
+}
+
+static void group_free(struct workspace_group *group)
+{
+    ext_workspace_group_handle_v1_destroy(group->handle);
+    wl_list_remove(&group->link);
+    free(group);
+}
+
+static void group_removed(void *data, struct ext_workspace_group_handle_v1 *handle)
+{
+    (void)handle;
+    group_free(data);
+}
+
+static const struct ext_workspace_group_handle_v1_listener group_listener = {
+    .capabilities = group_capabilities, .output_enter = group_output, .output_leave = group_output,
+    .workspace_enter = group_workspace, .workspace_leave = group_workspace, .removed = group_removed,
+};
+
+static void ext_group(void *data, struct ext_workspace_manager_v1 *manager, struct ext_workspace_group_handle_v1 *handle)
+{
+    (void)data, (void)manager;
+    struct workspace_group *group = calloc(1, sizeof *group);
+    if (!group) {
+        ext_workspace_group_handle_v1_destroy(handle);
+        return;
+    }
+    group->handle = handle;
+    wl_list_insert(&ext.groups, &group->link);
+    ext_workspace_group_handle_v1_add_listener(handle, &group_listener, group);
+}
+
+static void ext_workspace(void *data, struct ext_workspace_manager_v1 *manager, struct ext_workspace_handle_v1 *handle)
+{
+    (void)data, (void)manager;
+    struct workspace *workspace = calloc(1, sizeof *workspace);
+    if (!workspace) {
+        ext_workspace_handle_v1_destroy(handle);
+        return;
+    }
+    workspace->handle = handle;
+    workspace->index = UINT32_MAX;
+    wl_list_insert(ext.workspaces.prev, &workspace->link);
+    ext_workspace_handle_v1_add_listener(handle, &workspace_listener, workspace);
+}
+
+static void ext_done(void *data, struct ext_workspace_manager_v1 *manager)
+{
+    (void)data, (void)manager;
+    ext.ready = true;
+    services_changed(WATCH_COMPOSITOR);
+}
+
+static void ext_finished(void *data, struct ext_workspace_manager_v1 *manager)
+{
+    (void)data;
+    ext_workspace_manager_v1_destroy(manager);
+    ext.manager = NULL;
+    ext.ready = false;
+    services_changed(WATCH_COMPOSITOR);
+}
+
+static const struct ext_workspace_manager_v1_listener ext_listener = {
+    .workspace_group = ext_group, .workspace = ext_workspace, .done = ext_done, .finished = ext_finished,
+};
+
 /* The window list: a toplevel handle per window, in the order they
    opened. */
 
@@ -209,6 +365,9 @@ struct window {
     char *thumbnail; /* Its image's name among render's, once captured. */
     int thumbnail_width, thumbnail_height;
     unsigned thumbnail_count;
+    struct wl_output *output; /* The output it was last said to enter; NULL for none. */
+    int workspace; /* From 0 (livia-mode-v1 6's place); -1 until said. */
+    bool floating;
 };
 
 /* Focus order: each window focused gets the next. livia names the windows
@@ -233,12 +392,16 @@ static void window_app_id(void *data, struct zwlr_foreign_toplevel_handle_v1 *ha
 
 static void window_output_enter(void *data, struct zwlr_foreign_toplevel_handle_v1 *handle, struct wl_output *output)
 {
-    (void)data, (void)handle, (void)output;
+    (void)handle;
+    ((struct window *)data)->output = output;
 }
 
 static void window_output_leave(void *data, struct zwlr_foreign_toplevel_handle_v1 *handle, struct wl_output *output)
 {
-    (void)data, (void)handle, (void)output;
+    (void)handle;
+    struct window *window = data;
+    if (window->output == output)
+        window->output = NULL;
 }
 
 static void window_state(void *data, struct zwlr_foreign_toplevel_handle_v1 *handle, struct wl_array *states)
@@ -323,6 +486,7 @@ static void manager_toplevel(void *data, struct zwlr_foreign_toplevel_manager_v1
     }
     window->handle = handle;
     window->id = next_window_id++;
+    window->workspace = -1;
     wl_list_insert(windows.prev, &window->link);
     zwlr_foreign_toplevel_handle_v1_add_listener(handle, &window_listener, window);
 }
@@ -385,8 +549,51 @@ static void mode_identifier(void *data, struct livia_mode_manager_v1 *manager,
         window->recent = --recent_seed; /* Below any focus seen, in livia's order. */
 }
 
+/* Since version 6: the workspace a window is on, and whether it floats. */
+static void mode_place(void *data, struct livia_mode_manager_v1 *manager,
+                       struct zwlr_foreign_toplevel_handle_v1 *handle, uint32_t workspace, uint32_t floating)
+{
+    (void)data, (void)manager;
+    struct window *window = handle ? window_of(handle) : NULL;
+    if (!window)
+        return;
+    window->workspace = workspace < MAX_TAGS ? (int)workspace : -1;
+    window->floating = floating != 0;
+    services_changed(WATCH_COMPOSITOR);
+}
+
 static const struct livia_mode_manager_v1_listener mode_listener = {
-    .mode = mode_event, .urgent = mode_urgent, .identifier = mode_identifier};
+    .mode = mode_event, .urgent = mode_urgent, .identifier = mode_identifier, .place = mode_place};
+
+/* livia's workspaces: ext-workspace's, with each window's from
+   livia-mode-v1 6. Otherwise dwl's IPC. */
+static bool livia_workspaces(void)
+{
+    return ext.manager && ext.ready && toplevel_manager && mode_manager &&
+           livia_mode_manager_v1_get_version(mode_manager) >= LIVIA_MODE_MANAGER_V1_PLACE_SINCE_VERSION;
+}
+
+/* The focused window, under livia; NULL for none. */
+static struct window *focused_window(void)
+{
+    struct window *window;
+    wl_list_for_each(window, &windows, link) {
+        if (window->done && window->focused && !window->minimized)
+            return window;
+    }
+    return NULL;
+}
+
+/* livia's workspace I (from 1), or NULL. */
+static struct workspace *workspace_at(lua_Integer i)
+{
+    struct workspace *workspace;
+    wl_list_for_each(workspace, &ext.workspaces, link) {
+        if ((lua_Integer)workspace->index + 1 == i)
+            return workspace;
+    }
+    return NULL;
+}
 
 /* Since version 5: whether windows cover a layer surface. */
 struct cover_watch {
@@ -654,6 +861,11 @@ static const struct zwlr_output_manager_v1_listener outputs_listener = {
 
 bool compositor_bind(struct wl_registry *registry, uint32_t name, const char *interface, uint32_t version)
 {
+    if (strcmp(interface, ext_workspace_manager_v1_interface.name) == 0 && !ext.manager) {
+        ext.manager = wl_registry_bind(registry, name, &ext_workspace_manager_v1_interface, 1);
+        ext_workspace_manager_v1_add_listener(ext.manager, &ext_listener, NULL);
+        return true;
+    }
     /* livia advertises the window list before the mode, so its handles are
        here before the urgent events that name them. */
     if (strcmp(interface, zwlr_foreign_toplevel_manager_v1_interface.name) == 0 && !toplevel_manager) {
@@ -669,7 +881,7 @@ bool compositor_bind(struct wl_registry *registry, uint32_t name, const char *in
         return true;
     }
     if (strcmp(interface, livia_mode_manager_v1_interface.name) == 0 && !mode_manager) {
-        mode_manager = wl_registry_bind(registry, name, &livia_mode_manager_v1_interface, version < 5 ? version : 5);
+        mode_manager = wl_registry_bind(registry, name, &livia_mode_manager_v1_interface, version < 6 ? version : 6);
         livia_mode_manager_v1_add_listener(mode_manager, &mode_listener, NULL);
         return true;
     }
@@ -734,6 +946,14 @@ void compositor_finish(void)
     if (toplevel_manager)
         zwlr_foreign_toplevel_manager_v1_stop(toplevel_manager);
     toplevel_manager = NULL;
+    struct workspace *workspace, *next_workspace;
+    wl_list_for_each_safe(workspace, next_workspace, &ext.workspaces, link) workspace_free(workspace);
+    struct workspace_group *group, *next_group;
+    wl_list_for_each_safe(group, next_group, &ext.groups, link) group_free(group);
+    if (ext.manager)
+        ext_workspace_manager_v1_destroy(ext.manager);
+    ext.manager = NULL;
+    ext.ready = false;
     struct display *display, *next_display;
     wl_list_for_each_safe(display, next_display, &displays.heads, link) display_free(display);
     if (displays.manager)
@@ -772,6 +992,34 @@ static void set_bool(lua_State *L, const char *key, bool value)
 static int compositor_workspaces(lua_State *L)
 {
     script_reads(L, WATCH_COMPOSITOR);
+    if (livia_workspaces()) {
+        /* Every output shows the same: livia's workspaces are the desktop's. */
+        lua_newtable(L);
+        lua_Integer n = 0;
+        struct workspace *workspace;
+        for (lua_Integer i = 1; i <= MAX_TAGS && (workspace = workspace_at(i)); ++i) {
+            uint32_t count = 0;
+            bool focused = false;
+            struct window *window;
+            wl_list_for_each(window, &windows, link) {
+                if (window->done && window->workspace == i - 1) {
+                    ++count;
+                    focused = focused || (window->focused && !window->minimized);
+                }
+            }
+            lua_createtable(L, 0, 6);
+            lua_pushinteger(L, i);
+            lua_setfield(L, -2, "index");
+            set_bool(L, "active", workspace->active);
+            set_bool(L, "occupied", count > 0);
+            set_bool(L, "urgent", workspace->urgent);
+            set_bool(L, "focused", focused);
+            lua_pushinteger(L, count);
+            lua_setfield(L, -2, "windows");
+            lua_rawseti(L, -2, ++n);
+        }
+        return 1;
+    }
     struct monitor *monitor = monitor_for(L);
     lua_createtable(L, (int)dwl.tag_count, 0);
     for (uint32_t i = 0; monitor && dwl.ready && i < dwl.tag_count; ++i) {
@@ -795,6 +1043,21 @@ static int compositor_workspaces(lua_State *L)
 static int compositor_window(lua_State *L)
 {
     script_reads(L, WATCH_COMPOSITOR);
+    if (livia_workspaces()) {
+        struct window *window = focused_window();
+        if (!window) {
+            lua_pushnil(L);
+            return 1;
+        }
+        lua_createtable(L, 0, 4);
+        lua_pushstring(L, window->title ? window->title : "");
+        lua_setfield(L, -2, "title");
+        lua_pushstring(L, window->app_id ? window->app_id : "");
+        lua_setfield(L, -2, "app_id");
+        set_bool(L, "fullscreen", window->fullscreen);
+        set_bool(L, "floating", window->floating);
+        return 1;
+    }
     struct monitor *monitor = monitor_for(L);
     if (!monitor || ((!monitor->title || !*monitor->title) && (!monitor->app_id || !*monitor->app_id))) {
         lua_pushnil(L);
@@ -813,6 +1076,10 @@ static int compositor_window(lua_State *L)
 static int compositor_layout(lua_State *L)
 {
     script_reads(L, WATCH_COMPOSITOR);
+    if (livia_workspaces()) {
+        lua_pushstring(L, mode == LIVIA_MODE_MANAGER_V1_MODE_TILING ? "[]=" : "><>");
+        return 1;
+    }
     struct monitor *monitor = monitor_for(L);
     lua_pushstring(L, monitor && monitor->layout ? monitor->layout : "");
     return 1;
@@ -823,6 +1090,17 @@ static int compositor_focused(lua_State *L)
 {
     script_reads(L, WATCH_COMPOSITOR);
     struct monitor *monitor = monitor_for(L);
+    if (livia_workspaces()) {
+        /* The focused window's output; with none focused, the first. */
+        struct window *window = focused_window();
+        struct wl_output *output = window ? window->output : NULL;
+        if (!output && !wl_list_empty(&dwl.monitors)) {
+            struct monitor *first = wl_container_of(dwl.monitors.next, first, link);
+            output = first->wl_output;
+        }
+        lua_pushboolean(L, monitor && monitor->wl_output == output);
+        return 1;
+    }
     lua_pushboolean(L, monitor && monitor->active);
     return 1;
 }
@@ -830,16 +1108,26 @@ static int compositor_focused(lua_State *L)
 static int compositor_available(lua_State *L)
 {
     script_reads(L, WATCH_COMPOSITOR);
-    lua_pushboolean(L, dwl.manager != NULL && dwl.ready);
+    lua_pushboolean(L, livia_workspaces() || (dwl.manager != NULL && dwl.ready));
     return 1;
 }
 
 static uint32_t workspace_bit(lua_State *L, int index)
 {
     lua_Integer i = luaL_checkinteger(L, index);
-    if (i < 1 || (dwl.tag_count && i > (lua_Integer)dwl.tag_count) || i > MAX_TAGS)
+    if (livia_workspaces() ? !workspace_at(i) : i < 1 || (dwl.tag_count && i > (lua_Integer)dwl.tag_count) || i > MAX_TAGS)
         luaL_argerror(L, index, "no such workspace");
     return 1u << (i - 1);
+}
+
+/* Under livia: show workspace I. */
+static void livia_view(lua_Integer i)
+{
+    struct workspace *workspace = workspace_at(i);
+    if (!workspace)
+        return;
+    ext_workspace_handle_v1_activate(workspace->handle);
+    ext_workspace_manager_v1_commit(ext.manager);
 }
 
 static struct monitor *acting_monitor(lua_State *L, const char *what)
@@ -854,7 +1142,9 @@ static int compositor_view(lua_State *L)
 {
     struct monitor *monitor = acting_monitor(L, "compositor.view()");
     uint32_t bit = workspace_bit(L, 1);
-    if (monitor)
+    if (livia_workspaces())
+        livia_view(luaL_checkinteger(L, 1));
+    else if (monitor)
         zdwl_ipc_output_v2_set_tags(monitor->ipc, bit, 0);
     return 0;
 }
@@ -865,6 +1155,10 @@ static int compositor_toggle_view(lua_State *L)
 {
     struct monitor *monitor = acting_monitor(L, "compositor.toggle_view()");
     uint32_t bit = workspace_bit(L, 1);
+    if (livia_workspaces()) { /* One shown at a time: the same as view. */
+        livia_view(luaL_checkinteger(L, 1));
+        return 0;
+    }
     if (!monitor)
         return 0;
     uint32_t mask = 0;
@@ -880,7 +1174,10 @@ static int compositor_move_window(lua_State *L)
 {
     struct monitor *monitor = acting_monitor(L, "compositor.move_window()");
     uint32_t bit = workspace_bit(L, 1);
-    if (monitor)
+    struct window *window = livia_workspaces() ? focused_window() : NULL;
+    if (window)
+        livia_mode_manager_v1_set_workspace(mode_manager, window->handle, (uint32_t)(luaL_checkinteger(L, 1) - 1));
+    else if (monitor && !livia_workspaces())
         zdwl_ipc_output_v2_set_client_tags(monitor->ipc, 0, bit);
     return 0;
 }
@@ -892,7 +1189,11 @@ static int compositor_set_layout(lua_State *L)
     lua_Integer i = luaL_checkinteger(L, 1);
     if (i < 1 || i > 64)
         return luaL_argerror(L, 1, "no such layout");
-    if (monitor)
+    if (livia_workspaces()) { /* Floating, then tiling. */
+        if (i <= 2)
+            livia_mode_manager_v1_set_mode(mode_manager, i == 2 ? LIVIA_MODE_MANAGER_V1_MODE_TILING
+                                                                : LIVIA_MODE_MANAGER_V1_MODE_FLOATING);
+    } else if (monitor)
         zdwl_ipc_output_v2_set_layout(monitor->ipc, (uint32_t)(i - 1));
     return 0;
 }
