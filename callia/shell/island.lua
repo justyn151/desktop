@@ -63,39 +63,6 @@ local function click(button)
   set_open(pinned.value)
 end
 
--- `callia msg island toggle` opens it and keeps it open, or lets it go.
-callia.on_message(function(what, a, b, c)
-  if what == "toggle" then click("left")
-  elseif what == "hide" then stop() pinned.value = false set_open(false)
-  elseif what == "timer" then
-    if a == "stop" then timer_end.value, timer_done.value = 0, false return end
-    local seconds = seconds_of(a)
-    if not seconds or seconds <= 0 then error("island: timer 5m, 90s, 1h or seconds, or timer stop") end
-    timer_end.value, timer_label.value, timer_done.value = os.time() + seconds, b or "", false
-    now.value = os.time()
-  elseif what == "recording" then
-    if a == "stop" then recording_since.value = 0
-    else recording_since.value = os.time() now.value = os.time() end
-  elseif what == "progress" then
-    if not a then error("island: progress ID PERCENT [LABEL], or progress ID done") end
-    if b == "done" then
-      local label = a
-      for _, p in ipairs(progress.value) do if p.id == a then label = p.label end end
-      set_progress(a, nil)
-      flash_show("check_circle", label .. " done")
-    elseif b == "cancel" then set_progress(a, nil)
-    else
-      local percent = tonumber(b)
-      if not percent then error("island: progress ID PERCENT [LABEL]") end
-      set_progress(a, math.max(0, math.min(100, percent)), c)
-    end
-  elseif what == "layout" then flash_show("keyboard", a or "Layout", 1.6)
-  elseif what == "copied" then
-    flash_show(a == "image" and "image" or a == "files" and "folder" or "content_paste",
-               "Copied" .. (b and b ~= "" and (" · " .. b) or ""), 2)
-  end
-end)
-
 -- The music stopping closes it.
 callia.on_change(function() return media.present end, function(present)
   if not present then stop() pinned.value = false set_open(false) end
@@ -160,6 +127,39 @@ end
 callia.on_change(function() return bluetooth.present and bluetooth.device or false end, function(device, before)
   if device and device ~= before then flash_show("bluetooth_connected", device, 2.6)
   elseif before and not device then flash_show("bluetooth_disabled", before .. " left", 2.2) end
+end)
+
+-- `callia msg island toggle` opens it and keeps it open, or lets it go.
+callia.on_message(function(what, a, b, c)
+  if what == "toggle" then click("left")
+  elseif what == "hide" then stop() pinned.value = false set_open(false)
+  elseif what == "timer" then
+    if a == "stop" then timer_end.value, timer_done.value = 0, false return end
+    local seconds = seconds_of(a)
+    if not seconds or seconds <= 0 then error("island: timer 5m, 90s, 1h or seconds, or timer stop") end
+    timer_end.value, timer_label.value, timer_done.value = os.time() + seconds, b or "", false
+    now.value = os.time()
+  elseif what == "recording" then
+    if a == "stop" then recording_since.value = 0
+    else recording_since.value = os.time() now.value = os.time() end
+  elseif what == "progress" then
+    if not a then error("island: progress ID PERCENT [LABEL], or progress ID done") end
+    if b == "done" then
+      local label = a
+      for _, p in ipairs(progress.value) do if p.id == a then label = p.label end end
+      set_progress(a, nil)
+      flash_show("check_circle", label .. " done")
+    elseif b == "cancel" then set_progress(a, nil)
+    else
+      local percent = tonumber(b)
+      if not percent then error("island: progress ID PERCENT [LABEL]") end
+      set_progress(a, math.max(0, math.min(100, percent)), c)
+    end
+  elseif what == "layout" then flash_show("keyboard", a or "Layout", 1.6)
+  elseif what == "copied" then
+    flash_show(a == "image" and "image" or a == "files" and "folder" or "content_paste",
+               "Copied" .. (b and b ~= "" and (" · " .. b) or ""), 2)
+  end
 end)
 
 -- The camera in use: who holds a video device (only this user's apps can be seen).
