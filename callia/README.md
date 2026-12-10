@@ -77,7 +77,7 @@ callia --defaults [COMPONENT [--print]] [-d DIRECTORY]
 
 `callia` loads every `*.lua` in `~/.config/callia/` (or `DIRECTORY`) in name
 order and draws each on its layer surfaces. The shipped components
-([shell/](shell/): `bar.lua`, `bluetooth.lua`, `cheatsheet.lua`, `clipboard.lua`, `dashboard.lua`, `island.lua`, `history.lua`, `launcher.lua`,
+([shell/](shell/): `bar.lua`, `bluetooth.lua`, `cheatsheet.lua`, `clipboard.lua`, `calendar.lua`, `dashboard.lua`, `island.lua`, `history.lua`, `launcher.lua`,
 `mixer.lua`, `notifications.lua`, `osd.lua`, `polkit.lua`, `snackbar.lua`, `switcher.lua`, `wallpaper.lua`, `wallpapers.lua`, `wifi.lua`) are written there
 the first time a callia that has them starts. The directory's `.shipped`
 lists them with a hash of what was written: a new callia adds the components
@@ -278,8 +278,10 @@ already has the session, callia says so on stderr and leaves it be;
   # 24 or 12, and whether the clock shows seconds.
   hours = 24
   seconds = false
-  # The date always beside the time, not only on a click.
+  # The date always beside the time.
   date = false
+  # Today's next event beside the time ("Stand-up in 12 min").
+  next_event = false
   # At least how many workspaces (ones past it show once something is on
   # them).
   workspaces_shown = 5
@@ -421,8 +423,19 @@ month on that date or that weekday, year, or a custom `RRULE`) and its end
 collections, each shown or hidden by a click. The arrows, the wheel over
 the month, Left and Right, Page Up and Down move by month; T or Home goes
 to today. `callia app cal FILE.ics` shows a file's events alone, read only,
-at its first one. `callia.conf`'s `[calendar]`: `week_start` (`monday`, or
+at its first one; `callia app cal 2026-12-15` opens at that day. `callia.conf`'s `[calendar]`: `week_start` (`monday`, or
 `sunday`) and `clock` (`24`, or `12`).
+
+**The clock's panel** ([shell/calendar.lua](shell/calendar.lua)): a click on
+the bar's clock (or `callia msg calendar toggle`) drops it under the clock.
+The month, each day with something on marked by up to three dots in its
+calendars' colours, and the agenda of today and tomorrow: events (the one
+on now tinted, past ones faded) and tasks due. The arrows or the wheel over
+the month move it, the date goes back to today; a click on a day shows its
+agenda instead, a second click (or Return) opens cal at that day, a click on
+an event opens cal there and a task opens Tasks. Left and Right move the
+day, Escape closes it. `[bar] next_event = true` puts today's next event
+beside the time.
 
 **Tasks** (`callia app todo`, or "Tasks" in the launcher) keeps to-do lists
 in the same store: each list a collection that holds tasks (those that

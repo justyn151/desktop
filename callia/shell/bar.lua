@@ -50,6 +50,7 @@ local show = {
   volume_percent = conf.get("bar", "volume_percent", true),
   battery_percent = conf.get("bar", "battery_percent", true),
   date = conf.get("bar", "date", false),                            -- Always beside the time.
+  next_event = conf.get("bar", "next_event", false),                -- Today's next event beside the time.
 }
 local media_mode = conf.get("bar", "media", "island")             -- What's playing: "island" (island.lua), "bar" or "off".
 local twelve = conf.get("bar", "hours", 24) == 12
@@ -128,7 +129,7 @@ end
 -- The panels that open from the bar sit beside it, so it stays clickable
 -- while one is open: a click anywhere on the bar closes them and still
 -- does what it does, leaving open only the panel it opens.
-local panels = { "dashboard", "mixer", "bluetooth", "wifi", "history" }
+local panels = { "dashboard", "mixer", "bluetooth", "wifi", "history", "calendar" }
 local function hide_panels(keep)
   for _, name in ipairs(panels) do
     if name ~= keep then callia.send(name, "hide") end
@@ -152,7 +153,29 @@ local function leave_capsule(inside)
   if inside then return end
   for _, s in pairs(hovering) do s.value = false end
 end
-local show_date = callia.keep("show_date", false)
+-- The clock opens its panel (calendar.lua): the month and the agenda.
+
+-- Today's next event, or the one on now, for [bar] next_event: "Stand-up
+-- in 12 min", "Stand-up 16:00", "Stand-up now".
+local function next_event()
+  clock.format("%H:%M")
+  local now = os.time()
+  local t = os.date("*t", now)
+  local night = os.time { year = t.year, month = t.month, day = t.day + 1, hour = 0 }
+  local best
+  for _, i in ipairs(calendar.range(now, night)) do
+    if i.kind == "event" and not i.all_day and (i.finish or i.start) > now and (not best or i.start < best.start) then
+      best = i
+    end
+  end
+  if not best then return nil end
+  local name = (best.summary and best.summary ~= "") and best.summary or "(No title)"
+  if #name > 24 then name = name:sub(1, 22):gsub("[\128-\191]*$", ""):gsub("[\192-\255]$", "") .. "…" end
+  local left = best.start - now
+  if left <= 0 then return name .. " now" end
+  if left < 3600 then return name .. " in " .. math.max(1, left // 60) .. " min" end
+  return name .. " " .. os.date(twelve and "%I:%M %p" or "%H:%M", best.start):gsub("^0", "")
+end
 
 -- Cards on hover: rest the pointer on the clock, the battery, the network,
 -- the volume or what's playing and a card of more opens beside the bar
@@ -162,11 +185,14 @@ local show_date = callia.keep("show_date", false)
 local hover_cards = conf.get("bar", "hover_cards", true)
 local card_open = state(nil)
 local card_timer
+local card_quiet -- A chip clicked: its card waits until the pointer has left it.
 local function card_stop() if card_timer then card_timer:stop() card_timer = nil end end
 local function card_hover(name)
   return function(inside)
     if not hover_cards then return end
     card_stop()
+    if not inside and card_quiet == name then card_quiet = nil end
+    if inside and card_quiet == name then return end
     if inside then
       if card_open.value ~= name then
         card_timer = callia.after(card_open.value and 0.05 or 0.35, function() card_timer = nil card_open.value = name end)
@@ -177,6 +203,15 @@ local function card_hover(name)
   end
 end
 local function both(a, b) return function(inside) a(inside) b(inside) end end
+
+-- The clock opens its panel (calendar.lua): the month and the agenda. Its
+-- hover card goes, and stays away until the pointer leaves the clock.
+local function calendar_panel()
+  card_stop()
+  card_quiet = "clock"
+  card_open.value = nil
+  callia.send("calendar", "toggle")
+end
 
 -- A card: the surface beside the bar, a title, what's in it.
 local card_place = { top = "below", bottom = "above", left = "right", right = "left" }
@@ -222,7 +257,7 @@ function cards.clock()
                   weight = 700, stretch = 62, round = 100, color = on_surface },
         ui.text(clock.format("%A, %-d %B %Y"), { size = 13, color = on_variant }) }
     end,
-    ui.date_picker { id = "card:month" })
+    ui.text("Click for the month and what's on", { size = 12, color = on_variant }))
 end
 
 function cards.battery()
@@ -358,7 +393,8 @@ function modules.workspaces(side)
 end
 
 -- The clock in Google Sans Flex's narrow, rounded digits; its digits roll
--- as they change. Click for the date. On a side, the hours over the minutes.
+-- as they change. Click for the calendar panel. On a side, the hours over
+-- the minutes.
 function modules.clock(side)
   if side then
     local function part(id, format)
@@ -369,7 +405,7 @@ function modules.clock(side)
     end
     return chip({
       id = "clock", gap = 0, padding = { 6, 0 },
-      on_click = closing(function() show_date.value = not show_date.value end),
+      on_click = closing(calendar_panel, "calendar"),
       part("clock:hours", twelve and "%-I" or "%H"),
       part("clock:minutes", "%M"),
     }, true)
@@ -383,7 +419,7 @@ function modules.clock(side)
     -- Even on both sides, so its hover highlight sits centred on the time.
     padding = { 0, 12 },
     gap = 8,
-    on_click = closing(function() show_date.value = not show_date.value end),
+    on_click = closing(calendar_panel, "calendar"),
     function()
       if clock_style == "accent" then
         -- The hours in the accent, the rest plain.
@@ -398,8 +434,13 @@ function modules.clock(side)
                        round = 100, color = clock_style == "pill" and on_primary or on_surface }
     end,
     function()
-      if not (show_date.value or show.date) then return nil end
+      if not show.date then return nil end
       return label(clock.format("%A, %-d %B"), { color = on_variant, enter = { opacity = 0 } })
+    end,
+    function()
+      local text = show.next_event and next_event()
+      if not text then return nil end
+      return label(text, { color = on_variant, enter = { opacity = 0 }, max_lines = 1 })
     end,
   }
 end

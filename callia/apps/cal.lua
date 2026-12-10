@@ -29,7 +29,9 @@ local ticks = clock -- callia's clock, before clock() below names a time.
 local sunday_first = conf.get("calendar", "week_start", "monday") == "sunday"
 local twelve = tostring(conf.get("calendar", "clock", "24")) == "12"
 
-local file = callia.args and callia.args[1] -- A .ics to show alone.
+local arg = callia.args and callia.args[1]
+local opening_day = arg and arg:match("^%d%d%d%d%-%d%d%-%d%d$") -- A day: cal opens at it (the clock panel).
+local file = not opening_day and arg or nil -- A .ics to show alone.
 local file_name = file and file:match("[^/]+$")
 
 local today = os.date("*t")
@@ -40,6 +42,7 @@ if file then -- A file opens at its first event.
 end
 local anchor = callia.keep("cal.day", first_day) -- The day shown: its month, its week, or it.
 local view = callia.keep("cal.view", "month")      -- month, week or day.
+if opening_day then anchor.value, view.value = opening_day, "day" end
 local hidden = callia.keep("cal.hidden", "") -- Collections not shown, "|id|id|".
 local opened = state(nil) -- The instance in the sheet.
 local day_opened = state(nil) -- The day in the sheet: its "+N more".

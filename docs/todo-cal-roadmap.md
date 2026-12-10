@@ -74,6 +74,8 @@ Done when the corpus round-trips and every recurrence matches.
 - `calendar.lua`, a callia component: clicking the bar's clock opens a panel with the month and today's and tomorrow's agenda (events and due tasks). Clicking a day or an item opens cal there.
 - The bar's clock can show the next event (`[bar] next_event`), off by default.
 
+- Done (2026-12-10): `shell/calendar.lua`, centred under the clock (it drops from the bar; the corner grow of the side panels doesn't fit a centred card). The month with dots per day (up to three, the calendars' colours, events across all their days and tasks by due date), arrows and the wheel over it; the header's date goes back to today. Today and Tomorrow's agenda (all day and due-without-time first; the event on now tinted, past ones faded), or a picked day's; a second click on the day, Return, or a click on an event runs `callia app cal YYYY-MM-DD` (cal takes a day as its argument and opens its day view there), a task opens todo. Left/Right move the day. The bar's clock click opens it (it used to show the date; `[bar] date` still does always), its hover card closes and stays away until the pointer leaves, and loses its month. `[bar] next_event`: "Stand-up in 12 min", "Meeting 12 12:00", "… now". `ui.only` and the bar close the other panels. Checked headless on livia with the whole shell: the panel, a day picked (an event and a task due), cal opening at a day, next_event. Found: a widget's click handler can keep the values it was built with past a rebuild, so the day reads the state when clicked.
+
 ## todo 0.1: Lists and tasks
 
 - `apps/todo.lua`: lists in a sidebar (each a task collection), the tasks of the chosen one in a `Scroll`, a field at the top to add one (Return adds and keeps the field).
