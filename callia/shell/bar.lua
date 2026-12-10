@@ -24,10 +24,12 @@
 -- next or previous one.
 --
 -- Workspaces: click to go, right-click to add or take one from the view,
--- scroll to step through. The status icons all work alike: click for the
--- dashboard (the bell for the notifications), right-click for the quick
--- switch (do not disturb, Bluetooth, Wi-Fi, mute); scroll the volume to
--- change it. Hover them for more. Right-click the bar itself for its menu:
+-- scroll to step through. The status icons: by default a click opens the
+-- dashboard (the clock its calendar, the bell the notifications), a
+-- right-click is the quick switch (do not disturb, Bluetooth, Wi-Fi, mute);
+-- scroll the volume to change it. Each module's click, right-click and
+-- wheel are [bar] click_MODULE, right_MODULE, scroll_MODULE (below, by
+-- behaviour()). Hover them for more. Right-click the bar itself for its menu:
 -- the wallpaper, do not disturb, Settings.
 
 -- callia.conf's [bar] (Settings sets them):
@@ -181,15 +183,17 @@ end
 -- the volume or what's playing and a card of more opens beside the bar
 -- after a moment; it stays while the pointer is on the chip or the card,
 -- and closes a little after it leaves both. [bar] hover_cards = false
--- turns them off.
+-- turns them all off; hover_clock, hover_battery, hover_network,
+-- hover_volume and hover_media each one's own.
 local hover_cards = conf.get("bar", "hover_cards", true)
+local function card_on(name) return conf.get("bar", "hover_" .. name, hover_cards) end
 local card_open = state(nil)
 local card_timer
 local card_quiet -- A chip clicked: its card waits until the pointer has left it.
 local function card_stop() if card_timer then card_timer:stop() card_timer = nil end end
 local function card_hover(name)
   return function(inside)
-    if not hover_cards then return end
+    if not card_on(name) then return end
     card_stop()
     if not inside and card_quiet == name then card_quiet = nil end
     if inside and card_quiet == name then return end
@@ -211,6 +215,54 @@ local function calendar_panel()
   card_quiet = "clock"
   card_open.value = nil
   callia.send("calendar", "toggle")
+end
+
+-- What a click, a right-click and the wheel do on each module, callia.conf's
+-- [bar] (Settings › Bar › Behaviour):
+--   click_MODULE   panel (its own: the calendar, the notifications, the
+--                  Bluetooth and Wi-Fi menus, the mixer), dashboard or none
+--   right_MODULE   switch (do not disturb, Bluetooth, Wi-Fi, mute, the next
+--                  track), panel, dashboard or none
+--   scroll_MODULE  true or false: the volume, the tracks, the workspaces
+local behaviour_defaults = {
+  click = { clock = "panel", bell = "panel", bluetooth = "dashboard", network = "dashboard", volume = "dashboard",
+            battery = "dashboard", media = "dashboard" },
+  right = { bell = "switch", bluetooth = "switch", network = "switch", volume = "switch", media = "switch" },
+}
+local function behaviour(kind, module)
+  return conf.get("bar", kind .. "_" .. module, behaviour_defaults[kind][module] or "none")
+end
+local function scrolls(module) return conf.get("bar", "scroll_" .. module, true) end
+local panel_of = { clock = "calendar", bell = "history", bluetooth = "bluetooth", network = "wifi", volume = "mixer" }
+local chip_of = { bell = "notifications" }
+local switches = {
+  bell = function() notifications.toggle_dnd() end,
+  bluetooth = function() bluetooth.set_powered(not bluetooth.powered) end,
+  network = function() network.set_wifi(not network.wifi.enabled) end,
+  volume = function() audio.toggle_muted() end,
+  media = function() media.next() end,
+}
+local function act(module, what)
+  local id = chip_of[module] or module
+  if what == "dashboard" then
+    hide_panels("dashboard")
+    dashboard(id)
+  elseif what == "panel" and panel_of[module] then
+    local name = panel_of[module]
+    hide_panels(name)
+    if name == "calendar" then calendar_panel()
+    elseif name == "mixer" then callia.send("mixer", "toggle", "output", ui.from(id))
+    else callia.send(name, "toggle", ui.from(id)) end
+  elseif what == "switch" and switches[module] then
+    -- A panel showing what's switched stays open, to show it.
+    hide_panels(panel_of[module] == "history" and "history" or "dashboard")
+    switches[module]()
+  else
+    hide_panels()
+  end
+end
+local function module_click(module)
+  return function(button) act(module, behaviour(button == "right" and "right" or "click", module)) end
 end
 
 -- A card: the surface beside the bar, a title, what's in it.
@@ -387,7 +439,7 @@ function modules.workspaces(side)
     id = "workspaces",
     align = "center",
     padding = side and { 4, 0 } or { 0, 4 },
-    on_scroll = function(steps) step_workspace(steps) end,
+    on_scroll = scrolls("workspaces") and function(steps) step_workspace(steps) end or nil,
     function() return workspace_dots(side) end,
   }
 end
@@ -405,7 +457,7 @@ function modules.clock(side)
     end
     return chip({
       id = "clock", gap = 0, padding = { 6, 0 },
-      on_click = closing(calendar_panel, "calendar"),
+      on_click = module_click("clock"),
       part("clock:hours", twelve and "%-I" or "%H"),
       part("clock:minutes", "%M"),
     }, true)
@@ -419,7 +471,7 @@ function modules.clock(side)
     -- Even on both sides, so its hover highlight sits centred on the time.
     padding = { 0, 12 },
     gap = 8,
-    on_click = closing(calendar_panel, "calendar"),
+    on_click = module_click("clock"),
     function()
       if clock_style == "accent" then
         -- The hours in the accent, the rest plain.
@@ -451,9 +503,7 @@ function modules.bell(side)
     local unread = notifications.unread
     return chip({
       id = "notifications",
-      on_click = closing(function(button)
-        if button == "left" then callia.send("history", "toggle", ui.from("notifications")) else notifications.toggle_dnd() end
-      end, "history"),
+      on_click = module_click("bell"),
       Box {
         Icon { notifications.dnd and icons.bell_off or icons.bell, size = icon_size, fill = 1,
                color = notifications.dnd and on_variant or on_surface },
@@ -480,9 +530,7 @@ function modules.bluetooth(side)
     return chip({
       id = "bluetooth",
       on_hover = hover("bluetooth"),
-      on_click = closing(function(button)
-        if button == "right" then bluetooth.set_powered(not bluetooth.powered) else dashboard("bluetooth") end
-      end, "dashboard"),
+      on_click = module_click("bluetooth"),
       Icon { icon, size = icon_size, fill = 1, color = bluetooth.powered and on_surface or on_variant },
       not side and hovering.bluetooth.value and label(text, { enter = { opacity = 0 } }) or nil,
     }, side)
@@ -506,9 +554,7 @@ function modules.network(side)
       id = "network",
       on_hover = both(hover("network"), card_hover("network")),
       cards.network(),
-      on_click = closing(function(button)
-        if button == "right" then network.set_wifi(not network.wifi.enabled) else dashboard("network") end
-      end, "dashboard"),
+      on_click = module_click("network"),
       Icon { icon, size = icon_size, fill = 1, color = network.connected and on_surface or on_variant },
       not side and hovering.network.value and label(text, { enter = { opacity = 0 } }) or nil,
     }, side)
@@ -525,11 +571,8 @@ function modules.volume(side)
       id = "volume",
       on_hover = card_hover("volume"),
       cards.volume(),
-      -- Muting with the dashboard open leaves it open, to show it.
-      on_click = closing(function(button)
-        if button == "right" then audio.toggle_muted() else dashboard("volume") end
-      end, "dashboard"),
-      on_scroll = function(steps) audio.change_volume(-steps * 0.05) end,
+      on_click = module_click("volume"),
+      on_scroll = scrolls("volume") and function(steps) audio.change_volume(-steps * 0.05) end or nil,
       -- Muted: the crossed speaker, dimmed like the other off states.
       Icon { icon, size = icon_size, fill = 1, color = out.muted and on_variant or on_surface },
       not side and show.volume_percent and label(percent .. "%", { color = out.muted and on_variant or on_surface }) or nil,
@@ -581,7 +624,7 @@ function modules.battery(side)
       id = "battery",
       on_hover = both(hover("battery"), card_hover("battery")),
       cards.battery(),
-      on_click = closing(function(button) if button ~= "right" then dashboard("battery") end end, "dashboard"),
+      on_click = module_click("battery"),
       background = low and callia.alpha(danger, 0.2) or nil,
       -- The battery glyphs stand upright, 7 px wide in a 16 px square: boxed
       -- to their own width, so the chip isn't wider on both sides than the rest.
@@ -601,15 +644,13 @@ if media_mode == "bar" then player.showing("bar", true) end
 function modules.media(side)
   return function()
     if media_mode ~= "bar" or not media.present or not media.title then return nil end
-    local function click(button)
-      if button == "right" then media.next() else dashboard("media") end
-    end
-    local function scroll(steps) if steps > 0 then media.next() else media.previous() end end
+    local click = module_click("media")
+    local scroll = scrolls("media") and function(steps) if steps > 0 then media.next() else media.previous() end end or nil
     if side then
       return chip({
-        id = "media", on_click = closing(function(button)
-          if button == "left" then media.play_pause() else click(button) end
-        end, "dashboard"),
+        id = "media", on_click = function(button)
+          if button == "left" then hide_panels("dashboard") media.play_pause() else click(button) end
+        end,
         on_scroll = scroll,
         Icon { media.playing and icons.pause or icons.play, size = icon_size, fill = 1, color = primary },
       }, true)
@@ -621,7 +662,7 @@ function modules.media(side)
       enter = { opacity = 0, scale = 0.9 }, exit = { opacity = 0, scale = 0.9 },
       pressed = { scale = 0.97 },
       animate = { opacity = soft, scale = quick },
-      on_click = closing(click, "dashboard"),
+      on_click = click,
       on_scroll = scroll,
       player.compact { id = "media-pill", height = math.max(26, math.min(thickness - 4, 32)), width = 200,
                        pill = true, fill = true, cover_click = true },

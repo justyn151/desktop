@@ -733,7 +733,7 @@ local function menu()
     end
   else
     list[#list + 1] = { "Dock settings", icon = "settings",
-                        on_click = function() apps.run("env CALLIA_SETTINGS_PAGE=bar callia app settings") end }
+                        on_click = function() apps.run("env CALLIA_SETTINGS_PAGE=dock callia app settings") end }
   end
   return ui.menu(list)()
 end

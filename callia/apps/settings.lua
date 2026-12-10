@@ -754,6 +754,121 @@ local function bar_missing_rows()
   return Column { align = "stretch", gap = 0, rows }
 end
 
+-- Each bar module's click, right-click, wheel and hover card: callia.conf's
+-- [bar] click_MODULE, right_MODULE, scroll_MODULE, hover_MODULE (bar.lua
+-- has the defaults, the same as here). A module's row opens its sheet.
+local module_rows
+do
+  local modules = {
+    { "clock", "Clock", "schedule", panel = "the calendar", hover = true },
+    { "bell", "Notifications", "notifications", panel = "the notifications", switch = "do not disturb" },
+    { "bluetooth", "Bluetooth", "bluetooth", panel = "the Bluetooth menu", switch = "Bluetooth on or off" },
+    { "network", "Network", "wifi", panel = "the Wi-Fi menu", switch = "Wi-Fi on or off", hover = true },
+    { "volume", "Volume", "volume_up", panel = "the mixer", switch = "mute", scroll = "The wheel changes the volume",
+      hover = true },
+    { "battery", "Battery", "battery_full", hover = true },
+    { "media", "What's playing", "music_note", switch = "the next track", scroll = "The wheel skips tracks",
+      hover = true },
+    { "workspaces", "Workspaces", "space_dashboard", scroll = "The wheel steps through them", only_scroll = true },
+  }
+  local defaults = {
+    click = { clock = "panel", bell = "panel", bluetooth = "dashboard", network = "dashboard", volume = "dashboard",
+              battery = "dashboard", media = "dashboard" },
+    right = { bell = "switch", bluetooth = "switch", network = "switch", volume = "switch", media = "switch" },
+  }
+  local function value(kind, id) return get("callia", "bar", kind .. "_" .. id, defaults[kind][id] or "none") end
+  local words = { panel = "its panel", dashboard = "the dashboard", none = "nothing", switch = "a switch" }
+  local open_module = state(nil)
+
+  local function options(m, kind)
+    local list = {}
+    if kind == "right" and m.switch then list[#list + 1] = { "switch", "Switch" } end
+    if m.panel then list[#list + 1] = { "panel", "Panel" } end
+    list[#list + 1] = { "dashboard", "Dashboard" }
+    list[#list + 1] = { "none", "None" }
+    return list
+  end
+
+  local function summary(m)
+    if m.only_scroll then
+      return get("callia", "bar", "scroll_" .. m[1], true) and "Scrolling steps through them" or "Scrolling does nothing"
+    end
+    local click, right = value("click", m[1]), value("right", m[1])
+    local text = "Click: " .. (click == "panel" and m.panel or words[click])
+                 .. "; right-click: " .. (right == "switch" and m.switch or right == "panel" and m.panel or words[right])
+    if m.hover and not get("callia", "bar", "hover_" .. m[1], get("callia", "bar", "hover_cards", true)) then
+      text = text .. "; no card"
+    end
+    return text
+  end
+
+  sheets.module = function()
+    local m
+    for _, x in ipairs(modules) do if x[1] == open_module.value then m = x end end
+    if not m then return { title = "Module" } end
+    local id = m[1]
+    local function heading(text) return ui.text(text, { size = 13, weight = "semibold", color = style.primary }) end
+    -- The choices as radio rows, each saying what it does here.
+    local function radios(list_id, kind)
+      local now = value(kind, id)
+      local rows = { gap = 0, align = "stretch", self = "stretch" }
+      for _, o in ipairs(options(m, kind)) do
+        local words_here = o[1] == "panel" and m.panel or o[1] == "switch" and m.switch
+                           or o[1] == "dashboard" and "the dashboard, at this module" or "nothing"
+        rows[#rows + 1] = Row {
+          id = list_id .. ":" .. o[1], height = 40, gap = 4, align = "center", radius = style.round(20),
+          cursor = "pointer", hovered = { background = style.hover(style.container_low, style.on_surface) },
+          on_click = function() set("callia", "bar", kind .. "_" .. id, o[1]) end,
+          ui.radio { id = list_id .. ":" .. o[1] .. ":radio", selected = now == o[1],
+                     on_change = function() set("callia", "bar", kind .. "_" .. id, o[1]) end },
+          ui.text(words_here:sub(1, 1):upper() .. words_here:sub(2), { size = 14, grow = 1,
+                  weight = now == o[1] and "semibold" or nil }),
+        }
+      end
+      return Column(rows)
+    end
+    return {
+      title = m[2],
+      subtitle = "On the bar",
+      not m.only_scroll and Column { gap = 2, align = "stretch",
+        heading("A click"),
+        radios("module-click", "click") } or nil,
+      not m.only_scroll and Column { gap = 2, align = "stretch",
+        heading("A right-click"),
+        radios("module-right", "right") } or nil,
+      m.scroll and Row { gap = 12, align = "center",
+        Column { grow = 1, gap = 2, align = "start", heading("Scrolling"),
+                 ui.text(m.scroll, { size = 12, color = style.on_variant }) },
+        ui.switch { id = "module-scroll", on = get("callia", "bar", "scroll_" .. id, true),
+                    on_change = function(on) set("callia", "bar", "scroll_" .. id, tostring(on)) end } } or nil,
+      m.hover and Row { gap = 12, align = "center",
+        Column { grow = 1, gap = 2, align = "start", heading("Card on hover"),
+                 ui.text(get("callia", "bar", "hover_cards", true) and "Resting on it opens a card of more"
+                         or "Cards on hover are off for every module", { size = 12, color = style.on_variant, wrap = true }) },
+        ui.switch { id = "module-hover", disabled = not get("callia", "bar", "hover_cards", true),
+                    on = get("callia", "bar", "hover_" .. id, get("callia", "bar", "hover_cards", true)),
+                    on_change = function(on) set("callia", "bar", "hover_" .. id, tostring(on)) end } } or nil,
+    }
+  end
+
+  function module_rows()
+    local rows = { gap = 2, align = "stretch" }
+    for _, m in ipairs(modules) do
+      rows[#rows + 1] = ui.row {
+        id = "module:" .. m[1], title = m[2], leading = m[3], subtitle = summary(m),
+        selected = picking.value == "module" and open_module.value == m[1],
+        on_click = function()
+          local again = picking.value == "module" and open_module.value == m[1]
+          open_module.value = m[1]
+          picking.value = not again and "module" or nil
+        end,
+        trailing = Icon { icons.chevron, size = 18, color = style.on_variant },
+      }
+    end
+    return Column(rows)
+  end
+end
+
 local function bar()
   return {
     ui.section { "Style", icon = "space_dashboard",
@@ -843,77 +958,13 @@ local function bar()
                    end,
                    set = function(v) set("callia", "bar", "workspaces_style", v) end },
     },
-    ui.section { "Dock", icon = "dock_to_bottom",
-      choice_row { id = "dock_show", title = "Show the dock", icon = icons.dock,
-                   info = "In floating mode only: tiling keeps the bar alone.",
-                   subtitle = function()
-                     local v = get("callia", "dock", "show", "always")
-                     return v == "covered" and "Slides away while a window is over it; touch the edge to bring it back"
-                       or v == "auto" and "Hidden until the pointer touches its edge"
-                       or "Always: windows keep clear of it"
-                   end,
-                   options = { { "always", "Always" }, { "covered", "Hide behind windows" }, { "auto", "Auto-hide" } },
-                   value = function() return get("callia", "dock", "show", "always") end,
-                   set = function(v) set("callia", "dock", "show", v) end },
-      choice_row { id = "dock_edge", title = "Edge", icon = icons.edge,
-                   options = { { "bottom", "Bottom" }, { "left", "Left" }, { "right", "Right" } },
-                   value = function() return get("callia", "dock", "edge", "bottom") end,
-                   set = function(v) set("callia", "dock", "edge", v) end },
-      choice_row { id = "dock_shape", title = "Shape", icon = icons.shape,
-                   subtitle = function()
-                     return get("callia", "dock", "shape", "pill") == "full" and "Along the whole edge, its corners curving into the screen's sides"
-                       or "A floating pill, as long as what's in it"
-                   end,
-                   options = { { "pill", "Pill" }, { "full", "Full width" } },
-                   value = function() return get("callia", "dock", "shape", "pill") end,
-                   set = function(v) set("callia", "dock", "shape", v) end },
-      choice_row { id = "dock_align", title = "Position", icon = icons.align,
-                   subtitle = "Where the pill sits along the edge, or where a full one's apps start",
-                   options = { { "start", "Start" }, { "center", "Centre" }, { "end", "End" } },
-                   value = function() return get("callia", "dock", "align", "center") end,
-                   set = function(v) set("callia", "dock", "align", v) end },
-      stepper_row { id = "dock_icon_size", title = "Icon size", icon = icons.icon_size, min = 24, max = 64, step = 4,
-                    format = function(v) return v .. " px" end,
-                    value = function() return get("callia", "dock", "icon_size", 36) end,
-                    set = function(v) set("callia", "dock", "icon_size", v) end },
-      choice_row { id = "dock_magnify", title = "Magnification", icon = "zoom_in",
-                   subtitle = "The icons under the pointer grow as a lens; not with window titles",
-                   options = { { "1", "Off" }, { "1.3", "Small" }, { "1.5", "Medium" }, { "1.8", "Large" } },
-                   value = function() return format(get("callia", "dock", "magnify", 1.5)) end,
-                   set = function(v) set("callia", "dock", "magnify", v) end },
-      choice_row { id = "dock_bounce", title = "Launching and attention", icon = "animation",
-                   subtitle = "An app's icon while it starts, and when it wants you",
-                   options = { { "hop", "Hop" }, { "wiggle", "Wiggle" }, { "off", "Off" } },
-                   value = function() return get("callia", "dock", "bounce", "hop") end,
-                   set = function(v) set("callia", "dock", "bounce", v) end },
-      switch_row { id = "dock_previews", title = "Window previews", icon = "preview",
-                   subtitle = function(on) return on and "Resting on a running app shows its windows" or "Only its name" end,
-                   on = function() return get("callia", "dock", "previews", true) end,
-                   set = function(on) set("callia", "dock", "previews", tostring(on)) end },
-      stepper_row { id = "dock_gap", title = "Gap from the edge", icon = icons.gaps, min = 0, max = 48, step = 2,
-                    subtitle = "For the pill",
-                    format = function(v) return v .. " px" end,
-                    value = function() return get("callia", "dock", "gap", 8) end,
-                    set = function(v) set("callia", "dock", "gap", v) end },
-      ui.pair(
-        choice_row { id = "dock_indicator", title = "Running apps", icon = icons.running,
-                     subtitle = "A dot for each window, or one line",
-                     options = { { "dots", "Dots" }, { "line", "Line" } },
-                     value = function() return get("callia", "dock", "indicator", "dots") end,
-                     set = function(v) set("callia", "dock", "indicator", v) end },
-        switch_row { id = "dock_titles", title = "Window titles", icon = icons.titles,
-                     subtitle = function(on)
-                       return on and "Beside each running app's icon (a bottom dock)" or "Icons alone"
-                     end,
-                     on = function() return get("callia", "dock", "titles", false) end,
-                     set = function(on) set("callia", "dock", "titles", tostring(on)) end }
-      ),
-      function()
-        local n = select(2, tostring(get("callia", "dock", "pinned", "")):gsub("%S+", ""))
-        return ui.row { id = "dock_pins", title = "Pinned apps", leading = icons.pin,
-                        subtitle = (n == 0 and "None yet" or n == 1 and "One app" or (n .. " apps"))
-                          .. ": right-click an app in the dock or the launcher, or drag one from the launcher onto the dock" }
-      end,
+    ui.section { "Behaviour", icon = "touch_app", id = "bar-behaviour",
+      switch_row { id = "hover_cards", title = "Cards on hover", icon = "web_stories",
+                   subtitle = function(on) return on and "Rest on a module for a card of more; each one's below"
+                                                     or "Off: only a click opens anything" end,
+                   on = function() return get("callia", "bar", "hover_cards", true) end,
+                   set = function(on) set("callia", "bar", "hover_cards", tostring(on)) end },
+      module_rows,
     },
     ui.section { "Colours", icon = "palette",
       choice_row { id = "bar_theme", title = "Theme", icon = "format_color_fill",
@@ -922,11 +973,6 @@ local function bar()
                                { "tertiary", "Tertiary" } },
                    value = function() return get("callia", "bar", "theme", "surface") end,
                    set = function(v) set("callia", "bar", "theme", v) end },
-      switch_row { id = "hover_cards", title = "Cards on hover", icon = "web_stories",
-                   subtitle = function(on) return on and "The clock, battery, network, volume and media open a card"
-                                                     or "Off: only a click opens anything" end,
-                   on = function() return get("callia", "bar", "hover_cards", true) end,
-                   set = function(on) set("callia", "bar", "hover_cards", tostring(on)) end },
     },
     ui.section { "Clock", icon = "schedule",
       choice_row { id = "clock_style", title = "Clock's look", icon = "schedule",
@@ -980,6 +1026,126 @@ local function bar()
                      on = function() return get("callia", "bar", "battery_percent", true) end,
                      set = function(on) set("callia", "bar", "battery_percent", tostring(on)) end }
       ),
+    },
+  }
+end
+
+-- The dock: callia.conf's [dock], with a picture of it as it is set.
+local function dock_preview()
+  return function()
+    local edge = get("callia", "dock", "edge", "bottom")
+    local shape = get("callia", "dock", "shape", "pill")
+    local align = get("callia", "dock", "align", "center")
+    local size = math.floor(get("callia", "dock", "icon_size", 36) * 0.6)
+    local side = edge ~= "bottom"
+    local icons_row = { gap = 6, align = "center", padding = 6, radius = style.round(size / 2 + 6),
+                        background = style.container_high,
+                        animate = { radius = style.quick } }
+    local colours = { style.primary, style.secondary, style.tertiary, style.primary_container, style.secondary_container }
+    for i = 1, 5 do
+      icons_row[#icons_row + 1] = Box { id = "dock-preview:" .. i, width = size, height = size,
+                                        radius = style.round(size * 0.3), background = colours[i],
+                                        animate = { width = style.quick, height = style.quick } }
+    end
+    if shape == "full" then
+      icons_row.radius = 0
+      icons_row.self = "stretch"
+      icons_row.justify = align == "start" and "start" or align == "end" and "end" or "center"
+    end
+    local dock = (side and Column or Row)(icons_row)
+    local gap = shape == "full" and 0 or math.floor(get("callia", "dock", "gap", 8) * 0.6)
+    local w, h = 320, 180
+    return Row { justify = "center", self = "stretch", padding = { 4, 0, 8, 0 },
+      -- A bottom dock in a Column (along: across; justify: down to the edge),
+      -- a side one in a Row.
+      (side and Row or Column) {
+        id = "dock-preview", width = w, height = h, radius = style.round(16), clip = true,
+        background = style.container_low, border = 1, border_color = style.outline,
+        justify = edge == "left" and "start" or "end",
+        align = shape == "full" and "stretch" or align == "start" and "start" or align == "end" and "end" or "center",
+        padding = gap,
+        dock,
+      } }
+  end
+end
+
+local function dock_page()
+  local section = ui.section { "Dock", icon = "dock_to_bottom", dock_preview() }
+  return {
+    section,
+    ui.section { "Showing and placing", icon = "dock_to_bottom",
+      choice_row { id = "dock_show", title = "Show the dock", icon = icons.dock,
+                   info = "In floating mode only: tiling keeps the bar alone.",
+                   subtitle = function()
+                     local v = get("callia", "dock", "show", "always")
+                     return v == "covered" and "Slides away while a window is over it; touch the edge to bring it back"
+                       or v == "auto" and "Hidden until the pointer touches its edge"
+                       or "Always: windows keep clear of it"
+                   end,
+                   options = { { "always", "Always" }, { "covered", "Hide behind windows" }, { "auto", "Auto-hide" } },
+                   value = function() return get("callia", "dock", "show", "always") end,
+                   set = function(v) set("callia", "dock", "show", v) end },
+      choice_row { id = "dock_edge", title = "Edge", icon = icons.edge,
+                   options = { { "bottom", "Bottom" }, { "left", "Left" }, { "right", "Right" } },
+                   value = function() return get("callia", "dock", "edge", "bottom") end,
+                   set = function(v) set("callia", "dock", "edge", v) end },
+      choice_row { id = "dock_shape", title = "Shape", icon = icons.shape,
+                   subtitle = function()
+                     return get("callia", "dock", "shape", "pill") == "full" and "Along the whole edge, its corners curving into the screen's sides"
+                       or "A floating pill, as long as what's in it"
+                   end,
+                   options = { { "pill", "Pill" }, { "full", "Full width" } },
+                   value = function() return get("callia", "dock", "shape", "pill") end,
+                   set = function(v) set("callia", "dock", "shape", v) end },
+      choice_row { id = "dock_align", title = "Position", icon = icons.align,
+                   subtitle = "Where the pill sits along the edge, or where a full one's apps start",
+                   options = { { "start", "Start" }, { "center", "Centre" }, { "end", "End" } },
+                   value = function() return get("callia", "dock", "align", "center") end,
+                   set = function(v) set("callia", "dock", "align", v) end },
+      stepper_row { id = "dock_gap", title = "Gap from the edge", icon = icons.gaps, min = 0, max = 48, step = 2,
+                    subtitle = "For the pill",
+                    format = function(v) return v .. " px" end,
+                    value = function() return get("callia", "dock", "gap", 8) end,
+                    set = function(v) set("callia", "dock", "gap", v) end },
+    },
+    ui.section { "Icons", icon = "apps",
+      stepper_row { id = "dock_icon_size", title = "Icon size", icon = icons.icon_size, min = 24, max = 64, step = 4,
+                    format = function(v) return v .. " px" end,
+                    value = function() return get("callia", "dock", "icon_size", 36) end,
+                    set = function(v) set("callia", "dock", "icon_size", v) end },
+      choice_row { id = "dock_magnify", title = "Magnification", icon = "zoom_in",
+                   subtitle = "The icons under the pointer grow as a lens; not with window titles",
+                   options = { { "1", "Off" }, { "1.3", "Small" }, { "1.5", "Medium" }, { "1.8", "Large" } },
+                   value = function() return format(get("callia", "dock", "magnify", 1.5)) end,
+                   set = function(v) set("callia", "dock", "magnify", v) end },
+      choice_row { id = "dock_bounce", title = "Launching and attention", icon = "animation",
+                   subtitle = "An app's icon while it starts, and when it wants you",
+                   options = { { "hop", "Hop" }, { "wiggle", "Wiggle" }, { "off", "Off" } },
+                   value = function() return get("callia", "dock", "bounce", "hop") end,
+                   set = function(v) set("callia", "dock", "bounce", v) end },
+      switch_row { id = "dock_previews", title = "Window previews", icon = "preview",
+                   subtitle = function(on) return on and "Resting on a running app shows its windows" or "Only its name" end,
+                   on = function() return get("callia", "dock", "previews", true) end,
+                   set = function(on) set("callia", "dock", "previews", tostring(on)) end },
+      ui.pair(
+        choice_row { id = "dock_indicator", title = "Running apps", icon = icons.running,
+                     subtitle = "A dot for each window, or one line",
+                     options = { { "dots", "Dots" }, { "line", "Line" } },
+                     value = function() return get("callia", "dock", "indicator", "dots") end,
+                     set = function(v) set("callia", "dock", "indicator", v) end },
+        switch_row { id = "dock_titles", title = "Window titles", icon = icons.titles,
+                     subtitle = function(on)
+                       return on and "Beside each running app's icon (a bottom dock)" or "Icons alone"
+                     end,
+                     on = function() return get("callia", "dock", "titles", false) end,
+                     set = function(on) set("callia", "dock", "titles", tostring(on)) end }
+      ),
+      function()
+        local n = select(2, tostring(get("callia", "dock", "pinned", "")):gsub("%S+", ""))
+        return ui.row { id = "dock_pins", title = "Pinned apps", leading = icons.pin,
+                        subtitle = (n == 0 and "None yet" or n == 1 and "One app" or (n .. " apps"))
+                          .. ": right-click an app in the dock or the launcher, or drag one from the launcher onto the dock" }
+      end,
     },
   }
 end
@@ -3247,7 +3413,8 @@ end
 local pages = {
   { "appearance", "Appearance", icons.appearance, appearance },
   { "animation", "Animation", icons.motion, animation_page },
-  { "bar", "Bar and dock", icons.bar, bar },
+  { "bar", "Bar", icons.bar, bar },
+  { "dock", "Dock", icons.dock, dock_page },
   { "notifications", "Notifications", icons.notifications, notifications_page },
   { "wallpaper", "Wallpaper", icons.wallpaper, wallpaper_page },
   { "windows", "Windows", icons.windows, windows },
