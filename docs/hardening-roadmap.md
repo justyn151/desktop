@@ -25,6 +25,13 @@ Settings (`callia/apps/settings.lua`) covers appearance, animations, bar, worksp
 - [ ] **Dock gets its own page.** Its settings sit in a section of the bar's page today (`callia/apps/settings.lua:822`); it gets a page in the sidebar like the bar's, with a live preview.
 - [ ] **Hover cards are hard to find** (2026-12-10): the switch exists (`hover_cards`, `settings.lua:901`) but is buried under the bar's Colours section; it moves to a "Behaviour" section on the bar's page, and becomes per module (clock, battery, network, volume, media) instead of one switch for all.
 - [ ] **What a click on each bar module opens is the user's choice** (2026-12-10): today Wi-Fi, Bluetooth and volume open the dashboard. Per module in Settings, a choice of: its own panel (Wi-Fi menu, Bluetooth menu, mixer), the dashboard, or nothing; plus what right-click and scroll do. Read from `[bar]` in callia.conf, applied live.
+- [ ] **Arranging the bar** (2026-12-10, `shell/barsheet.lua`, `shell/editor.lua`):
+  - [ ] Removing a module is only "drag it off the bar", said in small print. Each module on the bar shows a remove (×) badge while arranging, and the sheet lists what's on the bar (left, centre, right) with a remove button and drag handles, not only what can be added.
+  - [ ] The sheet overlaps the bar: it starts at the top of the screen and covers the right end of the bar, so the modules there can't be dragged or clicked. It sits below the bar (or beside it, for a side bar) and the bar stays fully reachable.
+  - [ ] Two Done buttons (one on the bar, one in the sheet). One, in the sheet; the bar shows only the modules being arranged.
+  - [ ] "Add" shows modules already on the bar the same as ones that aren't; ones already placed are marked or left out.
+  - [ ] Keyboard: arrows move the selected module, Delete removes it, Escape is Done.
+- [ ] **Glass is one switch for some surfaces only:** `[style] glass` makes the bar, dock, launcher and editor glass; the panels, cards and OSD stay solid at `opacity` unless compositor blur is on. Settings › Appearance › Glass gets one switch for glass on everything (with compositor blur where livia runs, the wallpaper blur elsewhere) and, under it, per surface: bar, dock, panels, notifications, launcher, OSD.
 - [ ] **Compositor blur has no switch in Settings:** `[style] compositor_blur` (callia.conf) and `[effects] blur` (livia.conf) must both be set by hand for real glass over windows; one switch under Appearance › Glass sets both.
 - [ ] Every setting is applied live, without a restart; a setting that does need one says so next to it.
 - [ ] Search in Settings finds every setting by its title and by the config key.
