@@ -1226,7 +1226,7 @@ local function notifications_page()
   return {
     ui.section { "Cards", icon = "stacks",
       switch_row { id = "dnd", title = "Do not disturb", icon = icons.dnd,
-                   subtitle = function(on) return on and "Only critical ones show; the rest wait in the history"
+                   subtitle = function(on) return on and "Only critical ones show; the rest wait under the bell"
                                                     or "Cards show as they come" end,
                    on = function() return conf.value(conf.parse(watched.dnd.value), "", "dnd", false) end,
                    set = function(on) exec.run("callia msg history dnd " .. (on and "on" or "off")) end },
@@ -1240,13 +1240,14 @@ local function notifications_page()
                    options = { { "2", "2" }, { "3", "3" }, { "4", "4" }, { "6", "6" } },
                    value = function() return get("callia", "notifications", "max_visible", 4) end,
                    set = function(v) set("callia", "notifications", "max_visible", v) end },
-      choice_row { id = "history", title = "History keeps", icon = icons.history,
+      choice_row { id = "history", title = "Notifications kept", icon = icons.history,
+                   subtitle = "In the bell's panel; the oldest go first",
                    options = { { "50", "50" }, { "100", "100" }, { "200", "200" }, { "500", "500" } },
                    value = function() return get("callia", "notifications", "history", 100) end,
                    set = function(v) set("callia", "notifications", "history", v) end },
     },
-    ui.section { "History", icon = "history",
-      link_row { id = "open-history", title = "Open the history", icon = icons.bell,
+    ui.section { "The bell's panel", icon = "history",
+      link_row { id = "open-history", title = "Open the notifications", icon = icons.bell,
                  subtitle = "Also the bell in the bar",
                  on_click = function() exec.run("callia msg history show") end },
     },
