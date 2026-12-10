@@ -10,7 +10,7 @@
 -- An app is one button whatever its windows: a dot under it per window, the
 -- focused one long. Click to focus it; again to go to its next window; on
 -- its only window, focused, to minimize it. Middle-click for a new window.
--- Right-click for New window, Pin or Unpin, and Close. Drag an app from the
+-- Right-click for New window, Pin or Unpin, a window rule for the app, and Close. Drag an app from the
 -- launcher onto the dock to pin it.
 
 -- callia.conf's [dock] (Settings, Bar and dock):
@@ -703,7 +703,7 @@ local function items()
   return out
 end
 
--- The menu: an app's (New window, Pin or Unpin, Close), or the dock's own.
+-- The menu: an app's (New window, Pin or Unpin, its rule, Close), or the dock's own.
 local function menu()
   local g = menu_for.value
   local list = { id = "dock-menu", open = menu_open, place = "pointer", width = 230, icons = true }
@@ -718,6 +718,12 @@ local function menu()
       else
         list[#list + 1] = { "Pin to the dock", icon = "keep", on_click = function() pin(g.desktop) end }
       end
+    end
+    local app_id = g.windows[1] and g.windows[1].app_id
+    if app_id and app_id ~= "" then
+      list[#list + 1] = { "Rule for this app…", icon = "rule", on_click = function()
+        apps.run("env CALLIA_SETTINGS_RULE=" .. quote(app_id) .. " callia app settings")
+      end }
     end
     if #g.windows > 0 then
       list[#list + 1] = "-"

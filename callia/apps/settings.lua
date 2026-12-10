@@ -1986,6 +1986,197 @@ do
   end
 end
 
+-- Window rules: livia.conf's [rule] blocks, in order (a later rule's
+-- settings win over an earlier one's). Each opens in the side sheet;
+-- `CALLIA_SETTINGS_RULE=APP_ID callia app settings` (the dock's "Rule for
+-- this app") opens a new one for that app.
+local rules_page
+do
+  local rule_order = { "app_id", "title", "floating", "always_on_top", "sticky", "title_bar", "tag", "monitor",
+                       "size", "position" }
+  -- The rule in the sheet: { index = its place or nil, values = { key = "value" } }.
+  local rule_editing = state(nil)
+
+  local function rules() return conf.blocks(watched.livia.value, "rule") end
+
+  local function rule_name(r)
+    if r.app_id and r.title then return r.app_id .. " · “" .. r.title .. "”" end
+    return r.app_id or (r.title and ("“" .. r.title .. "”")) or "Every window"
+  end
+
+  local function rule_summary(r)
+    local parts = {}
+    if r.floating == "true" then parts[#parts + 1] = "floats" end
+    if r.always_on_top == "true" then parts[#parts + 1] = "on top" end
+    if r.sticky == "true" then parts[#parts + 1] = "on every workspace" end
+    if r.title_bar == "false" then parts[#parts + 1] = "no title bar" end
+    if r.tag then parts[#parts + 1] = "workspace " .. r.tag end
+    if r.monitor then parts[#parts + 1] = "on " .. r.monitor end
+    if r.size then parts[#parts + 1] = r.size:gsub("x", " × ") end
+    if r.position then parts[#parts + 1] = r.position == "center" and "centred" or ("at " .. r.position) end
+    if #parts == 0 then return "Nothing set yet" end
+    local text = table.concat(parts, ", ")
+    return text:sub(1, 1):upper() .. text:sub(2)
+  end
+
+  local function rules_save(list, before, message)
+    conf.set_blocks(paths.livia, "rule", list, { before = "keys", order = rule_order })
+    toasts.show(message, { icon = "rule", action = "Undo", on_action = function() conf.restore(paths.livia, before) end })
+  end
+
+  local function rule_open(index, values)
+    local copy = {}
+    for k, v in pairs(values or {}) do copy[k] = v end
+    rule_editing.value = { index = index, values = copy }
+    picking.value = "rule"
+  end
+
+  local function rule_set(key, value)
+    local e = rule_editing.value
+    if not e then return end
+    local values = {}
+    for k, v in pairs(e.values) do values[k] = v end
+    values[key] = value ~= "" and value or nil
+    rule_editing.value = { index = e.index, values = values }
+  end
+
+  local function rule_switch(id, title, key, on_default, icon)
+    local e = rule_editing.value
+    local value = e.values[key]
+    local on = value == nil and on_default or value == "true"
+    return Row { gap = 12, align = "center", height = 44,
+      Icon { icon, size = 20, color = style.on_variant },
+      ui.text(title, { size = 14, grow = 1 }),
+      ui.switch { id = "rule-" .. id, on = on, on_change = function(v)
+        rule_set(key, v == on_default and "" or tostring(v))
+      end } }
+  end
+
+  sheets.rule = function()
+    local e = rule_editing.value
+    if not e then return { title = "Rule" } end
+    local v = e.values
+    local width = sheet_width() - 36
+    -- The windows open now, as chips to match one.
+    local seen, chips = {}, {}
+    for _, w in ipairs(compositor.windows() or {}) do
+      if w.app_id and w.app_id ~= "" and not seen[w.app_id] and #chips < 6 then
+        seen[w.app_id] = true
+        chips[#chips + 1] = ui.chip { w.app_id, id = "rule-app:" .. w.app_id, selected = v.app_id == w.app_id,
+                                      on_click = function() rule_set("app_id", w.app_id) end }
+      end
+    end
+    local monitors = { { "", "Any" } }
+    for _, d in ipairs(compositor.displays() or {}) do monitors[#monitors + 1] = { d.name, d.name } end
+    local size_w, size_h = (v.size or ""):match("^(%d+)x(%d+)$")
+    local ready = (v.app_id or v.title) ~= nil
+    return {
+      title = e.index and "Change the rule" or "A new rule",
+      subtitle = rule_name(v),
+      ui.text("Windows it's for", { size = 13, weight = "semibold", color = style.primary }),
+      ui.field { id = "rule-app-id", width = width, label = "App id (an X11 window's class)", value = v.app_id or "",
+                 placeholder = "* is anything, ? one character", on_change = function(t) rule_set("app_id", t) end },
+      #chips > 0 and grid_of(chips, 2, 6) or nil,
+      ui.field { id = "rule-title", width = width, label = "Title", value = v.title or "",
+                 placeholder = "Any", on_change = function(t) rule_set("title", t) end },
+      ui.text("What they get", { size = 13, weight = "semibold", color = style.primary }),
+      Scroll { id = "rule-scroll", grow = 1, fade = style.edge_fade, Column { gap = 4, align = "stretch",
+        rule_switch("floating", "Float over the tiles", "floating", false, "picture_in_picture"),
+        rule_switch("top", "Always on top", "always_on_top", false, "vertical_align_top"),
+        rule_switch("sticky", "On every workspace", "sticky", false, "push_pin"),
+        rule_switch("title-bar", "livia's title bar", "title_bar", true, "title"),
+        Row { gap = 12, align = "center", height = 44,
+          Icon { icons.workspaces, size = 20, color = style.on_variant },
+          ui.text("Workspace", { size = 14, grow = 1 }),
+          ui.stepper { id = "rule-tag", value = tonumber(v.tag) or 0, min = 0, max = 9,
+                       format = function(n) return n == 0 and "Any" or tostring(n) end,
+                       on_change = function(n) rule_set("tag", n == 0 and "" or tostring(n)) end } },
+        #monitors > 2 and Row { gap = 12, align = "center", height = 44,
+          Icon { "monitor", size = 20, color = style.on_variant },
+          ui.text("Opens on", { size = 14, grow = 1 }),
+          menu_button("rule-monitor", v.monitor or "", monitors, function(m) rule_set("monitor", m) end,
+                      v.monitor or "Any") } or nil,
+        Row { gap = 8, align = "center", height = 52,
+          Icon { "aspect_ratio", size = 20, color = style.on_variant },
+          ui.text("Size", { size = 14, grow = 1 }),
+          ui.field { id = "rule-width", width = 76, value = size_w or "", placeholder = "Width",
+                     on_change = function(t)
+                       t = t:gsub("%D", "")
+                       rule_set("size", t ~= "" and (t .. "x" .. (size_h or "600")) or "")
+                     end },
+          ui.text("×", { size = 14, color = style.on_variant }),
+          ui.field { id = "rule-height", width = 76, value = size_h or "", placeholder = "Height",
+                     on_change = function(t)
+                       t = t:gsub("%D", "")
+                       rule_set("size", t ~= "" and ((size_w or "800") .. "x" .. t) or "")
+                     end } },
+        Row { gap = 12, align = "center", height = 44,
+          Icon { "center_focus_strong", size = 20, color = style.on_variant },
+          ui.text("Centred", { size = 14, grow = 1 }),
+          ui.switch { id = "rule-centre", on = v.position == "center",
+                      on_change = function(on) rule_set("position", on and "center" or "") end } },
+      } },
+      Row { gap = 8, align = "center",
+        e.index and ui.button { "Remove", kind = "text", icon = "delete", on_click = function()
+          local before = conf.read(paths.livia)
+          local list = rules()
+          table.remove(list, e.index)
+          picking.value = nil
+          rule_editing.value = nil
+          rules_save(list, before, "Rule removed")
+        end } or nil,
+        Spacer {},
+        ui.button { "Cancel", kind = "text", on_click = function() picking.value = nil rule_editing.value = nil end },
+        ui.button { "Save", kind = "filled", disabled = not ready, on_click = function()
+          local before = conf.read(paths.livia)
+          local list = rules()
+          if e.index and list[e.index] then list[e.index] = v else list[#list + 1] = v end
+          picking.value = nil
+          rule_editing.value = nil
+          rules_save(list, before, "Rule for " .. rule_name(v) .. " saved")
+        end } },
+    }
+  end
+
+  -- Asked for by the dock: a new rule for this app.
+  local asked_rule = os.getenv("CALLIA_SETTINGS_RULE")
+  if asked_rule and asked_rule ~= "" then
+    local existing
+    for i, r in ipairs(rules()) do if r.app_id == asked_rule and not r.title then existing = i end end
+    if existing then rule_open(existing, rules()[existing]) else rule_open(nil, { app_id = asked_rule }) end
+  end
+
+  function rules_page()
+    index_add("Window rules", "rules-add", "Windows that float, open on a workspace, at a size")
+    index_add("Add a rule", "rules-add", "For an app, or windows with a title")
+    return {
+      plain_section { "Rules", icon = "rule",
+        ui.row { id = "rules-add", title = "Add a rule", leading = "add",
+                 subtitle = "Or right-click an app in the dock: Rule for this app",
+                 on_click = function() rule_open(nil, {}) end,
+                 trailing = Icon { icons.chevron, size = 18, color = style.on_variant } } },
+      function()
+        local list = rules()
+        if #list == 0 then
+          return ui.empty { icon = "rule", title = "No rules", text = "Every window opens as livia places it" }
+        end
+        local section = { "Windows", icon = "select_window", id = "rules-list" }
+        for i, r in ipairs(list) do
+          local open_now = rule_editing.value and rule_editing.value.index == i
+          section[#section + 1] = ui.row {
+            id = "rule:" .. i, title = rule_name(r), subtitle = rule_summary(r), leading = "rule",
+            selected = open_now, on_click = function() rule_open(i, r) end,
+            trailing = Icon { icons.chevron, size = 18, color = style.on_variant },
+          }
+        end
+        section[#section + 1] = ui.row { id = "rules-order", title = "When two rules match a window",
+                                         leading = "info", subtitle = "The one further down wins" }
+        return plain_section(section)
+      end,
+    }
+  end
+end
+
 local displays_page
 do
 
@@ -3063,6 +3254,7 @@ local pages = {
   { "displays", "Displays", "monitor", displays_page },
   { "input", "Input", icons.keyboard, input_page },
   { "keys", "Keys", "keyboard_command_key", keys_page },
+  { "rules", "Window rules", "rule", rules_page },
   { "screenshots", "Screenshots", icons.screenshots, screenshots },
   { "devices", "Devices", icons.devices, devices },
   { "login", "Login screen", icons.login, login_page },
@@ -3177,7 +3369,7 @@ local function search_field()
 end
 
 -- The file a page's settings are in, for the header's Config file.
-local files_of = { windows = paths.livia, input = paths.livia, screenshots = paths.shot, login = login.conf }
+local files_of = { windows = paths.livia, input = paths.livia, displays = paths.livia, keys = paths.livia, rules = paths.livia, screenshots = paths.shot, login = login.conf }
 local function page_file(id) return files_of[id] or paths.callia end
 
 local title_of, icon_of = {}, {}
@@ -3185,6 +3377,7 @@ for _, page in ipairs(pages) do title_of[page[1]], icon_of[page[1]] = page[2], p
 
 -- CALLIA_SETTINGS_PAGE=bar callia app settings opens on that page (the launcher does).
 local asked = os.getenv("CALLIA_SETTINGS_PAGE")
+if os.getenv("CALLIA_SETTINGS_RULE") then asked = "rules" end
 if asked and title_of[asked] then current.value = asked end
 
 return Window {
