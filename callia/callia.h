@@ -176,7 +176,7 @@ enum {
 /* Where a Popup shows: on a side of the widget it's in (DESK_PLACE_* order), or at the pointer. */
 enum { POPUP_BELOW, POPUP_ABOVE, POPUP_RIGHT, POPUP_LEFT, POPUP_POINTER };
 
-enum cursor_shape { CURSOR_INHERIT, CURSOR_DEFAULT, CURSOR_POINTER, CURSOR_TEXT, CURSOR_GRAB, CURSOR_NOT_ALLOWED };
+enum cursor_shape { CURSOR_INHERIT, CURSOR_DEFAULT, CURSOR_POINTER, CURSOR_TEXT, CURSOR_GRAB, CURSOR_NOT_ALLOWED, CURSOR_COL_RESIZE };
 
 typedef struct Node Node;
 
@@ -890,7 +890,7 @@ int calendar_command(int argc, char **argv); /* callia todo ... */
 
 /* modules/fs.c: require "fs", an app's folders, read on a worker and watched. */
 void fs_preload(struct lua_State *L);
-void fs_pollfds(struct pollfd *fds); /* Two. */
+void fs_pollfds(struct pollfd *fds); /* Three. */
 double fs_deadline(void);
 void fs_dispatch(const struct pollfd *fds, double now);
 void fs_stop(void);

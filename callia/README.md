@@ -464,17 +464,33 @@ beside the time.
 
 **Files** (`callia app files [FOLDER]`) is the file manager being moved
 from files' C onto callia ([docs/files-callia-roadmap.md](../docs/files-callia-roadmap.md);
-until it's done, `files` is still the C one). So far (0.1): one folder at a
-time in a list, folders first and then files, by name in natural order
-(`file2` before `file10`), or by size or date from the column headings (a
-second click turns the order round). Folders are drawn as folders in their
-hue (Downloads, Pictures, Music and the rest each their own), files as their
-kind's symbol on a tile. The toolbar has back, forward and up, and the path
-as crumbs to go back up by; a double click or Return opens a folder there or a file
-in its application. The folder is watched: what's added fades in and what
-goes fades out, in place. Keys: Up, Down, Page Up and Down, Home and End
-choose; Backspace or Alt+Left goes back, Alt+Right forward, Alt+Up up;
-Ctrl+H shows hidden files; Ctrl+Q or Ctrl+W quits.
+until it's done, `files` is still the C one). So far (0.2): a folder in a
+list (name, size and modified; folders' sizes counted in the background) or
+in icons, with thumbnails of images; folders first and then files, by name
+in natural order (`file2` before `file10`), or by size or date from the
+column headings. Folders are drawn as folders in their hue (Downloads,
+Pictures, Music and the rest each their own), files as their kind's symbol
+on a tile. The sidebar has the places, bookmarks and drives (how full each
+is), the C one's order; drag its edge to resize it, narrow, to a rail of
+icons. Tabs sit over the toolbar, the active one joined to it; the toolbar
+has back, forward and up, the path as crumbs (a click on its empty part, or
+Ctrl+L, types a path, the folders there suggested, Tab takes the first),
+search in the folder, list or icons, split and details. Chips filter by
+kind when a folder holds more than one; the New button makes a folder or a
+file. Split (F3) shows two folders side by side in a tab, each with its own
+header and history, the swap button trading them; the details panel
+(Alt+Enter) shows what's chosen, or the folder: a preview, its size, where
+it is, its dates, owner and permissions, and what opens it. The folder is
+watched: what's added fades in and what goes fades out, in place. It reads
+and writes the C files' settings, sizes and per-folder views
+(`~/.config/files/files.conf`, `~/.local/state/files/`). Keys: Up, Down
+(and Left, Right in icons), Page Up and Down, Home and End choose; Return
+opens; Backspace or Alt+Up goes up, Alt+Left back, Alt+Right forward,
+Alt+Home home; Ctrl+T, Ctrl+W, Ctrl+Tab, Ctrl+Shift+Tab, Alt+1 … 9 for
+tabs (a middle click closes one, or opens a folder in one); Ctrl+F search;
+Ctrl+H hidden files; Ctrl+1 and Ctrl+2 list and icons; Ctrl+plus, minus,
+0 and Ctrl+wheel zoom, crossing from one view to the other at the ends;
+Ctrl+Shift+N a new folder; F5 refresh; F9 the sidebar; Ctrl+Q quits.
 
 **Tasks** (`callia app todo`, or "Tasks" in the launcher) keeps to-do lists
 in the same store: each list a collection that holds tasks (those that
@@ -850,7 +866,7 @@ Colors are `"#rgb"`, `"#rrggbb"` or `"#rrggbbaa"`.
 | `on_motion = function(x, y)` | The pointer moving over the widget (or a child), in pixels from its top left corner (the dock's lens) |
 | `on_drag = function(x, y, phase, surface_x, surface_y)` | The left button held on the widget: where the pointer is, as fractions (0 to 1) of the widget in its own frame, on `"start"`, each `"move"` and `"end"`, for sliders; then where it is on the surface in logical pixels, not held to the widget, for dragging something elsewhere (the launcher's apps onto the dock) |
 | `hovered = { ... }`, `pressed = { ... }` | Values that apply while the pointer is over it, or a button is held on it: anything `animate` takes, such as `{ background = "#313244", scale = 0.95 }`. With `animate`, they ease in and out. Plain values switch as the pointer moves without running the component; a function among them makes the surface build again each time instead |
-| `cursor` | `default`, `pointer`, `text`, `grab` or `not-allowed`; widgets with `on_click` show `pointer` |
+| `cursor` | `default`, `pointer`, `text`, `grab`, `not-allowed` or `col-resize` (a divider dragged sideways); widgets with `on_click` show `pointer` |
 
 The deepest widget with a handler gets the event; one with `on_click` under
 another gets the click, the outer one still gets its `on_scroll`. Handlers
@@ -1012,7 +1028,8 @@ component runs in its own Lua state, which stays alive while it's loaded, so
 one can't reach another's globals.
 
 `require "NAME"` loads a shared module: `~/.config/callia/lib/NAME.lua` when
-there is one, else the one callia ships. Saving a file in `lib/` runs every
+there is one, else the one callia ships; a dot is a folder (`require
+"files.store"` is `lib/files/store.lua`, an app's own modules kept together). Saving a file in `lib/` runs every
 component and app again. callia ships `ui`, widgets in the shared look:
 
 | `local ui = require "ui"` | |
@@ -1097,8 +1114,15 @@ builds again ([modules/fs.c](modules/fs.c)):
 |---|---|
 | `fs.generation(path)` | A number that changes each time the folder is read again, or `nil` while it's first read (asking starts it). Cheap: read it to know whether to call `fs.list` |
 | `fs.list(path)` | `{ path, error, generation, entries }`, or `nil` while it's read: `error` is why it can't be (`"Permission denied"`), `entries` folders first and then naturally by name, each `{ name, size, mtime, mode, dir, link, broken, hidden, exec }` (a link's size and kind are its target's) |
+| `fs.thumbnail(path, size, mtime)` | An image's thumbnail as an `Image` name (`"memory:fs/N"`), at least `size` across (64, 128, 256 or 512), from the freedesktop cache or made on the worker and saved there; `nil` while it's made, `false` when it can't be. `mtime` is the file's, so a changed image gets a new one. The last 400 are kept |
+| `fs.size(path)` | A folder's `{ bytes, files, folders }`, counted on a worker of its own (one that takes long gives way to the others), or `nil` while it's counted; counted again after 30 s |
+| `fs.mounts()` | The mounted drives a person would open (under `/run/media`, `/media`, `/mnt`): `{ path, name, device, type }`, read again when the mounts change |
+| `fs.usage(path)` | `{ total, free }` in bytes of the filesystem it's on |
+| `fs.stat(path)` | `{ dir, link, broken, exec, target, size, mode, mtime, atime, ctime, owner, group }`, or `nil` and why |
+| `fs.make(folder, name, kind)` | Make a `"folder"` or a `"file"`, never over something there: `"name 2"` (before the extension) and so on; its name, or `nil` and why |
 | `fs.less(a, b)` | Natural order of two names |
-| `fs.open(path)` | Open the file in its default application (or the first that takes its type), in the terminal when it asks for one; `true`, or `nil` and why |
+| `fs.apps(path)` | The applications that open its type, the default first: `{ id, name }` |
+| `fs.open(path[, id])` | Open the file in its default application (or the first that takes its type, or `id`'s), in the terminal when it asks for one; `true`, or `nil` and why |
 | `fs.mime(path)` | Its MIME type |
 | `fs.home()`, `fs.parent(path)`, `fs.normal(path)` | `$HOME`; the folder a path is in; a path with `~` expanded and `.`, `..` and doubled slashes taken out (`nil` when it isn't absolute) |
 

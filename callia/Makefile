@@ -6,11 +6,11 @@ WLR_PROTOCOLS_DIR ?= /usr/share/wlr-protocols
 PREFIX ?= /usr
 BINDIR ?= $(PREFIX)/bin
 
-PACKAGES = wayland-client wayland-egl egl glesv2 lua54 libavformat libavcodec libavutil libswscale freetype2 fontconfig libpng libjpeg libpulse libsystemd librsvg-2.0 cairo xkbcommon
+PACKAGES = wayland-client wayland-egl egl glesv2 lua54 libavformat libavcodec libavutil libswscale freetype2 fontconfig libpng libjpeg libpulse libsystemd librsvg-2.0 cairo xkbcommon libwebp
 PKG_CFLAGS = $(shell $(PKG_CONFIG) --cflags $(PACKAGES))
 PKG_LIBS = $(shell $(PKG_CONFIG) --libs $(PACKAGES))
 CFLAGS ?= -O2
-DESK_FLAGS = -DDESK_WAYLAND -DDESK_WINDOW -DDESK_LAYER -DDESK_FONT -DDESK_IMAGE -DDESK_IMAGE_GIF -DDESK_KEYBOARD -DDESK_MATERIAL -DDESK_ICAL -DDESK_APPS
+DESK_FLAGS = -DDESK_WAYLAND -DDESK_WINDOW -DDESK_LAYER -DDESK_FONT -DDESK_IMAGE -DDESK_IMAGE_GIF -DDESK_IMAGE_WEBP -DDESK_KEYBOARD -DDESK_MATERIAL -DDESK_ICAL -DDESK_APPS
 CALLIA_CFLAGS = -pthread -std=c11 -Wall -Wextra -Wpedantic $(DESK_FLAGS) -I. -I$(BUILD) -I$(DESK)
 
 DESK = ../desk
@@ -66,7 +66,7 @@ $(BUILD) $(BUILD)/modules:
 
 $(BUILD)/modules/fs.o: | $(BUILD)/modules
 
-LIB_FILES = $(filter-out lib/style.lua,$(sort $(wildcard lib/*.lua)))
+LIB_FILES = $(filter-out lib/style.lua,$(sort $(wildcard lib/*.lua) $(wildcard lib/*/*.lua)))
 
 # The shipped modules for require, embedded as bytes like the components.
 $(BUILD)/lib-modules.h: $(LIB_FILES) | $(BUILD)

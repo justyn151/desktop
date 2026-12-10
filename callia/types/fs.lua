@@ -19,8 +19,73 @@
 ---@field generation integer
 ---@field entries fs.Entry[] Folders first, then naturally by name
 
+---@class fs.Size
+---@field bytes integer
+---@field files integer
+---@field folders integer
+
+---@class fs.Mount
+---@field path string
+---@field name string
+---@field device string
+---@field type string
+
+---@class fs.Stat
+---@field dir? true
+---@field link? true
+---@field broken? true
+---@field exec? true
+---@field target? string A link's
+---@field size integer
+---@field mode integer
+---@field mtime number
+---@field atime number
+---@field ctime number
+---@field owner string|integer The uid when it has no name
+---@field group string|integer
+
+---@class fs.App
+---@field id string
+---@field name string
+
 ---@class fs
 local fs = {}
+
+---An image's thumbnail, an Image name; nil while it's made, false when it can't be.
+---@param path string
+---@param size integer At least this across
+---@param mtime number The file's, from the listing
+---@return string|false|nil
+function fs.thumbnail(path, size, mtime) end
+
+---A folder's size, counted on a worker; nil while it's counted.
+---@param path string
+---@return fs.Size?
+function fs.size(path) end
+
+---The mounted drives under /run/media, /media and /mnt.
+---@return fs.Mount[]
+function fs.mounts() end
+
+---@param path string
+---@return { total: integer, free: integer }?
+function fs.usage(path) end
+
+---@param path string
+---@return fs.Stat|nil, string? why
+function fs.stat(path) end
+
+---Make a folder or a file, numbered ("name 2") rather than over one there.
+---@param folder string
+---@param name string
+---@param kind "folder"|"file"
+---@return string|nil name, string? why
+function fs.make(folder, name, kind) end
+
+---The applications that open its type, the default first.
+---@param path string
+---@return fs.App[]
+function fs.apps(path) end
 
 ---A number that changes when the folder is read again; nil while first read.
 ---@param path string
@@ -38,10 +103,11 @@ function fs.list(path) end
 ---@return boolean
 function fs.less(a, b) end
 
----Open in the default application.
+---Open in the default application, or id's.
 ---@param path string
+---@param id? string
 ---@return true|nil ok, string? why
-function fs.open(path) end
+function fs.open(path, id) end
 
 ---@param path string
 ---@return string

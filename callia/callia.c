@@ -2257,6 +2257,7 @@ static void pointer_set_cursor(int shape)
         [CURSOR_TEXT] = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_TEXT,
         [CURSOR_GRAB] = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_GRAB,
         [CURSOR_NOT_ALLOWED] = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NOT_ALLOWED,
+        [CURSOR_COL_RESIZE] = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_COL_RESIZE,
     };
     wp_cursor_shape_device_v1_set_shape(callia.pointer.cursor, callia.pointer.serial, shapes[shape]);
     callia.pointer.shape = shape;
@@ -3940,7 +3941,7 @@ static int run(const char *directory, const char *app)
     errors_update();
 
     enum { FD_DISPLAY, FD_INOTIFY, FD_PALETTE, FD_SIGNAL, FD_AUDIO, FD_BATTERY, FD_REPEAT, FD_IPC, FD_NOTIFY, FD_WALLPAPER, FD_GALLERY,
-           FD_GREETD, FD_OPTIONS, FD_OPTIONS_USER, FD_OPTIONS_LOCAL, FD_POLKIT, FD_POLKIT_HELPER, FD_MEDIA, FD_CALENDAR, FD_FS, FD_FS_WATCH, FD_STATUS, FD_FIXED = FD_STATUS + STATUS_FDS };
+           FD_GREETD, FD_OPTIONS, FD_OPTIONS_USER, FD_OPTIONS_LOCAL, FD_POLKIT, FD_POLKIT_HELPER, FD_MEDIA, FD_CALENDAR, FD_FS, FD_FS_WATCH, FD_FS_MOUNTS, FD_STATUS, FD_FIXED = FD_STATUS + STATUS_FDS };
     int status = 0;
     while (callia.running) {
         surfaces_update();

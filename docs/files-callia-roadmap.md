@@ -108,6 +108,8 @@ The three numbers, headless (pixman livia, so callia drew through llvmpipe):
 - **Scrolling at the refresh rate:** only `Scroll`'s rows near the view are built, whatever the count; not measured yet, needs the real session.
 - **Memory:** not met. files in callia was 290 MB RSS, 126 MB anonymous on the 10,000-file folder; the C files 19 MB and 3.7 MB. But Tasks (`callia app todo`) is 281 MB and 116 MB in the same session: files itself costs about 10 MB, and the rest is a callia process (its heap 105 MB, LLVM and the GL drivers 125 MB, mostly shared). That's the cost 2.0's fallback is about, so it's to be decided here: measure in the real session first (the GPU's driver instead of llvmpipe), then keep one process per app or go to several apps in one process.
 
+  On the laptop, in the real session (2026-12-10): 154 MB RSS (Pss 97 MB), 77 MB anonymous, against 290 and 126 headless: the GPU's driver instead of llvmpipe and its LLVM. Decided: one process per app stays; the several-apps-in-one-process fallback isn't taken.
+
 ## 0.2: The window around it
 
 - The sidebar: places, bookmarks, drives, the trash, resizable and hideable, the same order as the C one.
@@ -118,6 +120,14 @@ The three numbers, headless (pixman livia, so callia drew through llvmpipe):
 - Filter chips for kinds, the floating New button.
 - Split panes (F3, and a tab's split pill): two folders in one tab, each with its own header, history and selection, the swap button between them, and dragging from one to the other.
 - The details panel (Alt+Enter, and the toolbar's toggle) with what it shows for each kind of selection.
+
+Status (2026-12-10): built. `modules/fs.c` gained thumbnails (the freedesktop cache, read or made on the worker after the listings, as `memory:` images, the last 400 kept), folder sizes (a sizer thread of its own, a long count giving way to short ones), mounts (re-read when `/proc/self/mountinfo` changes), `stat`, `usage`, `make`, `apps` and `open` with an application. `lib/files/store.lua` reads and writes the C files' settings, state and per-folder views, so the two agree while both exist; `lib/files/places.lua` is the C sidebar's list and order. `require "a.b"` finds `lib/a/b.lua`. `apps/files.lua` has all of the list above but:
+
+- the tabs sit over the toolbar, the active one joined to it with fillets, until callia's title bar (0.10) gives them a place in it;
+- the size steps are Ctrl+plus, minus and wheel, no slider yet;
+- the swap button is in each pane's header rather than between the panes, and dragging from one pane to the other waits for drag and drop (0.3).
+
+Checked offscreen (list, icons with thumbnails, split with a list and icons, the details of an image and of a folder, the path field's suggestions, the rail, the New menu) and in a headless livia (the listing, thumbnails coming in, the watch). Memory as 0.1's: 292 MB RSS headless. Not yet: keys, dragging the sidebar's edge and the popups by hand in the session.
 
 ## 0.3: Selecting and menus
 

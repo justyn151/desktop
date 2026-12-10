@@ -1534,6 +1534,9 @@ static int module_search(lua_State *L)
     const char *name = luaL_checkstring(L, 1);
     char file[160];
     snprintf(file, sizeof file, "%s.lua", name);
+    /* files.sidebar is lib/files/sidebar.lua, as package.path finds it. */
+    for (char *dot = file; (dot = strchr(dot, '.')) && dot < file + strlen(file) - 4; ++dot)
+        *dot = '/';
     for (size_t i = 0; i < sizeof modules / sizeof *modules; ++i) {
         if (strcmp(modules[i].name, file) != 0)
             continue;
@@ -2309,10 +2312,10 @@ static void read_events(Script *script, int t, Node *node)
             fail(script, handlers[i].name, "expected a function, got %s", lua_typename(L, type));
         lua_pop(L, 1);
     }
-    static const char *const cursor_names[] = {"default", "pointer", "text", "grab", "not-allowed"};
-    static const int cursor_values[] = {CURSOR_DEFAULT, CURSOR_POINTER, CURSOR_TEXT, CURSOR_GRAB, CURSOR_NOT_ALLOWED};
+    static const char *const cursor_names[] = {"default", "pointer", "text", "grab", "not-allowed", "col-resize"};
+    static const int cursor_values[] = {CURSOR_DEFAULT, CURSOR_POINTER, CURSOR_TEXT, CURSOR_GRAB, CURSOR_NOT_ALLOWED, CURSOR_COL_RESIZE};
     /* Something clickable shows the hand unless it says otherwise. */
-    node->cursor = choice_field(script, t, "cursor", cursor_names, cursor_values, 5,
+    node->cursor = choice_field(script, t, "cursor", cursor_names, cursor_values, 6,
                                 node->events & (EVENT_CLICK | EVENT_PRESS) ? CURSOR_POINTER : CURSOR_INHERIT);
 }
 
