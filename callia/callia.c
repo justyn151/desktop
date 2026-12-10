@@ -4088,6 +4088,11 @@ static int run(const char *directory, const char *app)
         }
     }
 
+    /* Quitting: `callia msg` and a callia started in its place (a restart)
+       stop finding this one now, not once the rest is shut down (a
+       thumbnail still being made holds that up for seconds). */
+    if (!callia_app)
+        ipc_stop();
     struct component *component, *next;
     wl_list_for_each_safe(component, next, &callia.components, link) component_remove(component);
     component_close_surfaces(&callia.errors);
@@ -4111,8 +4116,6 @@ static int run(const char *directory, const char *app)
     keyboard_release();
     desk_keyboard_close(&callia.keyboard.xkb);
     desk_repeat_close(&callia.keyboard.repeat);
-    if (!callia_app)
-        ipc_stop();
     if (callia.cursor_manager)
         wp_cursor_shape_manager_v1_destroy(callia.cursor_manager);
     if (callia.seat)
