@@ -740,6 +740,19 @@ static float snap(float v)
     return roundf(v * 64) / 64;
 }
 
+/* A box that draws nothing and does nothing with the pointer: one only
+   holding others in place, such as a Stack's layer that puts a button in
+   a corner. The pointer goes through it to what's under it, as through
+   empty space; its children still take it. */
+static bool see_through(const Node *node)
+{
+    if (node->kind != NODE_BOX && node->kind != NODE_ROW && node->kind != NODE_COLUMN && node->kind != NODE_SPACER)
+        return false;
+    return node->background.a <= 0 && !node->has_gradient && (node->border <= 0 || node->border_color.a <= 0) &&
+           node->shadow.color.a <= 0 && node->events == 0 && node->cursor == CURSOR_INHERIT && !node->style &&
+           !node->styled;
+}
+
 static int hit(Node *node, float x, float y, Node **path, int depth, int max)
 {
     if (node->ghost || node->opacity <= 0.001f || !untransform(node, &x, &y))
@@ -759,7 +772,7 @@ static int hit(Node *node, float x, float y, Node **path, int depth, int max)
             return found;
         }
     }
-    if (!inside)
+    if (!inside || (depth > 0 && see_through(node)))
         return 0;
     path[depth] = node;
     return depth + 1;

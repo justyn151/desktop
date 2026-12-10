@@ -869,7 +869,11 @@ Colors are `"#rgb"`, `"#rrggbb"` or `"#rrggbbaa"`.
 | `cursor` | `default`, `pointer`, `text`, `grab`, `not-allowed` or `col-resize` (a divider dragged sideways); widgets with `on_click` show `pointer` |
 
 The deepest widget with a handler gets the event; one with `on_click` under
-another gets the click, the outer one still gets its `on_scroll`. Handlers
+another gets the click, the outer one still gets its `on_scroll`. A box
+that draws nothing (no background, border or shadow) and has no handler,
+`cursor`, `hovered` or `pressed` lets the pointer through to what's under
+it, as empty space does: a Stack's layer that only puts a button in a
+corner doesn't take the clicks and the wheel from the list beneath. Handlers
 are callbacks: they can set states and call actions, and run under the same
 50 ms limit. Clicking the error panel dismisses it.
 

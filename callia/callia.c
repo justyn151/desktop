@@ -2755,8 +2755,11 @@ static void keyboard_default(struct surface *surface, const char *name, unsigned
 static void keyboard_key_down(uint32_t key)
 {
     struct surface *surface = callia.keyboard.focus;
-    /* Keys go to its popup while one is open: the surface took the keyboard for it. */
-    if (surface && surface->popup && !surface->popup->leaving && !surface->popup->closing && !surface->popup->closed)
+    /* Keys go to its popup while one is open: the surface took the keyboard
+       for it. Not to a passive one (a tooltip, a hover card, suggestions
+       under a field): it took nothing, and the keys stay where they were. */
+    if (surface && surface->popup && !surface->popup->passive && !surface->popup->leaving &&
+        !surface->popup->closing && !surface->popup->closed)
         surface = surface->popup;
     if (!surface || !surface->component->script || !surface->tree.root)
         return;
