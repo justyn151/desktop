@@ -578,7 +578,10 @@ function ui.snackbar(t)
                   translate_y = ease { duration = 0.36, curve = "out" } },
       on_click = function() end, -- Not through to what's under it.
       t.icon and Icon { t.icon, size = 20, fill = 1, color = style.inverse_primary } or nil,
-      ui.text(t.text, { size = 14, weight = "medium", color = style.on_inverse, grow = 1, max_lines = 1 }),
+      -- Cut short to leave the action and the close button their room.
+      ui.text(t.text, { size = 14, weight = "medium", color = style.on_inverse, grow = 1, max_lines = 1,
+                        max_width = (t.max_width or 560) - 24 - (t.icon and 32 or 0) - (t.action and 110 or 0)
+                                    - (t.on_close and 48 or 0) }),
       t.action and Box {
         id = id .. ":action", height = 36, padding = { 0, 12 }, radius = style.round(18), justify = "center",
         align = "center", cursor = "pointer",

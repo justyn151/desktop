@@ -41,7 +41,7 @@ NAMES = xdg-shell xdg-decoration-unstable-v1 viewporter fractional-scale-v1 wlr-
 	ext-workspace-v1
 HEADERS = $(NAMES:%=$(BUILD)/%-client-protocol.h)
 PROTOCOLS = $(NAMES:%=$(BUILD)/%-protocol.c)
-SOURCES = callia.c tree.c script.c anim.c render.c rich.c compositor.c capture.c audio.c battery.c status.c apps.c widgets.c ipc.c notifications.c media.c polkit.c wallpaper.c gallery.c greetd.c share.c video.c calendar.c modules/fs.c
+SOURCES = callia.c tree.c script.c anim.c render.c rich.c compositor.c capture.c audio.c battery.c status.c apps.c widgets.c ipc.c notifications.c media.c polkit.c wallpaper.c gallery.c greetd.c share.c video.c calendar.c modules/fs.c modules/transfer.c
 OBJECTS = $(SOURCES:%.c=$(BUILD)/%.o) $(BUILD)/desk.o $(PROTOCOLS:.c=.o)
 
 all: callia
@@ -64,7 +64,7 @@ $(BUILD)/%-protocol.o: $(BUILD)/%-protocol.c
 $(BUILD) $(BUILD)/modules:
 	mkdir -p $@
 
-$(BUILD)/modules/fs.o: | $(BUILD)/modules
+$(BUILD)/modules/fs.o $(BUILD)/modules/transfer.o: | $(BUILD)/modules
 
 LIB_FILES = $(filter-out lib/style.lua,$(sort $(wildcard lib/*.lua) $(wildcard lib/*/*.lua)))
 

@@ -211,6 +211,24 @@ static void carry_ghosts(Tree *tree, const struct keys *keys, const Node *old_pa
     }
 }
 
+/* Characters from to to chosen, the cursor at to, in a field just made. */
+static void select_characters(DeskText *text, int from, int to)
+{
+    size_t length = strlen(text->text), at[2] = {length, length};
+    int want[2] = {from, to};
+    for (int k = 0; k < 2; ++k) {
+        size_t i = 0;
+        for (int n = 0; i < length && n < want[k]; ++n) {
+            ++i;
+            while (i < length && ((unsigned char)text->text[i] & 0xC0) == 0x80)
+                ++i;
+        }
+        at[k] = i;
+    }
+    text->anchor = at[0];
+    text->cursor = at[1];
+}
+
 static void sync_inputs(Widgets *widgets, Tree *tree, Node *node, uint64_t *autofocus, bool *focus_found)
 {
     if (node->kind == NODE_INPUT && !node->ghost) {
@@ -223,6 +241,8 @@ static void sync_inputs(Widgets *widgets, Tree *tree, Node *node, uint64_t *auto
                 *field = (struct field){.key = node->key};
                 desk_text_set(&field->text, node->text ? node->text : "");
                 field->value = strdup(node->text ? node->text : "");
+                if (node->select_from >= 0)
+                    select_characters(&field->text, node->select_from, node->select_to);
             }
         } else if (strcmp(field->value ? field->value : "", node->text ? node->text : "") != 0) {
             /* The component gave a new value: it replaces what's typed. */

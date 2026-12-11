@@ -2039,7 +2039,7 @@ static const char *icon_text(Script *script, const char *text)
 static const char *const image_keys[] = {"path", "fit", "previous", "map", "progress", "transition", NULL};
 static const char *const input_keys[] = {"value", "placeholder", "font", "size", "color", "placeholder_color",
                                          "selection_color", "cursor_color", "on_change", "on_submit", "focus",
-                                         "secret", NULL};
+                                         "secret", "select", NULL};
 static const char *const scroll_keys[] = {"follow", "scrollbar", "items", "row", "key", "row_height", "start", "fade", NULL};
 static const char *const popup_keys[] = {"place", "offset", "along", "on_close", "passive", "hover", NULL};
 static const char *const arc_keys[] = {"from", "to", "thickness", "color", "track", "amplitude", "waves", "speed", NULL};
@@ -3090,6 +3090,21 @@ static void read_input(Script *script, int t, Node *node)
     color_field(script, t, "cursor_color", &node->cursor_color);
     node->autofocus = bool_field(script, t, "focus", false);
     node->secret = bool_field(script, t, "secret", false);
+    node->select_from = node->select_to = -1;
+    if (lua_getfield(script->L, t, "select") == LUA_TTABLE) {
+        lua_rawgeti(script->L, -1, 1);
+        lua_rawgeti(script->L, -2, 2);
+        if (lua_isinteger(script->L, -2) && lua_isinteger(script->L, -1)) {
+            node->select_from = (int)lua_tointeger(script->L, -2);
+            node->select_to = (int)lua_tointeger(script->L, -1);
+        } else {
+            fail(script, "select", "expected { from, to }, characters from 0");
+        }
+        lua_pop(script->L, 2);
+    } else if (!lua_isnil(script->L, -1)) {
+        fail(script, "select", "expected { from, to }, characters from 0");
+    }
+    lua_pop(script->L, 1);
     node->events |= EVENT_TEXT; /* Clicking it gives it the keyboard. */
     if (node->cursor == CURSOR_INHERIT)
         node->cursor = CURSOR_TEXT;

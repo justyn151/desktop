@@ -158,6 +158,7 @@ function Wave(t) end
 ---@field cursor_color? callia.Color|fun(): callia.Color
 ---@field focus? boolean|fun(): boolean It has the keyboard when the surface does
 ---@field secret? boolean|fun(): boolean A dot for each character
+---@field select? integer[] { from, to }: characters chosen when the field is first made
 ---@field on_change? fun(text: string) After each edit by the user
 ---@field on_submit? fun(text: string) Enter
 --- Scroll

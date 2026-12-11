@@ -464,7 +464,7 @@ beside the time.
 
 **Files** (`callia app files [FOLDER]`) is the file manager being moved
 from files' C onto callia ([docs/files-callia-roadmap.md](../docs/files-callia-roadmap.md);
-until it's done, `files` is still the C one). So far (0.3): a folder in a
+until it's done, `files` is still the C one). So far (0.4, its first part): a folder in a
 list (name, size and modified; folders' sizes counted in the background) or
 in icons, with thumbnails of images; folders first and then files, by name
 in natural order (`file2` before `file10`), or by size or date from the
@@ -491,7 +491,17 @@ sorting, the view, Add to sidebar) or for a place in the sidebar; Open
 with's "Other application…" lists every application in a side sheet, and
 "Always use for this kind of file" makes it the default
 (`~/.config/mimeapps.list`). Bookmarks go in GTK's file, so GTK's dialogs
-show them too. The mouse's side buttons go back and forward. It reads
+show them too. The mouse's side buttons go back and forward. Things
+change: F2 renames in place, New folder and New file start renamed, Delete
+moves to the trash and Shift+Delete deletes for good (asked first), as
+Delete does in the trash, whose menu restores and empties it; Ctrl+X,
+Ctrl+C and Ctrl+V cut, copy and paste (in files only, for now), a split's
+other pane takes a copy or a move from the menu, and Ctrl+Z undoes the last
+change. Copies, moves and deletes are jobs in `fs`'s worker, one at a time:
+the running one is a card at the foot of the sidebar (a ring in the rail)
+with its percentage, speed and time left, pause and stop, the rest behind
+it; a name that's taken asks in a side sheet with both side by side. Only
+home, the trash and `[safety] writable` may change. It reads
 and writes the C files' settings, sizes and per-folder views
 (`~/.config/files/files.conf`, `~/.local/state/files/`). Keys: Up, Down
 (and Left, Right in icons), Page Up and Down, Home and End choose; Return
@@ -500,7 +510,8 @@ Alt+Home home; Ctrl+T, Ctrl+W, Ctrl+Tab, Ctrl+Shift+Tab, Alt+1 … 9 for
 tabs (a middle click closes one, or opens a folder in one); Ctrl+F search;
 Ctrl+H hidden files; Ctrl+1 and Ctrl+2 list and icons; Ctrl+plus, minus,
 0 and Ctrl+wheel zoom, crossing from one view to the other at the ends;
-Ctrl+Shift+N a new folder; F5 refresh; F9 the sidebar; Shift with the
+Ctrl+Shift+N a new folder; F2 rename; Delete, Shift+Delete; Ctrl+X, C, V
+and Z; F5 refresh; F9 the sidebar; Shift with the
 moving keys chooses as it goes; Menu or Shift+F10 the right-click menu;
 Ctrl+Q quits.
 
@@ -809,7 +820,8 @@ typed), `placeholder` (shown while empty), `font`, `size`, `color`,
 has the keyboard when the surface does), `secret` (`true` shows a dot for
 each character, for passwords), `on_change = function(text)` (after
 each edit by the user), `on_submit = function(text)` (Enter; when there's
-none, Enter goes to `on_key`). It edits with Left, Right, Home, End,
+none, Enter goes to `on_key`), `select = { from, to }` (characters, from 0,
+chosen when the field is first made: a file's name without its extension). It edits with Left, Right, Home, End,
 BackSpace and Delete, Ctrl with them by words, Shift to select, Ctrl+A to
 select all; a click puts the cursor there.
 
@@ -1144,6 +1156,16 @@ builds again ([modules/fs.c](modules/fs.c)):
 | `fs.open(path[, id])` | Open the file in its default application (or the first that takes its type, or `id`'s), in the terminal when it asks for one; `true`, or `nil` and why |
 | `fs.mime(path)` | Its MIME type |
 | `fs.home()`, `fs.parent(path)`, `fs.normal(path)` | `$HOME`; the folder a path is in; a path with `~` expanded and `.`, `..` and doubled slashes taken out (`nil` when it isn't absolute) |
+| `fs.writable(folder)` | Whether what's in it may change: only what's really inside home (links resolved), the trash and the folders `~/.config/files/files.conf`'s `[safety] writable` names do, unless it runs as root. Everything below that changes something refuses the rest with why (`"/usr is protected: …"`) |
+| `fs.copy(paths, folder)`, `fs.move(paths, folder)`, `fs.delete(paths)`, `fs.empty_trash()` | A job, queued behind any running ([modules/transfer.c](modules/transfer.c)): its id, or `nil` and why. One runs at a time on a worker; a copy goes to a hidden file renamed into place when whole; nothing is followed through a link or into another mounted drive; a move on one drive is a rename. `fs.delete` from the trash takes the info files too |
+| `fs.jobs()` | Those not finished, the running one first: `{ id, kind, count, name, destination, current, bytes, total_bytes, items, total_items, counted, running, paused, cancelled, asking }`; `asking = { source, target, folders, several }` while a name that's taken waits for `fs.answer` |
+| `fs.pause(id, paused)`, `fs.cancel(id)` | A paused job waits where it is (the next one runs meanwhile when it hadn't started); a cancelled one stops, what's done staying |
+| `fs.answer(id, answer[, all])` | `"skip"`, `"both"` (the new one as `name (2)`), `"replace"` (for folders, merge) or `"cancel"`; `all` for the rest of that job |
+| `fs.finished()`, `fs.take_finished()` | A number that grows as jobs finish, for `callia.on_change`; then the finished ones: `{ id, kind, destination, trash, made = { { from, to } }, failed, failed_name, why, skipped, merged, cancelled }` |
+| `fs.trash(paths)`, `fs.restore(paths)` | Into the trash (the home one, so a file on another drive fails with `code = "drive"`), or back where each came from (its folder made again if it went); `moved, failed`: `{ { from, to } }` and `{ { path, why, code } }` |
+| `fs.trash_folder()`, `fs.origin(path)` | The trash's `files/`; where something in it came from |
+| `fs.rename(from, to)` | Never over something; `true`, or `nil`, why and a code (`"exists"`, `"drive"`, `"protected"`) |
+| `fs.unmake(path)` | An empty folder or file goes (undoing New); `true`, or `nil`, why and `"not_empty"` |
 
 ### Live values
 

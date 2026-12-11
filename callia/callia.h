@@ -279,6 +279,7 @@ struct Node {
     bool ring;               /* Tab's focus is on it: a ring around it in the accent. */
     bool autofocus;          /* focus = true: takes the keyboard when built. */
     bool secret;         /* An Input showing a dot for each character: passwords. */
+    int select_from, select_to; /* select = { from, to }: characters chosen when it's made, or -1. */
     float scroll_x;          /* How far the text is moved left to show the cursor. */
 
     /* Scroll */
@@ -562,6 +563,7 @@ enum {
     WATCH_SCREEN = 1 << 20,  /* screen.width or .height: what the bars leave of the output. */
     WATCH_CALENDAR = 1 << 21, /* The calendar's collections and items. */
     WATCH_FILES = 1 << 22,   /* fs: a folder an app reads was read again. */
+    WATCH_JOBS = 1 << 23,    /* fs: a copy, move or delete went on, asked or finished. */
 };
 
 /* For services' Lua functions: what = WATCH_* was read; it counts when a
@@ -890,7 +892,7 @@ int calendar_command(int argc, char **argv); /* callia todo ... */
 
 /* modules/fs.c: require "fs", an app's folders, read on a worker and watched. */
 void fs_preload(struct lua_State *L);
-void fs_pollfds(struct pollfd *fds); /* Three. */
+void fs_pollfds(struct pollfd *fds); /* Four. */
 double fs_deadline(void);
 void fs_dispatch(const struct pollfd *fds, double now);
 void fs_stop(void);

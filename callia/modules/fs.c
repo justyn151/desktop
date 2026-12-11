@@ -42,6 +42,7 @@
 #define _GNU_SOURCE
 #include "callia.h"
 #include "desk.h"
+#include "modules/fs.h"
 
 #include <ctype.h>
 #include <dirent.h>
@@ -321,7 +322,7 @@ static int listing_read(struct listing *listing, const char *path)
 /* From files.c: path_uri, MD5, and the thumbnail cache. */
 /* file:// and the path with everything but unreserved characters and /
    percent-encoded. */
-static char *path_uri(const char *path)
+char *fs_path_uri(const char *path)
 {
     size_t length = strlen(path);
     char *uri = malloc(7 + 3 * length + 1);
@@ -614,7 +615,7 @@ done:
 }
 
 /* mkdir -p, private: the cache shows what you've looked at. */
-static void make_private_directories(char *path)
+void fs_make_private_directories(char *path)
 {
     for (char *at = path + 1; *at; ++at) {
         if (*at == '/') {
@@ -634,7 +635,7 @@ static bool make_thumbnail(const char *thumbs_dir, const char *path, time_t mtim
     size_t class = 0;
     while (class + 1 < sizeof thumb_classes / sizeof *thumb_classes && thumb_classes[class].size < size)
         ++class;
-    char *uri = path_uri(path), *cache = NULL;
+    char *uri = fs_path_uri(path), *cache = NULL;
     char hash[33];
     if (!uri)
         return false;
@@ -661,7 +662,7 @@ static bool make_thumbnail(const char *thumbs_dir, const char *path, time_t mtim
                 char *slash = directory ? strrchr(directory, '/') : NULL;
                 if (slash) {
                     *slash = 0;
-                    make_private_directories(directory);
+                    fs_make_private_directories(directory);
                 }
                 free(directory);
                 write_cached(cache, uri, mtime, file_size, &stored, turned ? (int)image.height : (int)image.width,
@@ -1138,6 +1139,7 @@ void fs_pollfds(struct pollfd *fds)
     fds[0] = (struct pollfd){fs.started ? fs.done_fd : -1, POLLIN, 0};
     fds[1] = (struct pollfd){fs.started ? fs.inotify : -1, POLLIN, 0};
     fds[2] = (struct pollfd){fs.mounts_fd, POLLPRI, 0};
+    fds[3] = (struct pollfd){transfer_fd(), POLLIN, 0};
 }
 
 double fs_deadline(void)
@@ -1198,6 +1200,8 @@ static void finish(struct job *job, bool *changed)
 void fs_dispatch(const struct pollfd *fds, double now)
 {
     bool changed = false;
+    if (fds[3].revents & POLLIN)
+        transfer_dispatch();
     if (fds[2].revents & (POLLPRI | POLLERR)) {
         mounts_read();
         changed = true;
@@ -1253,6 +1257,7 @@ void fs_dispatch(const struct pollfd *fds, double now)
 
 void fs_stop(void)
 {
+    transfer_stop();
     if (fs.started) {
         pthread_mutex_lock(&fs.lock);
         fs.stopping = true;
@@ -1303,7 +1308,7 @@ void fs_stop(void)
 
 /* path with ~ expanded, . and .. resolved by name and slashes single, into
    out; false when it doesn't fit or isn't absolute. */
-static bool normalize(const char *path, char *out, size_t size)
+bool fs_normalize(const char *path, char *out, size_t size)
 {
     char joined[PATH_MAX];
     const char *home = getenv("HOME");
@@ -1345,10 +1350,10 @@ static bool normalize(const char *path, char *out, size_t size)
     return true;
 }
 
-static const char *check_path(lua_State *L, int index, char *out, size_t size)
+const char *fs_check_path(lua_State *L, int index, char *out, size_t size)
 {
     const char *path = luaL_checkstring(L, index);
-    if (!normalize(path, out, size))
+    if (!fs_normalize(path, out, size))
         luaL_argerror(L, index, "not an absolute path");
     return out;
 }
@@ -1358,7 +1363,7 @@ static const char *check_path(lua_State *L, int index, char *out, size_t size)
 static int lua_generation(lua_State *L)
 {
     char path[PATH_MAX];
-    check_path(L, 1, path, sizeof path);
+    fs_check_path(L, 1, path, sizeof path);
     script_reads(L, WATCH_FILES);
     struct folder *folder = folder_get(path);
     if (!folder || !folder->generation)
@@ -1367,19 +1372,19 @@ static int lua_generation(lua_State *L)
     return 1;
 }
 
-static void set_string(lua_State *L, const char *key, const char *value)
+void fs_set_string(lua_State *L, const char *key, const char *value)
 {
     lua_pushstring(L, value);
     lua_setfield(L, -2, key);
 }
 
-static void set_integer(lua_State *L, const char *key, long long value)
+void fs_set_integer(lua_State *L, const char *key, long long value)
 {
     lua_pushinteger(L, value);
     lua_setfield(L, -2, key);
 }
 
-static void set_boolean(lua_State *L, const char *key, bool value)
+void fs_set_boolean(lua_State *L, const char *key, bool value)
 {
     if (!value)
         return; /* Left out: nil is false, and the tables stay small. */
@@ -1390,31 +1395,31 @@ static void set_boolean(lua_State *L, const char *key, bool value)
 static int lua_list(lua_State *L)
 {
     char path[PATH_MAX];
-    check_path(L, 1, path, sizeof path);
+    fs_check_path(L, 1, path, sizeof path);
     script_reads(L, WATCH_FILES);
     struct folder *folder = folder_get(path);
     if (!folder || !folder->generation)
         return 0;
     const struct listing *listing = &folder->listing;
     lua_createtable(L, 0, 4);
-    set_string(L, "path", folder->path);
+    fs_set_string(L, "path", folder->path);
     if (listing->error)
-        set_string(L, "error", strerror(listing->error));
-    set_integer(L, "generation", folder->generation);
+        fs_set_string(L, "error", strerror(listing->error));
+    fs_set_integer(L, "generation", folder->generation);
     lua_createtable(L, (int)listing->count, 0);
     for (size_t i = 0; i < listing->count; ++i) {
         const struct entry *e = &listing->entries[i];
         lua_createtable(L, 0, 6);
-        set_string(L, "name", e->name);
-        set_integer(L, "size", e->size);
+        fs_set_string(L, "name", e->name);
+        fs_set_integer(L, "size", e->size);
         lua_pushnumber(L, e->mtime);
         lua_setfield(L, -2, "mtime");
-        set_integer(L, "mode", e->mode);
-        set_boolean(L, "dir", e->dir);
-        set_boolean(L, "link", e->link);
-        set_boolean(L, "broken", e->broken);
-        set_boolean(L, "hidden", e->hidden);
-        set_boolean(L, "exec", e->exec);
+        fs_set_integer(L, "mode", e->mode);
+        fs_set_boolean(L, "dir", e->dir);
+        fs_set_boolean(L, "link", e->link);
+        fs_set_boolean(L, "broken", e->broken);
+        fs_set_boolean(L, "hidden", e->hidden);
+        fs_set_boolean(L, "exec", e->exec);
         lua_rawseti(L, -2, (lua_Integer)i + 1);
     }
     lua_setfield(L, -2, "entries");
@@ -1426,7 +1431,7 @@ static int lua_list(lua_State *L)
 static int lua_thumbnail(lua_State *L)
 {
     char path[PATH_MAX];
-    check_path(L, 1, path, sizeof path);
+    fs_check_path(L, 1, path, sizeof path);
     int size = thumb_bucket((int)luaL_checkinteger(L, 2));
     long long mtime = (long long)luaL_optnumber(L, 3, 0);
     script_reads(L, WATCH_FILES);
@@ -1498,7 +1503,7 @@ static int lua_thumbnail(lua_State *L)
 static int lua_size(lua_State *L)
 {
     char path[PATH_MAX];
-    check_path(L, 1, path, sizeof path);
+    fs_check_path(L, 1, path, sizeof path);
     script_reads(L, WATCH_FILES);
     if (!start())
         return 0;
@@ -1523,9 +1528,9 @@ static int lua_size(lua_State *L)
     if (!size->known)
         return 0;
     lua_createtable(L, 0, 3);
-    set_integer(L, "bytes", size->bytes);
-    set_integer(L, "files", size->files);
-    set_integer(L, "folders", size->folders);
+    fs_set_integer(L, "bytes", size->bytes);
+    fs_set_integer(L, "files", size->files);
+    fs_set_integer(L, "folders", size->folders);
     return 1;
 }
 
@@ -1540,11 +1545,11 @@ static int lua_mounts(lua_State *L)
     for (size_t i = 0; i < fs.mount_count; ++i) {
         const struct mount *m = &fs.mounts[i];
         lua_createtable(L, 0, 4);
-        set_string(L, "path", m->path);
+        fs_set_string(L, "path", m->path);
         const char *slash = strrchr(m->path, '/');
-        set_string(L, "name", slash && slash[1] ? slash + 1 : m->path);
-        set_string(L, "device", m->device);
-        set_string(L, "type", m->type);
+        fs_set_string(L, "name", slash && slash[1] ? slash + 1 : m->path);
+        fs_set_string(L, "device", m->device);
+        fs_set_string(L, "type", m->type);
         lua_rawseti(L, -2, (lua_Integer)i + 1);
     }
     return 1;
@@ -1553,20 +1558,20 @@ static int lua_mounts(lua_State *L)
 static int lua_usage(lua_State *L)
 {
     char path[PATH_MAX];
-    check_path(L, 1, path, sizeof path);
+    fs_check_path(L, 1, path, sizeof path);
     struct statvfs info;
     if (statvfs(path, &info) != 0)
         return 0;
     lua_createtable(L, 0, 2);
-    set_integer(L, "total", (long long)info.f_blocks * (long long)info.f_frsize);
-    set_integer(L, "free", (long long)info.f_bavail * (long long)info.f_frsize);
+    fs_set_integer(L, "total", (long long)info.f_blocks * (long long)info.f_frsize);
+    fs_set_integer(L, "free", (long long)info.f_bavail * (long long)info.f_frsize);
     return 1;
 }
 
 static int lua_stat(lua_State *L)
 {
     char path[PATH_MAX];
-    check_path(L, 1, path, sizeof path);
+    fs_check_path(L, 1, path, sizeof path);
     struct stat info, target;
     if (lstat(path, &info) != 0) {
         lua_pushnil(L);
@@ -1577,20 +1582,20 @@ static int lua_stat(lua_State *L)
     bool broken = link && stat(path, &target) != 0;
     const struct stat *shown = link && !broken ? &target : &info;
     lua_createtable(L, 0, 12);
-    set_boolean(L, "dir", S_ISDIR(shown->st_mode));
-    set_boolean(L, "link", link);
-    set_boolean(L, "broken", broken);
-    set_boolean(L, "exec", S_ISREG(shown->st_mode) && (shown->st_mode & 0111));
+    fs_set_boolean(L, "dir", S_ISDIR(shown->st_mode));
+    fs_set_boolean(L, "link", link);
+    fs_set_boolean(L, "broken", broken);
+    fs_set_boolean(L, "exec", S_ISREG(shown->st_mode) && (shown->st_mode & 0111));
     if (link) {
         char to[PATH_MAX];
         ssize_t length = readlink(path, to, sizeof to - 1);
         if (length >= 0) {
             to[length] = 0;
-            set_string(L, "target", to);
+            fs_set_string(L, "target", to);
         }
     }
-    set_integer(L, "size", shown->st_size);
-    set_integer(L, "mode", shown->st_mode);
+    fs_set_integer(L, "size", shown->st_size);
+    fs_set_integer(L, "mode", shown->st_mode);
     lua_pushnumber(L, (double)shown->st_mtim.tv_sec + shown->st_mtim.tv_nsec / 1e9);
     lua_setfield(L, -2, "mtime");
     lua_pushnumber(L, (double)shown->st_atim.tv_sec + shown->st_atim.tv_nsec / 1e9);
@@ -1600,13 +1605,13 @@ static int lua_stat(lua_State *L)
     struct passwd *user = getpwuid(shown->st_uid);
     struct group *group = getgrgid(shown->st_gid);
     if (user)
-        set_string(L, "owner", user->pw_name);
+        fs_set_string(L, "owner", user->pw_name);
     else
-        set_integer(L, "owner", shown->st_uid);
+        fs_set_integer(L, "owner", shown->st_uid);
     if (group)
-        set_string(L, "group", group->gr_name);
+        fs_set_string(L, "group", group->gr_name);
     else
-        set_integer(L, "group", shown->st_gid);
+        fs_set_integer(L, "group", shown->st_gid);
     return 1;
 }
 
@@ -1615,11 +1620,16 @@ static int lua_stat(lua_State *L)
 static int lua_make(lua_State *L)
 {
     char parent[PATH_MAX];
-    check_path(L, 1, parent, sizeof parent);
+    fs_check_path(L, 1, parent, sizeof parent);
     const char *name = luaL_checkstring(L, 2);
     static const char *const kinds[] = {"folder", "file", NULL};
     bool folder = luaL_checkoption(L, 3, "folder", kinds) == 0;
     script_no_binding(L, "fs.make");
+    if (!fs_may_modify(parent)) {
+        lua_pushnil(L);
+        fs_push_protected(L, parent);
+        return 2;
+    }
     if (!name[0] || strchr(name, '/') || strcmp(name, ".") == 0 || strcmp(name, "..") == 0)
         return luaL_argerror(L, 2, "not a name");
     const char *dot = folder ? NULL : strrchr(name, '.');
@@ -1682,7 +1692,7 @@ static const char *mime_of(const char *path)
 static int lua_mime(lua_State *L)
 {
     char path[PATH_MAX];
-    check_path(L, 1, path, sizeof path);
+    fs_check_path(L, 1, path, sizeof path);
     lua_pushstring(L, mime_of(path));
     return 1;
 }
@@ -1690,7 +1700,7 @@ static int lua_mime(lua_State *L)
 static int lua_apps(lua_State *L)
 {
     char path[PATH_MAX];
-    check_path(L, 1, path, sizeof path);
+    fs_check_path(L, 1, path, sizeof path);
     const char *mime = mime_of(path);
     const DeskApp *found[32];
     size_t count = fs.apps_loaded ? desk_apps_for(&fs.apps, mime, found, 32) : 0;
@@ -1699,8 +1709,8 @@ static int lua_apps(lua_State *L)
     lua_createtable(L, (int)count, 0);
     for (size_t i = 0; i < count; ++i) {
         lua_createtable(L, 0, 2);
-        set_string(L, "id", found[i]->id);
-        set_string(L, "name", found[i]->name ? found[i]->name : found[i]->id);
+        fs_set_string(L, "id", found[i]->id);
+        fs_set_string(L, "name", found[i]->name ? found[i]->name : found[i]->id);
         lua_rawseti(L, -2, (lua_Integer)i + 1);
     }
     return 1;
@@ -1709,7 +1719,7 @@ static int lua_apps(lua_State *L)
 static int lua_open(lua_State *L)
 {
     char path[PATH_MAX];
-    check_path(L, 1, path, sizeof path);
+    fs_check_path(L, 1, path, sizeof path);
     const char *id = luaL_optstring(L, 2, NULL);
     script_no_binding(L, "fs.open");
     const char *mime = mime_of(path);
@@ -1764,8 +1774,8 @@ static int lua_all_apps(lua_State *L)
     lua_createtable(L, (int)count, 0);
     for (size_t i = 0; i < count; ++i) {
         lua_createtable(L, 0, 2);
-        set_string(L, "id", list[i]->id);
-        set_string(L, "name", list[i]->name ? list[i]->name : list[i]->id);
+        fs_set_string(L, "id", list[i]->id);
+        fs_set_string(L, "name", list[i]->name ? list[i]->name : list[i]->id);
         lua_rawseti(L, -2, (lua_Integer)i + 1);
     }
     free(list);
@@ -1777,7 +1787,7 @@ static int lua_all_apps(lua_State *L)
 static int lua_set_default(lua_State *L)
 {
     char path[PATH_MAX];
-    check_path(L, 1, path, sizeof path);
+    fs_check_path(L, 1, path, sizeof path);
     const char *id = luaL_checkstring(L, 2);
     script_no_binding(L, "fs.set_default");
     char mime[256];
@@ -1800,7 +1810,7 @@ static int lua_set_default(lua_State *L)
 static int lua_run(lua_State *L)
 {
     char path[PATH_MAX];
-    check_path(L, 1, path, sizeof path);
+    fs_check_path(L, 1, path, sizeof path);
     script_no_binding(L, "fs.run");
     const char *mime = mime_of(path);
     bool script = strncmp(mime, "text/", 5) == 0 || strstr(mime, "script") != NULL;
@@ -1831,7 +1841,7 @@ static int lua_home(lua_State *L)
 static int lua_parent(lua_State *L)
 {
     char path[PATH_MAX];
-    check_path(L, 1, path, sizeof path);
+    fs_check_path(L, 1, path, sizeof path);
     char *slash = strrchr(path, '/');
     if (slash)
         slash[slash == path] = '\0';
@@ -1842,7 +1852,7 @@ static int lua_parent(lua_State *L)
 static int lua_normal(lua_State *L)
 {
     char path[PATH_MAX];
-    if (!normalize(luaL_checkstring(L, 1), path, sizeof path))
+    if (!fs_normalize(luaL_checkstring(L, 1), path, sizeof path))
         return 0;
     lua_pushstring(L, path);
     return 1;
@@ -1858,6 +1868,7 @@ static int fs_open(lua_State *L)
         {"home", lua_home}, {"parent", lua_parent}, {"normal", lua_normal}, {NULL, NULL},
     };
     luaL_newlib(L, functions);
+    transfer_register(L);
     return 1;
 }
 

@@ -140,4 +140,126 @@ function fs.parent(path) end
 ---@return string?
 function fs.normal(path) end
 
+---Whether what's in it may change: home, the trash, files.conf's [safety] writable, or root.
+---@param folder string
+---@return boolean
+function fs.writable(folder) end
+
+---@class fs.Asking
+---@field source string
+---@field target string What's there with its name
+---@field folders? true Both folders: replace merges
+---@field several? true
+
+---@class fs.Job
+---@field id integer
+---@field kind "copy"|"move"|"delete"
+---@field count integer
+---@field name string The first's
+---@field destination? string
+---@field current? string What it's on
+---@field bytes integer
+---@field total_bytes integer
+---@field items integer
+---@field total_items integer
+---@field counted? true
+---@field running? true
+---@field paused? true
+---@field cancelled? true
+---@field asking? fs.Asking
+
+---@class fs.Move
+---@field from string
+---@field to string
+
+---@class fs.Finished
+---@field id integer
+---@field kind "copy"|"move"|"delete"
+---@field destination? string
+---@field trash? true
+---@field made fs.Move[]
+---@field failed integer
+---@field failed_name? string
+---@field why? string
+---@field skipped integer
+---@field merged integer
+---@field cancelled? true
+
+---@class fs.Failure
+---@field path string
+---@field why string
+---@field code? "protected"|"drive"|"exists"
+
+---A job: its id, or nil and why.
+---@param paths string[]
+---@param folder string
+---@return integer|nil id, string? why
+function fs.copy(paths, folder) end
+
+---@param paths string[]
+---@param folder string
+---@return integer|nil id, string? why
+function fs.move(paths, folder) end
+
+---For good; from the trash, their info goes too.
+---@param paths string[]
+---@return integer|nil id, string? why
+function fs.delete(paths) end
+
+---@return integer|nil id, string? why
+function fs.empty_trash() end
+
+---Those not finished, the running one first.
+---@return fs.Job[]
+function fs.jobs() end
+
+---@param id integer
+---@param paused boolean
+---@return boolean
+function fs.pause(id, paused) end
+
+---@param id integer
+---@return boolean
+function fs.cancel(id) end
+
+---@param id integer
+---@param answer "skip"|"both"|"replace"|"cancel"
+---@param all? boolean
+---@return boolean asked
+function fs.answer(id, answer, all) end
+
+---Grows as jobs finish: for callia.on_change.
+---@return integer
+function fs.finished() end
+
+---@return fs.Finished[]
+function fs.take_finished() end
+
+---@param paths string[]
+---@return fs.Move[] moved, fs.Failure[] failed
+function fs.trash(paths) end
+
+---@param paths string[]
+---@return fs.Move[] restored, fs.Failure[] failed
+function fs.restore(paths) end
+
+---@return string?
+function fs.trash_folder() end
+
+---Where something in the trash came from.
+---@param path string
+---@return string?
+function fs.origin(path) end
+
+---Never over something.
+---@param from string
+---@param to string
+---@return true|nil ok, string? why, string? code
+function fs.rename(from, to) end
+
+---An empty folder or file goes.
+---@param path string
+---@return true|nil ok, string? why, string? code
+function fs.unmake(path) end
+
 return fs

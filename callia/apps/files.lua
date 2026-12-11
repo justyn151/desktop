@@ -20,6 +20,14 @@
 --   split            F3: two folders side by side in a tab, each with its
 --                    own history; the swap button trades them
 --   details          Alt+Enter: a panel of what's selected (or the folder)
+--   changing things  F2 renames in place; Delete moves to the trash
+--                    (Shift+Delete, or Delete in the trash, deletes for
+--                    good, asked first); Ctrl+X, Ctrl+C and Ctrl+V cut,
+--                    copy and paste; Ctrl+Z undoes the last change. Copies,
+--                    moves and deletes run in fs's worker, one at a time,
+--                    shown as cards at the foot of the sidebar; a name
+--                    that's taken asks in a side sheet. Only home, the trash
+--                    and files.conf's [safety] writable may change
 --
 -- The settings and what it remembers are the C files' (lib/files/store.lua).
 
@@ -85,7 +93,7 @@ local function new_pane(path)
   -- chosen the set of names selected, anchor where a Shift range starts.
   return { id = serial, path = state(path), back = {}, forward = {}, remembered = {}, selected = state(nil),
            chosen = state({}), anchor = nil, band = state(nil),
-           search = state(nil), kind = state(nil), editing = state(nil) }
+           search = state(nil), kind = state(nil), editing = state(nil), renaming = state(nil) }
 end
 
 local function new_tab(path)
@@ -422,6 +430,82 @@ local function activate(p)
   for i, q in ipairs(t.panes) do if q == p and t.active.value ~= i then t.active.value = i end end
 end
 
+-- What was last changed, for Ctrl+Z: the one change, as the C files kept.
+--   { kind = "rename", from, to }    { kind = "make", path }
+--   { kind = "trash", moved = { { from, to } } }
+--   { kind = "copy" or "move", made = { { from, to } } }
+local last_change = nil
+
+local function base(path) return path:match("([^/]+)$") or path end
+
+local function protected(folder)
+  return tilde(folder) .. " is protected: files only changes things inside your home directory"
+end
+
+-- Renaming in place: the name becomes a field, the part before the
+-- extension chosen; Enter or a click elsewhere renames, Escape leaves it.
+-- New folder and New file start it, so the name is typed at once.
+
+local function start_rename(p, name, created)
+  local here = p.path.value
+  if not fs.writable(here) then toasts.show(protected(here), { icon = "lock" }) return end
+  choose_one(p, name)
+  p.renaming.value = { name = name, text = name, created = created }
+end
+
+local function finish_rename(p)
+  local r = p.renaming.value
+  if not r then return end
+  p.renaming.value = nil
+  local here = p.path.value
+  local text = r.text
+  if text == "" or text == r.name or text == "." or text == ".." or text:find("/", 1, true) then
+    if text ~= "" and text ~= r.name then toasts.show("“" .. text .. "” can't be a name", { icon = "error" }) end
+    if r.created then last_change = { kind = "make", path = join(here, r.name) } end
+    return
+  end
+  local from, to = join(here, r.name), join(here, text)
+  local ok, why = fs.rename(from, to)
+  if not ok then
+    toasts.show("Couldn't rename “" .. r.name .. "”: " .. tostring(why), { icon = "error" })
+    if r.created then last_change = { kind = "make", path = from } end
+    return
+  end
+  last_change = r.created and { kind = "make", path = to } or { kind = "rename", from = from, to = to }
+  choose_one(p, text)
+end
+
+local function cancel_rename(p)
+  local r = p.renaming.value
+  if not r then return end
+  p.renaming.value = nil
+  if r.created then last_change = { kind = "make", path = join(p.path.value, r.name) } end
+end
+
+-- The field, in place of the name. Its value stays the old name, so a
+-- build while it's typed in leaves what's typed.
+local function rename_field(p, entry, t)
+  local r = p.renaming.value
+  local stem = (not entry.dir and entry.name:match("^(.+)%.[^.]+$")) or entry.name
+  return Row { grow = t.grow, width = t.width, height = t.height, radius = style.round(10), padding = { 0, 8 },
+               align = "center", background = style.container_high, border = 2, border_color = style.primary,
+    Input { id = "rename:" .. p.id, grow = 1, value = entry.name, focus = true, select = { 0, utf8.len(stem) or #stem },
+            font = style.font, size = t.size, color = style.on_surface, cursor_color = style.primary,
+            selection_color = callia.alpha(style.primary, 0.3),
+            on_change = function(v) r.text = v end,
+            on_submit = function() finish_rename(p) end,
+            on_key = function(key) if key == "Escape" then cancel_rename(p) return true end end },
+  }
+end
+
+-- What Cut or Copy put aside, for Paste: { paths, set, cut }.
+local clip = state(nil)
+
+local function cut_away(p, entry)
+  local c = clip.value
+  return c and c.cut and c.set[join(p.path.value, entry.name)] or false
+end
+
 local open_menu -- The right-click menu, below.
 local band_drag, band_view, click_empty -- The view's, below.
 
@@ -429,6 +513,9 @@ local function click_entry(p, entry, button)
   if button == "middle" and entry.dir then open_tab(join(p.path.value, entry.name)) return end
   if button == "back" then go_back(p) return end
   if button == "forward" then go_forward(p) return end
+  local r = p.renaming.value
+  if r and r.name == entry.name then return end
+  if r then finish_rename(p) end
   activate(p)
   if button == "right" then
     -- On something not chosen, that alone; on the chosen, all of them.
@@ -482,6 +569,8 @@ local function list_row(item)
   local fresh = entry.born and os.time() - entry.born <= FRESH
   local name = entry.link and entry.name .. "  →" or entry.name
   local size = entry.dir and bytes_text(folder_bytes(p, entry)) or bytes_text(entry.size)
+  local renaming = p.renaming.value and p.renaming.value.name == entry.name
+  local faint = cut_away(p, entry) and 0.45 or entry.hidden and 0.7 or 1
   return Row {
     height = h, radius = style.round(math.min(24, h * 0.42)), padding = { 0, 12, 0, 8 }, gap = 12,
     align = "center", self = "stretch",
@@ -493,9 +582,11 @@ local function list_row(item)
     exit = { opacity = 0 },
     on_hover = hover_handler(p, entry),
     on_click = function(button) click_entry(p, entry, button) end,
-    Box { width = h - 12, height = h - 12, art(p, entry, h - 14, on, over) },
-    Text { name, grow = 1, max_lines = 1, size = h >= 52 and 14 or 13, font = style.font,
-           color = entry.broken and style.danger or ink, weight = on and 600 or 400, opacity = entry.hidden and 0.7 or 1 },
+    Box { width = h - 12, height = h - 12, opacity = faint < 1 and math.max(faint, 0.45) or 1, animate = { opacity = style.soft },
+          art(p, entry, h - 14, on, over) },
+    renaming and rename_field(p, entry, { grow = 1, height = math.min(40, h - 8), size = h >= 52 and 14 or 13 })
+    or Text { name, grow = 1, max_lines = 1, size = h >= 52 and 14 or 13, font = style.font,
+              color = entry.broken and style.danger or ink, weight = on and 600 or 400, opacity = faint },
     Row { width = SIZE_W, justify = "end", padding = { 0, 10, 0, 0 },
           Text { size, size = 13, font = style.font, color = quiet } },
     Row { width = DATE_W, justify = "end", padding = { 0, 10, 0, 0 },
@@ -537,6 +628,8 @@ local function tile(p, entry, size, width, height)
   local fresh = entry.born and os.time() - entry.born <= FRESH
   local image = thumbnails_on and entry.info.kind == "image"
   local extension = not entry.dir and entry.name:match("%.([^.]+)$")
+  local renaming = p.renaming.value and p.renaming.value.name == entry.name
+  local faint = cut_away(p, entry) and 0.45 or entry.hidden and 0.7 or 1
   return Column {
     width = width, height = height, radius = style.round(math.floor(size * 0.18 + 10)), padding = { 10, 8, 8, 8 },
     gap = 6, align = "center",
@@ -548,16 +641,17 @@ local function tile(p, entry, size, width, height)
     exit = { opacity = 0, scale = 0.9 },
     on_hover = hover_handler(p, entry),
     on_click = function(button) click_entry(p, entry, button) end,
-    Stack { width = size, height = size, align = "center",
+    Stack { width = size, height = size, align = "center", opacity = faint < 1 and math.max(faint, 0.45) or 1,
       art(p, entry, size, false, over),
       -- The extension and size over an image's thumbnail.
       (image and size >= 96 and extension) and Box { self = "stretch", align = "end", justify = "start",
         Row { gap = 4, padding = { 0, 0, 6, 6 }, pill(extension:upper()), pill(bytes_text(entry.size)) } } or nil,
     },
-    Text { entry.name, max_lines = 2, wrap = true, width = width - 16, size = size >= 96 and 13 or 12,
-           font = style.font, weight = on and 600 or 450,
-           color = entry.broken and style.danger or on and style.on_secondary_container or style.on_surface,
-           opacity = entry.hidden and 0.7 or 1 },
+    renaming and rename_field(p, entry, { width = width - 8, height = 32, size = size >= 96 and 13 or 12 })
+    or Text { entry.name, max_lines = 2, wrap = true, width = width - 16, size = size >= 96 and 13 or 12,
+              font = style.font, weight = on and 600 or 450,
+              color = entry.broken and style.danger or on and style.on_secondary_container or style.on_surface,
+              opacity = faint },
   }
 end
 
@@ -672,7 +766,7 @@ local function make(p, kind)
   local name, why = fs.make(p.path.value, kind == "folder" and "New folder" or "New file", kind)
   if not name then toasts.show("Couldn't make it: " .. tostring(why), { icon = "error" }) return end
   p.search.value, p.kind.value = nil, nil
-  choose_one(p, name)
+  start_rename(p, name, true)
 end
 
 -- The rubber band: a drag from empty space chooses what it covers (with
@@ -757,6 +851,7 @@ end
 click_empty = function(p, button)
   if button == "back" then go_back(p) return end
   if button == "forward" then go_forward(p) return end
+  if p.renaming.value then finish_rename(p) end
   activate(p)
   if button == "right" then
     choose_one(p, nil)
@@ -986,7 +1081,231 @@ local function set_bookmark(path, on)
   toasts.show(on and "Added to the sidebar" or "Taken out of the sidebar", { icon = on and "bookmark_add" or "bookmark_remove" })
 end
 
--- What the selection bar offers first: what suits them all.
+-- Changing things
+
+local undo -- Ctrl+Z, below.
+
+local function in_trash(p) return p.path.value == fs.trash_folder() end
+
+-- "“name”" for one, "3 items" for more.
+local function what_text(count, first)
+  return count == 1 and ("“" .. base(first) .. "”") or (count .. " items")
+end
+
+-- A failure from fs.trash or fs.restore, said.
+local function said(failed, verb)
+  local f = failed[1]
+  local more = #failed > 1 and (" and " .. (#failed - 1) .. " more") or ""
+  if f.code == "protected" then return f.why, "lock" end
+  if f.code == "drive" then
+    return "“" .. base(f.path) .. "”" .. more .. " is on another drive, which has no trash yet: Shift+Delete deletes it",
+           "error"
+  end
+  return "Couldn't " .. verb .. " “" .. base(f.path) .. "”" .. more .. ": " .. f.why, "error"
+end
+
+local function trash_entries(p, entries)
+  if #entries == 0 then return end
+  if p.renaming.value then cancel_rename(p) end
+  local moved, failed = fs.trash(paths_of(p, entries))
+  if #moved > 0 then last_change = { kind = "trash", moved = moved } end
+  if #failed > 0 then
+    local text, icon = said(failed, "move to the trash")
+    toasts.show(text, { icon = icon })
+  elseif #moved > 0 then
+    toasts.show("Moved " .. what_text(#moved, moved[1].from) .. " to the trash",
+                { icon = "delete", action = "Undo", on_action = function() undo() end })
+  end
+end
+
+local function restore_entries(p, entries)
+  if #entries == 0 then return end
+  local restored, failed = fs.restore(paths_of(p, entries))
+  if #failed > 0 then
+    local text, icon = said(failed, "restore")
+    toasts.show(text, { icon = icon })
+  elseif #restored > 0 then
+    last_change = nil
+    toasts.show("Put " .. what_text(#restored, restored[1].to) .. " back in " .. tilde(fs.parent(restored[1].to)),
+                { icon = "restore_from_trash" })
+  end
+end
+
+-- A question before what can't be undone: { icon, title, text, action, on_confirm }.
+local confirm = state(nil)
+
+local function start_job(kind, paths, folder)
+  local id, why
+  if kind == "copy" then id, why = fs.copy(paths, folder)
+  elseif kind == "move" then id, why = fs.move(paths, folder)
+  else id, why = fs.delete(paths) end
+  if not id then
+    toasts.show(tostring(why), { icon = tostring(why):find("protected", 1, true) and "lock" or "error" })
+  end
+  return id
+end
+
+local function delete_entries(p, entries)
+  if #entries == 0 then return end
+  if p.renaming.value then cancel_rename(p) end
+  local paths = paths_of(p, entries)
+  local one = #entries == 1 and entries[1]
+  confirm.value = {
+    icon = "delete_forever", action = "Delete",
+    title = "Delete " .. what_text(#entries, paths[1]) .. " for good?",
+    text = (one and one.dir) and "It and everything in it will be gone. This can't be undone." or "This can't be undone.",
+    on_confirm = function() start_job("delete", paths) end,
+  }
+end
+
+local function empty_trash()
+  local listing = fs.list(fs.trash_folder() or "/")
+  local count = listing and not listing.error and #listing.entries
+  if count == 0 then toasts.show("The trash is empty", { icon = "delete" }) return end
+  confirm.value = {
+    icon = "delete_sweep", action = "Empty trash", title = "Empty the trash?",
+    text = (count and (count == 1 and "1 item" or count .. " items") or "Everything in it") .. " will be deleted for good.",
+    on_confirm = function()
+      local id, why = fs.empty_trash()
+      if not id then toasts.show(tostring(why), { icon = "error" }) end
+    end,
+  }
+end
+
+-- Cut, Copy and Paste: what's put aside goes where it's pasted, copied or
+-- moved by a job; cut things are drawn faint until then.
+local function clip_entries(p, entries, cut)
+  if #entries == 0 then return end
+  local paths, set = paths_of(p, entries), {}
+  for _, path in ipairs(paths) do set[path] = true end
+  clip.value = { paths = paths, set = set, cut = cut }
+  toasts.show((cut and "Cut " or "Copied ") .. what_text(#paths, paths[1]) .. ": Ctrl+V " .. (cut and "moves" or "copies")
+              .. (#paths == 1 and " it" or " them") .. " where you paste", { icon = cut and "content_cut" or "content_copy" })
+end
+
+local function paste(p, folder)
+  local c = clip.value
+  if not c then toasts.show("Nothing to paste: Ctrl+C or Ctrl+X first", { icon = "content_paste" }) return end
+  if start_job(c.cut and "move" or "copy", c.paths, folder or p.path.value) and c.cut then clip.value = nil end
+end
+
+-- To the other pane of a split.
+local function other_pane(p)
+  local t = tab()
+  if #t.panes ~= 2 then return nil end
+  return t.panes[1] == p and t.panes[2] or t.panes[1]
+end
+
+-- Jobs finished: what they did, said; undo for a copy or a move; what came
+-- chosen where it came. The card turns to "done" for a moment.
+local done_card = state(nil)
+local past = { copy = "Copied", move = "Moved", delete = "Deleted" }
+
+local function job_finished(job)
+  local made = job.made
+  if job.failed > 0 then
+    toasts.show("Couldn't " .. job.kind .. " “" .. job.failed_name .. "”"
+                .. (job.failed > 1 and (" and " .. (job.failed - 1) .. " more") or "") .. ": " .. job.why,
+                { icon = "error" })
+  elseif job.cancelled then
+    toasts.show("Cancelled; what was done stays", { icon = "block" })
+  elseif #made > 0 then
+    local what = what_text(#made, made[1].to)
+    if job.kind == "delete" then
+      toasts.show("Deleted " .. what .. " for good", { icon = "delete_forever" })
+    else
+      toasts.show(past[job.kind] .. " " .. what .. " to “" .. base(job.destination) .. "”",
+                  { icon = job.kind == "copy" and "file_copy" or "drive_file_move", action = "Undo",
+                    on_action = function() undo() end })
+    end
+  elseif job.merged > 0 then
+    toasts.show(job.merged == 1 and "Merged into the folder that was there" or "Merged into the folders that were there",
+                { icon = "merge" })
+  elseif job.skipped > 0 then
+    toasts.show("Nothing to do: all skipped", { icon = "block" })
+  end
+  if job.kind == "delete" or job.merged > 0 then
+    last_change = nil
+  elseif #made > 0 and not job.cancelled then
+    last_change = { kind = job.kind, made = made }
+  end
+  if job.kind ~= "delete" and job.destination and #made > 0 then
+    for _, t in ipairs(tabs.value) do
+      for _, p in ipairs(t.panes) do
+        if p.path.value == job.destination then
+          local set = {}
+          for _, m in ipairs(made) do set[base(m.to)] = true end
+          choose(p, set, base(made[1].to))
+        end
+      end
+    end
+  end
+  if job.failed == 0 and not job.cancelled and #made > 0 then
+    local card = { kind = job.kind, text = past[job.kind] .. " " .. what_text(#made, made[1].to),
+                   destination = job.destination }
+    done_card.value = card
+    callia.after(3, function() if done_card.value == card then done_card.value = nil end end)
+  end
+end
+
+callia.on_change(function() return fs.finished() end, function()
+  for _, job in ipairs(fs.take_finished()) do job_finished(job) end
+end)
+
+-- Ctrl+Z: the last change taken back. A rename back, a new one gone (when
+-- still empty), the trash put back, copies to the trash, moves back where
+-- they were (a job when it's across drives).
+undo = function()
+  local c = last_change
+  if not c then toasts.show("Nothing to undo", { icon = "undo" }) return end
+  last_change = nil
+  local p = pane()
+  local why, back, said_done
+  if c.kind == "rename" then
+    local ok, reason = fs.rename(c.to, c.from)
+    why = not ok and reason
+    back, said_done = c.from, "Renamed back to “" .. base(c.from) .. "”"
+  elseif c.kind == "make" then
+    local ok, reason, code = fs.unmake(c.path)
+    if code == "not_empty" then
+      toasts.show("“" .. base(c.path) .. "” has something in it now, so it stays", { icon = "undo" })
+      return
+    end
+    why = not ok and reason
+    said_done = "“" .. base(c.path) .. "” is gone again"
+  elseif c.kind == "trash" then
+    local list = {}
+    for i, m in ipairs(c.moved) do list[i] = m.to end
+    local _, failed = fs.restore(list)
+    why = failed[1] and failed[1].why
+    back, said_done = c.moved[1].from, "Put back from the trash"
+  elseif c.kind == "copy" then
+    local list = {}
+    for i, m in ipairs(c.made) do list[i] = m.to end
+    local _, failed = fs.trash(list)
+    why = failed[1] and failed[1].why
+    said_done = #list == 1 and "The copy went to the trash" or "The copies went to the trash"
+  elseif c.kind == "move" then
+    local again, again_to = {}, nil
+    for _, m in ipairs(c.made) do
+      local ok, reason, code = fs.rename(m.to, m.from)
+      if not ok and code == "drive" and base(m.to) == base(m.from)
+         and (not again_to or again_to == fs.parent(m.from)) then
+        again_to = fs.parent(m.from)
+        again[#again + 1] = m.to
+      elseif not ok then
+        why = why or reason
+      end
+    end
+    if #again > 0 then start_job("move", again, again_to) end
+    back, said_done = c.made[1].from, "Moved back"
+  end
+  if why then toasts.show("Couldn't undo all of it: " .. tostring(why), { icon = "error" })
+  else toasts.show(said_done, { icon = "undo" }) end
+  if back and fs.parent(back) == p.path.value then choose_one(p, base(back)) end
+end
+
+-- What the right-click menu offers first: what suits them all.
 local function suited(entries)
   local kinds = {}
   for _, e in ipairs(entries) do kinds[e.dir and "folder" or e.info.kind] = true end
@@ -1065,6 +1384,10 @@ local function menu_items(m)
       add "-"
       add { "Remove from sidebar", icon = "bookmark_remove", on_click = function() set_bookmark(path, false) end }
     end
+    if path == fs.trash_folder() then
+      add "-"
+      add { "Empty trash", icon = "delete_sweep", danger = true, on_click = empty_trash }
+    end
     return items
   end
   if m.what == "entries" and #entries > 0 then
@@ -1077,7 +1400,35 @@ local function menu_items(m)
       add { "Open with", icon = "apps", trailing = "›", on_click = to_page(m, "apps") }
       if one.exec then add { "Run", icon = "terminal", on_click = function() run(one_path) end } end
     end
+    local writable = fs.writable(here)
+    local other_side = other_pane(p)
     add "-"
+    if in_trash(p) then
+      add { "Restore", icon = "restore_from_trash", on_click = function() restore_entries(p, entries) end }
+      add { "Delete for good", icon = "delete_forever", trailing = "Delete", danger = true,
+            on_click = function() delete_entries(p, entries) end }
+      add "-"
+    else
+      add { "Cut", icon = "content_cut", trailing = "Ctrl+X", disabled = not writable,
+            on_click = function() clip_entries(p, entries, true) end }
+      add { "Copy", icon = "file_copy", trailing = "Ctrl+C", on_click = function() clip_entries(p, entries, false) end }
+      if one and one.dir and clip.value then
+        add { "Paste into it", icon = "content_paste", on_click = function() paste(p, one_path) end }
+      end
+      if other_side then
+        add { "Copy to the other pane", icon = "move_group",
+              on_click = function() start_job("copy", paths_of(p, entries), other_side.path.value) end }
+        add { "Move to the other pane", icon = "drive_file_move", disabled = not writable,
+              on_click = function() start_job("move", paths_of(p, entries), other_side.path.value) end }
+      end
+      add { "Rename", icon = "edit", trailing = "F2", disabled = not writable or not one,
+            on_click = function() start_rename(p, one.name) end }
+      add { "Move to the trash", icon = "delete", trailing = "Delete", disabled = not writable,
+            on_click = function() trash_entries(p, entries) end }
+      add { "Delete for good", icon = "delete_forever", trailing = "Shift+Delete", danger = true, disabled = not writable,
+            on_click = function() delete_entries(p, entries) end }
+      add "-"
+    end
     add { #entries > 1 and "Copy paths" or "Copy path", icon = "content_copy",
           on_click = function()
             copy_text(table.concat(paths_of(p, entries), "\n"), #entries > 1 and "The paths" or "The path")
@@ -1093,8 +1444,17 @@ local function menu_items(m)
     return items
   end
   local marked = places.bookmarked(here)
-  add { "New folder", icon = "create_new_folder", trailing = "Ctrl+Shift+N", on_click = function() make(p, "folder") end }
-  add { "New file", icon = "note_add", on_click = function() make(p, "file") end }
+  local writable = fs.writable(here)
+  if in_trash(p) then
+    add { "Empty trash", icon = "delete_sweep", danger = true, on_click = empty_trash }
+  else
+    add { "New folder", icon = "create_new_folder", trailing = "Ctrl+Shift+N", disabled = not writable,
+          on_click = function() make(p, "folder") end }
+    add { "New file", icon = "note_add", disabled = not writable, on_click = function() make(p, "file") end }
+    add { "Paste", icon = "content_paste", trailing = "Ctrl+V", disabled = not clip.value or not writable,
+          on_click = function() paste(p) end }
+  end
+  add { "Undo", icon = "undo", trailing = "Ctrl+Z", disabled = not last_change, on_click = function() undo() end }
   add "-"
   add { "Show hidden files", icon = hidden.value and "check_box" or "check_box_outline_blank", trailing = "Ctrl+H",
         on_click = function() hidden.value = not hidden.value end }
@@ -1171,6 +1531,249 @@ local function other_sheet()
   }
 end
 
+-- A question before what can't be undone, in the middle of the window.
+local function confirm_dialog()
+  local c = confirm.value
+  if not c then return nil end
+  local function close() confirm.value = nil end
+  return Box { id = "confirm", self = "stretch", grow = 1,
+    ui.scrim { on_click = close },
+    Column { self = "stretch", justify = "center", align = "center",
+      Column(ui.motion("modal", {}, {
+        id = "confirm:card", width = 400, radius = style.round(28), background = style.container_high,
+        shadow = style.shadow_high, padding = { 24, 24, 20, 24 }, gap = 16, align = "stretch",
+        on_click = function() end,
+        Box { self = "center", width = 48, height = 48, shape = "cookie9", background = style.danger_container or
+              callia.alpha(style.danger, 0.16), align = "center",
+          Icon { c.icon, size = 24, color = style.on_danger_container or style.danger } },
+        Text { c.title, wrap = true, width = 352, size = 22, font = style.font, color = style.on_surface },
+        Text { c.text, wrap = true, width = 352, size = 14, font = style.font, color = style.on_variant },
+        Row { gap = 8, justify = "end", self = "stretch", padding = { 8, 0, 0, 0 },
+          ui.button { "Cancel", kind = "text", id = "confirm:no", on_click = close },
+          ui.button { c.action, kind = "danger", id = "confirm:yes",
+                      on_click = function() close() c.on_confirm() end } },
+      })),
+    },
+  }
+end
+
+-- A name that's taken: the job waits while this asks, both side by side.
+local conflict_all = state(false)
+
+local function conflict_side(label, path, newer)
+  local s = fs.stat(path)
+  local info = fileart.info { name = base(path), dir = s and s.dir }
+  local picture
+  if s and not s.dir and info.kind == "image" and thumbnails_on then
+    local thumb = fs.thumbnail(path, 256, s.mtime)
+    if thumb then picture = Image { thumb, fit = "cover", width = 96, height = 96, radius = style.round(18) } end
+  end
+  local size = s and (s.dir and (fs.size(path) and bytes_text(fs.size(path).bytes) or "Counting…") or bytes_text(s.size))
+  return Column { grow = 1, width = 0, gap = 6, padding = 14, radius = style.round(22), align = "center",
+                  background = newer and style.secondary_container or style.container,
+    Row { self = "stretch", align = "center",
+      Text { label, grow = 1, size = 12, weight = 600, font = style.font,
+             color = newer and style.on_secondary_container or style.on_variant },
+      newer and Row { height = 22, padding = { 0, 8 }, radius = 11, align = "center", background = style.primary,
+                      Text { "Newer", size = 11, weight = 700, font = style.font, color = style.on_primary } } or nil },
+    Box { height = 104, align = "center", picture or fileart.icon { info = info, size = 88 } },
+    Text { base(path), max_lines = 2, wrap = true, width = 170, size = 13, weight = 600, font = style.font,
+           color = newer and style.on_secondary_container or style.on_surface },
+    Text { size or "", size = 12, font = style.font, color = style.on_variant },
+    Text { s and full_date(s.mtime) or "", size = 12, font = style.font, color = style.on_variant },
+  }
+end
+
+local function conflict_sheet()
+  local job
+  for _, j in ipairs(fs.jobs()) do if j.asking then job = j break end end
+  if not job then return nil end
+  local a = job.asking
+  local function answer(what)
+    fs.answer(job.id, what, conflict_all.value)
+    conflict_all.value = false
+  end
+  local s, t = fs.stat(a.source), fs.stat(a.target)
+  local source_newer = s and t and s.mtime > t.mtime
+  local target_newer = s and t and t.mtime > s.mtime
+  return ui.sheet { id = "conflict", title = a.folders and "Merge the folders?" or "Replace it?", width = 460,
+                    on_close = function() answer("cancel") end,
+    Text { (a.folders and "A folder" or "Something") .. " called “" .. base(a.target) .. "” is already in "
+           .. tilde(fs.parent(a.target)) .. "." .. (a.folders and " Merging puts what's in both together, asking again for each name in both." or ""),
+           wrap = true, width = 404, size = 14, font = style.font, color = style.on_variant },
+    Row { gap = 10, self = "stretch", align = "stretch",
+      conflict_side(job.kind == "move" and "Being moved" or "Being copied", a.source, source_newer),
+      conflict_side("Already there", a.target, target_newer) },
+    Spacer { grow = 1 },
+    a.several and Row { gap = 4, align = "center", self = "stretch",
+      ui.checkbox { id = "conflict:all", checked = conflict_all.value,
+                    on_change = function(v) conflict_all.value = v end },
+      Text { "Do the same for the rest", grow = 1, size = 14, font = style.font, color = style.on_surface,
+             cursor = "pointer", on_click = function() conflict_all.value = not conflict_all.value end } } or nil,
+    Column { gap = 8, align = "stretch", self = "stretch",
+      ui.button { a.folders and "Merge" or "Replace", kind = "filled", size = "medium", id = "conflict:replace",
+                  icon = a.folders and "merge" or "swap_horiz", on_click = function() answer("replace") end },
+      ui.button { "Keep both", kind = "tonal", size = "medium", id = "conflict:both", icon = "file_copy",
+                  on_click = function() answer("both") end },
+      ui.button { "Skip", kind = "outlined", size = "medium", id = "conflict:skip", icon = "redo",
+                  on_click = function() answer("skip") end },
+      ui.button { "Stop the " .. job.kind, kind = "text", size = "medium", id = "conflict:cancel",
+                  on_click = function() answer("cancel") end } },
+  }
+end
+
+-- Transfers: the running job as a card at the foot of the sidebar, the
+-- others peeking out under it and listed when it's clicked; in the rail, a
+-- ring. Speed and time left from what's moved since it started (or was
+-- resumed).
+
+local job_clock = {}
+local queue_open = state(false)
+local kind_icon = { copy = "file_copy", move = "drive_file_move", delete = "delete_forever" }
+local kind_verb = { copy = "Copying", move = "Moving", delete = "Deleting" }
+
+-- Bytes, and each thing as a block's worth: many empty files take time too.
+local function job_fraction(j)
+  if not j.counted then return 0 end
+  local total = j.total_bytes + j.total_items * 4096
+  if total <= 0 then return 0 end
+  return math.min(1, (j.bytes + j.items * 4096) / total)
+end
+
+local function duration_text(seconds)
+  seconds = math.ceil(seconds)
+  if seconds < 60 then return seconds .. " s left" end
+  if seconds < 3600 then return math.ceil(seconds / 60) .. " min left" end
+  return string.format("%d h %d min left", seconds // 3600, (seconds % 3600) // 60)
+end
+
+local function job_pace(j)
+  local now = os.time()
+  local c = job_clock[j.id]
+  if not c or (c.paused and not j.paused) then c = { at = now, bytes = j.bytes } job_clock[j.id] = c end
+  c.paused = j.paused
+  if j.paused or j.total_bytes == 0 then return nil end
+  local elapsed = now - c.at
+  local moved = j.bytes - c.bytes
+  if elapsed < 2 or moved <= 0 then return nil end
+  local speed = moved / elapsed
+  return bytes_text(math.floor(speed)) .. "/s", duration_text((j.total_bytes - j.bytes) / speed)
+end
+
+local function job_line(j)
+  return kind_verb[j.kind] .. " " .. (j.count == 1 and ("“" .. j.name .. "”") or (j.count .. " items"))
+end
+
+local function job_buttons(j, ink)
+  return Row { gap = 0, align = "center",
+    not j.asking and ui.tooltip { j.paused and "Resume" or "Pause", id = "job:pause:" .. j.id,
+      ui.icon_button { j.paused and "play_arrow" or "pause", size = 34, id = "job:pausebtn:" .. j.id,
+                       on_click = function() fs.pause(j.id, not j.paused) end } } or nil,
+    ui.tooltip { "Stop", id = "job:stop:" .. j.id,
+      ui.icon_button { "close", size = 34, id = "job:stopbtn:" .. j.id, on_click = function() fs.cancel(j.id) end } },
+  }
+end
+
+local function job_card(j, width, waiting)
+  local fraction = job_fraction(j)
+  local speed, left = job_pace(j)
+  local status = j.asking and "Waiting for you" or j.paused and "Paused" or not j.counted and "Counting…"
+                 or (speed and (speed .. " · " .. left)) or (j.current or "")
+  return Column {
+    id = "job:" .. j.id, width = width, radius = style.round(26), background = style.container_high,
+    padding = { 14, 10, 16, 16 }, gap = 8, align = "stretch", cursor = waiting > 0 and "pointer" or nil,
+    enter = { opacity = 0, translate_y = 16 }, exit = { opacity = 0, translate_y = 16 },
+    animate = { opacity = style.fade, translate_y = style.slide, background = style.soft },
+    on_click = waiting > 0 and function() queue_open.value = not queue_open.value end or nil,
+    Row { gap = 6, align = "center",
+      Box { width = 36, height = 36, shape = "cookie6", background = style.primary_container, align = "center",
+        Icon { kind_icon[j.kind], size = 18, color = style.on_primary_container } },
+      j.kind ~= "delete" and Icon { "arrow_forward", size = 14, color = style.on_variant } or nil,
+      j.kind ~= "delete" and Box { width = 36, height = 36, shape = "clover4", background = style.secondary_container,
+        align = "center", Icon { "folder", size = 18, fill = 1, color = style.on_secondary_container } } or nil,
+      Spacer { grow = 1 },
+      job_buttons(j) },
+    Column { gap = 0, align = "stretch", padding = { 0, 6, 0, 0 },
+      Text { job_line(j), max_lines = 1, width = width - 32, size = 13, weight = 600, font = style.font,
+             color = style.on_surface },
+      j.destination and Text { "to " .. base(j.destination), max_lines = 1, width = width - 32, size = 12,
+                               font = style.font, color = style.on_variant } or nil },
+    Row { gap = 2, align = "end", padding = { 0, 6, 0, 0 },
+      style.text("digits", { tostring(math.floor(fraction * 100)), size = 44, color = style.on_surface }),
+      Box { padding = { 0, 0, 8, 0 }, Text { "%", size = 18, weight = 600, font = style.font, color = style.on_variant } } },
+    ui.progress { value = fraction, width = width - 32, playing = not j.paused and not j.asking },
+    Text { status, max_lines = 1, width = width - 32, size = 12, font = style.font,
+           color = j.asking and style.primary or style.on_variant },
+  }
+end
+
+local function done_view(d, width)
+  return Row {
+    id = "job:done", width = width, radius = style.round(26), background = style.tertiary_container,
+    padding = { 14, 16 }, gap = 12, align = "center",
+    enter = { opacity = 0, scale = 0.94 }, exit = { opacity = 0, translate_y = 16 },
+    animate = { opacity = style.fade, scale = style.quick, translate_y = style.slide },
+    Box { width = 36, height = 36, shape = "cookie6", background = style.tertiary, align = "center",
+      Icon { "check", size = 20, weight = 700, color = style.on_tertiary } },
+    Column { grow = 1, gap = 0,
+      Text { d.text, max_lines = 1, width = width - 80, size = 13, weight = 600, font = style.font,
+             color = style.on_tertiary_container },
+      d.destination and Text { "to " .. base(d.destination), max_lines = 1, width = width - 80, size = 12, font = style.font,
+                               color = callia.alpha(style.on_tertiary_container, 0.8) } or nil },
+  }
+end
+
+local function queue_row(j)
+  return Row { id = "queued:" .. j.id, self = "stretch", height = 44, padding = { 0, 4, 0, 14 }, gap = 8,
+               align = "center", radius = style.round(18), background = style.container,
+    Icon { kind_icon[j.kind], size = 18, color = style.on_variant },
+    Text { job_line(j), grow = 1, max_lines = 1, size = 12, font = style.font, color = style.on_surface },
+    job_buttons(j) }
+end
+
+local function transfers(narrow, width)
+  local jobs = fs.jobs()
+  local d = done_card.value
+  if #jobs == 0 then
+    if not d then return nil end
+    if narrow then
+      return Box { width = 56, height = 56, self = "center", shape = "cookie9", background = style.tertiary_container,
+                   align = "center", Icon { "check", size = 24, color = style.on_tertiary_container } }
+    end
+    return done_view(d, width)
+  end
+  local j = jobs[1]
+  if narrow then
+    local fraction = job_fraction(j)
+    return ui.tooltip { job_line(j), place = "right", id = "job:ring",
+      Stack { width = 60, height = 60, self = "center", align = "center", cursor = "pointer",
+              on_click = function() sidebar_w.value = 240 store.set("sidebar", 240) end,
+        ui.progress { ring = true, size = 60, value = fraction, playing = not j.paused },
+        style.text("digits", { tostring(math.floor(fraction * 100)), size = 18, color = style.on_surface }) } }
+  end
+  local waiting = #jobs - 1
+  local column = { gap = 0, align = "center", self = "stretch" }
+  column[#column + 1] = job_card(j, width, waiting)
+  -- The ones behind it peek out under it.
+  for k = 1, math.min(2, waiting) do
+    column[#column + 1] = Box { width = width - 20 * k, height = 7, radius = { 0, 0, style.round(10), style.round(10) },
+                                background = k == 1 and style.container or style.container_low,
+                                border = k == 2 and 1 or 0, border_color = style.container }
+  end
+  if waiting > 0 then
+    column[#column + 1] = Row { padding = { 6, 0, 0, 0 }, gap = 4, align = "center", cursor = "pointer",
+                                on_click = function() queue_open.value = not queue_open.value end,
+      Text { waiting .. " more waiting", size = 12, weight = 600, font = style.font, color = style.primary },
+      Icon { queue_open.value and "expand_less" or "expand_more", size = 16, color = style.primary } }
+    if queue_open.value then
+      local list = { gap = 4, align = "stretch", self = "stretch", padding = { 6, 0, 0, 0 } }
+      for k = 2, #jobs do list[#list + 1] = queue_row(jobs[k]) end
+      column[#column + 1] = Column(list)
+    end
+  end
+  return Column(column)
+end
+
 -- The sidebar
 
 local function place_row(item, narrow, here)
@@ -1241,6 +1844,7 @@ local function sidebar()
         Text { user, size = 15, weight = 650, max_lines = 1, font = style.font, color = style.on_surface },
         Text { host, size = 11, max_lines = 1, font = style.font, color = style.on_variant } } },
     Scroll { grow = 1, height = 0, fade = style.edge_fade, Column(column) },
+    transfers(narrow, sidebar_w.value - 16),
   }
 end
 
@@ -1555,6 +2159,20 @@ local shortcuts = ui.keys {
   ["ctrl+minus"] = function() zoom(pane(), -1) end, ["ctrl+KP_Subtract"] = function() zoom(pane(), -1) end,
   ["ctrl+0"] = function() zoom(pane(), 0) end,
   ["ctrl+shift+n"] = function() make(pane(), "folder") end,
+  F2 = function()
+    local p = pane()
+    local entries = chosen_entries(p)
+    if #entries == 1 and not in_trash(p) then start_rename(p, entries[1].name) end
+  end,
+  Delete = function()
+    local p = pane()
+    if in_trash(p) then delete_entries(p, chosen_entries(p)) else trash_entries(p, chosen_entries(p)) end
+  end,
+  ["shift+Delete"] = function() local p = pane() delete_entries(p, chosen_entries(p)) end,
+  ["ctrl+x"] = function() local p = pane() if not in_trash(p) then clip_entries(p, chosen_entries(p), true) end end,
+  ["ctrl+c"] = function() local p = pane() clip_entries(p, chosen_entries(p), false) end,
+  ["ctrl+v"] = function() local p = pane() if not in_trash(p) then paste(p) end end,
+  ["ctrl+z"] = function() undo() end,
   F3 = toggle_split,
   F5 = refresh, ["ctrl+r"] = refresh,
   F9 = function() show_sidebar.value = not show_sidebar.value store.set("show_sidebar", show_sidebar.value) end,
@@ -1579,6 +2197,7 @@ local shortcuts = ui.keys {
   Escape = function()
     local p = pane()
     if other.value then other.value = nil
+    elseif clip.value and clip.value.cut then clip.value = nil
     elseif p.editing.value then p.editing.value = nil
     elseif p.search.value then p.search.value = nil
     elseif p.kind.value then p.kind.value = nil
@@ -1588,6 +2207,13 @@ local shortcuts = ui.keys {
 }
 
 local function on_key(key, mods, text)
+  -- A question asked: Enter says yes, Escape no, nothing else goes past it.
+  local c = confirm.value
+  if c then
+    if key == "Return" or key == "KP_Enter" then confirm.value = nil c.on_confirm()
+    elseif key == "Escape" then confirm.value = nil end
+    return true
+  end
   -- Alt+1 … 8, that tab; Alt+9, the last.
   local n = mods.alt and not mods.ctrl and not mods.shift and tonumber(key)
   if n and n >= 1 then
@@ -1637,6 +2263,8 @@ return Window {
       },
     },
     other_sheet,
+    conflict_sheet,
+    confirm_dialog,
     context_menu,
     toasts.view(),
   },
