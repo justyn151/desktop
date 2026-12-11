@@ -423,7 +423,7 @@ local function activate(p)
 end
 
 local open_menu -- The right-click menu, below.
-local band_drag, band_view, click_empty, selection_bar -- The view's, below.
+local band_drag, band_view, click_empty -- The view's, below.
 
 local function click_entry(p, entry, button)
   if button == "middle" and entry.dir then open_tab(join(p.path.value, entry.name)) return end
@@ -675,23 +675,6 @@ local function make(p, kind)
   choose_one(p, name)
 end
 
-local new_open = state(nil) -- The pane whose New menu is open.
-local function new_button(p)
-  -- The menu's open state, as ui.menu reads and closes it: this pane's.
-  local open = setmetatable({}, {
-    __index = function(_, k) if k == "value" then return new_open.value == p.id end end,
-    __newindex = function(_, k, v) if k == "value" then new_open.value = v and p.id or nil end end,
-  })
-  return Box { self = "stretch", align = "end", justify = "end", padding = { 0, 16, 16, 0 },
-    Box {
-      ui.fab { "add", label = "New", id = "new:" .. p.id, on_click = function() new_open.value = p.id end },
-      ui.menu { open = open, place = "above", width = 200, id = "newmenu:" .. p.id,
-        { "New folder", icon = "create_new_folder", on_click = function() make(p, "folder") end },
-        { "New file", icon = "note_add", on_click = function() make(p, "file") end } },
-    },
-  }
-end
-
 -- The rubber band: a drag from empty space chooses what it covers (with
 -- Ctrl, added to what was chosen). In the Scroll's content, so the list
 -- may scroll under it.
@@ -831,12 +814,6 @@ local function pane_view(t, i, p)
                on_drag = band_drag(p), on_click = function(button) click_empty(p, button) end,
         folder_view(p) },
       band_view(p),
-      function()
-        -- A narrow pane: the selection bar takes the bottom alone.
-        if next(p.chosen.value) and pane_width() < 800 then return nil end
-        return new_button(p)
-      end,
-      selection_bar(p),
     },
   }
 end
@@ -1147,49 +1124,6 @@ local function context_menu()
   local spec = { open = menu_open, place = "pointer", width = 260, id = "context" }
   for _, item in ipairs(menu_items(m)) do spec[#spec + 1] = item end
   return ui.menu(spec)()
-end
-
--- The selection bar: over the bottom of the view while anything's chosen,
--- the count, what suits them first, then the usual.
-selection_bar = function(p)
-  return function()
-    local entries = chosen_entries(p)
-    if #entries == 0 then return nil end
-    local label, icon = suited(entries)
-    local one = #entries == 1 and entries[1]
-    local ink = style.on_primary_container
-    local function action(name, tip, on_click)
-      return ui.tooltip { tip, id = "selbar:" .. p.id .. ":" .. name, place = "above",
-        Box { width = 40, height = 40, radius = style.round(20), cursor = "pointer", align = "center",
-              hovered = { background = callia.alpha(ink, 0.1) }, animate = { background = style.soft },
-              on_click = on_click,
-          Icon { name, size = 20, color = ink } } }
-    end
-    return Column { self = "stretch", align = "center", justify = "end", padding = { 0, 16, 16, 16 },
-      Row {
-        id = "selbar:" .. p.id, height = 54, radius = style.round(27), background = style.primary_container,
-        shadow = style.shadow, padding = { 0, 7, 0, 22 }, gap = 4, align = "center",
-        enter = { translate_y = 90, opacity = 0 }, exit = { translate_y = 90, opacity = 0 },
-        animate = { translate_y = style.slide, opacity = style.fade },
-        Text { tostring(#entries), size = 26, weight = 750, font = style.font, color = ink },
-        Box { width = 8 },
-        Text { #entries == 1 and "item" or "items", size = 13, weight = 500, font = style.font,
-               color = callia.alpha(ink, 0.8) },
-        Box { width = 10 },
-        ui.button { label, icon = icon, kind = "filled", size = "small", id = "selbar:" .. p.id .. ":main",
-                    on_click = function() open_entries(p, entries) end },
-        Box { width = 4 },
-        (one and not one.dir) and action("apps", "Open with", function() open_menu(p, "entries", "apps") end) or nil,
-        action("content_copy", #entries > 1 and "Copy paths" or "Copy path", function()
-          copy_text(table.concat(paths_of(p, entries), "\n"), #entries > 1 and "The paths" or "The path")
-        end),
-        action("info", "Properties", function() details_open.value = true end),
-        action("more_vert", "More", function() open_menu(p, "entries") end),
-        Box { width = 1, height = 24, background = callia.alpha(ink, 0.2) },
-        action("close", "Choose nothing", function() choose_one(p, nil) end),
-      },
-    }
-  end
 end
 
 local function other_sheet()
@@ -1645,7 +1579,6 @@ local shortcuts = ui.keys {
   Escape = function()
     local p = pane()
     if other.value then other.value = nil
-    elseif new_open.value then new_open.value = nil
     elseif p.editing.value then p.editing.value = nil
     elseif p.search.value then p.search.value = nil
     elseif p.kind.value then p.kind.value = nil

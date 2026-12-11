@@ -476,8 +476,7 @@ icons. Tabs sit over the toolbar, the active one joined to it; the toolbar
 has back, forward and up, the path as crumbs (a click on its empty part, or
 Ctrl+L, types a path, the folders there suggested, Tab takes the first),
 search in the folder, list or icons, split and details. Chips filter by
-kind when a folder holds more than one; the New button makes a folder or a
-file. Split (F3) shows two folders side by side in a tab, each with its own
+kind when a folder holds more than one. Split (F3) shows two folders side by side in a tab, each with its own
 header and history, the swap button trading them; the details panel
 (Alt+Enter) shows what's chosen, or the folder: a preview, its size, where
 it is, its dates, owner and permissions, and what opens it. The folder is
@@ -485,9 +484,7 @@ watched: what's added fades in and what goes fades out, in place. A click
 chooses one, Ctrl+click adds or takes one away, Shift+click chooses from
 the last one to there, a drag from empty space draws a rubber band, Ctrl+A
 chooses all, and typing letters jumps to the first name starting with them.
-While anything's chosen, a bar over the bottom of the view counts it and
-offers what suits it (View, Play or Open), Open with, Copy path, Properties
-and the rest. A right click opens a menu for what's chosen (Open, Open
+A right click opens a menu for what's chosen (Open, Open
 with and its applications, Run for an executable, Copy path, Add to
 sidebar, Properties), for the folder (New folder and file, hidden files,
 sorting, the view, Add to sidebar) or for a place in the sidebar; Open
