@@ -27,6 +27,8 @@
 --   ui.shake(props, on)                             props entering with a shake: a refusal
 --   ui.swipe(key, width, on_dismiss, toward)        a card dragged to the edge goes: on_drag, translate_x, opacity
 --   ui.ornament { w, h, shape, color, corner, turn }  a large faint shape behind a hero tile, on its corner
+--   ui.title_bar { title, icon, height, ...widgets }  an app's own title bar, for a Window with decorations = false
+--   ui.frame { ...widgets }                          that Window's content: its background, rounded corners and edge
 --   ui.nav { icon, "Label", selected, badge, on_click, group, id }   a sidebar's entry; one indicator travels per group
 --   ui.indicator(name, radius, color)                a selection indicator that travels between a group's items
 --   ui.card { kind, on_click, padding, gap, ...children }    kind: filled, elevated, outlined
@@ -778,6 +780,73 @@ function ui.toolbar(t)
                 background = t.background or style.container }
   for i = 1, maxn(t) do if t[i] then row[#row + 1] = t[i] end end
   return Row(row)
+end
+
+-- An app's own title bar, for a Window with decorations = false: the icon and
+-- title, the widgets given, then minimize, maximize and close. Dragging it
+-- moves the window, a double click maximizes it and a right click opens the
+-- compositor's window menu.
+local bar_press, bar_at, bar_clicked = false, nil, nil
+local function window_button(id, icon, on_click, danger, size)
+  return Box {
+    id = "title-bar:" .. id, width = 32, height = 32, radius = style.round(16), cursor = "pointer",
+    background = style.clear,
+    hovered = { background = danger and style.danger or style.hover(style.window, style.on_surface) },
+    pressed = style.squeeze(16, 0.92),
+    animate = { background = style.soft, scale = style.quick, radius = style.quick },
+    on_click = function(button) if button == "left" then on_click() end end,
+    Icon { icon, size = size or 18, color = style.on_variant, hovered = danger and { color = style.on_danger } or nil },
+  }
+end
+function ui.title_bar(t)
+  local row = {
+    id = t.id or "title-bar", height = t.height or 48, self = "stretch", align = "center", gap = 4,
+    padding = { 0, 8, 0, 18 }, cursor = "default",
+    on_press = function(button)
+      if button == "right" then bar_press = false callia.window("menu") return end
+      if button ~= "left" then return end
+      if bar_clicked then
+        bar_clicked:stop()
+        bar_clicked, bar_press = nil, false
+        callia.window("maximize")
+        return
+      end
+      bar_clicked = callia.after(0.4, function() bar_clicked = nil end)
+      bar_press, bar_at = true, nil
+    end,
+    on_release = function() bar_press = false end,
+    on_hover = function(inside) if not inside then bar_press = false end end,
+    -- Only once it's dragged a little, so a double click isn't a move.
+    on_motion = function(x, y)
+      if not bar_press then return end
+      bar_at = bar_at or { x, y }
+      if math.abs(x - bar_at[1]) + math.abs(y - bar_at[2]) > 4 then
+        bar_press = false
+        callia.window("move")
+      end
+    end,
+    t.icon and Icon { t.icon, size = 20, color = style.primary } or Spacer { width = 0 },
+    ui.text(t.title, { size = 15, weight = "semibold" }),
+    Spacer {},
+  }
+  for i = 1, maxn(t) do if t[i] then row[#row + 1] = t[i] end end
+  row[#row + 1] = window_button("minimize", "remove", function() callia.window("minimize") end)
+  row[#row + 1] = window_button("maximize", screen.maximized and "close_fullscreen" or "crop_square",
+                                function() callia.window("maximize") end, false, 15)
+  row[#row + 1] = window_button("close", "close", callia.quit, true)
+  row.opacity = screen.active and 1 or 0.6
+  row.animate = { opacity = style.soft }
+  return Row(row)
+end
+
+-- What a Window with decorations = false holds: rounded, with a thin edge,
+-- and square when it's maximized or tiled.
+function ui.frame(t)
+  local whole = screen.maximized
+  local column = { id = t.id or "frame", self = "stretch", align = "stretch", clip = true, background = style.window,
+                   radius = whole and 0 or style.round(16), border = whole and 0 or 1, border_color = style.outline }
+  for i = 1, maxn(t) do if t[i] then column[#column + 1] = t[i] end end
+  return Column(column)
 end
 
 -- Material 3's text field: filled (default; a tinted box with a line along

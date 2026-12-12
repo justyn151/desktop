@@ -1,21 +1,29 @@
-/* The wallpaper skwd shows: its path followed in skwd's own state
-   (~/.cache/skwd-wall-v2/last-wallpaper.json, replaced on every change),
-   decoded on gallery.c's worker for previews, and set with `skwd-helm
-   apply`. Nothing here draws it on the desktop: skwd does. To work with
-   another wallpaper program, change state_path, read_state and apply. */
+/* The wallpaper: which one it is, followed and set. picker.conf's
+   [wallpaper] backend says who draws it:
+
+     callia  callia-picker itself: apps/wallpaper.lua, under the windows. The
+             choice is kept in ~/.local/state/callia-picker/wallpaper. Plasma
+             is given the same picture, for when callia isn't running.
+     skwd    skwd: set with `skwd-helm apply`, and followed in its state,
+             ~/.cache/skwd-wall-v2/last-wallpaper.json.
+
+   The picture is decoded on gallery.c's worker, once something reads it. */
 #define _GNU_SOURCE
 #include "callia.h"
 #include "desk.h"
 
 #include <errno.h>
+#include <limits.h>
 #include <lua.h>
 #include <lauxlib.h>
 #include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 static struct {
+    bool started, skwd; /* skwd: the backend. */
     char *path; /* Absolute; NULL for none. */
     char *state;
     DeskWatch watch;
@@ -72,28 +80,43 @@ static void decoded(const char *path, const char *image, const char *map, const 
     services_changed(WATCH_WALLPAPER);
 }
 
-/* skwd */
+/* Backends */
 
-static char *state_path(void)
+static char *in_home(const char *variable, const char *fallback, const char *rest)
 {
-    const char *cache = getenv("XDG_CACHE_HOME"), *home = getenv("HOME");
+    const char *base = getenv(variable), *home = getenv("HOME");
     char *path = NULL;
-    int length = cache && cache[0] == '/' ? asprintf(&path, "%s/skwd-wall-v2/last-wallpaper.json", cache)
-                 : home && home[0]        ? asprintf(&path, "%s/.cache/skwd-wall-v2/last-wallpaper.json", home)
-                                          : -1;
+    int length = base && base[0] == '/' ? asprintf(&path, "%s/%s", base, rest)
+                 : home && home[0]      ? asprintf(&path, "%s/%s/%s", home, fallback, rest)
+                                        : -1;
     return length < 0 ? NULL : path;
 }
 
-/* "path" of the one flat JSON object in the file, or NULL. */
-static char *read_state(void)
+static char *skwd_state(void)
+{
+    return in_home("XDG_CACHE_HOME", ".cache", "skwd-wall-v2/last-wallpaper.json");
+}
+
+static char *own_state(void)
+{
+    return in_home("XDG_STATE_HOME", ".local/state", "callia-picker/wallpaper");
+}
+
+static bool read_file(const char *path, char *text, size_t size)
+{
+    FILE *file = path ? fopen(path, "r") : NULL;
+    if (!file)
+        return false;
+    text[fread(text, 1, size - 1, file)] = 0;
+    fclose(file);
+    return true;
+}
+
+/* "path" of the one flat JSON object in skwd's state, or NULL. */
+static char *read_skwd(const char *state)
 {
     char text[16384];
-    FILE *file = w.state ? fopen(w.state, "r") : NULL;
-    if (!file)
-        return NULL;
-    text[fread(text, 1, sizeof text - 1, file)] = 0;
-    fclose(file);
-    char *at = strstr(text, "\"path\"");
+    char *at = read_file(state, text, sizeof text) ? strstr(text, "\"path\"") : NULL;
     if (!at)
         return NULL;
     at += strlen("\"path\"");
@@ -112,10 +135,74 @@ static char *read_state(void)
     return start[0] == '/' ? strdup(start) : NULL;
 }
 
+static char *read_state(void)
+{
+    if (w.skwd)
+        return read_skwd(w.state);
+    char text[PATH_MAX];
+    if (read_file(w.state, text, sizeof text))
+        return text[0] == '/' ? strdup(text) : NULL;
+    /* Never set here: what skwd had, when it was there. */
+    char *state = skwd_state(), *path = read_skwd(state);
+    free(state);
+    return path;
+}
+
+static int save(const char *path)
+{
+    if (!w.state)
+        return ENOENT;
+    char *slash = strrchr(w.state, '/');
+    *slash = 0;
+    int error = desk_mkdirs(w.state, 0700);
+    *slash = '/';
+    DeskAtomic atomic;
+    if (error || (error = desk_atomic_open(&atomic, w.state, 0600)) != 0)
+        return error;
+    fputs(path, atomic.file); /* No newline: a name may end in one. */
+    error = desk_atomic_commit(&atomic, true);
+    desk_atomic_abort(&atomic);
+    return error;
+}
+
 static int apply(const char *path)
 {
-    char *argv[] = {"skwd-helm", "apply", (char *)path, NULL};
-    return desk_spawn(argv, NULL, NULL);
+    if (w.skwd) {
+        char *argv[] = {"skwd-helm", "apply", (char *)path, NULL};
+        return desk_spawn(argv, NULL, NULL);
+    }
+    int error = save(path);
+    if (error)
+        return error;
+    /* What draws it, unless it's running: a second one ends at once. */
+    app_spawn("wallpaper");
+    const char *desktop = getenv("XDG_CURRENT_DESKTOP");
+    if (desktop && strstr(desktop, "KDE") && !video_is(path)) {
+        char *argv[] = {"plasma-apply-wallpaperimage", (char *)path, NULL};
+        desk_spawn(argv, NULL, NULL); /* Not there: nothing lost. */
+    }
+    return 0;
+}
+
+static void config_entry(void *data, const char *section, const char *key, const char *value, int line)
+{
+    if (!key || strcmp(section, "wallpaper") != 0 || strcmp(key, "backend") != 0)
+        return;
+    if (strcmp(value, "skwd") == 0 || strcmp(value, "callia") == 0)
+        *(bool *)data = strcmp(value, "skwd") == 0;
+    else
+        fprintf(stderr, "callia-picker: picker.conf:%d: backend is callia or skwd\n", line);
+}
+
+static bool config_skwd(void)
+{
+    bool skwd = false;
+    char *conf = NULL;
+    if (callia_config_directory && asprintf(&conf, "%s/picker.conf", callia_config_directory) >= 0) {
+        desk_ini_load(conf, config_entry, &skwd);
+        free(conf);
+    }
+    return skwd;
 }
 
 static void follow(void)
@@ -133,13 +220,32 @@ static void follow(void)
 
 /* The service */
 
-void wallpaper_start(void)
+static void backend_open(bool skwd)
 {
-    gallery_start(decoded);
-    w.state = state_path();
+    desk_watch_close(&w.watch);
+    free(w.state);
+    w.skwd = skwd;
+    w.state = skwd ? skwd_state() : own_state();
     if (w.state)
         desk_watch_open(&w.watch, w.state);
     follow();
+}
+
+void wallpaper_start(void)
+{
+    gallery_start(decoded);
+    w.started = true;
+    backend_open(config_skwd());
+}
+
+/* picker.conf changed. */
+void wallpaper_reload(void)
+{
+    if (!w.started)
+        return;
+    bool skwd = config_skwd();
+    if (skwd != w.skwd)
+        backend_open(skwd);
 }
 
 void wallpaper_stop(void)
@@ -180,7 +286,7 @@ static int wallpaper_set(lua_State *L)
     if (error) {
         free(path);
         lua_pushboolean(L, false);
-        lua_pushstring(L, error == ENOENT ? "no such file, or skwd-helm isn't installed" : strerror(error));
+        lua_pushstring(L, error == ENOENT ? w.skwd ? "no such file, or skwd-helm isn't installed" : "no such file" : strerror(error));
         return 2;
     }
     free(w.path);
@@ -199,6 +305,8 @@ static int wallpaper_index(lua_State *L)
         value = w.path;
     } else if (strcmp(key, "mode") == 0) {
         value = "fill";
+    } else if (strcmp(key, "backend") == 0) {
+        value = w.skwd ? "skwd" : "callia";
     } else {
         if (!w.wanted) {
             w.wanted = true;
@@ -213,7 +321,7 @@ static int wallpaper_index(lua_State *L)
         else if (strcmp(key, "video") == 0) /* Played over the image, its poster frame. */
             value = w.path && w.image && video_is(w.path) ? w.path : NULL;
         else
-            return luaL_error(L, "wallpaper has path, image, video, soft, map and mode, not %s", key);
+            return luaL_error(L, "wallpaper has path, image, video, soft, map, mode and backend, not %s", key);
     }
     lua_pushstring(L, value); /* nil for NULL. */
     return 1;

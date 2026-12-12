@@ -111,6 +111,7 @@ struct surface {
     int show_tries;         /* Frames it has been waited for. */
     int covered;            /* screen.covered: 1, 0, or -1 not known. */
     int built_w, built_h;   /* On no output and filling it: the size screen gave its last build. */
+    bool built_active, built_maximized; /* A Window's, as screen gave them. */
 };
 
 struct component {
@@ -555,7 +556,7 @@ static void config_load(void)
     callia.fonts = config.fonts;
     callia.look = config.look;
     if (callia.sections && config.sections != callia.sections)
-        gallery_reload(); /* [browser] may name other folders. */
+        gallery_reload(), wallpaper_reload(); /* [browser] may name other folders, [wallpaper] another backend. */
     callia.sections = config.sections;
     if (gallery_blur(callia.look.blur))
         services_changed(WATCH_WALLPAPER); /* The glass's backdrop, blurred again under its name. */
@@ -644,8 +645,12 @@ static bool surface_layout(struct surface *surface)
     /* Sized by the compositor since it last built, on no output of its own:
        screen changed for it. */
     if (surface_fills(surface) && (surface->window.width != surface->built_w ||
-                                   surface->window.height != surface->built_h) && surface->component->script) {
+                                   surface->window.height != surface->built_h ||
+                                   surface->window.activated != surface->built_active ||
+                                   surface->window.maximized != surface->built_maximized) &&
+        surface->component->script) {
         surface->built_w = surface->window.width, surface->built_h = surface->window.height;
+        surface->built_active = surface->window.activated, surface->built_maximized = surface->window.maximized;
         script_touch(surface->component->script, WATCH_SCREEN);
     }
     tree_layout(root, width, height, scale);
@@ -1085,8 +1090,22 @@ static bool surface_build(struct surface *surface)
            was given is the output's (the picker's wall is laid out by it). */
         area[2] = whole[0] = surface->window.width;
         area[3] = whole[1] = surface->window.height;
+        /* Or what others' bars leave of it (exclusive 0 or more): then the
+           output is the one with the least to spare around it. */
+        const Tree *tree = surface_tree(surface);
+        long spare = -1;
+        struct output *output;
+        wl_list_for_each(output, &callia.outputs, link) {
+            int ow = output->logical_width, oh = output->logical_height;
+            if (tree->layer.window || tree->layer.exclusive < 0 || ow < area[2] || oh < area[3])
+                continue;
+            long left = (long)ow * oh - (long)area[2] * area[3];
+            if (spare < 0 || left < spare)
+                spare = left, whole[0] = ow, whole[1] = oh;
+        }
     }
     surface->built_w = area[2], surface->built_h = area[3];
+    surface->built_active = surface->window.activated, surface->built_maximized = surface->window.maximized;
     BuildContext context = {
         .screen = surface->output ? surface->output->name : NULL,
         .screen_x = area[0], .screen_y = area[1],
@@ -1100,6 +1119,7 @@ static bool surface_build(struct surface *surface)
         .widgets = surface->widgets,
         .popup_widgets = surface->popup ? surface->popup->widgets : NULL,
         .covered = surface->covered,
+        .active = surface->window.activated, .maximized = surface->window.maximized,
     };
     /* What's hovered in its popup counts too: the popup's widgets are built
        here. So does the item Tab or an arrow key went to in a popup, which
@@ -1356,6 +1376,19 @@ void app_quit(void)
     callia.running = false;
 }
 
+int app_spawn(const char *name)
+{
+    char self[PATH_MAX];
+    ssize_t length = readlink("/proc/self/exe", self, sizeof self - 1);
+    if (length <= 0)
+        return errno;
+    self[length] = 0;
+    char *argv[] = {self, "app", (char *)name, "-d", (char *)callia_config_directory, NULL};
+    if (!callia_config_directory)
+        argv[3] = NULL;
+    return desk_spawn(argv, NULL, NULL);
+}
+
 static void surface_closed(void *data, DeskWindow *window)
 {
     (void)window;
@@ -1442,7 +1475,8 @@ static void surface_create(struct component *component, struct output *output)
     }
     const Tree *tree = surface_tree(surface);
     if (tree->layer.window) {
-        if (!desk_window_open(&surface->window, &callia.globals, tree->layer.app_id, &surface_listener, surface)) {
+        if (!desk_window_open(&surface->window, &callia.globals, tree->layer.app_id, !tree->layer.own_frame,
+                              &surface_listener, surface)) {
             tree_free(&surface->tree);
             anim_free(surface->anims);
             widgets_free(surface->widgets);
@@ -2071,6 +2105,10 @@ static void pointer_set_cursor(int shape)
         [CURSOR_GRAB] = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_GRAB,
         [CURSOR_NOT_ALLOWED] = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NOT_ALLOWED,
         [CURSOR_COL_RESIZE] = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_COL_RESIZE,
+        [CURSOR_EW_RESIZE] = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_EW_RESIZE,
+        [CURSOR_NS_RESIZE] = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NS_RESIZE,
+        [CURSOR_NWSE_RESIZE] = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NWSE_RESIZE,
+        [CURSOR_NESW_RESIZE] = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NESW_RESIZE,
     };
     wp_cursor_shape_device_v1_set_shape(callia.pointer.cursor, callia.pointer.serial, shapes[shape]);
     callia.pointer.shape = shape;
@@ -2083,6 +2121,74 @@ static bool has_key(const uint64_t *keys, size_t count, uint64_t key)
             return true;
     }
     return false;
+}
+
+/* A window with its own frame is resized by its edges: the
+   XDG_TOPLEVEL_RESIZE_EDGE_* under the pointer, 0 elsewhere. */
+static uint32_t frame_edge(struct surface *surface)
+{
+    enum { EDGE = 5, CORNER = 14 };
+    const DeskWindow *window = &surface->window;
+    if (!window->toplevel || window->maximized || !surface_tree(surface)->layer.own_frame)
+        return XDG_TOPLEVEL_RESIZE_EDGE_NONE;
+    double x = callia.pointer.x, y = callia.pointer.y;
+    double right = window->width - x, bottom = window->height - y;
+    if (x >= EDGE && y >= EDGE && right > EDGE && bottom > EDGE)
+        return XDG_TOPLEVEL_RESIZE_EDGE_NONE;
+    /* Near a corner, along either edge, it's the corner. The values are bits. */
+    uint32_t edge = 0;
+    if (y < CORNER)
+        edge |= XDG_TOPLEVEL_RESIZE_EDGE_TOP;
+    else if (bottom <= CORNER)
+        edge |= XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM;
+    if (x < CORNER)
+        edge |= XDG_TOPLEVEL_RESIZE_EDGE_LEFT;
+    else if (right <= CORNER)
+        edge |= XDG_TOPLEVEL_RESIZE_EDGE_RIGHT;
+    return edge;
+}
+
+static int edge_cursor(uint32_t edge)
+{
+    switch (edge) {
+    case XDG_TOPLEVEL_RESIZE_EDGE_LEFT:
+    case XDG_TOPLEVEL_RESIZE_EDGE_RIGHT: return CURSOR_EW_RESIZE;
+    case XDG_TOPLEVEL_RESIZE_EDGE_TOP:
+    case XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM: return CURSOR_NS_RESIZE;
+    case XDG_TOPLEVEL_RESIZE_EDGE_TOP_LEFT:
+    case XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM_RIGHT: return CURSOR_NWSE_RESIZE;
+    default: return CURSOR_NESW_RESIZE;
+    }
+}
+
+bool component_window(const Script *script, const char *what)
+{
+    bool move = strcmp(what, "move") == 0, menu = strcmp(what, "menu") == 0;
+    bool minimize = strcmp(what, "minimize") == 0, maximize = strcmp(what, "maximize") == 0;
+    if (!move && !menu && !minimize && !maximize)
+        return false;
+    struct component *component;
+    wl_list_for_each(component, &callia.components, link) {
+        struct surface *surface;
+        wl_list_for_each(surface, &component->surfaces, link) {
+            struct xdg_toplevel *toplevel = surface->window.toplevel;
+            if (component->script != script || !toplevel || !surface->window.configured)
+                continue;
+            if (move && callia.seat)
+                xdg_toplevel_move(toplevel, callia.seat, callia.input_serial);
+            else if (menu && callia.seat)
+                xdg_toplevel_show_window_menu(toplevel, callia.seat, callia.input_serial, (int)callia.pointer.x,
+                                              (int)callia.pointer.y);
+            else if (minimize)
+                xdg_toplevel_set_minimized(toplevel);
+            else if (maximize && surface->window.maximized)
+                xdg_toplevel_unset_maximized(toplevel);
+            else if (maximize)
+                xdg_toplevel_set_maximized(toplevel);
+            return true;
+        }
+    }
+    return true; /* Not open: nothing to do. */
 }
 
 /* Find what's under the pointer now: tell widgets it came or went, build
@@ -2103,6 +2209,9 @@ static void pointer_update(void)
     }
     if (surface->component == &callia.errors || link_under(surface, path, count))
         shape = CURSOR_POINTER; /* A click dismisses it, or opens the link. */
+    uint32_t edge = callia.pointer.held ? 0 : frame_edge(surface);
+    if (edge)
+        shape = edge_cursor(edge);
     pointer_set_cursor(shape);
 
     uint64_t keys[MAX_PATH];
@@ -2305,6 +2414,11 @@ static void pointer_button(void *data, struct wl_pointer *pointer, uint32_t seri
     if (surface->component == &callia.errors) {
         if (state == WL_POINTER_BUTTON_STATE_RELEASED)
             callia.errors_until = now_seconds(); /* Gone on the next turn of the loop. */
+        return;
+    }
+    uint32_t edge = state == WL_POINTER_BUTTON_STATE_PRESSED && button == BTN_LEFT ? frame_edge(surface) : 0;
+    if (edge) { /* The compositor has the pointer from here. */
+        xdg_toplevel_resize(surface->window.toplevel, callia.seat, serial, edge);
         return;
     }
     Script *script = surface->component->script;
@@ -3774,7 +3888,7 @@ static int snapshot(const char *path, const char *png, int width, int height, do
         script = script_open(name, source, length, &callia.theme, keep, error, sizeof error);
     free(source);
     Tree tree = {0};
-    BuildContext context = {.first = true, .covered = -1};
+    BuildContext context = {.first = true, .covered = -1, .active = true};
     if (width > 0 && height > 0)
         context.screen_width = context.output_width = width, context.screen_height = context.output_height = height;
     if (!script || !script_build(script, &tree, &context, error, sizeof error)) {
@@ -3822,14 +3936,18 @@ static void usage(FILE *stream)
     fprintf(stream,
             "Usage: callia-picker [-d DIRECTORY]\n"
             "       callia-picker app NAME [-d DIRECTORY] [ARGUMENT...]\n"
+            "       callia-picker detect [install | remove | FILE] [-d DIRECTORY]\n"
             "       callia-picker --snapshot FILE.lua OUT.png [-w WIDTH] [-H HEIGHT] [-s SCALE]\n"
             "       callia-picker --defaults [NAME [--print]] [-d DIRECTORY]\n"
             "\n"
-            "Pick a wallpaper and set it through skwd. Run again while it's open,\n"
-            "it closes.\n"
+            "Pick a wallpaper. Run again while it's open, it closes.\n"
             "\n"
             "  app NAME              run DIRECTORY/apps/NAME.lua: a Window (an app such as\n"
-            "                        settings) or a Layer (an overlay such as the picker)\n"
+            "                        settings) or a Layer (an overlay such as the picker);\n"
+            "                        wallpaper draws the wallpaper, until it's stopped\n"
+            "  detect                find what's in front and how near in each wallpaper, in\n"
+            "                        the background; install fetches what that takes\n"
+            "                        (about 155 MB), remove deletes it\n"
             "  -d, --directory DIR   where apps/, lib/ and picker.conf are\n"
             "                        (default ~/.config/callia-picker)\n"
             "      --defaults        how DIRECTORY's apps stand against the shipped ones;\n"
@@ -3843,14 +3961,20 @@ static void usage(FILE *stream)
             "  -v, --version         show the version\n");
 }
 
-/* One picker at a time: its lock, held until it exits, says whose it is.
-   With one already open, close that one and return false. */
-static bool picker_alone(void)
+/* One picker, one wallpaper and one settings window at a time: the app's lock,
+   held until it exits, says whose it is. Return whether this one is to run; a
+   picker that's open already is closed instead, and a settings window closed
+   for this one, which comes up in front. */
+static bool app_alone(const char *app)
 {
+    bool picker = strcmp(app, "picker") == 0;
+    bool settings = strcmp(app, "settings") == 0;
+    if (!picker && !settings && strcmp(app, "wallpaper") != 0)
+        return true;
     const char *runtime = getenv("XDG_RUNTIME_DIR"), *display = getenv("WAYLAND_DISPLAY");
     char path[PATH_MAX];
     if (!runtime || runtime[0] != '/' ||
-        snprintf(path, sizeof path, "%s/callia-picker-%s.lock", runtime,
+        snprintf(path, sizeof path, "%s/callia-%s-%s.lock", runtime, app,
                  display && !strchr(display, '/') ? display : "wayland-0") >= (int)sizeof path)
         return true;
     int fd = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
@@ -3860,8 +3984,14 @@ static bool picker_alone(void)
     if (fcntl(fd, F_SETLK, &lock) == 0)
         return true; /* Kept open: the lock goes with the process. */
     bool held = fcntl(fd, F_GETLK, &lock) == 0 && lock.l_type != F_UNLCK && lock.l_pid > 0;
-    if (held)
+    if (held && (picker || settings))
         kill(lock.l_pid, SIGTERM);
+    for (int i = 0; held && settings && i < 100; ++i) { /* Two seconds for it to go. */
+        usleep(20000);
+        lock = (struct flock){.l_type = F_WRLCK, .l_whence = SEEK_SET};
+        if (fcntl(fd, F_SETLK, &lock) == 0)
+            return true;
+    }
     close(fd);
     return !held;
 }
@@ -3880,6 +4010,9 @@ int main(int argc, char **argv)
         app = argv[2];
         argc -= 2, argv += 2; /* The options after NAME. */
     }
+    bool detect = argc >= 2 && strcmp(argv[1], "detect") == 0;
+    if (detect)
+        --argc, ++argv;
     static const struct option options[] = {
         {"directory", required_argument, NULL, 'd'}, {"snapshot", no_argument, NULL, 'S'},
         {"defaults", no_argument, NULL, 'D'},        {"print", no_argument, NULL, 'p'},
@@ -3943,7 +4076,12 @@ int main(int argc, char **argv)
     if (!directory)
         directory = own;
     int status = 2;
-    if (defaults || print) {
+    if (detect) {
+        callia_config_directory = directory;
+        status = argc - optind <= 1 && !defaults && !print && !snap ? detect_main(optind < argc ? argv[optind] : NULL) : 2;
+        if (status == 2)
+            usage(stderr);
+    } else if (defaults || print) {
         if (!defaults || snap || argc - optind > 1 || (print && argc - optind != 1))
             usage(stderr);
         else
@@ -3959,7 +4097,7 @@ int main(int argc, char **argv)
     } else {
         callia_app_args = argv + optind; /* callia.args. */
         callia_app_arg_count = argc - optind;
-        if (strcmp(app, "picker") == 0 && !picker_alone()) {
+        if (!app_alone(app)) {
             status = 0;
         } else {
             if (own)

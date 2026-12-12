@@ -905,6 +905,28 @@ static int callia_quit(lua_State *L)
     return 0;
 }
 
+/* callia.app(name): run another app, such as settings from the picker. */
+static int callia_app(lua_State *L)
+{
+    not_in_binding(L, "callia.app()");
+    const char *name = luaL_checkstring(L, 1);
+    luaL_argcheck(L, name[0] && name[0] != '.' && !strchr(name, '/'), 1, "expected an app's name");
+    int error = app_spawn(name);
+    if (error)
+        return luaL_error(L, "can't run %s: %s", name, strerror(error));
+    return 0;
+}
+
+/* callia.window(what): what a title bar of the app's own does to its window. */
+static int callia_window(lua_State *L)
+{
+    not_in_binding(L, "callia.window()");
+    const char *what = luaL_checkstring(L, 1);
+    if (!component_window(script_of(L), what))
+        return luaL_error(L, "callia.window takes \"move\", \"menu\", \"minimize\" or \"maximize\", not \"%s\"", what);
+    return 0;
+}
+
 static int callia_on_message(lua_State *L)
 {
     not_in_binding(L, "callia.on_message()");
@@ -1469,11 +1491,18 @@ static int screen_index(lua_State *L)
             lua_pushboolean(L, c->covered);
         return 1;
     }
+    if (strcmp(key, "active") == 0 || strcmp(key, "maximized") == 0) { /* A Window's. */
+        Script *script = script_of(L);
+        script_reads(L, WATCH_SCREEN);
+        const BuildContext *c = script->building ? script->context : NULL;
+        lua_pushboolean(L, key[0] == 'a' ? !c || c->active : c && c->maximized);
+        return 1;
+    }
     bool offset = strcmp(key, "x") == 0 || strcmp(key, "y") == 0;
     bool whole = strcmp(key, "output_width") == 0 || strcmp(key, "output_height") == 0;
     if (!offset && !whole && strcmp(key, "width") != 0 && strcmp(key, "height") != 0)
-        return luaL_error(L, "screen has .name, .x, .y, .width, .height, .output_width, .output_height and .covered, not .%s",
-                          key);
+        return luaL_error(L, "screen has .name, .x, .y, .width, .height, .output_width, .output_height, .covered, .active and "
+                          ".maximized, not .%s", key);
     Script *script = script_of(L);
     script_reads(L, WATCH_SCREEN);
     const BuildContext *c = script->building ? script->context : NULL;
@@ -1611,6 +1640,8 @@ static void open_environment(Script *script)
     set_function(L, "on_message", callia_on_message);
     set_function(L, "send", callia_send);
     set_function(L, "quit", callia_quit);
+    set_function(L, "window", callia_window);
+    set_function(L, "app", callia_app);
     set_function(L, "focus", callia_focus);
     set_function(L, "show", callia_show);
     set_function(L, "bounds", callia_bounds);
@@ -1916,7 +1947,7 @@ static const char *const arc_keys[] = {"from", "to", "thickness", "color", "trac
 static const char *const wave_keys[] = {"progress", "thickness", "color", "track", "amplitude", "wavelength", "speed", NULL};
 static const char *const layer_keys[] = {"layer", "anchor", "margin", "exclusive", "output",
                                          "namespace", "visible", "input", "keyboard", "cover", NULL};
-static const char *const window_keys[] = {"title", "app_id", "size", "min_size", "visible", NULL};
+static const char *const window_keys[] = {"title", "app_id", "size", "min_size", "decorations", "visible", NULL};
 
 static bool listed(const char *const *keys, const char *key)
 {
@@ -3184,18 +3215,16 @@ static Node *read_node(Script *script, int t, uint64_t parent_key, int index)
             node->map = tree_strdup(script->tree, lua_tostring(script->L, -1));
         lua_pop(script->L, 1);
         node->progress = number_field(script, t, "progress", 1, 0, 1);
-        /* As render.c's shader numbers them: the subject's, then the simple ones. */
-        static const char *const transition_names[] = {"ink",    "dust",    "sketch", "pencil", "cutout", "fade",
-                                                       "wipe",   "iris",    "blinds", "pixels", "shatter", "burn",
-                                                       "swirl",  "zoom",    "glitch", "tiles",  "ripple",
-                                                       "vortex", "globe",   "galaxy", "tornado", "bloom", "drift",
-                                                       "hourglass", "gather", "shards", "lift", "watercolour",
-                                                       "focus", "spotlight", "silhouette", "neon", "hologram",
-                                                       "halftone", "glass", "shadow", "peel", "origami"};
-        static const int transition_values[] = {0,  1,  2,  3,  4,  5,  6,  7,  8,  9,  10, 11, 12,
-                                                13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25,
-                                                26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37};
-        node->transition = choice_field(script, t, "transition", transition_names, transition_values, 38, 0);
+        /* As render.c's shader numbers them. */
+        static const char *const transition_names[] = {
+            "ink",     "pencil",  "cutout", "focus",  "hologram", "glass",  "fade",  "wipe",      "iris",   "blinds",
+            "shatter", "swirl",   "zoom",   "glitch", "tiles",    "ripple", "vortex", "globe",    "galaxy", "tornado",
+            "bloom",   "drift",   "hourglass", "gather", "recede", "fog",   "dolly", "sonar"};
+        static const int transition_values[] = {0,  3,  4,  28, 32, 34, 5,  6,  7,  8,  10, 12, 13, 14,
+                                                15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 38, 39, 40, 41};
+        enum { TRANSITIONS = sizeof transition_values / sizeof *transition_values };
+        _Static_assert(sizeof transition_names / sizeof *transition_names == TRANSITIONS, "a number for each name");
+        node->transition = choice_field(script, t, "transition", transition_names, transition_values, TRANSITIONS, 0);
     } else if (kind == NODE_INPUT) {
         read_input(script, t, node);
     } else if (kind == NODE_ARC) {
@@ -3396,6 +3425,7 @@ static void read_window(Script *script, int t, LayerConfig *layer)
     layer->visible = bool_field(script, t, "visible", true);
     pair_field(script, t, "size", layer->size);
     pair_field(script, t, "min_size", layer->min_size);
+    layer->own_frame = !bool_field(script, t, "decorations", true);
 }
 
 /* Running */

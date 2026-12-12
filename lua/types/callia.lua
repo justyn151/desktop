@@ -140,7 +140,7 @@ function Wave(t) end
 ---@field previous? string|fun(): string? The image a transition starts from
 ---@field map? string|fun(): string? wallpaper.map's kind of image, for the transition
 ---@field progress? number|fun(): number 0 to 1, the transition from previous
----@field transition? "ink"|"dust"|"sketch"|"pencil"|"cutout"|"fade"|"wipe"|"iris"|"blinds"|"pixels"|"shatter"|"burn"|"swirl"|"zoom"|"glitch"|"tiles"|"ripple"|"vortex"|"globe"|"galaxy"|"tornado"|"bloom"|"drift"|"hourglass"|"gather"|"shards"|"lift"|"watercolour"|"focus"|"spotlight"|"silhouette"|"neon"|"hologram"|"halftone"|"glass"|"shadow"|"peel"|"origami" How the transition from previous plays (ink needs map)
+---@field transition? "ink"|"pencil"|"cutout"|"fade"|"wipe"|"iris"|"blinds"|"shatter"|"swirl"|"zoom"|"glitch"|"tiles"|"ripple"|"vortex"|"globe"|"galaxy"|"tornado"|"bloom"|"drift"|"hourglass"|"gather"|"focus"|"hologram"|"glass"|"recede"|"fog"|"dolly"|"sonar" How the transition from previous plays (ink needs map)
 --- Arc
 ---@field from? number|fun(): number Fractions of the turn from the top, clockwise
 ---@field to? number|fun(): number
@@ -194,6 +194,7 @@ function Wave(t) end
 ---@field app_id? string What the compositor's rules match
 ---@field size? number[] { width, height } to start at
 ---@field min_size? number[]
+---@field decorations? boolean false: no title bar from the compositor; the window draws its own (ui.title_bar) and its edges resize it
 
 ---The surface: a component's root, and only the root.
 ---@param props callia.LayerProps
@@ -337,6 +338,13 @@ function callia.focus(id) end
 function callia.bounds(id) end
 ---In an app: close its window and end it.
 function callia.quit() end
+---Run another app of callia-picker's: "settings", "picker" or one of your own.
+---@param name string
+function callia.app(name) end
+---In an app with its own title bar: move the window with the pointer (from a press or a drag), open the
+---compositor's window menu, minimize, or maximize and back.
+---@param what "move"|"menu"|"minimize"|"maximize"
+function callia.window(what) end
 ---Hand words to another component's on_message, on the loop's next turn.
 ---@param name string
 ---@param word string
@@ -448,6 +456,8 @@ theme = {}
 ---@field y? integer
 ---@field output_width? integer The whole output
 ---@field output_height? integer
+---@field active boolean An app's Window is focused
+---@field maximized boolean An app's Window is maximized, fullscreen or tiled
 ---@field covered? boolean A window over this surface, for a Layer with cover; nil when not known
 screen = {}
 
@@ -867,6 +877,19 @@ function wallpaper.list() end
 ---@param soft? boolean|"tile" true: the blurred backdrop; "tile": a small one, for a wall of many
 ---@return string?
 function wallpaper.thumbnail(path, soft) end
+---It in two, for moving them apart: the image behind (what was in front filled in), the one in front
+---(clear around it), and where the front starts, down from the top (0 to 1). nil until it's made,
+---or when detection isn't installed or hasn't seen it yet (ask again later).
+---@param path string
+---@return string? back, string? front, number? top
+function wallpaper.layers(path) end
+---Detection, which finds what's in front and how near: done and total are bytes while downloading, else
+---wallpapers; size the download's bytes; subjects false when there's too little memory for them.
+---@return { state: "none"|"downloading"|"depths"|"working"|"waiting"|"ready"|"error", done: integer, total: integer, size: integer, subjects: boolean, why?: string }
+function wallpaper.detection() end
+---@param what "install"|"remove"|"start"|"stop"
+---@return boolean
+function wallpaper.detect(what) end
 function wallpaper.rescan() end
 ---One wallpaper's file: its size in bytes, when it changed, and the picture's own size from its header.
 ---@param path string

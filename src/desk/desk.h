@@ -549,14 +549,16 @@ struct DeskWindow {
     uint32_t fraction;                 /* Preferred scale × 120, 0 when unknown. */
     int buffer_scale;                  /* Preferred integer scale. */
     bool configured, dirty, activated;
+    bool maximized; /* Maximized, fullscreen or tiled: it meets the screen's edges or another window's. */
     char *title;
     const DeskWindowListener *listener;
     void *data;
 };
 
 /* Create the toplevel and commit it unmapped; the first configure maps it.
-   Return false when memory runs out. */
-bool desk_window_open(DeskWindow *window, const DeskGlobals *globals, const char *app_id,
+   decorated: the compositor draws its title bar, where it can; otherwise the
+   window draws its own. Return false when memory runs out. */
+bool desk_window_open(DeskWindow *window, const DeskGlobals *globals, const char *app_id, bool decorated,
                       const DeskWindowListener *listener, void *data);
 
 /* A popup such as a menu, placed against parent (a window or another

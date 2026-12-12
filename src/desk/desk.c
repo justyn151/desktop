@@ -2028,12 +2028,24 @@ static void toplevel_configure(void *data, struct xdg_toplevel *toplevel, int32_
     DeskWindow *window = data;
     window->pending_width = width;
     window->pending_height = height;
-    window->activated = false;
+    bool activated = false, maximized = false;
     uint32_t *state;
     wl_array_for_each(state, states) {
-        if (*state == XDG_TOPLEVEL_STATE_ACTIVATED)
-            window->activated = true;
+        switch (*state) {
+        case XDG_TOPLEVEL_STATE_ACTIVATED: activated = true; break;
+        case XDG_TOPLEVEL_STATE_MAXIMIZED:
+        case XDG_TOPLEVEL_STATE_FULLSCREEN:
+        case XDG_TOPLEVEL_STATE_TILED_LEFT:
+        case XDG_TOPLEVEL_STATE_TILED_RIGHT:
+        case XDG_TOPLEVEL_STATE_TILED_TOP:
+        case XDG_TOPLEVEL_STATE_TILED_BOTTOM: maximized = true; break;
+        default: break;
+        }
     }
+    if (activated != window->activated || maximized != window->maximized)
+        window->dirty = true; /* A title bar of its own shows both. */
+    window->activated = activated;
+    window->maximized = maximized;
 }
 
 static void toplevel_close(void *data, struct xdg_toplevel *toplevel)
@@ -2268,7 +2280,7 @@ bool desk_popup_open(DeskWindow *popup, const DeskGlobals *globals, DeskWindow *
     return true;
 }
 
-bool desk_window_open(DeskWindow *window, const DeskGlobals *globals, const char *app_id,
+bool desk_window_open(DeskWindow *window, const DeskGlobals *globals, const char *app_id, bool decorated,
                       const DeskWindowListener *listener, void *data)
 {
     if (!window_surface(window, globals, listener, data, true))
@@ -2276,11 +2288,12 @@ bool desk_window_open(DeskWindow *window, const DeskGlobals *globals, const char
     window->toplevel = xdg_surface_get_toplevel(window->xdg_surface);
     xdg_toplevel_add_listener(window->toplevel, &window_toplevel_listener, window);
     xdg_toplevel_set_app_id(window->toplevel, app_id);
-    /* No title bar of its own: the compositor's, where it draws them. */
     if (globals->decoration_manager) {
         window->decoration = zxdg_decoration_manager_v1_get_toplevel_decoration(globals->decoration_manager,
                                                                               window->toplevel);
-        zxdg_toplevel_decoration_v1_set_mode(window->decoration, ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+        zxdg_toplevel_decoration_v1_set_mode(window->decoration,
+                                             decorated ? ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE
+                                                       : ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE);
     }
     wl_surface_commit(window->surface);
     return true;

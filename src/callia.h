@@ -13,7 +13,8 @@
    render.c     EGL and GLES: shapes, shadows, text, images, transforms
    rich.c       text over lines, with markup
    gallery.c    the wallpapers found, their thumbnails and hues
-   wallpaper.c  the wallpaper shown, read from and set through skwd
+   wallpaper.c  the wallpaper shown and setting it, drawn here or by skwd
+   detect.c     what's in front in each, and how near: the models, when installed
    video.c      videos as images
    modules/     require "fs": folders and files, for apps */
 
@@ -170,7 +171,9 @@ enum {
 /* Where a Popup shows: on a side of the widget it's in (DESK_PLACE_* order), or at the pointer. */
 enum { POPUP_BELOW, POPUP_ABOVE, POPUP_RIGHT, POPUP_LEFT, POPUP_POINTER };
 
-enum cursor_shape { CURSOR_INHERIT, CURSOR_DEFAULT, CURSOR_POINTER, CURSOR_TEXT, CURSOR_GRAB, CURSOR_NOT_ALLOWED, CURSOR_COL_RESIZE };
+enum cursor_shape { CURSOR_INHERIT, CURSOR_DEFAULT, CURSOR_POINTER, CURSOR_TEXT, CURSOR_GRAB, CURSOR_NOT_ALLOWED, CURSOR_COL_RESIZE,
+                    /* A window's edges, not for components. */
+                    CURSOR_EW_RESIZE, CURSOR_NS_RESIZE, CURSOR_NWSE_RESIZE, CURSOR_NESW_RESIZE };
 
 typedef struct Node Node;
 
@@ -263,7 +266,7 @@ struct Node {
        times, the subject) while progress is below 1. */
     const char *previous, *map;
     float progress;
-    int transition;          /* Image: 0 ink (needs the map), 1 dust, 2 shards, 3 static. */
+    int transition;          /* Image: 0 ink (needs the map); the others as render.c's u_kind lists them. */
 
     /* Input: text is what's typed, from the surface's field state. */
     const char *placeholder;
@@ -331,6 +334,7 @@ typedef struct {
     bool window;
     const char *title, *app_id;
     int size[2], min_size[2]; /* Logical; 0 for the compositor's choice. */
+    bool own_frame; /* decorations = false: it draws its own title bar; its edges resize it. */
 } LayerConfig;
 
 /* What a component produced: its nodes and its layer, in one arena. */
@@ -498,6 +502,7 @@ typedef struct {
     const Widgets *popup_widgets; /* Its popup's, for a Scroll in the popup. */
     bool layer_only;         /* Only the Layer's settings are wanted: Scrolls of items build no rows. */
     int covered;             /* A Layer with cover: 1 when a window is over it, 0 not, -1 not known. */
+    bool active, maximized;  /* A Window's: focused; maximized, fullscreen or tiled. */
 } BuildContext;
 
 /* Build the tree from what the component returned, running its bindings.
@@ -608,15 +613,23 @@ bool components_post(int count, char **words);
 bool component_bounds(const Script *script, const char *id, float out[11]);
 /* An app ends after this turn of the loop, its window closed. */
 void app_quit(void);
+/* callia.app: run another of the apps, with this program and directory.
+   Return 0 or an errno. */
+int app_spawn(const char *name);
+/* callia.window: "move", "menu", "minimize" or "maximize" (and back) the
+   script's Window; false for another word. */
+bool component_window(const Script *script, const char *what);
 
-/* wallpaper.c: the wallpaper skwd shows, followed and set. */
+/* wallpaper.c: the wallpaper, followed and set; who draws it is picker.conf's. */
 void wallpaper_start(void);
+void wallpaper_reload(void); /* picker.conf changed. */
 void wallpaper_stop(void);
 void wallpaper_pollfd(struct pollfd *fd);
 void wallpaper_dispatch(short revents);
 void wallpaper_lua(struct lua_State *L);
 
 /* gallery.c: the wallpapers for the picker, and decoding on a worker. */
+int gallery_detect(const char *only); /* detect's work, in its process. */
 void gallery_start(void (*full_ready)(const char *path, const char *image, const char *map, const char *soft,
                                       const char *error));
 void gallery_stop(void);
@@ -629,6 +642,19 @@ bool gallery_blur(float amount);
 void gallery_lua(struct lua_State *L);
 void gallery_reload(void); /* picker.conf changed. */
 void gallery_trim(void); /* Drop thumbnails not drawn for a minute. */
+
+/* detect.c */
+typedef struct DetectModel DetectModel;
+bool detect_ready(void); /* Its runtime and models are installed. */
+int detect_main(const char *what);
+int detect_spawn(const char *what); /* callia-picker detect [what], apart; an errno. */
+void detect_status(const char *state, long long done, long long total, const char *why);
+bool detect_subjects_fit(void); /* The computer has the memory for them at all. */
+void detect_wait_for_memory(long long done, long long total);
+DetectModel *detect_open(bool subject);
+unsigned char *detect_run(DetectModel *model, const unsigned char *rgba, int pw, int ph, int w, int h);
+void detect_close(DetectModel *model);
+void detect_lua(struct lua_State *L);
 
 /* anim.c */
 

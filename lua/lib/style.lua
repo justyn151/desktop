@@ -112,6 +112,9 @@ else
   style.motion.default_spatial = material(380, 0.8)
   style.motion.slow_spatial = material(200, 0.8)
 end
+-- A large surface changing places with its neighbours (the picker's cards):
+-- slower, and with no bounce, which on something that large reads as a jolt.
+style.glide = theme.reduced_motion and style.motion.default_spatial or material(170, 1)
 -- The names the components use.
 style.quick = style.motion.fast_spatial    -- Presses, small moves.
 style.slide = style.motion.default_spatial -- Surfaces coming and going.

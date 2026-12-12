@@ -257,13 +257,12 @@ static const char fragment_source[] =
     "uniform vec4 u_new_uv;\n"
     "uniform vec4 u_old_uv;\n"
     "uniform float u_progress;\n"
-    /* Which transition: 0 ink, 1 dust, 2 sketch, 3 pencil, 4 cutout (from
-       the subject), 5 to 16 the simple ones (fade to ripple), 17 to 25
-       sand (vortex, globe, galaxy, tornado, bloom, drift, hourglass,
-       gather, shards), 26 to 35 the subject's again (lift, watercolour,
-       focus, spotlight, silhouette, neon, hologram, halftone, glass,
-       shadow), 36 peel, 37 origami; negative when there's no map (its
-       subject isn't known). */
+    /* Which transition: 0 ink, 3 pencil, 4 cutout (from the subject), 5 to
+       16 the simple ones (fade to ripple), 17 to 24 sand (vortex, globe,
+       galaxy, tornado, bloom, drift, hourglass, gather), the subject's
+       again: 28 focus, 32 hologram, 34 glass; by depth: 38 recede, 39 fog,
+       40 dolly, 41 sonar; negative when there's no map (its subject isn't
+       known). The numbers between were others, since removed. */
     "uniform float u_kind;\n"
     "float rounded(vec2 at, vec4 rect, vec4 radius) {\n"
     "    vec2 hs = rect.zw * 0.5;\n"
@@ -462,63 +461,9 @@ static const char fragment_transition1[] =
     "              tnew(q - vec2(o.x, -o.y)).rgb) * 0.25;\n"
     "    float l = luma(c), lq = (floor(l * 4.0) + 0.5) / 4.0;\n"
     "    return clamp(c * (lq / max(l, 0.02)), 0.0, 1.0);\n"
-    "}\n"
-/* Dust: the new one's subject flashes white over the old, which goes dark;
-   grains gather from the subject outward, white, then its colours, and
-   settle into the picture. */
-    "vec3 t_dust(vec2 f, vec2 size, float P, float mapped) {\n"
-    "    vec3 od = told(f).rgb, nw = tnew(f).rgb;\n"
-    "    float s = tsubj(f, mapped, size);\n"
-    "    float g = mapped > 0.5 ? tmap(f).g : clamp(length(f - 0.5) * 1.3, 0.0, 1.0);\n"
-    "    float flash = s * smoothstep(0.0, 0.07, P) * (1.0 - smoothstep(0.14, 0.3, P));\n"
-    "    vec3 col = od * (1.0 - 0.93 * smoothstep(0.04, 0.3, P));\n"
-    "    col = mix(col, vec3(0.96), flash * 0.9);\n"
-    "    float lt = clamp((P - 0.16 - g * 0.5) / 0.4, 0.0, 1.0);\n"
-    "    vec2 flow = (vec2(vnoise(f * 3.0 + 7.0), vnoise(f * 3.0 + 3.0)) - 0.5) * 2.0 + vec2(0.7, -0.3);\n"
-    "    float far = (1.0 - lt) * (1.0 - lt);\n"
-    "    vec2 sn = f + flow * far * 0.14;\n"
-    "    float h = hash12(floor(sn * size / 2.0));\n"
-    "    float on = step(h, lt * lt * 1.1) * step(0.001, lt);\n"
-    "    vec3 grain = mix(vec3(0.85), tnew(sn).rgb * 1.2, smoothstep(0.12, 0.5, lt));\n"
-    "    col = mix(col, grain, on);\n"
-    "    return mix(col, nw, smoothstep(0.72, 1.0, lt));\n"
     "}\n";
 
 static const char fragment_transition2[] =
-/* Sketch: the subject's outline drawn in strokes over the old one; it
-   fills black with its lineart in white, then is painted in patches, flat
-   tones first; last the old one folds away into the distance behind it
-   and the new background comes up. */
-    "vec3 t_sketch(vec2 f, vec2 size, float P, float mapped) {\n"
-    "    vec3 nw = tnew(f).rgb;\n"
-    "    float s = tsubj(f, mapped, size);\n"
-    "    float n = vnoise(f * 5.0);\n"
-    "    float ol = toutline(f, size, mapped, 2.0);\n"
-    "    float drawn = step(n, smoothstep(0.0, 0.2, P) * 1.15);\n"
-    "    float inked = smoothstep(0.12, 0.26, P - n * 0.06);\n"
-    "    float pn = vnoise(f * 9.0) * 0.6 + vnoise(f * 23.0) * 0.4;\n"
-    "    float coat = smoothstep(0.0, 0.07, P - 0.3 - pn * 0.16);\n"
-    "    float paint = smoothstep(0.0, 0.07, P - 0.44 - pn * 0.16);\n"
-    "    float e = smoothstep(0.58, 1.0, P);\n"
-    "    e = e * e;\n"
-    "    vec2 aspect = vec2(size.x / max(size.y, 1.0), 1.0);\n"
-    "    vec2 c = (f - 0.5) * aspect;\n"
-    "    float a = 0.18 * e, ca = cos(a), sa = sin(a);\n"
-    "    c = vec2(ca * c.x + sa * c.y, -sa * c.x + ca * c.y);\n"
-    "    float sc = 1.0 - 0.9 * e, tilt = 0.9 * e;\n"
-    "    float den = sc + tilt * c.y;\n"
-    "    float sy = c.y / max(den, 1e-3);\n"
-    "    float sx = c.x * (1.0 - tilt * sy) / sc;\n"
-    "    vec2 sheet = vec2(sx, sy) / aspect + 0.5;\n"
-    "    float inside = step(0.0, sheet.x) * step(sheet.x, 1.0) * step(0.0, sheet.y) * step(sheet.y, 1.0) * step(1e-3, den);\n"
-    "    float up = smoothstep(0.0, 0.05, P - 0.6 - pn * 0.14);\n"
-    "    vec3 col = mix(nw * mix(0.2, 1.0, up), told(sheet).rgb * (1.0 - 0.35 * e), inside);\n"
-    "    vec3 sub = mix(vec3(0.02), vec3(0.95), tlines(f, size, mapped));\n"
-    "    sub = mix(sub, tcoat(f, size), coat);\n"
-    "    sub = mix(sub, nw, paint);\n"
-    "    col = mix(col, sub, s * inked);\n"
-    "    return mix(col, vec3(1.0), ol * drawn * (1.0 - paint));\n"
-    "}\n"
 /* Pencil: the subject's construction lines in blue over the old one; then
    a slanted sheet sweeps across from the right, pencil lines on paper at
    its front, flat paint behind, then the picture. */
@@ -585,15 +530,6 @@ static const char fragment_simple1[] =
     "    vec2 q = vec2((i + 0.5 + c) / n, f.y);\n"
     "    vec3 col = mix(told(q).rgb, tnew(q).rgb, step(0.5, t)) * (0.5 + 0.5 * w);\n"
     "    return mix(vec3(0.02), col, step(abs(c), 0.5));\n"
-    "}\n"
-/* Pixels: the old one breaks into ever larger squares, and the new one
-   comes back out of them. */
-    "vec3 s_pixels(vec2 f, vec2 size, float P) {\n"
-    "    float k = 1.0 - abs(2.0 * P - 1.0);\n"
-    "    float cell = exp2(floor(k * 6.5)) * max(size.y / 1080.0, 0.5);\n"
-    "    vec2 g = cell / size;\n"
-    "    vec2 q = mix(f, (floor(f / g) + 0.5) * g, step(1.5, cell));\n"
-    "    return mix(told(q).rgb, tnew(q).rgb, smoothstep(0.42, 0.58, P));\n"
     "}\n";
 
 static const char fragment_simple2[] =
@@ -609,15 +545,6 @@ static const char fragment_simple2[] =
     "    vec3 col = mix(tnew(f).rgb, told(f).rgb * (1.0 - 0.35 * t), keep);\n"
     "    float edge = (1.0 - smoothstep(0.0, 0.025, abs(v.z - inset))) * step(0.001, t) * (1.0 - t);\n"
     "    return mix(col, vec3(1.0), edge * 0.6);\n"
-    "}\n"
-/* Burn: the old one burns away in noisy patches with a glowing edge. */
-    "vec3 s_burn(vec2 f, vec2 size, float P) {\n"
-    "    vec2 a = taspect(size);\n"
-    "    float n = vnoise(f * a * 4.0) * 0.6 + vnoise(f * a * 11.0) * 0.3 + vnoise(f * a * 31.0) * 0.1;\n"
-    "    float d = mix(-0.08, 1.08, P) - n;\n"
-    "    float glow = exp(-abs(d) * 60.0) * step(0.001, P) * (1.0 - step(0.999, P));\n"
-    "    vec3 col = mix(told(f).rgb, tnew(f).rgb, smoothstep(-0.004, 0.004, d));\n"
-    "    return col + vec3(1.0, 0.55, 0.2) * glow * 0.9;\n"
     "}\n"
 /* Swirl: the old one twists away around the middle, and the new one
    untwists into place. */
@@ -683,9 +610,7 @@ static const char fragment_simple3[] =
     "    if (kind < 6.5) return s_wipe(f, size, P);\n"
     "    if (kind < 7.5) return s_iris(f, size, P);\n"
     "    if (kind < 8.5) return s_blinds(f, P);\n"
-    "    if (kind < 9.5) return s_pixels(f, size, P);\n"
     "    if (kind < 10.5) return s_shatter(f, size, P);\n"
-    "    if (kind < 11.5) return s_burn(f, size, P);\n"
     "    if (kind < 12.5) return s_swirl(f, size, P);\n"
     "    if (kind < 13.5) return s_zoom(f, P);\n"
     "    if (kind < 14.5) return s_glitch(f, P);\n"
@@ -693,7 +618,6 @@ static const char fragment_simple3[] =
     "    return s_ripple(f, size, P);\n"
     "}\n";
 
-/* The subject's second set and the paper ones (peel, origami). */
 static const char fragment_subject_a1[] =
 /* The subject's second set. u_focus: the subject's middle (x, y) and size
    (radius, in heights) where the map has one, else the middle; u_mapg:
@@ -702,7 +626,6 @@ static const char fragment_subject_a1[] =
     "uniform float u_mapg;\n"
     "vec4 tnewb(vec2 q, float b) { return texture2D(u_texture, mix(u_new_uv.xy, u_new_uv.zw, q), b); }\n"
     "vec4 toldb(vec2 q, float b) { return texture2D(u_old, mix(u_old_uv.xy, u_old_uv.zw, q), b); }\n"
-    "vec3 tback(vec2 q) { return mix(told(q).rgb, vec3(0.94), 0.65); }\n"
 /* The subject softened: the map's coarser level, or a softer blot. */
     "float ssoft(vec2 q, float mapped, vec2 size) {\n"
     "    if (mapped > 0.5) return texture2D(u_map, mix(u_new_uv.xy, u_new_uv.zw, q), 4.0).b;\n"
@@ -718,37 +641,6 @@ static const char fragment_subject_a1[] =
     "float sreveal(vec2 q, float mapped, vec2 size, float r, float w) {\n"
     "    float g = sorder(q, mapped, size);\n"
     "    return smoothstep(g - w, g + w, r);\n"
-    "}\n"
-/* Lift: the new subject rises out first, small and high, its shadow on the
-   old picture; it settles into place as its background grows in behind. */
-    "vec3 t_lift(vec2 f, vec2 size, float P, float mapped) {\n"
-    "    float e = smoothstep(0.02, 0.5, P);\n"
-    "    vec2 c = u_focus.xy;\n"
-    "    vec2 q = (f - c) / mix(0.8, 1.0, e) + c + vec2(0.0, 0.06 * (1.0 - e));\n"
-    "    float inq = step(0.0, q.x) * step(q.x, 1.0) * step(0.0, q.y) * step(q.y, 1.0);\n"
-    "    float s = tsubj(q, mapped, size) * inq * smoothstep(0.0, 0.1, P);\n"
-    "    vec2 so = vec2(0.01, 0.022) * (1.0 + 2.5 * (1.0 - e));\n"
-    "    float sh = ssoft(q - so, mapped, size) * inq;\n"
-    "    vec3 od = told((f - 0.5) * mix(1.0, 0.96, e) + 0.5).rgb * (1.0 - 0.5 * smoothstep(0.0, 0.4, P));\n"
-    "    vec3 bg = mix(od, tnew(f).rgb, sreveal(f, mapped, size, (P - 0.5) / 0.45, 0.08));\n"
-    "    bg *= 1.0 - 0.55 * sh * smoothstep(0.0, 0.15, P) * (1.0 - smoothstep(0.75, 1.0, P));\n"
-    "    return mix(bg, tnew(q).rgb * (1.0 + 0.08 * (1.0 - e)), s);\n"
-    "}\n"
-/* Watercolour: the old one washes out to paper; the new one bleeds in from
-   the subject, its edges pooled darker, the paper's grain in it. */
-    "vec3 t_water(vec2 f, vec2 size, float P, float mapped) {\n"
-    "    float n = vnoise(f * 5.0) * 0.6 + vnoise(f * 13.0) * 0.4;\n"
-    "    float t = sorder(f, mapped, size) * 0.7 + n * 0.3;\n"
-    "    float r = (P - 0.12) / 0.78 * 1.05;\n"
-    "    float wet = smoothstep(t - 0.07, t, r);\n"
-    "    float edge = exp(-pow((r - t + 0.012) / 0.018, 2.0)) * step(0.0, r);\n"
-    "    float grain = vnoise(f * size / 3.0);\n"
-    "    vec3 paper = vec3(0.95, 0.93, 0.89) * (0.95 + 0.05 * grain);\n"
-    "    vec3 od = mix(told(f).rgb, paper, 0.8 * smoothstep(0.0, 0.3, P));\n"
-    "    vec2 bleed = (vec2(vnoise(f * 8.0 + 3.0), vnoise(f * 8.0 + 9.0)) - 0.5) * 0.012 * (1.0 - smoothstep(0.6, 1.0, P));\n"
-    "    vec3 paint = mix(paper, tnewb(f + bleed, 1.5).rgb, 0.85 + 0.15 * smoothstep(0.5, 1.0, P)) * (0.9 + 0.1 * grain);\n"
-    "    vec3 col = mix(od, paint, wet) * (1.0 - 0.35 * edge * (1.0 - smoothstep(0.85, 1.0, P)));\n"
-    "    return mix(col, tnew(f).rgb, smoothstep(0.82, 1.0, P));\n"
     "}\n";
 
 static const char fragment_subject_a2[] =
@@ -767,60 +659,6 @@ static const char fragment_subject_a2[] =
     "    float b = mix(5.0, 0.0, mix(bgsharp, smoothstep(0.38, 0.62, P), s));\n"
     "    vec3 col = mix(toldb(f, 5.0 * smoothstep(0.0, 0.3, P)).rgb, tnewb(f, b).rgb, swap);\n"
     "    return col + bokeh(f, size, 0.5 * swap * (1.0 - s) * (1.0 - bgsharp));\n"
-    "}\n";
-
-static const char fragment_subject_b1[] =
-/* Spotlight: the stage goes dark; a beam sweeps in and settles on the new
-   subject, lit warm in it; then the lights come up. */
-    "vec3 t_spot(vec2 f, vec2 size, float P, float mapped) {\n"
-    "    vec2 a = taspect(size);\n"
-    "    float k = smoothstep(0.1, 0.55, P);\n"
-    "    vec2 from = vec2(-0.25, 0.2), via = vec2(0.75, -0.1);\n"
-    "    vec2 at = mix(mix(from, via, k), mix(via, u_focus.xy, k), k);\n"
-    "    at += vec2(sin(P * 17.0), cos(P * 13.0)) * 0.015 * (1.0 - k);\n"
-    "    float settle = smoothstep(0.5, 0.62, P);\n"
-    "    float up = smoothstep(0.7, 1.0, P);\n"
-    "    float R = mix(0.16, max(u_focus.z * 1.35, 0.17), settle) + up * 1.6;\n"
-    "    float beam = smoothstep(R, R * 0.8, length((f - at) * a));\n"
-    "    vec3 scene = mix(told(f).rgb, tnew(f).rgb, settle);\n"
-    "    float ambient = mix(1.0, 0.1, smoothstep(0.0, 0.18, P) * (1.0 - up));\n"
-    "    float light = max(ambient, beam * mix(1.0, 1.15, 1.0 - up));\n"
-    "    vec3 col = scene * light * mix(vec3(1.0), vec3(1.08, 1.0, 0.9), beam * (1.0 - up));\n"
-    "    col += vec3(0.04) * beam * (1.0 - up) * hash12(floor(f * size / 2.0) + floor(P * 30.0));\n"
-    "    return col * (1.0 + 0.18 * tsubj(f, mapped, size) * settle * (1.0 - up) * beam);\n"
-    "}\n"
-/* Silhouette: the subject black over the old one, backlit, a glow round its
-   outline; colour fills it from inside, then the background dawns. */
-    "vec3 t_silh(vec2 f, vec2 size, float P, float mapped) {\n"
-    "    float s = tsubj(f, mapped, size);\n"
-    "    float soft = ssoft(f, mapped, size);\n"
-    "    float appear = smoothstep(0.02, 0.22, P);\n"
-    "    float fill = smoothstep(0.3, 0.62, P);\n"
-    "    float dawn = smoothstep(0.58, 1.0, P);\n"
-    "    vec3 od = told(f).rgb * (1.0 - 0.45 * appear);\n"
-    "    vec3 bg = mix(od, tnew(f).rgb, sreveal(f, mapped, size, (P - 0.6) / 0.38, 0.1));\n"
-    "    vec3 glow = vec3(1.0, 0.86, 0.62);\n"
-    "    bg += glow * clamp(soft * 1.6 - s, 0.0, 1.0) * appear * (1.0 - dawn) * 0.9;\n"
-    "    float inner = smoothstep(1.0 - fill * 1.1, 1.05 - fill * 1.1, soft);\n"
-    "    vec3 sub = mix(vec3(0.015), tnew(f).rgb, inner);\n"
-    "    sub += glow * toutline(f, size, mapped, 1.5) * 0.6 * appear * (1.0 - fill);\n"
-    "    return mix(bg, sub, s * appear);\n"
-    "}\n"
-/* Neon: the old one goes dark; the subject's outline flickers on as a
-   glowing tube, buzzes once, then the subject fills and the rest lights up. */
-    "vec3 t_neon(vec2 f, vec2 size, float P, float mapped) {\n"
-    "    float lit = smoothstep(0.62, 1.0, P);\n"
-    "    float on = P < 0.18 ? 0.0 : P < 0.32 ? step(0.45, hash12(vec2(floor(P * 45.0), 3.0))) : 1.0;\n"
-    "    on *= 1.0 - 0.7 * step(0.46, P) * step(P, 0.49);\n"
-    "    vec3 c = tnewb(f, 2.0).rgb;\n"
-    "    vec3 tube = mix(c / max(max(c.r, c.g), max(c.b, 0.08)), vec3(1.0, 0.3, 0.75), 0.35);\n"
-    "    float core = toutline(f, size, mapped, 1.2);\n"
-    "    float glow = toutline(f, size, mapped, 7.0);\n"
-    "    vec3 od = told(f).rgb * (1.0 - 0.8 * smoothstep(0.0, 0.2, P));\n"
-    "    float fill = smoothstep(0.5, 0.7, P - (1.0 - f.y) * 0.08) * tsubj(f, mapped, size);\n"
-    "    vec3 col = mix(od, tnew(f).rgb, max(fill, sreveal(f, mapped, size, (P - 0.62) / 0.36, 0.1)));\n"
-    "    float neon = on * (1.0 - lit);\n"
-    "    return col + tube * glow * 0.55 * neon + mix(tube, vec3(1.0), 0.6) * core * neon;\n"
     "}\n";
 
 static const char fragment_subject_b2[] =
@@ -844,30 +682,6 @@ static const char fragment_subject_b2[] =
     "}\n";
 
 static const char fragment_subject_c1[] =
-/* Halftone: the new one printed in big CMYK dots with an ink outline, the
-   subject first; the dots shrink into the picture. */
-    "float hdot(vec2 p, float ang, float cell, float amount) {\n"
-    "    float c = cos(ang), s = sin(ang);\n"
-    "    vec2 r = vec2(c * p.x + s * p.y, -s * p.x + c * p.y) / cell;\n"
-    "    float rad = sqrt(clamp(amount, 0.0, 1.0)) * 0.7;\n"
-    "    return smoothstep(rad + 0.06, rad - 0.06, length(fract(r) - 0.5));\n"
-    "}\n"
-    "vec3 t_halftone(vec2 f, vec2 size, float P, float mapped) {\n"
-    "    vec3 nw = tnew(f).rgb;\n"
-    "    float k = 1.0 - max(nw.r, max(nw.g, nw.b));\n"
-    "    vec3 cmy = (1.0 - nw - k) / max(1.0 - k, 0.001);\n"
-    "    float cell = mix(16.0, 2.0, smoothstep(0.45, 0.85, P));\n"
-    "    vec2 p = f * size;\n"
-    "    vec3 ink = vec3(0.97, 0.95, 0.9);\n"
-    "    ink *= 1.0 - vec3(0.9, 0.0, 0.0) * hdot(p, 0.26, cell, cmy.x);\n"
-    "    ink *= 1.0 - vec3(0.0, 0.9, 0.0) * hdot(p, 1.31, cell, cmy.y);\n"
-    "    ink *= 1.0 - vec3(0.0, 0.0, 0.9) * hdot(p, 0.0, cell, cmy.z);\n"
-    "    ink *= 1.0 - 0.9 * hdot(p, 0.79, cell, k);\n"
-    "    ink = mix(ink, vec3(0.05), tlines(f, size, mapped) * 0.8 * (1.0 - smoothstep(0.6, 0.9, P)));\n"
-    "    vec3 od = told(f).rgb * (1.0 - 0.3 * smoothstep(0.0, 0.3, P));\n"
-    "    vec3 col = mix(od, ink, sreveal(f, mapped, size, (P - 0.05) / 0.5, 0.04));\n"
-    "    return mix(col, nw, smoothstep(0.78, 1.0, P));\n"
-    "}\n"
 /* Stained glass: the new one set in coloured glass cells with lead between,
    the subject's first, a sheen of light across; then the picture through it. */
     "vec3 t_glass(vec2 f, vec2 size, float P, float mapped) {\n"
@@ -887,90 +701,76 @@ static const char fragment_subject_c1[] =
     "}\n";
 
 static const char fragment_subject_c2[] =
-/* Shadow first: the new subject's shadow sweeps in long across the old one
-   and settles; the subject comes up out of it; then the background. */
-    "vec3 t_shadow(vec2 f, vec2 size, float P, float mapped) {\n"
-    "    float a = smoothstep(0.0, 0.42, P);\n"
-    "    vec2 c = u_focus.xy;\n"
-    "    vec2 q = c + (f - c) * vec2(1.0, mix(0.55, 1.0, a)) + vec2(-0.02, -0.03) + vec2(-0.25, -0.12) * (1.0 - a);\n"
-    "    float sh = ssoft(q, mapped, size) * smoothstep(0.0, 0.2, P);\n"
-    "    vec3 bg = mix(told(f).rgb, tnew(f).rgb, sreveal(f, mapped, size, (P - 0.6) / 0.38, 0.1));\n"
-    "    bg *= 1.0 - 0.6 * sh * (1.0 - smoothstep(0.85, 1.0, P));\n"
-    "    vec3 sub = tnew(f).rgb * mix(0.1, 1.0, smoothstep(0.45, 0.7, P));\n"
-    "    return mix(bg, sub, tsubj(f, mapped, size) * smoothstep(0.38, 0.62, P));\n"
-    "}\n"
     "vec3 subject2(vec2 f, vec2 size, float P, float kind, float mapped) {\n"
-    "    if (kind < 26.5) return t_lift(f, size, P, mapped);\n"
-    "    if (kind < 27.5) return t_water(f, size, P, mapped);\n"
     "    if (kind < 28.5) return t_focus(f, size, P, mapped);\n"
-    "    if (kind < 29.5) return t_spot(f, size, P, mapped);\n"
-    "    if (kind < 30.5) return t_silh(f, size, P, mapped);\n"
-    "    if (kind < 31.5) return t_neon(f, size, P, mapped);\n"
     "    if (kind < 32.5) return t_holo(f, size, P, mapped);\n"
-    "    if (kind < 33.5) return t_halftone(f, size, P, mapped);\n"
-    "    if (kind < 34.5) return t_glass(f, size, P, mapped);\n"
-    "    return t_shadow(f, size, P, mapped);\n"
+    "    return t_glass(f, size, P, mapped);\n"
     "}\n";
 
-static const char fragment_paper1[] =
-/* Peel: the old one peels off from the bottom right corner like a sticker,
-   curling round a roll whose underside shows the back of the paper, a
-   shadow on the new one beside it. */
-    "bool tinside(vec2 q) { return q.x >= 0.0 && q.y >= 0.0 && q.x <= 1.0 && q.y <= 1.0; }\n"
-    "vec3 t_peel(vec2 f, vec2 size, float P) {\n"
-    "    vec2 a = taspect(size);\n"
-    "    vec2 p = f * a, dir = normalize(a);\n"
-    "    float R = 0.1, PI = 3.14159265;\n"
-    "    float L = mix(dot(a, dir) + 0.02, -PI * R * 0.5 - 0.06, tease(P));\n"
-    "    float d = dot(p, dir) - L;\n"
-    "    if (d > R) return tnew(f).rgb * (1.0 - 0.45 * exp(-(d - R) / 0.06));\n"
-    "    if (d >= 0.0) {\n"
-    "        float th = asin(clamp(d / R, 0.0, 1.0));\n"
-    "        vec2 back = (p + dir * (R * (PI - th) - d)) / a;\n"
-    "        vec2 front = (p + dir * (R * th - d)) / a;\n"
-    "        if (tinside(back)) return tback(back) * (0.7 + 0.3 * cos(th));\n"
-    "        if (tinside(front)) return told(front).rgb * (0.55 + 0.45 * cos(th));\n"
-    "        return tnew(f).rgb * 0.6;\n"
-    "    }\n"
-    "    vec2 back = (p + dir * (PI * R - 2.0 * d)) / a;\n"
-    "    if (tinside(back)) return tback(back) * 0.95;\n"
-    "    return told(f).rgb * (1.0 - 0.3 * exp(d / 0.04));\n"
-    "}\n"
-/* Origami: the old one folds its right half over onto its left, then the
-   top over the bottom, then the folded square flies off; the new one under.
-   A flap turning about an axis by th, lifting toward you: the place along
-   it (0 at the axis) seen at offset x from the axis, and how much nearer. */
-    "vec2 tflap(float x, float th) {\n"
-    "    float u = x / (cos(th) - 0.8 * x * sin(th));\n"
-    "    return vec2(u, 1.0 + 0.8 * u * sin(th));\n"
-    "}\n"
-    "vec3 t_origami(vec2 f, vec2 size, float P) {\n"
-    "    float e1 = tease(P / 0.36), e2 = tease((P - 0.36) / 0.32), e3 = tease((P - 0.68) / 0.32);\n"
-    "    float PI = 3.14159265;\n"
+static const char fragment_depth[] =
+/* How near the new one is at q, 0 to 1: the map's, or without one nearer
+   the lower it is. */
+    "float tnear(vec2 q, float mapped) { return mapped > 0.5 ? tmap(clamp(q, 0.0, 1.0)).a : q.y; }\n"
+/* Back to front: the farthest changes first, then nearer and nearer, what's
+   in front last, a thin light on the edge as it comes. */
+    "vec3 t_recede(vec2 f, vec2 size, float P, float mapped) {\n"
+    "    float n = vnoise(f * 7.0) * 0.6 + vnoise(f * 19.0) * 0.4;\n"
+    "    float t = 0.05 + tnear(f, mapped) * 0.8 + (n - 0.5) * 0.1;\n"
+    "    float r = P * 1.1;\n"
     "    vec3 nw = tnew(f).rgb;\n"
-    "    if (e3 > 0.0) { // The folded quarter flying off, smaller, turning.\n"
-    "        vec2 at = mix(vec2(0.25, 0.75), vec2(1.25, -0.3), e3);\n"
-    "        float sc = 1.0 - 0.85 * e3;\n"
-    "        vec2 g = trot(f - at, -1.2 * e3) / max(sc, 0.01) + vec2(0.25, 0.75);\n"
-    "        if (g.x >= 0.0 && g.x <= 0.5 && g.y >= 0.5 && g.y <= 1.0) return tback(vec2(g.x, 1.0 - g.y)) * (0.9 - 0.2 * e3);\n"
-    "        return nw;\n"
-    "    }\n"
-    "    if (e2 > 0.0) { // The left half's top folding down over its bottom.\n"
-    "        float th = PI * e2;\n"
-    "        vec2 fl = tflap(0.5 - f.y, th);\n"
-    "        float x = 0.25 + (f.x - 0.25) * fl.y;\n"
-    "        if (fl.x >= 0.0 && fl.x <= 0.5 && x >= 0.0 && x <= 0.5)\n"
-    "            return (cos(th) > 0.0 ? tback(vec2(1.0 - x, 0.5 - fl.x)) : tback(vec2(x, 0.5 - fl.x))) * (0.65 + 0.35 * abs(cos(th)));\n"
-    "        if (f.x <= 0.5 && f.y >= 0.5) return tback(vec2(1.0 - f.x, f.y));\n"
-    "        return nw * (f.x < 0.55 ? 0.8 : 1.0);\n"
-    "    }\n"
-    "    float th = PI * e1; // The right half folding over onto the left.\n"
-    "    vec2 fl = tflap(f.x - 0.5, th);\n"
-    "    float y = 0.5 + (f.y - 0.5) * fl.y;\n"
-    "    if (fl.x >= 0.0 && fl.x <= 0.5 && y >= 0.0 && y <= 1.0)\n"
-    "        return (cos(th) > 0.0 ? told(vec2(0.5 + fl.x, y)).rgb : tback(vec2(0.5 + fl.x, y))) * (0.6 + 0.4 * abs(cos(th)));\n"
-    "    if (f.x < 0.5) return told(f).rgb;\n"
-    "    return nw * mix(0.6, 1.0, e1);\n"
+    "    float rim = exp(-pow((r - t) / 0.022, 2.0)) * smoothstep(0.0, 0.06, P) * (1.0 - smoothstep(0.9, 1.0, P));\n"
+    "    float ahead = exp(-max(t - r, 0.0) / 0.12) * smoothstep(0.0, 0.1, P);\n"
+    "    vec3 col = mix(told(f).rgb * (1.0 - 0.3 * ahead), nw, smoothstep(t - 0.02, t + 0.03, r));\n"
+    "    return col + (nw * 0.5 + 0.2) * rim * 0.6;\n"
+    "}\n"
+/* Fog: it thickens over the old one until that's gone; as it thins, the
+   new one comes out of it, the nearest first. */
+    "vec3 t_fog(vec2 f, vec2 size, float P, float mapped) {\n"
+    "    vec2 p = f * taspect(size);\n"
+    "    float n = vnoise(p * 2.2 + vec2(P * 1.6, 0.0)) * 0.5 + vnoise(p * 4.7 - vec2(P * 2.3, P * 0.5)) * 0.3 +\n"
+    "              vnoise(p * 10.0 + vec2(P * 3.0, 0.0)) * 0.2;\n"
+    "    vec3 tint = texture2D(u_texture, mix(u_new_uv.xy, u_new_uv.zw, vec2(0.5)), 14.0).rgb;\n"
+    "    vec3 fog = mix(tint, vec3(0.76, 0.79, 0.83), 0.55) * (0.88 + 0.24 * n);\n"
+    "    float thick = smoothstep(n * 0.5, n * 0.5 + 0.35, P * 1.75);\n"
+    "    float clear = (1.0 - tnear(f, mapped)) * 0.62 + n * 0.16;\n"
+    "    float seen = smoothstep(clear, clear + 0.24, (P - 0.42) / 0.58 * 1.05);\n"
+    "    vec2 drift = vec2((n - 0.5) * 0.03 * (1.0 - seen), 0.0);\n"
+    "    return mix(mix(told(f + drift * thick).rgb, fog, thick), tnew(f + drift).rgb, seen);\n"
+    "}\n"
+/* Dolly: the camera pushes in through the old one and arrives in the new,
+   its near parts coming from farther out than what's behind them. */
+    "vec3 t_dolly(vec2 f, vec2 size, float P, float mapped) {\n"
+    "    vec2 c = u_focus.xy;\n"
+    "    float go = smoothstep(0.0, 0.55, P), e = 1.0 - P;\n"
+    "    e = e * e * e;\n"
+    "    vec2 q = f;\n"
+    "    for (int i = 0; i < 4; ++i)\n"
+    "        q = c + (f - c) * (1.0 - e * (0.12 + 0.5 * tnear(q, mapped)));\n"
+    "    vec3 od = told(0.5 + (f - 0.5) / (1.0 + 0.7 * go * go)).rgb;\n"
+    "    float n = vnoise(f * 5.0) * 0.12;\n"
+    "    float t = 0.14 + (1.0 - tnear(q, mapped)) * 0.28 + n;\n"
+    "    return mix(od * (1.0 - 0.35 * go), tnew(clamp(q, 0.0, 1.0)).rgb, smoothstep(t - 0.08, t + 0.1, P));\n"
+    "}\n"
+/* Sonar: pulses run from the nearest into the distance, drawing its
+   contours in light over the old one gone dark; the last brings the new. */
+    "vec3 t_sonar(vec2 f, vec2 size, float P, float mapped) {\n"
+    "    float far = 1.0 - tnear(f, mapped);\n"
+    "    vec3 nw = tnew(f).rgb, glow = nw + vec3(0.1, 0.35, 0.45);\n"
+    "    float dark = smoothstep(0.0, 0.18, P);\n"
+    "    vec3 col = told(f).rgb * (1.0 - 0.78 * dark);\n"
+    "    float one = (P - 0.06) / 0.4 * 1.15, two = (P - 0.42) / 0.5 * 1.12;\n"
+    "    float line = smoothstep(0.3, 0.0, abs(fract(far * 16.0) - 0.5) - 0.02);\n"
+    "    float trail = step(far, one) * exp(-(one - far) / 0.3);\n"
+    "    float reveal = smoothstep(far - 0.015, far + 0.02, two) * step(0.0, two);\n"
+    "    col += glow * (trail * (0.12 + 0.3 * line) + exp(-pow((one - far) / 0.012, 2.0)) * 0.9) * dark * (1.0 - reveal);\n"
+    "    col = mix(col, nw, reveal);\n"
+    "    return col + glow * exp(-pow((two - far) / 0.016, 2.0)) * step(0.0, two) * (1.0 - smoothstep(0.92, 1.0, P));\n"
+    "}\n"
+    "vec3 deep(vec2 f, vec2 size, float P, float kind, float mapped) {\n"
+    "    if (kind < 38.5) return t_recede(f, size, P, mapped);\n"
+    "    if (kind < 39.5) return t_fog(f, size, P, mapped);\n"
+    "    if (kind < 40.5) return t_dolly(f, size, P, mapped);\n"
+    "    return t_sonar(f, size, P, mapped);\n"
     "}\n";
 
 /* Sand: the picture as grains, one for each cell of a grid over it (u_grid
@@ -1022,7 +822,6 @@ static const char fragment_sand[] =
     "    vec2 uv = (cell + 0.5) / u_grid;\n"
     "    vec3 od = told(f).rgb, nw = tnew(f).rgb;\n"
     "    vec3 ghost = mix(od, nw, smoothstep(0.3, 0.8, P)) * 0.08;\n"
-    "    if (kind > 24.5) return nw * mix(0.55, 1.0, smoothstep(0.3, 1.0, P));\n" /* Shards: the new one under them. */
     "    if (kind > 22.5) {\n"
     "        float g = 0.0;\n"
     "        if (kind > 23.5) g = u_mapg > 0.5 ? texture2D(u_map, mix(u_new_uv.xy, u_new_uv.zw, uv), -8.0).g\n"
@@ -1065,9 +864,7 @@ static const char sand_vertex_head[] =
     "varying vec2 v_pos;\n"
     "varying float v_mix;\n"
     "varying float v_alpha;\n"
-    "varying float v_bright;\n"
-    "varying vec3 v_bary;\n"  /* Shards: where in the triangle, for the cracks. */
-    "varying float v_crack;\n";
+    "varying float v_bright;\n";
 
 /* Where a shape's grain flies to. */
 static const char sand_vertex_shapes[] =
@@ -1104,7 +901,7 @@ static const char sand_vertex_shapes[] =
     "}\n";
 
 static const char sand_vertex_more1[] =
-/* Hourglass and gather, the two pictures' grains; shards, triangles. */
+/* Hourglass and gather, the two pictures' grains. */
     "void hide() { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); gl_PointSize = 1.0; v_alpha = 0.0; }\n"
 /* Gather's order: the map's reveal time where the grains can read it. */
     "float sand_gorder_v(vec2 uv, vec2 S) {\n"
@@ -1151,52 +948,6 @@ static const char sand_vertex_more1[] =
     "    return true;\n"
     "}\n";
 
-static const char sand_vertex_more2[] =
-/* A corner of shards' grid, those inside moved a little. */
-    "vec2 shard_corner(vec2 v) {\n"
-    "    if (v.x > 0.5 && v.y > 0.5 && v.x < u_grid.x - 0.5 && v.y < u_grid.y - 0.5) v += (hash22(v) - 0.5) * 0.7;\n"
-    "    return v / u_grid;\n"
-    "}\n"
-/* Shards: the old picture as triangles; cracks run out from the subject,
-   then each piece breaks away outward, tumbling, falling, nearing you. */
-    "void shard(vec2 S, vec2 C) {\n"
-    "    float P = u_progress;\n"
-    "    float tri = floor(a_id / 3.0), k = a_id - tri * 3.0;\n"
-    "    float cell = floor(tri / 2.0), half_ = tri - cell * 2.0;\n"
-    "    vec2 cc = vec2(mod(cell, u_grid.x), floor(cell / u_grid.x));\n"
-    "    vec2 v0 = shard_corner(cc), v1 = shard_corner(cc + (half_ < 0.5 ? vec2(1.0, 0.0) : vec2(1.0, 1.0)));\n"
-    "    vec2 v2 = shard_corner(cc + (half_ < 0.5 ? vec2(1.0, 1.0) : vec2(0.0, 1.0)));\n"
-    "    vec2 me = k < 0.5 ? v0 : k < 1.5 ? v1 : v2;\n"
-    "    v_bary = k < 0.5 ? vec3(1.0, 0.0, 0.0) : k < 1.5 ? vec3(0.0, 1.0, 0.0) : vec3(0.0, 0.0, 1.0);\n"
-    "    vec2 cen = (v0 + v1 + v2) / 3.0;\n"
-    "    float h = hash12(cc * 2.0 + half_ + 11.0), h2 = hash12(cc + half_ * 7.0 + 23.0), h3 = hash12(cc * 3.0 + half_ + 41.0);\n"
-    "    vec2 asp = vec2(S.x / S.y, 1.0);\n"
-    "    float dist = length((cen - u_focus.xy) * asp);\n"
-    "    float t = max(P - (0.12 + dist * 0.42 + h * 0.08), 0.0);\n"
-    "    vec2 away = normalize((cen - u_focus.xy) * asp + vec2(1e-3, 0.0));\n"
-    "    vec3 axis = normalize(vec3(h - 0.5, h2 - 0.5, (h3 - 0.5) * 0.5) + vec3(1e-3));\n"
-    "    float ang = t * (5.0 + h2 * 7.0), ca = cos(ang), sa = sin(ang);\n"
-    "    vec3 rel = vec3((me - cen) * S, 0.0);\n"
-    "    rel = rel * ca + cross(axis, rel) * sa + axis * dot(axis, rel) * (1.0 - ca);\n"
-    "    vec3 nrm = vec3(0.0, 0.0, 1.0) * ca + cross(axis, vec3(0.0, 0.0, 1.0)) * sa + axis * axis.z * (1.0 - ca);\n"
-    "    float persp = 1.0 / max(1.0 - (rel.z + S.y * 0.5 * t) / (S.y * 2.0), 0.2);\n"
-    "    vec2 at = u_rect.xy + cen * S + away * S.y * 0.5 * t * (0.6 + h) + vec2(0.0, 3.5 * S.y * t * t);\n"
-    "    vec2 p = C + (at - C) * mix(1.0, persp, 0.5) + rel.xy * persp;\n"
-    "    v_old = mix(u_old_uv.xy, u_old_uv.zw, me);\n"
-    "    v_new = v_old;\n"
-    "    v_pos = p;\n"
-    "    v_mix = 0.0;\n"
-    "    v_alpha = 1.0 - smoothstep(0.25, 0.4, t);\n"
-    "    v_crack = smoothstep(dist * 0.3, dist * 0.3 + 0.06, P) * step(t, 0.0001);\n"
-    "    float glint = pow(max(dot(nrm, normalize(vec3(-0.5, -0.6, 0.6))), 0.0), 24.0) * step(0.0001, t);\n"
-    "    v_bright = 0.7 + 0.3 * abs(nrm.z) + glint * 1.5;\n"
-    "    vec3 p1 = vec3(p, 1.0);\n"
-    "    float w = dot(u_mw, p1);\n"
-    "    vec2 ndc = vec2(dot(u_mx, p1), dot(u_my, p1)) / u_view * 2.0 - w;\n"
-    "    gl_Position = vec4(ndc.x, -ndc.y, 0.0, w);\n"
-    "    gl_PointSize = 1.0;\n"
-    "}\n";
-
 static const char sand_vertex_main[] =
     "void main() {\n"
     "    float TAU = 6.2831853, PI = 3.14159265, P = u_progress;\n"
@@ -1209,9 +960,6 @@ static const char sand_vertex_main[] =
     "    vec2 dc = uv - 0.5;\n"
     "    vec2 p;\n"
     "    float mixed, alpha = 1.0, bright;\n"
-    "    v_bary = vec3(1.0);\n"
-    "    v_crack = 0.0;\n"
-    "    if (u_kind > 24.5) { shard(S, C); return; }\n"
     "    if (u_kind > 22.5) {\n"
     "        if (!sand_pour(uv, S, H, role, h, h2, h3, p, alpha, bright)) { hide(); return; }\n"
     "        mixed = role;\n"
@@ -1287,8 +1035,6 @@ static const char sand_fragment[] =
     "varying float v_mix;\n"
     "varying float v_alpha;\n"
     "varying float v_bright;\n"
-    "varying vec3 v_bary;\n"
-    "varying float v_crack;\n"
     "void main() {\n"
     "    if (v_alpha < 0.004) discard;\n"
     /* Kept inside the picture's rounded corners. */
@@ -1300,8 +1046,6 @@ static const char sand_fragment[] =
     "    float d = min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;\n"
     "    if (d > 0.0) discard;\n"
     "    vec3 c = mix(texture2D(u_old, v_old).rgb, texture2D(u_texture, v_new).rgb, clamp(v_mix, 0.0, 1.0));\n"
-    "    float edge = min(min(v_bary.x, v_bary.y), v_bary.z);\n"
-    "    c = mix(c, vec3(1.0), (1.0 - smoothstep(0.0, 0.03, edge)) * v_crack * 0.75);\n"
     "    float a = v_alpha * u_opacity;\n"
     "    gl_FragColor = vec4(clamp(c * v_bright, 0.0, 1.0) * a, a);\n"
     "}\n";
@@ -1357,15 +1101,12 @@ static const char fragment_transition3[] =
     "}\n"
     "vec4 transition(vec2 f, vec2 size, float P, float kind, float mapped) {\n"
     "    vec3 c;\n"
-    "    if (kind > 36.5) c = t_origami(f, size, P);\n"
-    "    else if (kind > 35.5) c = t_peel(f, size, P);\n"
+    "    if (kind > 37.5) c = deep(f, size, P, kind, mapped);\n"
     "    else if (kind > 25.5) c = subject2(f, size, P, kind, mapped);\n"
     "    else if (kind > 16.5) c = t_sand(f, P, kind);\n"
     "    else if (kind > 4.5) c = simple(f, size, P, kind);\n"
     "    else if (kind > 3.5) c = t_cutout(f, size, P, mapped);\n"
     "    else if (kind > 2.5) c = t_pencil(f, size, P, mapped);\n"
-    "    else if (kind > 1.5) c = t_sketch(f, size, P, mapped);\n"
-    "    else if (kind > 0.5) c = t_dust(f, size, P, mapped);\n"
     "    else c = t_ink(f, size, P);\n"
     "    float a = max(tnew(f).a, told(f).a);\n"
     "    return vec4(clamp(c, 0.0, 1.0) * a, a);\n"
@@ -1466,7 +1207,7 @@ static bool gl_ready(void)
     if (gl.ready)
         return true;
     const char *const vertex_parts[] = {vertex_source};
-    const char *const fragment_parts[] = {fragment_source, fragment_noise, fragment_waves, fragment_transition1, fragment_transition2, fragment_simple1, fragment_simple2, fragment_simple3, fragment_subject_a1, fragment_subject_a2, fragment_subject_b1, fragment_subject_b2, fragment_subject_c1, fragment_subject_c2, fragment_paper1, sand_common, fragment_sand, fragment_transition3, fragment_main, fragment_main2};
+    const char *const fragment_parts[] = {fragment_source, fragment_noise, fragment_waves, fragment_transition1, fragment_transition2, fragment_simple1, fragment_simple2, fragment_simple3, fragment_subject_a1, fragment_subject_a2, fragment_subject_b2, fragment_subject_c1, fragment_subject_c2, fragment_depth, sand_common, fragment_sand, fragment_transition3, fragment_main, fragment_main2};
     GLuint vertex = shader(GL_VERTEX_SHADER, vertex_parts, 1);
     GLuint fragment = shader(GL_FRAGMENT_SHADER, fragment_parts, (int)(sizeof fragment_parts / sizeof *fragment_parts));
     if (!vertex || !fragment)
@@ -2498,7 +2239,7 @@ static bool sand_ready(void)
     glGetIntegerv(GL_MAX_VERTEX_TEXTURE_IMAGE_UNITS, &units);
     gl.vertex_maps = units > 0;
     const char *const vertex_parts[] = {gl.vertex_maps ? "#define SAND_MAP 1\n" : "\n", sand_vertex_head, fragment_noise,
-                                        sand_common, sand_vertex_shapes, sand_vertex_more1, sand_vertex_more2,
+                                        sand_common, sand_vertex_shapes, sand_vertex_more1,
                                         sand_vertex_main};
     const char *const fragment_parts[] = {sand_fragment};
     GLuint vertex = shader(GL_VERTEX_SHADER, vertex_parts, (int)(sizeof vertex_parts / sizeof *vertex_parts));
@@ -2586,7 +2327,6 @@ static void draw_sand(const Node *node, Rect r, const float uv[4], const float o
     float count = gw * gh;
     /* Bloom, drift, hourglass and gather: the new picture's grains too. */
     bool both = node->transition >= 21 && node->transition <= 24;
-    bool shards = node->transition == 25;
     glUseProgram(gl.sand);
     glUniform2f(gl.s_grid, gw, gh);
     glUniform1f(gl.s_count, count);
@@ -2610,10 +2350,7 @@ static void draw_sand(const Node *node, Rect r, const float uv[4], const float o
         glDisableVertexAttribArray((GLuint)gl.a_corner);
     glEnableVertexAttribArray((GLuint)gl.s_id);
     glVertexAttribPointer((GLuint)gl.s_id, 1, GL_FLOAT, GL_FALSE, 0, NULL);
-    if (shards) /* Two triangles a cell. */
-        glDrawArrays(GL_TRIANGLES, 0, (GLsizei)(count * 6));
-    else
-        glDrawArrays(GL_POINTS, 0, (GLsizei)(both ? count * 2 : count));
+    glDrawArrays(GL_POINTS, 0, (GLsizei)(both ? count * 2 : count));
     if (gl.s_id != gl.a_corner)
         glDisableVertexAttribArray((GLuint)gl.s_id);
     glUseProgram(gl.program);
@@ -2664,16 +2401,14 @@ static bool draw_transition(const Node *node, struct image_entry *entry, GLuint 
         focus[1] = (map->focus[1] - uv[1]) / (uv[3] - uv[1]);
         focus[2] = map->focus[2] / (uv[3] - uv[1]);
     }
-    bool sand = node->transition >= 17 && node->transition <= 25;
+    bool sand = node->transition >= 17 && node->transition <= 24;
     if (sand)
         sand_ready(); /* First: whether the grains can read the map decides gather's base. */
     bool mapg = mapped && gl.vertex_maps;
     glUniform3f(gl.u_focus, focus[0], focus[1], focus[2]);
     glUniform1f(gl.u_mapg, mapg ? 1 : 0);
     float grain = 0, gw = 1, gh = 1;
-    if (node->transition == 25) /* Shards: a grid of cells about a ninth of the height. */
-        grain = 1, gh = 9, gw = fmaxf(1, roundf(9 * r.w / fmaxf(r.h, 1)));
-    else if (sand)
+    if (sand)
         sand_grid(r, &grain, &gw, &gh);
     glUniform2f(gl.u_grid, gw, gh);
     quad(r, r, uv);

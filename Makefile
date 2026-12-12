@@ -11,6 +11,7 @@ WAYLAND_PROTOCOLS_DIR ?= $(shell $(PKG_CONFIG) --variable=pkgdatadir wayland-pro
 WLR_PROTOCOLS_DIR ?= /usr/share/wlr-protocols
 PREFIX ?= $(HOME)/.local
 BINDIR ?= $(PREFIX)/bin
+UNITDIR ?= $(PREFIX)/share/systemd/user
 CFLAGS ?= -O2
 
 PACKAGES = wayland-client wayland-egl egl glesv2 libavformat libavcodec libavutil libswscale freetype2 fontconfig \
@@ -21,7 +22,7 @@ DESK_FLAGS = -DDESK_WAYLAND -DDESK_WINDOW -DDESK_LAYER -DDESK_FONT -DDESK_IMAGE 
 	-DDESK_KEYBOARD -DDESK_MATERIAL -DDESK_APPS
 B = .build
 LUA = third_party/lua
-OWN_CFLAGS = -pthread -std=c11 -Wall -Wextra -Wpedantic $(DESK_FLAGS) -Isrc -Isrc/desk -I$(B) -I$(LUA)
+OWN_CFLAGS = -pthread -std=c11 -Wall -Wextra -Wpedantic $(DESK_FLAGS) -Isrc -Isrc/desk -I$(B) -I$(LUA) -isystem third_party/onnxruntime
 
 P = $(WAYLAND_PROTOCOLS_DIR)
 XML = $(P)/stable/xdg-shell/xdg-shell.xml $(P)/unstable/xdg-decoration/xdg-decoration-unstable-v1.xml \
@@ -83,9 +84,11 @@ $(B)/symbols.h: src/symbols.codepoints | $(B)
 
 install: callia-picker
 	install -Dm755 callia-picker "$(DESTDIR)$(BINDIR)/callia-picker"
+	mkdir -p "$(DESTDIR)$(UNITDIR)"
+	sed 's|@BINDIR@|$(BINDIR)|' callia-wallpaper.service.in > "$(DESTDIR)$(UNITDIR)/callia-wallpaper.service"
 
 uninstall:
-	rm -f "$(DESTDIR)$(BINDIR)/callia-picker"
+	rm -f "$(DESTDIR)$(BINDIR)/callia-picker" "$(DESTDIR)$(UNITDIR)/callia-wallpaper.service"
 
 clean:
 	rm -rf callia-picker $(B)

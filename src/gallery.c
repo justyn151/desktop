@@ -20,10 +20,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
-#include <signal.h>
-#include <sys/resource.h>
 #include <sys/stat.h>
-#include <sys/wait.h>
 #include <unistd.h>
 
 #define THUMB_W 1280      /* Thumbnails fit this box, keeping their shape. */
@@ -33,11 +30,13 @@
 #define TILE_W 480        /* Tiles, for the picker's wall: small enough that a screenful */
 #define TILE_H 300        /* and its neighbours stay in memory. */
 #define RESIDENT_TILES 200
+#define RESIDENT_LAYERS 8 /* Wallpapers kept in two layers, two images each. */
+#define MASK_W 1280       /* The subject's cut-out, as wide as a thumbnail; the depth half of it. */
 #define ENTRIES_MAX 20000
 #define DEPTH_MAX 12
 #define FULL_BYTES (256u << 20)
 
-enum job_kind { JOB_THUMB, JOB_INDEX, JOB_FULL, JOB_MASK, JOB_TILE };
+enum job_kind { JOB_THUMB, JOB_INDEX, JOB_FULL, JOB_TILE, JOB_LAYERS };
 
 struct job {
     struct job *next;
@@ -45,7 +44,8 @@ struct job {
     char *path;
     uint64_t key;
     /* Results */
-    unsigned char *pixels, *soft, *map;
+    unsigned char *pixels, *soft, *map, *front;
+    float top; /* Layers: where the front one starts, as a fraction of the height. */
     int width, height, soft_w, soft_h, map_w, map_h;
     int hue; /* HUE_* or degrees. */
     int size_w, size_h; /* Its shape: the thumbnail's size, which keeps it. */
@@ -64,6 +64,9 @@ struct entry {
     double used;
     bool tile_queued, tile_ready; /* The tile, as the thumbnail. */
     double tile_used;
+    bool layers_queued, layers_ready; /* In two layers, once its maps are there. */
+    double layers_used, layers_asked;
+    float top;
 };
 
 static struct {
@@ -85,17 +88,7 @@ static struct {
     int pipe[2];
     unsigned full_serial;
     void (*full_ready)(const char *path, const char *image, const char *map, const char *soft, const char *error);
-    char *rembg; /* The background remover, when installed. */
-    /* Its own thread, a run at a time and niced, so a change never waits for it. */
-    pthread_t cutter;
-    bool cutting;
-    pthread_cond_t cut_wake;
-    struct job *cuts;
-    pid_t cut_pid;
-} g = {.lock = PTHREAD_MUTEX_INITIALIZER, .wake = PTHREAD_COND_INITIALIZER, .cut_wake = PTHREAD_COND_INITIALIZER,
-       .pipe = {-1, -1}};
-
-static void cut_queue(const char *path, uint64_t key, bool first);
+} g = {.lock = PTHREAD_MUTEX_INITIALIZER, .wake = PTHREAD_COND_INITIALIZER, .pipe = {-1, -1}};
 
 /* Paths and keys */
 
@@ -139,6 +132,28 @@ static void thumb_path(char *out, size_t size, uint64_t key)
 static void tile_path(char *out, size_t size, uint64_t key)
 {
     snprintf(out, size, "%s/%016llx-tile.jpg", g.cache_dir ? g.cache_dir : "/nonexistent", (unsigned long long)key);
+}
+
+/* What detect.c found, as grey JPEGs: the subject's cover, and how near. */
+static void mask_path(char *out, size_t size, uint64_t key)
+{
+    snprintf(out, size, "%s/%016llx.mask.jpg", g.cache_dir ? g.cache_dir : "/nonexistent", (unsigned long long)key);
+}
+
+static void depth_path(char *out, size_t size, uint64_t key)
+{
+    snprintf(out, size, "%s/%016llx.depth.jpg", g.cache_dir ? g.cache_dir : "/nonexistent", (unsigned long long)key);
+}
+
+/* Both there, or all there will be: without the memory for subjects, the depth. */
+static bool detected(uint64_t key)
+{
+    char path[PATH_MAX];
+    depth_path(path, sizeof path, key);
+    if (access(path, F_OK) != 0)
+        return false;
+    mask_path(path, sizeof path, key);
+    return access(path, F_OK) == 0 || !detect_subjects_fit();
 }
 
 /* The hues file: "<key> <hue> <w> <h>" lines, hue in degrees or -2 for
@@ -302,6 +317,21 @@ static int entry_compare(const void *a, const void *b)
     return by_name ? by_name : strcmp(x->path, y->path);
 }
 
+static void layer_names(uint64_t key, char *back, char *front, size_t size)
+{
+    snprintf(back, size, "memory:wallpapers/%016llx/back", (unsigned long long)key);
+    snprintf(front, size, "memory:wallpapers/%016llx/front", (unsigned long long)key);
+}
+
+static void layers_drop(struct entry *entry)
+{
+    char back[64], front[64];
+    layer_names(entry->key, back, front, sizeof back);
+    render_image_drop(back);
+    render_image_drop(front);
+    entry->layers_ready = false;
+}
+
 static void entries_free(void)
 {
     for (size_t i = 0; i < g.count; ++i) {
@@ -317,6 +347,8 @@ static void entries_free(void)
             snprintf(name, sizeof name, "memory:wallpapers/%016llx/tile", (unsigned long long)g.entries[i].key);
             render_image_drop(name);
         }
+        if (g.entries[i].layers_ready)
+            layers_drop(&g.entries[i]);
         free(g.entries[i].path);
     }
     free(g.entries);
@@ -353,6 +385,7 @@ static void jobs_free(struct job *job)
         free(job->pixels);
         free(job->soft);
         free(job->map);
+        free(job->front);
         free(job);
         job = next;
     }
@@ -360,15 +393,10 @@ static void jobs_free(struct job *job)
 
 static void worker_start(void);
 
-static void scan(void)
+/* The wallpapers in [browser] directories, sorted, into g.entries. */
+static void find(void)
 {
     entries_free();
-    pthread_mutex_lock(&g.lock);
-    jobs_free(g.thumbs);
-    jobs_free(g.index);
-    g.thumbs = g.index = NULL;
-    pthread_mutex_unlock(&g.lock);
-
     struct browser_config config = {.recursive = true};
     char *conf = NULL;
     if (callia_config_directory && asprintf(&conf, "%s/picker.conf", callia_config_directory) < 0)
@@ -403,6 +431,16 @@ static void scan(void)
         g.entries[kept++] = g.entries[i];
     }
     g.count = kept;
+}
+
+static void scan(void)
+{
+    pthread_mutex_lock(&g.lock);
+    jobs_free(g.thumbs);
+    jobs_free(g.index);
+    g.thumbs = g.index = NULL;
+    pthread_mutex_unlock(&g.lock);
+    find();
     g.scanned = true;
 
     /* What has no hue or shape yet gets indexed in the background. */
@@ -417,9 +455,13 @@ static void scan(void)
     }
     pthread_cond_signal(&g.wake);
     pthread_mutex_unlock(&g.lock);
-    /* Every wallpaper's subject, ahead of its first change. */
-    for (size_t i = 0; i < g.count; ++i)
-        cut_queue(g.entries[i].path, g.entries[i].key, false);
+    /* Every wallpaper's subject and depth, ahead of its first change. */
+    for (size_t i = 0; detect_ready() && i < g.count; ++i) {
+        if (!detected(g.entries[i].key)) {
+            detect_spawn(NULL);
+            break;
+        }
+    }
 }
 
 /* The worker's pixel work */
@@ -632,14 +674,97 @@ static void distance(float *d, int w, int h)
         }
 }
 
-static void mask_path(char *out, size_t size, uint64_t key)
+/* A grey map at w by h, 0 to 1: averaged down, or smoothly up. False when
+   there's none. */
+static bool grey_load(const char *path, float *out, int w, int h)
 {
-    snprintf(out, size, "%s/%016llx.mask.jpg", g.cache_dir ? g.cache_dir : "/nonexistent", (unsigned long long)key);
+    DeskImage image = {0};
+    char error[160];
+    if (access(path, F_OK) != 0 || !load(path, &image, FULL_BYTES, error, sizeof error))
+        return false;
+    int sw = (int)image.width, sh = (int)image.height;
+    if (sw > w && sh > h) {
+        unsigned char *small = shrink(image.pixels, sw, sh, w, h);
+        free(image.pixels);
+        if (!small)
+            return false;
+        image.pixels = small;
+        sw = w, sh = h;
+    }
+    for (int y = 0; y < h; ++y) {
+        float fy = fmaxf(0, fminf((float)(sh - 1), ((float)y + 0.5f) * (float)sh / (float)h - 0.5f));
+        int y0 = (int)fy, y1 = y0 + 1 < sh ? y0 + 1 : y0;
+        for (int x = 0; x < w; ++x) {
+            float fx = fmaxf(0, fminf((float)(sw - 1), ((float)x + 0.5f) * (float)sw / (float)w - 0.5f));
+            int x0 = (int)fx, x1 = x0 + 1 < sw ? x0 + 1 : x0;
+#define P(xx, yy) (image.pixels[((size_t)(yy) * sw + (xx)) * 4] / 255.0f)
+            float top = P(x0, y0) + (P(x1, y0) - P(x0, y0)) * (fx - (float)x0);
+            float bottom = P(x0, y1) + (P(x1, y1) - P(x0, y1)) * (fx - (float)x0);
+#undef P
+            out[(size_t)y * w + x] = top + (bottom - top) * (fy - (float)y0);
+        }
+    }
+    free(image.pixels);
+    return true;
 }
 
-/* RGBA: r the edges, g when each pixel is revealed (0 to 0.95; the subject
-   first, then outward in noisy blots), b the subject (or without one, the
-   blot revealed first). */
+/* A foreground of nothing or everything isn't one. */
+static bool stands_out(const float *mask, size_t count)
+{
+    double covered = 0;
+    for (size_t i = 0; i < count; ++i)
+        covered += mask[i];
+    return covered > 0.002 * (double)count && covered < 0.9 * (double)count;
+}
+
+/* What's in front, 0 to 1, into mask, and how near everything is into depth:
+   the subject, or in a picture without one (a landscape) what's nearer than
+   the depth that splits it best in two (Otsu's). False when neither is known;
+   *deep says whether depth is. */
+static bool foreground(uint64_t key, float *mask, float *depth, int w, int h, bool *deep)
+{
+    size_t count = (size_t)w * h;
+    char path[PATH_MAX];
+    depth_path(path, sizeof path, key);
+    *deep = grey_load(path, depth, w, h);
+    mask_path(path, sizeof path, key);
+    if (grey_load(path, mask, w, h) && stands_out(mask, count))
+        return true;
+    if (*deep) {
+        double bins[64] = {0}, sum = 0;
+        for (size_t i = 0; i < count; ++i)
+            ++bins[(int)(fmaxf(0, fminf(1, depth[i])) * 63)];
+        for (int i = 0; i < 64; ++i)
+            sum += i * bins[i];
+        double under = 0, under_sum = 0, best = -1;
+        int split = 32;
+        for (int i = 0; i < 63; ++i) {
+            under += bins[i];
+            under_sum += i * bins[i];
+            double over = (double)count - under;
+            if (under <= 0 || over <= 0)
+                continue;
+            double apart = under_sum / under - (sum - under_sum) / over;
+            double between = under * over * apart * apart;
+            if (between > best)
+                best = between, split = i;
+        }
+        float at = ((float)split + 1) / 64;
+        for (size_t i = 0; i < count; ++i) {
+            float t = fmaxf(0, fminf(1, (depth[i] - at + 0.04f) / 0.08f));
+            mask[i] = t * t * (3 - 2 * t);
+        }
+        if (stands_out(mask, count))
+            return true;
+    }
+    memset(mask, 0, count * sizeof *mask);
+    return false;
+}
+
+/* RGBA: r the edges, g when each pixel is revealed (0 to 0.95; what's in
+   front first, then outward in noisy blots), b what's in front (or without
+   it known, the blot revealed first), a how near it is (or without that
+   known, nearer the lower it is, as a floor or a field would be). */
 static void make_map(struct job *job, const DeskImage *image)
 {
     int w = MAP_W < (int)image->width ? MAP_W : (int)image->width;
@@ -647,30 +772,13 @@ static void make_map(struct job *job, const DeskImage *image)
     unsigned char *small = shrink(image->pixels, (int)image->width, (int)image->height, w, h);
     float *lum = malloc((size_t)w * h * sizeof *lum), *dist = malloc((size_t)w * h * sizeof *dist);
     float *mask = calloc((size_t)w * h, sizeof *mask);
+    float *depth = malloc((size_t)w * h * sizeof *depth);
     unsigned char *map = malloc((size_t)w * h * 4);
-    if (!small || !lum || !dist || !mask || !map)
+    if (!small || !lum || !dist || !mask || !depth || !map)
         goto done;
     for (size_t i = 0; i < (size_t)w * h; ++i)
         lum[i] = (0.2126f * small[i * 4] + 0.7152f * small[i * 4 + 1] + 0.0722f * small[i * 4 + 2]) / 255.0f;
-    /* The subject, from the background remover's cut-out when there is one. */
-    bool subject = false;
-    char path[PATH_MAX], error[160];
-    mask_path(path, sizeof path, job->key);
-    DeskImage cut = {0};
-    if (load(path, &cut, FULL_BYTES, error, sizeof error)) {
-        unsigned char *scaled = shrink(cut.pixels, (int)cut.width, (int)cut.height, w, h);
-        double covered = 0;
-        for (size_t i = 0; scaled && i < (size_t)w * h; ++i) {
-            mask[i] = scaled[i * 4] / 255.0f; /* Grey: the cut-out's shape. */
-            covered += mask[i];
-        }
-        /* A cut-out of everything or nothing isn't a subject. */
-        subject = scaled && covered > 0.01 * w * h && covered < 0.9 * w * h;
-        free(scaled);
-        free(cut.pixels);
-        if (!subject)
-            memset(mask, 0, (size_t)w * h * sizeof *mask);
-    }
+    bool deep, subject = foreground(job->key, mask, depth, w, h, &deep);
     /* Edges: Sobel on the luminance, scaled by a high percentile. */
     float *edge = dist; /* Borrowed until the distance needs it. */
     float peak = 0;
@@ -702,7 +810,8 @@ static void make_map(struct job *job, const DeskImage *image)
         e = fmaxf(0, fminf(1, e));
         map[i * 4] = (unsigned char)(e * e * (3 - 2 * e) * 255);
         map[i * 4 + 2] = (unsigned char)(mask[i] * 255);
-        map[i * 4 + 3] = 255;
+        float near = deep ? depth[i] : 0.1f + 0.8f * (float)(i / (size_t)w) / (float)h;
+        map[i * 4 + 3] = (unsigned char)(fmaxf(0, fminf(1, near)) * 255);
     }
     /* Reveal times: the distance from the subject (or the middle), bent by
        noise so the front advances in blots. */
@@ -731,7 +840,8 @@ static void make_map(struct job *job, const DeskImage *image)
             }
         }
     for (size_t i = 0; i < (size_t)w * h; ++i) {
-        float t = mask[i] > 0.5f ? 0.02f + 0.08f * hash2((int)(i % (size_t)w) / 24, (int)(i / (size_t)w) / 24, seed)
+        float patch = fbm((float)(i % (size_t)w) * scale * 5, (float)(i / (size_t)w) * scale * 5, seed + 303);
+        float t = mask[i] > 0.5f ? 0.02f + 0.08f * fmaxf(0, fminf(1, (patch - 0.25f) * 2))
                                  : 0.12f + 0.83f * (hi > lo ? (dist[i] - lo) / (hi - lo) : 0.5f);
         map[i * 4 + 1] = (unsigned char)(fmaxf(0, fminf(0.95f, t)) * 255);
         /* No cut-out: what's revealed first, a blot in the middle, stands in
@@ -750,135 +860,198 @@ done:
     free(lum);
     free(dist);
     free(mask);
+    free(depth);
     free(map);
 }
 
-/* The cut-out, from the background remover, for the next time. */
-static void make_mask(struct job *job)
+/* A hole in a picture filled from around it: averaged down a level at a time,
+   counting only what's known, and back up where it isn't. */
+static void fill_holes(float *rgbw, int w, int h)
 {
-    char path[PATH_MAX];
-    mask_path(path, sizeof path, job->key);
-    if (!g.rembg || access(path, F_OK) == 0 || !g.cache_dir || desk_mkdirs(g.cache_dir, 0700) != 0)
+    if (w <= 1 && h <= 1)
         return;
-    /* isnet-anime suits drawn wallpapers best; CALLIA_REMBG_MODEL chooses another. */
-    const char *model = getenv("CALLIA_REMBG_MODEL");
-    if (!model || !model[0])
-        model = "isnet-anime";
-    char temporary[PATH_MAX + 16];
-    snprintf(temporary, sizeof temporary, "%s.%d.png", path, (int)getpid());
-    pid_t pid = fork();
-    if (pid == 0) {
-        if (setpriority(PRIO_PROCESS, 0, 15) != 0) {
-            /* Not niced: it still runs. */
-        }
-        int null = open("/dev/null", O_RDWR | O_CLOEXEC);
-        if (null >= 0) {
-            dup2(null, STDIN_FILENO);
-            dup2(null, STDOUT_FILENO);
-            dup2(null, STDERR_FILENO);
-        }
-        execl(g.rembg, "rembg", "i", "-m", model, job->path, temporary, (char *)NULL);
-        _exit(127);
-    }
-    if (pid <= 0)
+    int hw = (w + 1) / 2, hh = (h + 1) / 2;
+    float *half = calloc((size_t)hw * hh * 4, sizeof *half);
+    if (!half)
         return;
-    pthread_mutex_lock(&g.lock);
-    g.cut_pid = pid;
-    pthread_mutex_unlock(&g.lock);
-    int status = 0;
-    while (waitpid(pid, &status, 0) < 0 && errno == EINTR)
-        ;
-    pthread_mutex_lock(&g.lock);
-    g.cut_pid = 0;
-    pthread_mutex_unlock(&g.lock);
-    /* Only a whole cut-out is kept: a stopped run leaves nothing behind. */
-    /* Only a whole cut-out is kept, and only its shape, small: grey, white
-       where the subject is. */
-    DeskImage cut = {0};
-    char error[160];
-    if (WIFEXITED(status) && WEXITSTATUS(status) == 0 && load(temporary, &cut, FULL_BYTES, error, sizeof error)) {
-        int w = MAP_W < (int)cut.width ? MAP_W : (int)cut.width;
-        int h = (int)fmax(1, round((double)w * cut.height / cut.width));
-        unsigned char *small = shrink(cut.pixels, (int)cut.width, (int)cut.height, w, h);
-        for (size_t i = 0; small && i < (size_t)w * h; ++i)
-            small[i * 4] = small[i * 4 + 1] = small[i * 4 + 2] = small[i * 4 + 3];
-        if (small)
-            jpeg_write(path, small, w, h);
-        free(small);
-        free(cut.pixels);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            const float *p = rgbw + ((size_t)y * w + x) * 4;
+            float *q = half + ((size_t)(y / 2) * hw + x / 2) * 4;
+            for (int c = 0; c < 3; ++c)
+                q[c] += p[c] * p[3];
+            q[3] += p[3];
+        }
+    for (size_t i = 0; i < (size_t)hw * hh; ++i) {
+        float *q = half + i * 4;
+        for (int c = 0; c < 3 && q[3] > 0; ++c)
+            q[c] /= q[3];
+        q[3] = fminf(1, q[3]);
     }
-    unlink(temporary);
+    fill_holes(half, hw, hh);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            float *p = rgbw + ((size_t)y * w + x) * 4;
+            if (p[3] >= 1)
+                continue;
+            /* Between the four nearest, so the fill is smooth. */
+            float fx = ((float)x + 0.5f) / 2 - 0.5f, fy = ((float)y + 0.5f) / 2 - 0.5f;
+            int x0 = (int)floorf(fx), y0 = (int)floorf(fy);
+            float tx = fx - (float)x0, ty = fy - (float)y0;
+            int xa = x0 < 0 ? 0 : x0, xb = x0 + 1 >= hw ? hw - 1 : x0 + 1;
+            int ya = y0 < 0 ? 0 : y0, yb = y0 + 1 >= hh ? hh - 1 : y0 + 1;
+            for (int c = 0; c < 3; ++c) {
+#define H(xx, yy) half[((size_t)(yy) * hw + (xx)) * 4 + c]
+                float top = H(xa, ya) + (H(xb, ya) - H(xa, ya)) * tx, bottom = H(xa, yb) + (H(xb, yb) - H(xa, yb)) * tx;
+#undef H
+                p[c] = p[c] * p[3] + (top + (bottom - top) * ty) * (1 - p[3]);
+            }
+            p[3] = 1;
+        }
+    free(half);
 }
 
-static void *cutter(void *unused)
+/* The thumbnail in two: what's in front on its own, and behind it the
+   picture with that filled in, for when the two move apart. */
+static void make_layers(struct job *job)
 {
-    (void)unused;
-    /* What a run that was stopped left behind. */
-    DIR *dir = g.cache_dir ? opendir(g.cache_dir) : NULL;
-    for (struct dirent *d; dir && (d = readdir(dir));) {
-        const char *at = strstr(d->d_name, ".mask.jpg.");
-        if (at && strcmp(d->d_name + strlen(d->d_name) - 4, ".png") == 0 && at[10] >= '0' && at[10] <= '9') {
-            char stale[PATH_MAX];
-            snprintf(stale, sizeof stale, "%s/%s", g.cache_dir, d->d_name);
-            unlink(stale);
-        }
+    char cached[PATH_MAX], error[160];
+    thumb_path(cached, sizeof cached, job->key);
+    DeskImage image = {0};
+    if (!load(cached, &image, FULL_BYTES, error, sizeof error))
+        return; /* Asked for again once there's a thumbnail. */
+    int w = (int)image.width, h = (int)image.height;
+    size_t count = (size_t)w * h;
+    float *mask = malloc(count * sizeof *mask), *depth = malloc(count * sizeof *depth);
+    float *near = malloc(count * sizeof *near), *behind = malloc(count * 4 * sizeof *behind);
+    unsigned char *front = malloc(count * 4);
+    bool deep;
+    if (!mask || !depth || !near || !behind || !front || !foreground(job->key, mask, depth, w, h, &deep))
+        goto done;
+    /* Filled a little past its edge, where its colours still show. */
+    for (size_t i = 0; i < count; ++i)
+        near[i] = mask[i] > 0.08f ? 0 : 1e9f;
+    distance(near, w, h);
+    for (size_t i = 0; i < count; ++i) {
+        for (int c = 0; c < 3; ++c)
+            behind[i * 4 + c] = image.pixels[i * 4 + c];
+        behind[i * 4 + 3] = fmaxf(0, fminf(1, (near[i] - 4) / 4));
+        float a = fmaxf(0, fminf(1, (mask[i] - 0.3f) / 0.55f)); /* Drawn in: no rim of the background's colour. */
+        a = a * a * (3 - 2 * a);
+        for (int c = 0; c < 3; ++c)
+            front[i * 4 + c] = (unsigned char)(image.pixels[i * 4 + c] * a + 0.5f);
+        front[i * 4 + 3] = (unsigned char)(a * 255 + 0.5f);
     }
-    if (dir)
-        closedir(dir);
-    pthread_mutex_lock(&g.lock);
-    for (;;) {
-        while (!g.quit && !g.cuts)
-            pthread_cond_wait(&g.cut_wake, &g.lock);
-        if (g.quit)
+    fill_holes(behind, w, h);
+    for (size_t i = 0; i < count; ++i)
+        for (int c = 0; c < 3; ++c)
+            image.pixels[i * 4 + c] = (unsigned char)(fmaxf(0, fminf(255, behind[i * 4 + c])) + 0.5f);
+    /* Where it starts, down from the top: the first row with a hundredth of
+       the picture's width of it. */
+    int top = 0;
+    for (; top < h; ++top) {
+        int across = 0;
+        for (int x = 0; x < w; ++x)
+            across += mask[(size_t)top * w + x] > 0.5f;
+        if (across * 100 >= w)
             break;
-        struct job *job = g.cuts;
-        g.cuts = job->next;
-        pthread_mutex_unlock(&g.lock);
-        make_mask(job);
-        free(job->path);
-        free(job);
-        pthread_mutex_lock(&g.lock);
     }
-    pthread_mutex_unlock(&g.lock);
-    return NULL;
+    job->top = (float)top / (float)h;
+    job->pixels = image.pixels;
+    job->front = front;
+    job->width = w;
+    job->height = h;
+    image.pixels = NULL;
+    front = NULL;
+done:
+    free(image.pixels);
+    free(mask);
+    free(depth);
+    free(near);
+    free(behind);
+    free(front);
 }
 
-/* A cut-out to make, when there's a remover and none yet; first puts it
-   ahead of the rest (the wallpaper just shown). */
-static void cut_queue(const char *path, uint64_t key, bool first)
+/* detect.c's work: the maps every wallpaper is without, or only's. The
+   depths first, which are quick; then the subjects, one by one as there's
+   memory for them. Return the process's status. */
+int gallery_detect(const char *only)
 {
-    char mask[PATH_MAX];
-    mask_path(mask, sizeof mask, key);
-    if (!g.rembg || !g.cache_dir || access(mask, F_OK) == 0)
-        return;
-    struct job *job = job_new(JOB_MASK, path, key);
-    if (!job)
-        return;
-    pthread_mutex_lock(&g.lock);
-    if (!g.cutting) {
-        if (pthread_create(&g.cutter, NULL, cutter, NULL) != 0) {
-            pthread_mutex_unlock(&g.lock);
-            free(job->path);
-            free(job);
-            return;
-        }
-        g.cutting = true;
-    }
-    if (first) {
-        job->next = g.cuts;
-        g.cuts = job;
+    g.cache_dir = cache_dir();
+    if (!g.cache_dir || desk_mkdirs(g.cache_dir, 0700) != 0)
+        return 1;
+    struct stat st;
+    if (only) {
+        size_t capacity = 0;
+        if (stat(only, &st) == 0 && S_ISREG(st.st_mode))
+            add_entry(only, &st, &capacity);
     } else {
-        queue_push(&g.cuts, job);
+        find();
     }
-    pthread_cond_signal(&g.cut_wake);
-    pthread_mutex_unlock(&g.lock);
+    bool subjects = detect_subjects_fit();
+    int status = 0;
+    for (int pass = 0; pass < (subjects ? 2 : 1); ++pass) {
+        bool subject = pass == 1;
+        long long total = (long long)g.count, done = 0;
+        char path[PATH_MAX], error[160];
+        DetectModel *model = NULL;
+        bool opened = false;
+        for (size_t i = 0; i < g.count; ++i, ++done) {
+            struct entry *e = &g.entries[i];
+            (subject ? mask_path : depth_path)(path, sizeof path, e->key);
+            if (access(path, F_OK) == 0)
+                continue;
+            if (subject)
+                detect_wait_for_memory(done, total);
+            /* The two halves of "working": a subject is most of the time. */
+            detect_status(subject ? "working" : "depths", done, total, NULL);
+            if (!opened) {
+                model = detect_open(subject);
+                opened = true;
+                if (!model) {
+                    status = 1;
+                    break;
+                }
+            }
+            DeskImage image = {0};
+            if (!load(e->path, &image, FULL_BYTES, error, sizeof error)) {
+                fprintf(stderr, "callia-picker: detect: %s\n", error);
+                continue;
+            }
+            int pw = (int)image.width, ph = (int)image.height;
+            if (pw > 2560) { /* More than either model sees. */
+                int sh = (int)fmax(1, round(2560.0 * ph / pw));
+                unsigned char *small = shrink(image.pixels, pw, ph, 2560, sh);
+                if (small) {
+                    free(image.pixels);
+                    image.pixels = small;
+                    pw = 2560, ph = sh;
+                }
+            }
+            int w = subject ? MASK_W : MASK_W / 2, h = (int)fmax(1, round((double)w * ph / pw));
+            unsigned char *grey = detect_run(model, image.pixels, pw, ph, w, h);
+            free(image.pixels);
+            unsigned char *rgba = grey ? malloc((size_t)w * h * 4) : NULL;
+            for (size_t k = 0; rgba && k < (size_t)w * h; ++k)
+                rgba[k * 4] = rgba[k * 4 + 1] = rgba[k * 4 + 2] = grey[k], rgba[k * 4 + 3] = 255;
+            if (!rgba || !jpeg_write(path, rgba, w, h))
+                status = 1;
+            free(rgba);
+            free(grey);
+        }
+        detect_close(model);
+    }
+    entries_free();
+    free(g.cache_dir);
+    g.cache_dir = NULL;
+    return status;
 }
 
 static void work(struct job *job)
 {
     DeskImage image = {0};
-    if (job->kind == JOB_MASK) {
-        make_mask(job);
+    if (job->kind == JOB_LAYERS) {
+        make_layers(job);
         return;
     }
     if (job->kind == JOB_FULL) {
@@ -1065,6 +1238,16 @@ static void evict(void)
         oldest->tile_ready = false;
         --tiles;
     }
+    size_t layered = 0;
+    for (size_t i = 0; i < g.count; ++i)
+        layered += g.entries[i].layers_ready;
+    for (; layered > RESIDENT_LAYERS; --layered) {
+        struct entry *oldest = NULL;
+        for (size_t i = 0; i < g.count; ++i)
+            if (g.entries[i].layers_ready && (!oldest || g.entries[i].layers_used < oldest->layers_used))
+                oldest = &g.entries[i];
+        layers_drop(oldest);
+    }
 }
 
 /* Thumbnails not drawn or asked for in a minute go (the picker's closed):
@@ -1085,6 +1268,15 @@ void gallery_trim(void)
             if (now - last >= THUMB_SECONDS) {
                 render_image_drop(tile);
                 e->tile_ready = false;
+                dropped = true;
+            }
+        }
+        if (e->layers_ready) {
+            char back[64], front[64];
+            layer_names(e->key, back, front, sizeof back);
+            double drawn = render_image_drawn(back), last = drawn > e->layers_used ? drawn : e->layers_used;
+            if (now - last >= THUMB_SECONDS) {
+                layers_drop(e);
                 dropped = true;
             }
         }
@@ -1179,8 +1371,6 @@ void gallery_dispatch(bool readable)
     pthread_mutex_unlock(&g.lock);
     bool changed = false;
     for (struct job *job = done; job; job = job->next) {
-        if (job->kind == JOB_MASK)
-            continue;
         if (job->kind == JOB_FULL) {
             char name[64] = "", map[80] = "", soft[80] = "";
             if (job->pixels) {
@@ -1201,9 +1391,9 @@ void gallery_dispatch(bool readable)
             if (g.full_ready)
                 g.full_ready(job->path, name[0] ? name : NULL, map[0] ? map : NULL, soft[0] ? soft : NULL,
                              name[0] ? NULL : job->error[0] ? job->error : "out of memory");
-            /* The subject, for next time, when a background remover is installed. */
-            if (name[0])
-                cut_queue(job->path, job->key, true);
+            /* Its subject and depth, for next time. */
+            if (name[0] && detect_ready() && !detected(job->key))
+                detect_spawn(job->path);
             continue;
         }
         struct entry *entry = find_key(job->key);
@@ -1217,7 +1407,19 @@ void gallery_dispatch(bool readable)
                 entry->w = job->size_w, entry->h = job->size_h;
             changed = true;
         }
-        if (job->kind == JOB_THUMB) {
+        if (job->kind == JOB_LAYERS) {
+            entry->layers_queued = false;
+            if (job->pixels && job->front) {
+                char back[64], front[64];
+                layer_names(job->key, back, front, sizeof back);
+                render_image_put(back, job->pixels, job->width, job->height);
+                render_image_put(front, job->front, job->width, job->height);
+                entry->layers_ready = true;
+                entry->top = job->top;
+                entry->layers_used = now_seconds();
+                changed = true;
+            }
+        } else if (job->kind == JOB_THUMB) {
             entry->queued = false;
             if (job->pixels) {
                 char name[64], soft[64];
@@ -1256,33 +1458,9 @@ int gallery_fd(void)
     return g.pipe[0];
 }
 
-/* rembg on PATH, or CALLIA_REMBG. */
-static char *find_rembg(void)
-{
-    const char *override = getenv("CALLIA_REMBG");
-    if (override && override[0] == '/' && access(override, X_OK) == 0)
-        return strdup(override);
-    const char *path = getenv("PATH");
-    char *copy = path ? strdup(path) : NULL;
-    char *found = NULL;
-    for (char *save = NULL, *dir = copy ? strtok_r(copy, ":", &save) : NULL; dir && !found;
-         dir = strtok_r(NULL, ":", &save)) {
-        char *candidate;
-        if (asprintf(&candidate, "%s/rembg", dir) < 0)
-            break;
-        if (access(candidate, X_OK) == 0)
-            found = candidate;
-        else
-            free(candidate);
-    }
-    free(copy);
-    return found;
-}
-
 void gallery_start(void (*full_ready)(const char *, const char *, const char *, const char *, const char *))
 {
     g.full_ready = full_ready;
-    g.rembg = getenv("CALLIA_REMBG") ? find_rembg() : NULL; /* Slow, and only transitions use it: asked for. */
     g.cache_dir = cache_dir();
     if (g.cache_dir)
         hues_load();
@@ -1301,18 +1479,6 @@ void gallery_stop(void)
         close(g.pipe[1]);
         g.started = false;
     }
-    if (g.cutting) {
-        pthread_mutex_lock(&g.lock);
-        g.quit = true;
-        if (g.cut_pid > 0)
-            kill(g.cut_pid, SIGTERM);
-        pthread_cond_signal(&g.cut_wake);
-        pthread_mutex_unlock(&g.lock);
-        pthread_join(g.cutter, NULL);
-        g.cutting = false;
-    }
-    jobs_free(g.cuts);
-    g.cuts = NULL;
     g.quit = false;
     for (size_t i = 0; i < sizeof softs / sizeof *softs; ++i) {
         free(softs[i].pixels);
@@ -1329,8 +1495,6 @@ void gallery_stop(void)
     g.hue_count = g.hue_capacity = 0;
     free(g.cache_dir);
     g.cache_dir = NULL;
-    free(g.rembg);
-    g.rembg = NULL;
 }
 
 /* Decode the wallpaper itself; full_ready gets it. */
@@ -1422,6 +1586,46 @@ static int gallery_thumbnail(lua_State *L)
             pthread_cond_signal(&g.wake);
             pthread_mutex_unlock(&g.lock);
         }
+    }
+    return 0;
+}
+
+/* layers(path): its images' names, what's behind (with what was in front
+   filled in) and what's in front (clear around it), and where the front
+   starts, down from the top as a fraction of the height; nil until they're
+   made, or when detect.c hasn't seen it yet. */
+static int gallery_layers(lua_State *L)
+{
+    const char *path = luaL_checkstring(L, 1);
+    script_reads(L, WATCH_GALLERY);
+    if (!g.scanned)
+        scan();
+    struct entry *entry = find_path(path);
+    if (!entry)
+        return 0;
+    double now = now_seconds();
+    entry->layers_used = now;
+    if (entry->layers_ready) {
+        char back[64], front[64];
+        layer_names(entry->key, back, front, sizeof back);
+        lua_pushstring(L, back);
+        lua_pushstring(L, front);
+        lua_pushnumber(L, entry->top);
+        return 3;
+    }
+    if (entry->layers_queued || (entry->layers_asked > 0 && now - entry->layers_asked < 1.5))
+        return 0;
+    entry->layers_asked = now;
+    if (!detected(entry->key))
+        return 0;
+    struct job *job = job_new(JOB_LAYERS, entry->path, entry->key);
+    if (job) {
+        entry->layers_queued = true;
+        pthread_mutex_lock(&g.lock);
+        job->next = g.thumbs;
+        g.thumbs = job;
+        pthread_cond_signal(&g.wake);
+        pthread_mutex_unlock(&g.lock);
     }
     return 0;
 }
@@ -1584,7 +1788,9 @@ void gallery_lua(lua_State *L)
 {
     static const luaL_Reg functions[] = {
         {"list", gallery_list}, {"thumbnail", gallery_thumbnail}, {"rescan", gallery_rescan},
-        {"sample", gallery_sample}, {"info", gallery_info}, {NULL, NULL},
+        {"sample", gallery_sample}, {"info", gallery_info},     {"layers", gallery_layers},
+        {NULL, NULL},
     };
     luaL_setfuncs(L, functions, 0);
+    detect_lua(L);
 }

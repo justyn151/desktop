@@ -1,13 +1,13 @@
 -- The wallpaper transitions, by name: local transitions = require "transitions".
 -- lib/wallshow.lua plays them; Settings and the editor offer them.
 --
--- Three families. The subject's (each starts from the new wallpaper's
--- subject, cut out by rembg, or the middle without it) are long and play
--- in phases; the simple ones use the two pictures alone and are short;
+-- Four families. The subject's (each starts from the new wallpaper's
+-- subject, as detect.c found it, or the middle without that) are long and
+-- play in phases; depth's go by how near each part of the new one is; the simple ones use the two pictures alone and are short;
 -- sand's turn the picture into grains that fly and land as the new one.
 --
 -- picker.conf's [wallpaper] transition is one of these names, a family
--- ("subject", "simple" or "sand": another of that family each time) or "random"
+-- ("subject", "depth", "simple" or "sand": another of that family each time) or "random"
 -- (another of any each time). [wallpaper] length is how long one plays:
 -- "own" (the default: each its own, below) or seconds, the same for all.
 
@@ -16,36 +16,29 @@ local transitions = {}
 -- { name, label, icon, seconds, what it does }
 transitions.subject = {
   { "ink", "Ink", "water_drop", 2.6, "its lines sketched, then it floods in behind a rim of glass" },
-  { "dust", "Dust", "grain", 2.8, "the subject flashes white, the picture gathers from grains" },
-  { "sketch", "Sketch", "draw", 3.2, "the subject outlined, inked and painted, the old one folding away" },
   { "pencil", "Pencil", "edit", 2.8, "a sheet sweeps across: pencil on paper, then paint" },
   { "cutout", "Cutout", "content_cut", 2.6, "the subject traced and filled flat, a dark slab brings the rest" },
-  { "lift", "Lift", "flip_to_front", 3.0, "the subject rises out first with its shadow, the rest grows in behind" },
-  { "watercolour", "Watercolour", "brush", 3.2, "the old one washes to paper, the new one bleeds in from the subject" },
   { "focus", "Focus pull", "lens_blur", 2.8, "all goes soft; the subject comes into focus first, then the rest" },
-  { "spotlight", "Spotlight", "highlight", 3.4, "the lights go down, a beam finds the subject, then the lights come up" },
-  { "silhouette", "Silhouette", "wb_twilight", 3.0, "the subject black and backlit, colour fills it, the background dawns" },
-  { "neon", "Neon", "emoji_objects", 3.2, "the subject's outline flickers on as neon, then everything lights up" },
   { "hologram", "Hologram", "view_in_ar", 3.0, "the subject projected in blue scan lines, then solid, then the rest" },
-  { "halftone", "Halftone", "blur_on", 3.0, "printed in big comic dots, the subject first, the dots shrinking away" },
   { "glass", "Stained glass", "auto_awesome_mosaic", 3.2, "set in glass panes and lead, the subject's first, then light through" },
-  { "shadow", "Shadow first", "dark_mode", 3.0, "the subject's shadow falls across first, then the subject, then the rest" },
+}
+transitions.depth = {
+  { "recede", "Back to front", "flip_to_front", 2.8, "the farthest changes first, what's in front last" },
+  { "fog", "Fog", "foggy", 3.4, "fog rolls over the old one; the new one comes out of it, the nearest first" },
+  { "dolly", "Dolly", "videocam", 2.4, "the camera pushes through the old one and settles into the new, near parts moving most" },
+  { "sonar", "Sonar", "sensors", 3.2, "pulses run into the distance drawing contours of light, then the picture" },
 }
 transitions.simple = {
   { "fade", "Fade", "gradient", 0.8, "one into the other, drifting in a little" },
   { "wipe", "Wipe", "swipe_right", 1.0, "a slanted soft edge crosses from the left" },
   { "iris", "Iris", "radio_button_unchecked", 1.1, "a circle opens from the middle" },
   { "blinds", "Blinds", "view_week", 1.2, "upright slats turn over, left to right" },
-  { "pixels", "Pixels", "grid_on", 0.9, "into ever larger squares and back out" },
   { "shatter", "Shatter", "broken_image", 1.4, "the old one cracks into cells that shrink away" },
-  { "burn", "Burn", "local_fire_department", 1.3, "it burns away in patches with a glowing edge" },
   { "swirl", "Swirl", "cyclone", 1.2, "the old one twists away, the new one untwists" },
   { "zoom", "Zoom", "zoom_in", 0.9, "the old one rushes at you, the new one comes out of the blur" },
   { "glitch", "Glitch", "blur_on", 0.8, "bands jump with split colours until the new one holds" },
   { "tiles", "Tiles", "apps", 1.2, "square tiles flip over in no order" },
   { "ripple", "Ripple", "waves", 1.3, "a ring of waves spreads from the middle" },
-  { "peel", "Peel", "flip", 1.6, "the old one peels off from a corner like a sticker" },
-  { "origami", "Origami", "category", 2.0, "the old one folds in half, in half again, and flies off" },
 }
 
 transitions.sand = {
@@ -57,27 +50,28 @@ transitions.sand = {
   { "drift", "Drift", "air", 2.4, "the old one blows away to the right, the new one in from the left" },
   { "hourglass", "Hourglass", "hourglass_top", 3.4, "the old one crumbles and pours down, the new one piles up from the bottom" },
   { "gather", "Gather", "scatter_plot", 3.2, "the old one blows away, grains spiral in and settle, the subject first" },
-  { "shards", "Shards", "broken_image", 2.4, "the old one cracks from the subject and breaks away in tumbling glass" },
 }
 
+local family_names = { "subject", "depth", "simple", "sand" }
 transitions.families = {
   { "random", "Any", "shuffle" },
   { "subject", "From the subject", "person" },
+  { "depth", "By depth", "layers" },
   { "simple", "Simple", "bolt" },
   { "sand", "Sand", "grain" },
 }
 
 -- name -> { name, label, icon, seconds, what, family }
 transitions.by_name = {}
-for _, family in ipairs { "subject", "simple", "sand" } do
+for _, family in ipairs(family_names) do
   for _, t in ipairs(transitions[family]) do
     transitions.by_name[t[1]] = { name = t[1], label = t[2], icon = t[3], seconds = t[4], what = t[5], family = family }
   end
 end
 
--- The family a [wallpaper] transition value belongs to: random, subject or simple.
+-- The family a [wallpaper] transition value belongs to: random or one of family_names.
 function transitions.family(value)
-  if value == "subject" or value == "simple" or value == "sand" then return value end
+  for _, f in ipairs(family_names) do if value == f then return value end end
   local t = transitions.by_name[value]
   return t and t.family or "random"
 end
@@ -99,7 +93,7 @@ end
 function transitions.pick(value, last)
   if transitions.by_name[value] then return value end
   local pool = {}
-  for _, family in ipairs { "subject", "simple", "sand" } do
+  for _, family in ipairs(family_names) do
     if value == family or value == "random" or not value then
       for _, t in ipairs(transitions[family]) do pool[#pool + 1] = t[1] end
     end

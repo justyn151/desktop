@@ -1,13 +1,14 @@
 # callia-picker
 
-The wallpaper picker from callia on its own: a full-screen overlay in four
-styles that sets wallpapers through [skwd](https://copr.fedorainfracloud.org/coprs/piixini/skwd-wall-v2/)
-(`skwd-helm apply`), so skwd's transitions and colours still apply. It needs a
-Wayland compositor with wlr-layer-shell, such as KDE Plasma's. The rest of the
-desktop is on `main`.
+The wallpaper picker from callia on its own: a full-screen overlay in five
+styles, and the wallpaper itself, drawn under the windows with callia's
+transitions. It needs a Wayland compositor with wlr-layer-shell, such as KDE
+Plasma's. The rest of the desktop is on `main`.
 
 ```sh
 callia-picker              # open it; run again, it closes
+callia-picker app settings   # its settings, in a window
+callia-picker app wallpaper  # draw the wallpaper (the service below runs it)
 callia-picker app NAME     # run another app, ~/.config/callia-picker/apps/NAME.lua
 ```
 
@@ -19,6 +20,7 @@ shows the details, Escape closes.
 ```sh
 make
 make install               # into ~/.local; PREFIX=... for elsewhere
+systemctl --user enable --now callia-wallpaper.service   # draw the wallpaper, from login on
 ```
 
 On Fedora (Lua 5.4 is included, as Fedora has no headers for it):
@@ -38,8 +40,17 @@ need the Material Symbols Rounded font.
 
 ```ini
 [wallpapers]
-# accordion, wall, depth or sand
+# accordion, slant, wall, sand or pop
 style = accordion
+# behind the picker: blurred (the selected wallpaper) or wallpaper (the desktop's, as it is, its panels left uncovered)
+background = blurred
+
+[wallpaper]
+# callia or skwd
+backend = callia
+transition = random
+# seconds, or own for each transition's own
+length = own
 
 [browser]
 directories = ~/Pictures/Wallpapers, ~/Pictures/More
@@ -62,43 +73,79 @@ speed = 1
 sans = Inter, Noto Sans
 ```
 
+## Who draws the wallpaper
+
+`[wallpaper] backend` is one of:
+
+- `callia` (the default): `apps/wallpaper.lua`, under the windows and over
+  Plasma's desktop. Clicks go through to Plasma, but its desktop icons and
+  widgets are covered. Plasma is given the same picture
+  (`plasma-apply-wallpaperimage`), so it's there when callia isn't running.
+- `skwd`: [skwd](https://copr.fedorainfracloud.org/coprs/piixini/skwd-wall-v2/)
+  draws it, with its own transitions and colours (`skwd-helm apply`).
+
+`transition` is `random`, a family (`subject`, `depth`, `simple` or `sand`:
+another of it each time) or one by name, such as `pencil`, `ink` or `vortex`; they're
+listed in `lua/lib/transitions.lua`. The subject's start from the wallpaper's
+subject and the depth ones go by how near each part of it is, once subject
+detection is installed; without it, from the middle and from the top down.
+
+### Subject detection
+
+Off until it's downloaded: the button in Settings, under Wallpaper, or
+`callia-picker detect install` (about 155 MB, into
+`~/.local/share/callia-picker/detect`; `detect remove` deletes it). It's for
+64-bit Intel and AMD processors and needs `curl`, `tar` and `sha256sum`. Two
+models look at each wallpaper once, on this computer, in a low-priority process
+of their own:
+
+- [BiRefNet lite](https://huggingface.co/onnx-community/BiRefNet_lite-ONNX)
+  (MIT) cuts out the subject: about 10 seconds and 4.4 GB of memory each. It
+  waits until 5 GB is free, and is left out on a computer with under 7 GB.
+- [Depth Anything V2 small](https://huggingface.co/onnx-community/depth-anything-v2-small)
+  (Apache 2.0) says how near everything is: about a second.
+
+[ONNX Runtime](https://onnxruntime.ai) (MIT) runs them. Each file is of a fixed
+version and checked against its SHA-256. The results are kept beside the
+thumbnails, in `~/.cache/callia-picker/wallpapers`.
+
 ## What's where
 
 | Path | What it is |
 | --- | --- |
 | `lua/apps/picker.lua` | The picker |
+| `lua/apps/settings.lua` | The settings window |
+| `lua/apps/wallpaper.lua` | The wallpaper |
 | `lua/lib/ui.lua`, `style.lua` | The widgets (rows, switches, sliders, sheets, search, toasts) and their look |
 | `lua/lib/conf.lua` | Reads and writes `picker.conf`, keeping its comments |
-| `lua/lib/transitions.lua`, `wallshow.lua` | callia's wallpaper transitions. The picker doesn't use them; kept for previews |
+| `lua/lib/transitions.lua`, `wallshow.lua` | The transitions, and playing them |
 | `lua/types/` | Annotations for lua-language-server |
-| `src/` | The engine: Wayland, rendering, layout, animation, Lua. `src/wallpaper.c` is all that knows about skwd |
+| `src/` | The engine: Wayland, rendering, layout, animation, Lua. `src/wallpaper.c` knows which wallpaper it is and who draws it |
 | `src/modules/` | `require "fs"`: folders and files, for choosing a folder |
 | `reference/callia-settings.lua` | callia's whole Settings app, to take from. Not built and doesn't run here |
+| `src/detect.c` | Subject detection: its download, the models and the background process |
 | `third_party/lua/` | Lua 5.4.8 (MIT) |
+| `third_party/onnxruntime/` | ONNX Runtime's C header (MIT); the runtime itself is downloaded |
 
 The Lua files are built into the program. The picker is written to
 `~/.config/callia-picker/apps/` at the first start and updated with the program
 unless you edit it; a module in `~/.config/callia-picker/lib/` is used in place
 of the built-in one of that name.
 
-## A settings app
+## The settings app
 
-Put a file in `lua/apps/settings.lua` that returns a `Window { ... }`, build,
-and run `callia-picker app settings`. While working on it, edit
-`~/.config/callia-picker/apps/settings.lua` instead: it reloads as it's saved.
+`callia-picker app settings`, or the gear in the picker, opens
+`lua/apps/settings.lua`: the picker's style, the wallpaper's transition (with a
+preview) and who draws it, the folders, the look and the motion. It writes
+`picker.conf`, keeping its comments; Reset takes a page's keys out again. To
+change it, edit `~/.config/callia-picker/apps/settings.lua`: it reloads as it's
+saved.
 
-```lua
-local ui = require "ui"
-local conf = require "conf"
-
-return Window {
-  title = "Picker settings", app_id = "callia-picker.settings", size = { 720, 460 },
-  Column { self = "stretch", background = style.window, padding = 24, gap = 16, align = "stretch",
-    ui.text("Picker settings", { size = 24, weight = "bold" }),
-    ui.button { "Use the wall", on_click = function() conf.set(conf.path, "wallpapers", "style", "wall") end },
-  },
-}
-```
+A `Window` with `decorations = false` gets no title bar from the compositor:
+`ui.frame` draws its background and rounded corners, `ui.title_bar` the bar
+(drag to move, double click to maximize, right click for the window menu), and
+its edges resize it. A control writes `picker.conf` with
+`conf.set(conf.path, "wallpapers", "style", "wall")`.
 
 An open picker follows what it writes. In `reference/callia-settings.lua`,
 `picker_pane` (the style cards), `transition_pane`, `appearance` and

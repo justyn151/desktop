@@ -1,0 +1,15 @@
+[Unit]
+Description=callia's wallpaper
+Documentation=https://github.com/justyn151/desktop/tree/callia-picker
+# Over Plasma's own desktop, so after it, and again when it restarts.
+After=graphical-session.target plasma-plasmashell.service
+PartOf=graphical-session.target plasma-plasmashell.service
+
+[Service]
+ExecStart=@BINDIR@/callia-picker app wallpaper
+Restart=on-failure
+RestartSec=2
+Slice=session.slice
+
+[Install]
+WantedBy=graphical-session.target
