@@ -3733,6 +3733,9 @@ static int run(const char *directory, const char *app)
     callia.second = time(NULL);
     callia.minute = (long)(callia.second / 60);
 
+    /* Before the display: its keymap can come with any roundtrip, and only once. */
+    if (desk_keyboard_open(&callia.keyboard.xkb) != 0 || desk_repeat_open(&callia.keyboard.repeat) != 0)
+        fprintf(stderr, "callia-picker: can't set up the keyboard\n");
     callia.display = wl_display_connect(NULL);
     if (!callia.display) {
         fprintf(stderr, "callia-picker: can't connect to the Wayland display\n");
@@ -3795,8 +3798,6 @@ static int run(const char *directory, const char *app)
     int signal_fd = signalfd(-1, &signals, SFD_NONBLOCK | SFD_CLOEXEC);
     signal(SIGPIPE, SIG_IGN);
 
-    if (desk_keyboard_open(&callia.keyboard.xkb) != 0 || desk_repeat_open(&callia.keyboard.repeat) != 0)
-        fprintf(stderr, "callia-picker: can't set up the keyboard\n");
     wallpaper_start();
     wl_display_roundtrip(callia.display); /* Outputs' names, done events and the compositor's state. */
     callia.running = true;
@@ -4080,10 +4081,21 @@ static void usage(FILE *stream)
             "  -v, --version         show the version\n");
 }
 
+/* Whether pid runs this very file, not one it has replaced. */
+static bool same_program(pid_t pid)
+{
+    char path[64];
+    struct stat own, other;
+    snprintf(path, sizeof path, "/proc/%d/exe", (int)pid);
+    return stat("/proc/self/exe", &own) != 0 || stat(path, &other) != 0 ||
+           (own.st_dev == other.st_dev && own.st_ino == other.st_ino);
+}
+
 /* One picker, one wallpaper and one settings window at a time: the app's lock,
    held until it exits, says whose it is. Return whether this one is to run; a
    picker that's open already is closed instead, and a settings window closed
-   for this one, which comes up in front. */
+   for this one, which comes up in front. So is a wallpaper of another build,
+   still running since before an update: it wouldn't know what this one sets. */
 static bool app_alone(const char *app)
 {
     bool picker = strcmp(app, "picker") == 0;
@@ -4103,9 +4115,10 @@ static bool app_alone(const char *app)
     if (fcntl(fd, F_SETLK, &lock) == 0)
         return true; /* Kept open: the lock goes with the process. */
     bool held = fcntl(fd, F_GETLK, &lock) == 0 && lock.l_type != F_UNLCK && lock.l_pid > 0;
-    if (held && (picker || settings))
+    bool replace = settings || (held && !picker && !same_program(lock.l_pid));
+    if (held && (picker || replace))
         kill(lock.l_pid, SIGTERM);
-    for (int i = 0; held && settings && i < 100; ++i) { /* Two seconds for it to go. */
+    for (int i = 0; held && replace && i < 100; ++i) { /* Two seconds for it to go. */
         usleep(20000);
         lock = (struct flock){.l_type = F_WRLCK, .l_whence = SEEK_SET};
         if (fcntl(fd, F_SETLK, &lock) == 0)

@@ -542,6 +542,8 @@ local function displays_page()
                                        on_change = function(v)
                                          if skwd and v == "separate" then return say("skwd sets every display at once") end
                                          set("wallpaper", "displays", v)
+                                         -- Takes over from one that's older than this, which wouldn't know of it.
+                                         if not skwd then callia.app("wallpaper") end
                                        end }, 220)
       end },
     function()
