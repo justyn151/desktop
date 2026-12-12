@@ -171,8 +171,10 @@ local function video_hover(w)
   end
 end
 local function moving_picture(w, t)
-  local playing = hovering.value or picker_style() ~= "wall" and rested.value or nil
-  if playing ~= w.path or theme.reduced_motion then return nil end
+  local hovered = hovering.value
+  if (hovered or rested.value) ~= w.path or theme.reduced_motion then return nil end
+  -- Asked last, and so of one tile only: it reads picker.conf.
+  if not hovered and picker_style() == "wall" then return nil end
   local file = w.path
   if online.is(file) then
     file = select(2, online.files(file))
@@ -210,20 +212,55 @@ local function is_current(w)
   return w.path == shown_path()
 end
 
+-- What a search in the library looks through: the name, and the folders it's
+-- in under the library's own.
+local roots = {}
+for part in conf.get("browser", "directories", "~/Pictures/Wallpapers"):gmatch("[^,]+") do
+  roots[#roots + 1] = part:gsub("^%s+", ""):gsub("%s+$", ""):gsub("^~", function() return os.getenv("HOME") or "" end)
+                          :gsub("/+$", "") .. "/"
+end
+local searched = {} -- By path, as there may be thousands.
+local function searched_in(w)
+  local text = searched[w.path]
+  if not text then
+    text = w.name
+    for _, root in ipairs(roots) do
+      if w.path:sub(1, #root) == root then text = text .. "/" .. w.path:sub(#root + 1) break end
+    end
+    text = text:lower()
+    searched[w.path] = text
+  end
+  return text
+end
+-- Every word is in it, in any order.
+local function has_words(w, words)
+  if #words == 0 then return true end
+  local text = searched_in(w)
+  for _, word in ipairs(words) do
+    if not text:find(word, 1, true) then return false end
+  end
+  return true
+end
+
+local found = {} -- The last search's, as it's asked for many times a build.
 local function matches()
   if web() then
     local list = online.list()
     for _, w in ipairs(list) do if not w.width then online.size(w) end end
     return list
   end
-  local q = query.value:lower()
+  local all = wallpaper.list() -- The same table while nothing in it changed.
+  if found.all == all and found.query == query.value and found.colour == colour.value then return found.list end
+  local words = {}
+  for word in query.value:lower():gmatch("%S+") do words[#words + 1] = word end
   local list = {}
-  for _, w in ipairs(wallpaper.list()) do
-    if (q == "" or w.name:lower():find(q, 1, true))
+  for _, w in ipairs(all) do
+    if has_words(w, words)
       and (not colour.value or dot_of(w) == colour.value) then
       list[#list + 1] = w
     end
   end
+  found = { all = all, query = query.value, colour = colour.value, list = list }
   return list
 end
 
@@ -420,11 +457,11 @@ end
 -- (the Scroll builds a row again only when its table changes).
 local memo = {}
 function wall_layout(list, width)
+  -- The library's list is another table when anything in it is (matches);
+  -- a search's learns its shapes as the previews come.
   local known = 0
-  for _, w in ipairs(list) do if w.width then known = known + 1 end end
-  local sig = table.concat({ query.value, tostring(colour.value), width, #list, known,
-                             list[1] and list[1].path or "", list[#list] and list[#list].path or "" }, "\0")
-  if memo.sig == sig then return memo end
+  if web() then for _, w in ipairs(list) do if w.width then known = known + 1 end end end
+  if memo.list == list and memo.width == width and memo.known == known then return memo end
   local rows, where = {}, {}
   local i, n = 1, #list
   while i <= n do
@@ -456,7 +493,7 @@ function wall_layout(list, width)
     rows[#rows + 1] = row
     i = last + 1
   end
-  memo = { sig = sig, rows = rows, where = where }
+  memo = { list = list, width = width, known = known, rows = rows, where = where }
   return memo
 end
 
@@ -1374,11 +1411,16 @@ local function controls()
           source_button("steam", "Videos on Steam's Workshop (Ctrl+3)") },
     Box { width = 1, height = 22, background = callia.alpha(on_surface, 0.12) },
     Icon { icons.search, size = 18, color = on_variant },
-    Input {
-      id = "query", width = 220, size = 15, font = font,
-      value = function() return query.value end,
-      placeholder = web() and "Search " .. online.sources[source.value].label or "Type to search",
-      -- Not focused: the picker takes the keys, so the arrows always move it.
+    Box {
+      width = 220, align = "center",
+      Input {
+        id = "query", width = 220, size = 15, font = font,
+        value = function() return query.value end,
+        placeholder = web() and "Search " .. online.sources[source.value].label or "Type to search",
+      },
+      -- Over it, so a click doesn't focus it: the picker takes the keys (on_key),
+      -- and the arrows always move it. Focused, what's typed would stay in it.
+      Box { id = "query-cover", self = "stretch", cursor = "text", on_click = function() end },
     },
     Box { width = 1, height = 22, background = callia.alpha(on_surface, 0.12) },
     source.value ~= "steam" and Row { gap = 4, row } or nil,

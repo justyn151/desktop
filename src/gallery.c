@@ -75,6 +75,9 @@ struct entry {
 static struct {
     struct entry *entries;
     size_t count;
+    uint64_t listed; /* Another number each time what gallery_list gives is another. */
+    bool learned;    /* A hue or a shape came since: listed goes up with the next list. */
+    double listed_at;
     bool scanned;
     char *cache_dir;
     /* key -> hue, from the hues file, sorted by key. */
@@ -360,6 +363,7 @@ static void entries_free(void)
     free(g.entries);
     g.entries = NULL;
     g.count = 0;
+    ++g.listed;
 }
 
 static void queue_push(struct job **queue, struct job *job)
@@ -573,6 +577,7 @@ static void find(void)
         g.entries[kept++] = g.entries[i];
     }
     g.count = kept;
+    ++g.listed;
 }
 
 static void scan(void)
@@ -1547,6 +1552,7 @@ void gallery_dispatch(bool readable)
             entry->hue = job->hue;
             if (job->size_w > 0 && job->size_h > 0)
                 entry->w = job->size_w, entry->h = job->size_h;
+            g.learned = true;
             changed = true;
         }
         if (job->kind == JOB_LAYERS) {
@@ -1659,6 +1665,30 @@ static int gallery_list(lua_State *L)
     script_reads(L, WATCH_GALLERY);
     if (!g.scanned)
         scan();
+    /* The same table until something in it is another: it's asked for several
+       times a build, and there may be thousands. While they're indexed, what
+       the worker learns is in it twice a second, and once it's done. */
+    if (g.learned) {
+        pthread_mutex_lock(&g.lock);
+        bool more = g.index || g.thumbs || g.done;
+        pthread_mutex_unlock(&g.lock);
+        double now = now_seconds();
+        if (!more || now - g.listed_at > 0.5) {
+            g.learned = false;
+            g.listed_at = now;
+            ++g.listed;
+        }
+    }
+    static const char list_key = 0;
+    lua_rawgetp(L, LUA_REGISTRYINDEX, &list_key);
+    if (lua_istable(L, -1)) {
+        lua_rawgeti(L, -1, 1);
+        if (lua_tointeger(L, -1) == (lua_Integer)g.listed) {
+            lua_rawgeti(L, -2, 2);
+            return 1;
+        }
+    }
+    lua_settop(L, 0);
     lua_createtable(L, (int)g.count, 0);
     lua_Integer listed = 0;
     for (size_t i = 0; i < g.count; ++i) {
@@ -1686,6 +1716,12 @@ static int gallery_list(lua_State *L)
         }
         lua_rawseti(L, -2, ++listed);
     }
+    lua_createtable(L, 2, 0);
+    lua_pushinteger(L, (lua_Integer)g.listed);
+    lua_rawseti(L, -2, 1);
+    lua_pushvalue(L, 1);
+    lua_rawseti(L, -2, 2);
+    lua_rawsetp(L, LUA_REGISTRYINDEX, &list_key);
     return 1;
 }
 

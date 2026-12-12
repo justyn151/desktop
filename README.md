@@ -15,6 +15,9 @@ callia-picker app NAME     # run another app, ~/.config/callia-picker/apps/NAME.
 The first three buttons (Ctrl+1, 2, 3) are your own wallpapers, Wallhaven and
 the videos on Steam's Workshop.
 
+A search in your own wallpapers looks for each word, in any order, in their
+names and the folders they're in.
+
 Arrows move, Enter applies, typing searches, Tab filters by colour, Ctrl+I
 shows the details, Ctrl+D goes to the next display, Escape closes.
 

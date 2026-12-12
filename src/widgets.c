@@ -496,6 +496,14 @@ static bool settle_scroll(Widgets *widgets, Node *node)
         node->scroll_y = scroll->offset;
         return true;
     }
+    /* Items: the rows on the way are all built, and a jump may be over
+       thousands. It starts two screens from where it ends. */
+    float far = scroll->target - scroll->offset, longest = 2 * view;
+    if (node->virtual_rows && view > 0 && fabsf(far) > longest) {
+        scroll->offset = scroll->target - copysignf(longest, far);
+        node->scroll_y = scroll->offset;
+        return true;
+    }
     return false;
 }
 
