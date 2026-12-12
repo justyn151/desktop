@@ -204,7 +204,7 @@ bool video_poster(const char *path, unsigned char **out, int *width, int *height
         return false;
     /* A second in, if it lasts that long: past a fade from black. */
     double length = s.format->duration > 0 ? (double)s.format->duration / AV_TIME_BASE : 0;
-    int64_t at = length > 2 ? (int64_t)(1.0 / av_q2d(s.format->streams[s.stream]->time_base)) : 0;
+    int64_t at = length >= 1.5 ? (int64_t)(1.0 / av_q2d(s.format->streams[s.stream]->time_base)) : 0;
     if (at)
         av_seek_frame(s.format, s.stream, at, AVSEEK_FLAG_BACKWARD);
     bool got = false;

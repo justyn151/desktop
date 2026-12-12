@@ -20,9 +20,9 @@
 --              as the pointer moves. Needs the settings' subject detection
 --
 -- The screen behind takes the selected one's colours, blurred and
--- darkened; or, with [wallpapers] background = wallpaper, it's the desktop's
--- own wallpaper as it is. The dots above keep the wallpapers of one colour; typing
--- searches their names (BackSpace erases).
+-- darkened; or, with [wallpapers] background = wallpaper, nothing is drawn
+-- there: the picker is over the desktop and its windows. The dots above keep
+-- the wallpapers of one colour; typing searches their names (BackSpace erases).
 --
 --   Left, Right                move          Enter, a click on the chosen one   apply
 --   Up, Down                   wall: the row above, below; the others: colour
@@ -33,10 +33,15 @@
 --                              turn it over: its size, file, folder, date
 --                              and colours on the back
 --   the gear                   its settings, in a window
+--   Ctrl+1, 2, 3, the first buttons
+--                              the library, Wallhaven, Steam's Workshop
+--                              (lib/online.lua): typing searches there, and
+--                              choosing one downloads it into the library
 --   Escape                     turn it back, clear the search, then close
 
 local ui = require "ui"
 local conf = require "conf"
+local online = require "online"
 local modal = ui.motion("modal") -- How it opens and closes.
 local font = style.font
 local card_w, card_h = 760, 428 -- The selected one.
@@ -52,6 +57,10 @@ local on_surface = style.on_surface
 local on_variant = style.on_variant
 local primary = style.primary
 
+-- The chosen one's ring touches its picture: over the edge by half a pixel, so
+-- nothing behind shows between them.
+local snug = -0.5
+
 local slide = style.slide
 local soft = style.soft
 -- The accordion's and the slant's cards trading places, and what lies on the
@@ -62,11 +71,15 @@ local arrive = ease { duration = 0.25, curve = "out", delay = 0.18 }
 local icons = { search = "search", close = "close", check = "check", image = "image", info = "info",
                 folder = "folder", size = "aspect_ratio", file = "draft", date = "calendar_today",
                 palette = "palette", back = "flip",
-                settings = "settings", accordion = "view_carousel", wall = "grid_view", sand = "grain",
+                settings = "settings", library = "photo_library", wallhaven = "public", steam = "smart_display",
+                globe = "travel_explore", error = "error", accordion = "view_carousel", wall = "grid_view", sand = "grain",
                 slant = "view_array", pop = "photo_frame" }
 
--- Whether the desktop's wallpaper is shown behind, rather than the blurred one.
+-- Whether the desktop itself is seen behind, rather than the blurred wallpaper.
 local function plain_background() return conf.get("wallpapers", "background", "blurred") == "wallpaper" end
+-- How faded a card beside the chosen one is: over the desktop not at all, or
+-- the windows there would show through it.
+local function faded(opacity) return opacity > 0 and plain_background() and 1 or opacity end
 
 -- The style: accordion, slant, wall, sand or pop.
 local styles = { accordion = true, slant = true, wall = true, sand = true, pop = true }
@@ -117,7 +130,8 @@ local open = callia.keep("open", false)
 local query = callia.keep("query", "")
 local colour = callia.keep("colour", nil) -- A dot's name, or nil for all.
 local selected = callia.keep("selected", 1)
-local want = nil          -- A path to select once the list is built.
+local source = callia.keep("source", "library") -- Or "wallhaven" or "steam".
+local function web() return source.value ~= "library" end
 -- The chosen card turned over to its back (its path), or nil.
 local flipped = callia.keep("flipped", nil)
 
@@ -128,7 +142,20 @@ local function close()
   callia.after(0.6, callia.quit)
 end
 
+-- A wallpaper's picture: a search result's is its preview, until the picture
+-- itself is here.
+local function thumbnail(path, kind)
+  if not online.is(path) then return wallpaper.thumbnail(path, kind) end
+  local full, preview = online.files(path)
+  return full and wallpaper.thumbnail(full, kind) or preview and wallpaper.thumbnail(preview, kind) or nil
+end
+
 local function matches()
+  if web() then
+    local list = online.list()
+    for _, w in ipairs(list) do if not w.width then online.size(w) end end
+    return list
+  end
   local q = query.value:lower()
   local list = {}
   for _, w in ipairs(wallpaper.list()) do
@@ -152,7 +179,7 @@ local wall_size, wall_layout
 local opened_row = 1 -- The chosen one's row when the picker opened: the rows stagger in from it.
 
 local function show()
-  query.value, colour.value, flipped.value = "", nil, nil
+  query.value, colour.value, flipped.value, source.value = "", nil, nil, "library"
   local list = matches()
   selected.value = index_of(list, wallpaper.path) or 1
   if picker_style() == "wall" then
@@ -169,7 +196,22 @@ end
 
 -- Keep the same wallpaper selected while the filter changes, when it's
 -- still there.
+local typing -- Until a search on the web starts: typing is over.
+local function look(after)
+  if typing then typing:stop() end
+  typing = callia.after(after or 0.02, function()
+    typing = nil
+    if not web() then return end
+    selected.value = 1
+    online.search(source.value, query.value:gsub("^%s+", ""):gsub("%s+$", ""), source.value == "wallhaven" and colour.value or nil)
+  end)
+end
+
 local function refilter(apply)
+  if web() then
+    apply()
+    return look(0.5)
+  end
   local before = matches()[selected.value]
   apply()
   local list = matches()
@@ -185,6 +227,7 @@ end
 -- Other folders in picker.conf: the list is another one, maybe shorter, as
 -- this file runs again or when it's scanned again.
 local function keep_in_range()
+  if web() then return end
   selected.value = math.max(1, math.min(#matches(), selected.value))
 end
 if started.value then keep_in_range() end
@@ -192,6 +235,41 @@ callia.on_change(function() return #wallpaper.list() end, keep_in_range)
 
 -- Moving on turns the card back: the next one shows its picture.
 callia.on_change(function() return selected.value end, function() flipped.value = nil end)
+
+local function go_to(name)
+  if source.value == name then return end
+  source.value, flipped.value = name, nil
+  selected.value = 1
+  online.stop()
+  if name == "library" then
+    selected.value = index_of(matches(), wallpaper.path) or 1
+  else
+    look()
+  end
+end
+
+-- The web's: the next page before the end is reached, and the chosen one's
+-- picture itself once it's been there a moment.
+local resting
+local function settle()
+  if resting then resting:stop() resting = nil end
+  if not web() then return end
+  local list = online.list()
+  if #list == 0 then return end
+  if selected.value > #list - 10 then online.more() end
+  if selected.value > #list and not online.has_more() then selected.value = #list end
+  resting = callia.after(0.4, function()
+    resting = nil
+    local w = online.list()[selected.value]
+    if web() and w then online.want(w.path) end
+  end)
+end
+callia.on_change(function() return selected.value .. " " .. #online.list() .. " " .. online.status() end, settle)
+callia.on_change(function() return selected.value end, function() online.clear_note() end)
+-- This file ran again: the search is too, from the answers kept.
+if started.value and web() then
+  online.search(source.value, query.value, source.value == "wallhaven" and colour.value or nil)
+end
 
 local function flip(w)
   if not w then return end
@@ -201,11 +279,22 @@ end
 local function apply(w)
   if not w then return end
   if not open.value then return end
+  if online.is(w.path) then
+    if online.busy() then return end
+    local leaves = online.way(w) == "steam"
+    online.fetch(w.path, function(file)
+      if not open.value then return end
+      local ok, why = file and wallpaper.set(file)
+      if ok or leaves then close() elseif file then callia.log("can't set " .. file .. ": " .. tostring(why)) end
+    end)
+    return
+  end
   local ok, why = wallpaper.set(w.path)
   if ok then close() else callia.log("can't set " .. w.path .. ": " .. why) end
 end
 
 local function cycle_colour(by)
+  if source.value == "steam" then return end -- It can't look for one.
   local at = 0
   for i, d in ipairs(dots) do
     if d[1] == colour.value then at = i end
@@ -334,7 +423,11 @@ local function on_key(key, mods, text)
     if now == "wall" then move_rows(1) else cycle_colour(1) end
   elseif key == "Page_Up" and picker_style() == "wall" then move_rows(-wall_page())
   elseif key == "Page_Down" and picker_style() == "wall" then move_rows(wall_page())
-  elseif key == "Return" then apply(matches()[selected.value])
+  elseif key == "Return" then
+    if web() and typing then look() else apply(matches()[selected.value]) end
+  elseif mods.ctrl and key == "1" then go_to("library")
+  elseif mods.ctrl and key == "2" then go_to("wallhaven")
+  elseif mods.ctrl and key == "3" then go_to("steam")
   elseif mods.ctrl and key == "i" then flip(matches()[selected.value])
   elseif mods.ctrl and key == "u" then refilter(function() query.value = "" end)
   else return false
@@ -343,6 +436,7 @@ local function on_key(key, mods, text)
 end
 
 local function stem(name) return (name:gsub("%.[^.]+$", "")) end
+local function title_of(w) return w.source == "steam" and w.name or stem(w.name) end
 
 -- The card flip: a card is two faces in one place, its picture and its
 -- back. Turning over, the face showing turns edge on (tilt 90) and the
@@ -365,7 +459,8 @@ local info_memo = {}
 local function info_of(w)
   local i = info_memo[w.path]
   if not i then
-    i = wallpaper.info and wallpaper.info(w.path) or {}
+    i = online.is(w.path) and { bytes = w.bytes, width = w.video_width or w.width, height = w.video_height or w.height }
+      or wallpaper.info and wallpaper.info(w.path) or {}
     info_memo[w.path] = i
   end
   return i
@@ -420,7 +515,7 @@ end
 local function back(w, width, height, bare)
   local i = info_of(w)
   local small = height < 300
-  local soft_image = wallpaper.thumbnail(w.path, true)
+  local soft_image = thumbnail(w.path, true)
   local white, dim = on_surface, on_variant
   local function line(icon, text)
     if not text then return nil end
@@ -429,7 +524,8 @@ local function back(w, width, height, bare)
                  Text { text, font = font, size = small and 11 or 14, color = white, max_width = width - (small and 60 or 110),
                         max_lines = 1 } }
   end
-  local kind = (w.name:match("%.([^.]+)$") or ""):upper()
+  local far = online.is(w.path)
+  local kind = w.video and "Video" or (w.name:match("%.([^.]+)$") or ""):upper()
   local file = bytes_text(i.bytes)
   if file and kind ~= "" then file = kind .. "  ·  " .. file end
   return {
@@ -437,19 +533,19 @@ local function back(w, width, height, bare)
     not bare and Box { self = "stretch", background = callia.alpha(container, 0.72) } or nil,
     Column {
       self = "stretch", padding = small and 14 or 30, gap = small and 6 or 12, justify = "center",
-      Text { stem(w.name), font = font .. ":semibold", size = small and 14 or 24, color = white,
+      Text { title_of(w), font = font .. ":semibold", size = small and 14 or 24, color = white,
              max_width = width - (small and 28 or 60), max_lines = small and 1 or 2, wrap = true },
       Box { height = small and 0 or 4 },
       line(icons.size, size_text(i)),
       line(icons.file, file),
-      not small and line(icons.folder, folder_text(w.path)) or nil,
+      not small and line(far and icons.globe or icons.folder, far and online.sources[w.source].label or folder_text(w.path)) or nil,
       not small and i.modified and line(icons.date, (os.date("%d %B %Y", i.modified):gsub("^0", ""))) or nil,
-      Box { height = small and 2 or 6 },
-      swatches(w, small and 14 or 22),
+      not far and Box { height = small and 2 or 6 } or nil,
+      not far and swatches(w, small and 14 or 22) or nil,
     },
     not small and Row {
       self = "stretch", padding = 18, align = "end", justify = "end",
-      Text { "Enter sets it  ·  Ctrl+I turns back", font = font, size = 12, color = dim },
+      Text { (far and "Enter gets it" or "Enter sets it") .. "  ·  Ctrl+I turns back", font = font, size = 12, color = dim },
     } or nil,
   }
 end
@@ -514,7 +610,7 @@ end
 local function item(w, offset, index)
   local chosen = offset == 0
   local distance = math.abs(offset)
-  local thumb = wallpaper.thumbnail(w.path)
+  local thumb = thumbnail(w.path)
   local current = w.path == wallpaper.path
   local on = chosen and flipped.value == w.path
   local radius = style.round(chosen and 26 or 16)
@@ -525,7 +621,7 @@ local function item(w, offset, index)
     tilt = chosen and 0 or (offset < 0 and lean or -lean),
     perspective = 900,
     translate_x = place(offset, card_w, strip_w, gap),
-    opacity = chosen and 1 or distance <= side and math.max(0.25, 1 - distance * 0.12) or 0,
+    opacity = chosen and 1 or distance <= side and faded(math.max(0.25, 1 - distance * 0.12)) or 0,
     cursor = distance <= side and "pointer" or nil,
     on_click = function(b)
       if chosen and b == "right" then flip(w)
@@ -541,7 +637,7 @@ local function item(w, offset, index)
     },
     face(on, true, {
     radius = radius, clip = true, background = container,
-    ring = chosen and 2.5 or 0, ring_color = primary,
+    ring = chosen and 2.5 or 0, ring_color = primary, ring_gap = snug,
     shadow = style.shadow_high, -- The same on all: a shadow can't animate, so a change of it would jump.
     animate = { radius = glide, ring = glide },
     thumb and Image { thumb, self = "stretch", fit = "cover", enter = { opacity = 0 }, animate = { opacity = soft } }
@@ -555,7 +651,7 @@ local function item(w, offset, index)
     }),
     chosen and face(on, false, {
       radius = radius, clip = true, background = container, shadow = style.shadow_high,
-      ring = 2.5, ring_color = primary,
+      ring = 2.5, ring_color = primary, ring_gap = snug,
       back(w, card_w, card_h),
     }) or nil,
   }
@@ -563,14 +659,22 @@ end
 
 local function none(height)
   local plain = plain_background()
+  local title, text = "No wallpapers match", "Escape clears the search"
+  if web() then
+    local state, why = online.status()
+    local label = online.sources[source.value].label
+    if state == "error" then title, text = label .. " didn't work", why
+    elseif state == "loading" or typing or online.has_more() then title, text = "Searching " .. label, "A moment"
+    else title, text = "Nothing on " .. label, query.value ~= "" and "Try other words" or "Type to search" end
+  elseif not wallpaper.list()[1] then
+    title, text = "No wallpapers found", "picker.conf's [browser] directories has none"
+  end
   return Box { height = height, justify = "center", align = "center", Column {
     id = "none", gap = 8, align = "center", justify = "center",
     padding = plain and { 24, 32 } or 0, radius = style.round(22), background = plain and style.container or nil,
     enter = { opacity = 0 },
-    Text { wallpaper.list()[1] and "No wallpapers match" or "No wallpapers found",
-           font = font .. ":semibold", size = 18, color = on_surface },
-    Text { wallpaper.list()[1] and "Escape clears the search" or "picker.conf's [browser] directories has none",
-           font = font, size = 13, color = on_variant },
+    Text { title, font = font .. ":semibold", size = 18, color = on_surface },
+    Text { text, font = font, size = 13, color = on_variant },
   } }
 end
 
@@ -601,7 +705,7 @@ end
 -- last chosen.
 local tile_radius = style.round(14)
 local function tile(w, index, width, chosen)
-  local thumb = wallpaper.thumbnail(w.path, "tile")
+  local thumb = thumbnail(w.path, "tile")
   return Box {
     id = "tile:" .. w.path, width = width, height = wall_height, cursor = "pointer",
     hovered = { scale = 1.02 }, pressed = { scale = 0.95 },
@@ -627,12 +731,19 @@ local function tile(w, index, width, chosen)
       back(w, width, wall_height),
     }) or nil,
     chosen and Box { travel = "wallpapers:ring", self = "stretch", radius = tile_radius, ring = 2.5,
-                     ring_color = primary } or nil,
+                     ring_color = primary, ring_gap = snug } or nil,
   }
 end
 
 -- A row of the wall, as the Scroll asks for it (the same function each build).
+local at_end = false -- A row can't ask for a page itself, as it's being built.
+callia.every(0.3, function()
+  if at_end and open.value and web() then online.more() end
+  at_end = false
+end)
 local function wall_row(row, r)
+  -- Scrolled to the end: the web has more.
+  if web() and memo.rows and r >= #memo.rows - 1 then at_end = true end
   local chosen = selected.value
   local t = { gap = wall_gap, height = wall_height,
               enter = style.stagger_from,
@@ -673,10 +784,10 @@ local function sand_size()
 end
 
 local function sand_tile(w, index, chosen, tw, th)
-  local thumb = wallpaper.thumbnail(w.path, "tile")
+  local thumb = thumbnail(w.path, "tile")
   return Box {
     id = "sand-tile:" .. w.path, width = tw, height = th, cursor = "pointer",
-    opacity = chosen and 1 or 0.7,
+    opacity = chosen and 1 or faded(0.7),
     hovered = { scale = 1.02, opacity = 1 }, pressed = { scale = 0.95 },
     enter = { opacity = 0, scale = 0.8 }, exit = { opacity = 0, scale = 0.8 },
     animate = { scale = style.quick, opacity = soft, position = slide },
@@ -688,7 +799,7 @@ local function sand_tile(w, index, chosen, tw, th)
         or Icon { icons.image, size = 18, color = on_variant },
     },
     chosen and Box { travel = "wallpapers:sand-ring", self = "stretch", radius = style.round(12), ring = 2.5,
-                     ring_color = primary } or nil,
+                     ring_color = primary, ring_gap = snug } or nil,
   }
 end
 
@@ -700,10 +811,10 @@ local function sand()
   if #list == 0 then return none(ch + th + 24) end
   local at = math.max(1, math.min(#list, selected.value))
   local w = list[at]
-  local thumb = wallpaper.thumbnail(w.path)
+  local thumb = thumbnail(w.path)
   if thumb and sand_shown ~= w.path then
     -- A new one on the card: from the picture there before (still its thumbnail).
-    sand_from = sand_shown and wallpaper.thumbnail(sand_shown) or nil
+    sand_from = sand_shown and thumbnail(sand_shown) or nil
     sand_shown = w.path
   end
   local from = sand_from ~= thumb and sand_from or nil
@@ -717,9 +828,9 @@ local function sand()
       enter = from and { progress = 0 } or { opacity = 0 },
       animate = from and { progress = ease { duration = sand_seconds, curve = "linear" } } or { opacity = soft },
     }
-  elseif sand_shown and wallpaper.thumbnail(sand_shown) then
+  elseif sand_shown and thumbnail(sand_shown) then
     -- The next one's picture is still being read: the last stays till it comes.
-    picture = Image { wallpaper.thumbnail(sand_shown), id = "sand:" .. sand_shown, self = "stretch", fit = "cover",
+    picture = Image { thumbnail(sand_shown), id = "sand:" .. sand_shown, self = "stretch", fit = "cover",
                       radius = radius }
   else
     picture = Icon { icons.image, size = 40, color = on_variant }
@@ -729,7 +840,7 @@ local function sand()
     on_click = function(b) if b == "right" then flip(w) else apply(w) end end,
     face(on, true, {
       radius = radius, clip = true, background = container,
-      ring = 2.5, ring_color = primary, shadow = style.shadow_high,
+      ring = 2.5, ring_color = primary, ring_gap = snug, shadow = style.shadow_high,
       justify = "center", align = "center",
       picture,
       w.path == wallpaper.path and Column {
@@ -746,7 +857,7 @@ local function sand()
     }),
     face(on, false, {
       radius = radius, clip = true, background = container, shadow = style.shadow_high,
-      ring = 2.5, ring_color = primary,
+      ring = 2.5, ring_color = primary, ring_gap = snug,
       back(w, cw, ch),
     }),
   }
@@ -785,7 +896,7 @@ end
 local function whole(w, thumb, width, height)
   local a = w.width and w.height and w.height > 0 and w.width / w.height or 16 / 9
   local pw = math.min(width * 0.94, height * 0.94 * a)
-  local soft_image = wallpaper.thumbnail(w.path, true)
+  local soft_image = thumbnail(w.path, true)
   return {
     soft_image and Image { soft_image, self = "stretch", fit = "cover" } or nil,
     Box { self = "stretch", background = callia.alpha(style.scrim, 0.25) },
@@ -796,7 +907,7 @@ end
 
 local function slice(w, offset, index, cw, height, each)
   local chosen = offset == 0
-  local thumb = wallpaper.thumbnail(w.path)
+  local thumb = thumbnail(w.path)
   local lean_w = math.ceil(math.tan(math.rad(slant_angle)) * height) -- What the lean takes on each side, both halves.
   local width = chosen and cw or slice_w
   local a = w.width and w.height and w.height > 0 and w.width / w.height
@@ -807,7 +918,7 @@ local function slice(w, offset, index, cw, height, each)
     id = "slice:" .. w.path, width = width, height = height, skew_x = -slant_angle, clip = true,
     justify = "center", align = "center", background = container, cursor = distance <= each and "pointer" or nil,
     translate_x = place(offset, cw, slice_w, 0),
-    opacity = distance <= each and math.max(0, 1 - (distance / 9) ^ 1.6) or 0,
+    opacity = distance <= each and faded(math.max(0, 1 - (distance / 9) ^ 1.6)) or 0,
     hovered = not chosen and distance <= each and { opacity = 1 } or nil,
     enter = { opacity = 0, translate_x = came_from(index, cw, slice_w, 0) }, exit = { opacity = 0 },
     animate = { width = glide, translate_x = glide, opacity = glide },
@@ -839,7 +950,7 @@ local function slice(w, offset, index, cw, height, each)
       on and Box {
         id = "back", self = "stretch", background = container, enter = { opacity = 0 }, exit = { opacity = 0 },
         animate = { opacity = soft },
-        wallpaper.thumbnail(w.path, true) and Image { wallpaper.thumbnail(w.path, true), self = "stretch", fit = "cover" } or nil,
+        thumbnail(w.path, true) and Image { thumbnail(w.path, true), self = "stretch", fit = "cover" } or nil,
         Box { self = "stretch", background = callia.alpha(container, 0.72) },
         Box { self = "stretch", padding = { 0, lean_w }, back(w, cw - lean_w, height, true) },
       } or nil,
@@ -862,7 +973,7 @@ local function slant()
       -- Its ring, over them all so no slice covers it, moving as it does.
       rings[#rings + 1] = Box {
         id = "ring:" .. w.path, width = offset == 0 and cw or slice_w, height = height, skew_x = -slant_angle,
-        ring = offset == 0 and 2.5 or 0, ring_color = primary,
+        ring = offset == 0 and 2.5 or 0, ring_color = primary, ring_gap = snug,
         translate_x = place(offset, cw, slice_w, 0),
         enter = { translate_x = came_from(at + offset, cw, slice_w, 0) },
         animate = { width = glide, translate_x = glide, ring = glide },
@@ -909,7 +1020,7 @@ end
 local function pop_card(w, offset, index, x)
   local chosen = offset == 0
   local cw, ch = pop_size(w)
-  local thumb = wallpaper.thumbnail(w.path)
+  local thumb = thumbnail(w.path)
   local behind, front, top
   if math.abs(offset) <= 1 then
     behind, front, top = wallpaper.layers(w.path)
@@ -926,7 +1037,7 @@ local function pop_card(w, offset, index, x)
   return Box {
     id = "pop:" .. w.path, width = cw, height = ch, justify = "center", align = "center",
     translate_x = x, scale = chosen and 1 or 0.6 ^ math.abs(offset),
-    opacity = chosen and 1 or math.abs(offset) == 1 and 0.75 or 0.35,
+    opacity = chosen and 1 or faded(math.abs(offset) == 1 and 0.75 or 0.35),
     origin_y = 0.62, cursor = "pointer",
     enter = { opacity = 0 }, exit = { opacity = 0 },
     animate = { translate_x = slide, scale = slide, opacity = soft },
@@ -939,7 +1050,8 @@ local function pop_card(w, offset, index, x)
       self = "stretch", justify = "end", align = "stretch",
       Box {
         id = "frame", height = frame_h, radius = radius, clip = true, background = container,
-        ring = chosen and 2.5 or 0, ring_color = primary, shadow = chosen and style.shadow_high or style.shadow,
+        ring = chosen and 2.5 or 0, ring_color = primary, ring_gap = snug,
+        shadow = chosen and style.shadow_high or style.shadow,
         justify = "center", align = "center",
         animate = { height = slide, ring = soft },
         thumb and Box {
@@ -1073,6 +1185,22 @@ local function style_button(name, label)
   }
 end
 
+-- Where they're from: the library, or a search on the web.
+local function source_button(name, label)
+  local on = source.value == name
+  return Box {
+    id = "source:" .. name, width = 36, height = 36, radius = style.round(on and 12 or 18),
+    justify = "center", align = "center", cursor = "pointer",
+    background = on and style.secondary_container or style.clear,
+    hovered = { background = on and style.secondary_container or callia.alpha(on_surface, 0.08) },
+    pressed = { scale = 0.95 },
+    animate = { background = soft, radius = style.quick, scale = style.quick },
+    on_click = function() go_to(name) end,
+    ui.tooltip { label, Icon { icons[name], size = 20, fill = on and 1 or 0,
+                               color = on and style.on_secondary_container or on_variant } },
+  }
+end
+
 -- After them: the settings, in a window of their own. The picker closes, as
 -- it would cover it.
 local function settings_button()
@@ -1094,20 +1222,23 @@ local function controls()
   local row = {}
   for _, d in ipairs(dots) do row[#row + 1] = dot(d) end
   return Row {
-    id = "controls", gap = 16, height = 52, padding = { 0, 10, 0, 20 }, radius = style.round(26), align = "center",
+    id = "controls", gap = 16, height = 52, padding = { 0, 10 }, radius = style.round(26), align = "center",
     background = style.container,
     shadow = style.shadow,
     on_click = function() end,
+    Row { gap = 2, source_button("library", "Your wallpapers (Ctrl+1)"), source_button("wallhaven", "Wallhaven (Ctrl+2)"),
+          source_button("steam", "Videos on Steam's Workshop (Ctrl+3)") },
+    Box { width = 1, height = 22, background = callia.alpha(on_surface, 0.12) },
     Icon { icons.search, size = 18, color = on_variant },
     Input {
       id = "query", width = 220, size = 15, font = font,
       value = function() return query.value end,
-      placeholder = "Type to search",
+      placeholder = web() and "Search " .. online.sources[source.value].label or "Type to search",
       -- Not focused: the picker takes the keys, so the arrows always move it.
     },
     Box { width = 1, height = 22, background = callia.alpha(on_surface, 0.12) },
-    Row { gap = 4, row },
-    Box { width = 1, height = 22, background = callia.alpha(on_surface, 0.12) },
+    source.value ~= "steam" and Row { gap = 4, row } or nil,
+    source.value ~= "steam" and Box { width = 1, height = 22, background = callia.alpha(on_surface, 0.12) } or nil,
     Row { gap = 2, style_button("accordion", "Accordion"), style_button("slant", "Slant"),
           style_button("wall", "Wall"), style_button("sand", "Sand"), style_button("pop", "Pop-out") },
     Box { width = 1, height = 22, background = callia.alpha(on_surface, 0.12) },
@@ -1119,73 +1250,29 @@ local function caption()
   local list = matches()
   local w = list[math.max(1, math.min(#list, selected.value))]
   if not w then return Box { height = 40 } end
+  local count = selected.value .. " of " .. #list
+  if web() then
+    local way = online.way(w)
+    count = online.note() or count .. (online.has_more() and "+" or "") .. "  ·  "
+      .. (way == "have" and "In your library: Enter sets it" or way == "download" and "Enter downloads and sets it"
+          or "Enter opens it in Steam; getting it needs Wallpaper Engine")
+  end
   return Row {
     id = "caption", gap = 10, align = "center", height = 40, padding = { 0, 18 }, radius = style.round(20),
     background = style.container,
-    Text { stem(w.name), font = font .. ":semibold", size = 15, color = on_surface, max_width = 420, wrap = true,
+    Text { title_of(w), font = font .. ":semibold", size = 15, color = on_surface, max_width = 420, wrap = true,
            max_lines = 1 },
-    Text { selected.value .. " of " .. #list, font = font, size = 12, color = on_variant },
+    Text { count, font = font, size = 12, color = on_variant },
   }
 end
 
--- Behind it all: the selected wallpaper, blurred and darkened; or the one
--- that's on now, as the desktop shows it.
-local fits = { fill = "cover", fit = "contain", stretch = "fill", center = "center" }
-
--- Over the desktop's wallpaper the picker leaves the bars be, so it's
--- smaller than the screen, and its picture has to line up with the real one
--- around them. Wayland doesn't say which edge a bar is at: Plasma's own file
--- does, as each panel's location (3 top, 4 bottom, 5 left, 6 right).
--- A floating one is reserved its thickness alone, not the gap under it, so
--- that's left here as well, with its shadow.
-local bars, float = {}, 14
-do
-  local config = os.getenv("XDG_CONFIG_HOME")
-  if not config or config == "" then config = (os.getenv("HOME") or "") .. "/.config" end
-  local file = io.open(config .. "/plasma-org.kde.plasma.desktop-appletsrc")
-  local location
-  for line in file and file:lines() or function() end do
-    if line:sub(1, 1) == "[" then location = nil end
-    location = line:match("^location=(%d+)") or location
-    if line == "plugin=org.kde.panel" and location then bars[location] = true end
-  end
-  if file then file:close() end
-  local views = io.open(config .. "/plasmashellrc")
-  if views then
-    if views:read("a"):find("\nfloating=0") then float = 0 end
-    views:close()
-  end
-end
-local function bar_margin()
-  if not plain_background() then return 0 end
-  return { bars["3"] and float or 0, bars["6"] and float or 0, bars["4"] and float or 0, bars["5"] and float or 0 }
-end
-
+-- Behind it all: the selected wallpaper, blurred and darkened; or nothing,
+-- and the desktop shows through.
 local function backdrop()
-  if plain_background() then
-    local fit = fits[wallpaper.mode] or "cover"
-    local thumb = wallpaper.path and wallpaper.thumbnail(wallpaper.path)
-    return Box {
-      id = "plain", self = "stretch", background = style.scrim,
-      enter = { opacity = 0 }, exit = { opacity = 0 },
-      animate = { opacity = style.fade },
-      clip = true,
-      -- As large as the screen, from the corner away from the bar.
-      align = (bars["3"] or bars["5"]) and not (bars["4"] or bars["6"]) and "end" or "start",
-      Box {
-        width = screen.output_width or seen_w, height = screen.output_height or seen_h,
-        -- Small until the picture itself is decoded.
-        thumb and Image { thumb, id = "small", self = "stretch", fit = fit } or nil,
-        wallpaper.image and Image {
-          wallpaper.image, id = "full", self = "stretch", fit = fit,
-          enter = { opacity = 0 }, animate = { opacity = style.fade },
-        } or nil,
-      },
-    }
-  end
+  if plain_background() then return nil end
   local list = matches()
   local w = list[math.max(1, math.min(#list, selected.value))]
-  local soft_image = w and wallpaper.thumbnail(w.path, true)
+  local soft_image = w and thumbnail(w.path, true)
   return Box {
     id = "backdrop", self = "stretch", background = style.scrim,
     enter = { opacity = 0 }, exit = { opacity = 0 },
@@ -1202,8 +1289,7 @@ end
 return Layer {
   layer = "overlay",
   anchor = "fill",
-  exclusive = function() return plain_background() and 0 or -1 end, -- 0: clear of the bars.
-  margin = bar_margin,
+  exclusive = -1, -- The whole screen, the bars' part too.
   output = "focused",
   keyboard = "exclusive",
   namespace = "callia-wallpapers",

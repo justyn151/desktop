@@ -716,6 +716,11 @@ void detect_wait_for_memory(long long done, long long total)
    wallpaper without its maps; with a file, that one. */
 int detect_main(const char *what)
 {
+    /* What started it blocks the signals it reads from a file, and that's
+       inherited: a SIGTERM has to stop this one. */
+    sigset_t none;
+    sigemptyset(&none);
+    sigprocmask(SIG_SETMASK, &none, NULL);
     char path[PATH_MAX];
     if (!part_path(path, sizeof path, "") || desk_mkdirs(path, 0700) != 0) {
         fprintf(stderr, "callia-picker: detect: can't make its folder\n");

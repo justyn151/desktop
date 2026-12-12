@@ -203,8 +203,9 @@ struct Node {
     float radius[4];         /* Top-left, top-right, bottom-right, bottom-left. */
     float border;
     Color border_color;
-    float ring_width;        /* ring: 2 pixels outside the edge, this wide; selection. */
+    float ring_width;        /* ring: ring_gap outside the edge, this wide; selection. */
     Color ring_color;
+    float ring_gap;          /* 2 by default; below 0 it lies over the edge. */
     float opacity;           /* Multiplies down the tree. */
     bool clip;               /* Cut children to this box (its rectangle). */
     Shadow shadow;           /* Drawn when its color has alpha. */

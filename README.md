@@ -12,6 +12,9 @@ callia-picker app wallpaper  # draw the wallpaper (the service below runs it)
 callia-picker app NAME     # run another app, ~/.config/callia-picker/apps/NAME.lua
 ```
 
+The first three buttons (Ctrl+1, 2, 3) are your own wallpapers, Wallhaven and
+the videos on Steam's Workshop.
+
 Arrows move, Enter applies, typing searches, Tab filters by colour, Ctrl+I
 shows the details, Escape closes.
 
@@ -42,7 +45,7 @@ need the Material Symbols Rounded font.
 [wallpapers]
 # accordion, slant, wall, sand or pop
 style = accordion
-# behind the picker: blurred (the selected wallpaper) or wallpaper (the desktop's, as it is, its panels left uncovered)
+# behind the picker: blurred (the selected wallpaper) or wallpaper (nothing: the picker alone, over the desktop and its windows)
 background = blurred
 
 [wallpaper]
@@ -72,6 +75,25 @@ speed = 1
 [font]
 sans = Inter, Noto Sans
 ```
+
+## Wallhaven and Steam
+
+Typing searches there, and nothing typed shows what's popular. Enter downloads
+the chosen one into the first folder of `[browser] directories` and sets it.
+Both are used without an account or a key, through `curl`; searches and previews
+are kept in `~/.cache/callia-picker/online`.
+
+- Wallhaven: pictures safe for work, 1920 x 1080 or larger. The colours search too.
+- Steam: Wallpaper Engine's videos, without those rated Questionable or Mature.
+  Steam hands them only to an account that has Wallpaper Engine. One you're
+  subscribed to is taken from Steam's folder. Otherwise its page opens in Steam,
+  or `steamcmd` downloads it when that's installed, you've logged in once with
+  `steamcmd +login NAME`, and `picker.conf` has the name:
+
+  ```ini
+  [online]
+  steam_user = NAME
+  ```
 
 ## Who draws the wallpaper
 
@@ -119,6 +141,7 @@ thumbnails, in `~/.cache/callia-picker/wallpapers`.
 | `lua/lib/ui.lua`, `style.lua` | The widgets (rows, switches, sliders, sheets, search, toasts) and their look |
 | `lua/lib/conf.lua` | Reads and writes `picker.conf`, keeping its comments |
 | `lua/lib/transitions.lua`, `wallshow.lua` | The transitions, and playing them |
+| `lua/lib/online.lua`, `json.lua` | Searching Wallhaven and Steam's Workshop, and downloading |
 | `lua/types/` | Annotations for lua-language-server |
 | `src/` | The engine: Wayland, rendering, layout, animation, Lua. `src/wallpaper.c` knows which wallpaper it is and who draws it |
 | `src/modules/` | `require "fs"`: folders and files, for choosing a folder |

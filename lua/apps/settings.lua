@@ -230,7 +230,7 @@ local function picker_page()
       choice_row { id = "background", title = "Background", icon = "blur_on",
                    subtitle = function()
                      return get("wallpapers", "background", "blurred") == "wallpaper"
-                       and "Your desktop's wallpaper as it is, and its panel"
+                       and "Only the picker, over your desktop and windows"
                        or "The selected wallpaper, blurred and darkened"
                    end,
                    options = { { "blurred", "Blurred" }, { "wallpaper", "Desktop" } },
@@ -488,6 +488,7 @@ end
 
 local function count_text(n) return n == 1 and "1 wallpaper" or n .. " wallpapers" end
 
+local steam_failing = state(false)
 local function library_page()
   return {
     function()
@@ -521,6 +522,23 @@ local function library_page()
                    subtitle = function() return count_text(#wallpaper.list()) .. " in all" end,
                    on = function() return get("browser", "recursive", true) end,
                    set = function(on) set("browser", "recursive", tostring(on)) end } },
+    function()
+      return ui.section { "Steam Workshop", icon = "smart_display",
+        ui.row {
+          id = "steam-user", title = "Steam account for steamcmd", leading = "person",
+          subtitle = "Its login name, to download videos inside the picker. It needs Wallpaper Engine, and one "
+            .. "steamcmd +login NAME in a terminal. Empty: they open in Steam",
+          trailing = ui.field {
+            id = "steam-user:field", width = 170, value = get("online", "steam_user", ""), placeholder = "None",
+            error = steam_failing.value,
+            on_submit = function(typed)
+              typed = trim(typed)
+              steam_failing.value = typed ~= "" and not typed:match("^[%w_.@][%w_.@-]*$")
+              if not steam_failing.value then set("online", "steam_user", typed ~= "" and typed or nil) end
+            end },
+        },
+      }
+    end,
   }
 end
 
@@ -658,7 +676,8 @@ local pages = {
   { "picker", "Picker", "view_carousel", picker_page, { { "wallpapers", "style" }, { "wallpapers", "background" } } },
   { "wallpaper", "Wallpaper", "wallpaper", wallpaper_page,
     { { "wallpaper", "transition" }, { "wallpaper", "length" }, { "wallpaper", "backend" } } },
-  { "library", "Library", "photo_library", library_page, { { "browser", "directories" }, { "browser", "recursive" } } },
+  { "library", "Library", "photo_library", library_page, { { "browser", "directories" }, { "browser", "recursive" },
+    { "online", "steam_user" } } },
   { "appearance", "Appearance", "palette", appearance_page,
     { { "style", "mode" }, { "style", "light" }, { "style", "dark" }, { "style", "roundness" }, { "style", "opacity" },
       { "font", "sans" } } },

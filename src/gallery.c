@@ -43,6 +43,7 @@ struct job {
     enum job_kind kind;
     char *path;
     uint64_t key;
+    bool outside; /* The entry's: nothing of it is kept in the cache. */
     /* Results */
     unsigned char *pixels, *soft, *map, *front;
     float top; /* Layers: where the front one starts, as a fraction of the height. */
@@ -60,6 +61,7 @@ struct entry {
     uint64_t key;
     int hue;
     int w, h; /* Its shape (the thumbnail's size), 0 until known. */
+    bool outside; /* Not in the folders: asked for by its path (a search result's preview). Not listed. */
     bool queued, ready;
     double used;
     bool tile_queued, tile_ready; /* The tile, as the thumbnail. */
@@ -1102,7 +1104,7 @@ static void work(struct job *job)
                 return;
             }
         }
-        if (g.cache_dir && desk_mkdirs(g.cache_dir, 0700) == 0)
+        if (!job->outside && g.cache_dir && desk_mkdirs(g.cache_dir, 0700) == 0)
             jpeg_write(cached, image.pixels, w, h);
     }
     job->hue = dominant_hue(image.pixels, (int)image.width, (int)image.height);
@@ -1128,7 +1130,7 @@ static void work(struct job *job)
         }
         char tile[PATH_MAX];
         tile_path(tile, sizeof tile, job->key);
-        if (g.cache_dir && desk_mkdirs(g.cache_dir, 0700) == 0)
+        if (!job->outside && g.cache_dir && desk_mkdirs(g.cache_dir, 0700) == 0)
             jpeg_write(tile, small, w, h);
         job->pixels = small;
         job->width = w;
@@ -1400,7 +1402,7 @@ void gallery_dispatch(bool readable)
         if (!entry)
             continue;
         if (job->hue != HUE_UNKNOWN && (entry->hue != job->hue || (!entry->w && job->size_w > 0))) {
-            if ((entry->hue == HUE_UNKNOWN || !entry->w) && g.cache_dir)
+            if ((entry->hue == HUE_UNKNOWN || !entry->w) && !entry->outside && g.cache_dir)
                 hues_append(job->key, job->hue, job->size_w, job->size_h);
             entry->hue = job->hue;
             if (job->size_w > 0 && job->size_h > 0)
@@ -1518,8 +1520,11 @@ static int gallery_list(lua_State *L)
     if (!g.scanned)
         scan();
     lua_createtable(L, (int)g.count, 0);
+    lua_Integer listed = 0;
     for (size_t i = 0; i < g.count; ++i) {
         const struct entry *e = &g.entries[i];
+        if (e->outside)
+            continue;
         lua_createtable(L, 0, 4);
         lua_pushstring(L, e->path);
         lua_setfield(L, -2, "path");
@@ -1539,13 +1544,34 @@ static int gallery_list(lua_State *L)
             lua_pushinteger(L, e->h);
             lua_setfield(L, -2, "height");
         }
-        lua_rawseti(L, -2, (lua_Integer)i + 1);
+        lua_rawseti(L, -2, ++listed);
     }
     return 1;
 }
 
+/* An entry for a picture that isn't in the folders, until the next scan. */
+static struct entry *outside_entry(const char *path)
+{
+    struct stat st;
+    if (path[0] != '/' || g.count >= ENTRIES_MAX || stat(path, &st) != 0 || !S_ISREG(st.st_mode))
+        return NULL;
+    size_t capacity = g.count, before = g.count;
+    struct entry *grown = realloc(g.entries, (g.count + 1) * sizeof *grown);
+    if (!grown)
+        return NULL;
+    g.entries = grown;
+    ++capacity;
+    add_entry(path, &st, &capacity);
+    if (g.count == before)
+        return NULL;
+    g.entries[before].outside = true;
+    worker_start();
+    return &g.entries[before];
+}
+
 /* thumbnail(path [, soft]): its image's name, or nil while it's made;
-   thumbnail(path, "tile"): a small one, for a wall of them. */
+   thumbnail(path, "tile"): a small one, for a wall of them. Of a picture
+   outside the folders too, which isn't kept in the cache. */
 static int gallery_thumbnail(lua_State *L)
 {
     const char *path = luaL_checkstring(L, 1);
@@ -1555,6 +1581,8 @@ static int gallery_thumbnail(lua_State *L)
     if (!g.scanned)
         scan();
     struct entry *entry = find_path(path);
+    if (!entry)
+        entry = outside_entry(path);
     if (!entry)
         return 0;
     double now = now_seconds();
@@ -1578,6 +1606,7 @@ static int gallery_thumbnail(lua_State *L)
     if (!*queued) {
         struct job *job = job_new(tile ? JOB_TILE : JOB_THUMB, entry->path, entry->key);
         if (job) {
+            job->outside = entry->outside;
             *queued = true;
             pthread_mutex_lock(&g.lock);
             /* The newest asked first: it's what's on screen. */

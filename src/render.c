@@ -2536,17 +2536,17 @@ static void draw_ring(const Node *node, Rect r, double scale, float opacity)
     draw_shape(&ring, (Rect){r.x - gap, r.y - gap, r.w + 2 * gap, r.h + 2 * gap}, scale, opacity);
 }
 
-/* ring: selection, a ring 2 pixels outside the widget and ring wide,
+/* ring: selection, a ring ring_gap outside the widget and ring wide,
    following its corners and its shape. */
 static void draw_selection(const Node *node, Rect r, double scale, float opacity)
 {
     if (node->ring_width <= 0 || node->ring_color.a <= 0)
         return;
-    float out = 2 + node->ring_width, gap = (float)(out * scale);
+    float out = node->ring_gap + node->ring_width, gap = (float)(out * scale);
     Node ring = {.kind = NODE_BOX, .opacity = 1, .scale = 1, .border = node->ring_width, .border_color = node->ring_color,
                  .shape = node->shape, .shape_from = node->shape_from, .morph = node->morph};
     for (int i = 0; i < 4; ++i)
-        ring.radius[i] = node->radius[i] > 0 ? node->radius[i] + out : 0;
+        ring.radius[i] = node->radius[i] > 0 ? fmaxf(0, node->radius[i] + out) : 0;
     draw_shape(&ring, (Rect){r.x - gap, r.y - gap, r.w + 2 * gap, r.h + 2 * gap}, scale, opacity);
 }
 

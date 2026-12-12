@@ -1892,7 +1892,7 @@ static const char *const common_keys[] = {
     "shadow", "translate_x", "translate_y", "scale", "rotation", "skew_x", "skew_y", "tilt", "perspective",
     "reveal", "reveal_x", "reveal_y", "origin_x", "origin_y", "animate", "enter", "exit", "on_click",
     "on_scroll", "on_hover", "on_motion", "on_press", "on_release", "on_key", "on_mods", "on_drag", "cursor", "hovered", "pressed",
-    "shape", "border_dash", "travel", "ring", "ring_color", NULL};
+    "shape", "border_dash", "travel", "ring", "ring_color", "ring_gap", NULL};
 static const char *const text_keys[] = {"text",   "font",  "size",      "color",      "bold",    "italic",
                                         "weight", "stretch", "round",   "axes",       "markup",     "wrap",    "max_lines",
                                         "link_color", "on_link", "marquee", NULL};
@@ -2432,6 +2432,7 @@ static void read_common(Script *script, int t, Node *node)
     node->ring_width = number_field(script, t, "ring", 0, 0, 64);
     node->ring_color = theme_color(script->theme, "primary");
     color_field(script, t, "ring_color", &node->ring_color);
+    node->ring_gap = number_field(script, t, "ring_gap", 2, -64, 64);
     node->opacity = number_field(script, t, "opacity", 1, 0, 1);
     node->clip = bool_field(script, t, "clip", node->kind == NODE_SCROLL);
     node->translate_x = number_field(script, t, "translate_x", 0, -16384, 16384);
