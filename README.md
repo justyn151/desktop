@@ -51,7 +51,7 @@ background = blurred
 display = focused
 
 [wallpaper]
-# callia or skwd
+# callia, plasma or skwd
 backend = callia
 transition = random
 # seconds, or own for each transition's own
@@ -116,6 +116,13 @@ are kept in `~/.cache/callia-picker/online`.
   Plasma's desktop. Clicks go through to Plasma, but its desktop icons and
   widgets are covered. Plasma is given the same picture
   (`plasma-apply-wallpaperimage`), so it's there when callia isn't running.
+- `plasma`: Plasma itself, with a wallpaper plugin of callia's (`plasma/`, which
+  `make install` puts in place). Plasma's icons, widgets and selection show over
+  it, as it's part of the desktop. Pictures, videos and one for each display
+  work; a change is a fade, without callia's transitions, and
+  `pause_on_battery` does nothing. A display connected for the first time shows
+  it from the next wallpaper set on. Videos need Qt Multimedia (on Fedora
+  `qt6-qtmultimedia`).
 - `skwd`: [skwd](https://copr.fedorainfracloud.org/coprs/piixini/skwd-wall-v2/)
   draws it, with its own transitions and colours (`skwd-helm apply`).
 
@@ -135,8 +142,8 @@ own shows the last one set on all. Settings shows them as they stand: click one
 to choose for it.
 
 The choices are kept by the connector's name (`DP-1`), through unplugging too.
-This needs the `callia` backend: skwd sets every display at once. Plasma is only
-given what's set on all of them.
+This needs the `callia` or `plasma` backend: skwd is told of every display at
+once. With `callia`, Plasma is only given what's set on all of them.
 
 ### Videos
 
@@ -189,6 +196,7 @@ thumbnails, in `~/.cache/callia-picker/wallpapers`.
 | `reference/callia-settings.lua` | callia's whole Settings app, to take from. Not built and doesn't run here |
 | `src/detect.c` | Subject detection: its download, the models and the background process |
 | `src/video.c`, `src/direct.c`, `src/windows.c` | Playing videos, handing them to the compositor, and whether a window hides them |
+| `plasma/` | The wallpaper plugin for Plasma, in QML |
 | `third_party/plasma-wayland-protocols/` | Plasma's protocol for that (LGPL 2.1 or later) |
 | `third_party/lua/` | Lua 5.4.8 (MIT) |
 | `third_party/material-symbols/` | The icons' font, Material Symbols Rounded (Apache 2.0) |

@@ -13,7 +13,7 @@
    render.c     EGL and GLES: shapes, shadows, text, images, transforms
    rich.c       text over lines, with markup
    gallery.c    the wallpapers found, their thumbnails and hues
-   wallpaper.c  the wallpaper shown and setting it, drawn here or by skwd
+   wallpaper.c  the wallpaper shown and setting it, drawn here, by Plasma or by skwd
    detect.c     what's in front in each, and how near: the models, when installed
    video.c      videos as images
    direct.c     a video's frames to the compositor as they are, not drawn here

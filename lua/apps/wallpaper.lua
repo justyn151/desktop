@@ -1,7 +1,7 @@
 -- The wallpaper, on every output, under the windows: `callia-picker app
 -- wallpaper`, kept running by callia-wallpaper.service. It draws what the
 -- picker sets while picker.conf's [wallpaper] backend is callia (the
--- default), and ends when that's skwd.
+-- default), and ends when that's plasma or skwd.
 --
 -- A change plays one of lib/transitions.lua's, as [wallpaper] transition
 -- says: its name (pencil, ink, vortex...), a family (subject, depth, simple

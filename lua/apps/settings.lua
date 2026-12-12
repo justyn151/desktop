@@ -407,6 +407,17 @@ if has_skwd.value == nil then
   exec.run("command -v skwd-helm", function(_, status) has_skwd.value = status == 0 end)
 end
 
+-- Plasma's plugin, which make install puts there.
+local function has_plugin()
+  local data = os.getenv("XDG_DATA_HOME") or ""
+  if data == "" then data = home .. "/.local/share" end
+  for directory in (data .. ":" .. (os.getenv("XDG_DATA_DIRS") or "/usr/local/share:/usr/share")):gmatch("[^:]+") do
+    local file = io.open(directory .. "/plasma/wallpapers/org.callia.wallpaper/metadata.json", "r")
+    if file then file:close() return true end
+  end
+  return false
+end
+
 local function wallpaper_page()
   return {
     transition_card,
@@ -426,18 +437,26 @@ local function wallpaper_page()
         local backend = wallpaper.backend
         return wide_row({ id = "backend", title = "Drawn by", icon = "layers",
                           subtitle = backend == "skwd" and "skwd, with its own transitions: the ones above aren't used"
-                            or has_skwd.value == false and "callia, under your windows. skwd isn't installed"
-                            or "callia, under your windows" },
+                            or backend == "plasma" and "Plasma, so its icons and selection show over it. It fades: the transitions above aren't used"
+                            or "callia, under your windows but over Plasma's icons and selection" },
                         ui.segmented { id = "backend:choice", value = backend,
-                                       options = { { "callia", "callia" }, { "skwd", "skwd" } },
+                                       options = { { "callia", "callia" }, { "plasma", "Plasma" }, { "skwd", "skwd" } },
                                        on_change = function(v)
                                          if v == "skwd" and not has_skwd.value then
                                            say("skwd isn't installed")
                                            return
                                          end
+                                         if v == "plasma" and not (os.getenv("XDG_CURRENT_DESKTOP") or ""):find("KDE", 1, true) then
+                                           say("That takes KDE Plasma")
+                                           return
+                                         end
+                                         if v == "plasma" and not has_plugin() then
+                                           say("Plasma's plugin isn't installed: make install does it")
+                                           return
+                                         end
                                          set("wallpaper", "backend", v)
-                                         if v == "callia" then callia.app("wallpaper") end -- It ended when skwd took over.
-                                       end }, 180)
+                                         if v == "callia" then callia.app("wallpaper") end -- It ended when another took over.
+                                       end }, 270)
       end },
     ui.section { "Videos", icon = "smart_display",
       switch_row { id = "pause", title = "Pause under windows", icon = "pause_circle",
@@ -445,7 +464,9 @@ local function wallpaper_page()
                    on = function() return get("wallpaper", "pause", "covered") ~= "never" end,
                    set = function(on) set("wallpaper", "pause", on and "covered" or "never") end },
       switch_row { id = "pause-battery", title = "Pause on battery", icon = "battery_saver",
-                   subtitle = "A still picture until it's plugged in",
+                   subtitle = function()
+                     return wallpaper.backend == "plasma" and "Not while Plasma draws it" or "A still picture until it's plugged in"
+                   end,
                    on = function() return get("wallpaper", "pause_on_battery", false) end,
                    set = function(on) set("wallpaper", "pause_on_battery", tostring(on)) end } },
   }
@@ -543,7 +564,7 @@ local function displays_page()
                                          if skwd and v == "separate" then return say("skwd sets every display at once") end
                                          set("wallpaper", "displays", v)
                                          -- Takes over from one that's older than this, which wouldn't know of it.
-                                         if not skwd then callia.app("wallpaper") end
+                                         if wallpaper.backend == "callia" then callia.app("wallpaper") end
                                        end }, 220)
       end },
     function()
@@ -828,10 +849,10 @@ local function go(id)
 end
 
 local function reset(p)
-  local skwd = p[1] == "wallpaper" and wallpaper.backend == "skwd"
+  local other = p[1] == "wallpaper" and wallpaper.backend ~= "callia"
   say(p[2] .. " is back to its defaults", true)
   for _, key in ipairs(p[5]) do set(key[1], key[2], nil) end
-  if skwd then callia.app("wallpaper") end
+  if other then callia.app("wallpaper") end
 end
 
 local function sidebar()

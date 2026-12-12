@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<kcfg xmlns="http://www.kde.org/standards/kcfg/1.0">
+    <kcfgfile name=""/>
+    <group name="General">
+        <!-- Written by callia-picker: src/wallpaper.c. -->
+        <entry name="Shared" type="String"><default></default></entry>
+        <entry name="Own" type="String"><default></default></entry>
+        <entry name="Pause" type="Bool"><default>true</default></entry>
+    </group>
+</kcfg>

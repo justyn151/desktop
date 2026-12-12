@@ -8,6 +8,9 @@
              too; the others show the shared one.
      skwd    skwd: set with `skwd-helm apply`, and followed in its state,
              ~/.cache/skwd-wall-v2/last-wallpaper.json.
+     plasma  Plasma, with the wallpaper plugin in plasma/: under its icons and
+             selection, which callia's covers. The choice is kept as callia's
+             and handed to the plugin as its configuration.
 
    The picture is decoded on gallery.c's worker, once something reads it. */
 #define _GNU_SOURCE
@@ -45,6 +48,8 @@ enum { DISPLAYS = 16 };
 
 static struct {
     bool started, skwd; /* skwd: the backend. */
+    bool plasma;        /* The backend: Plasma's plugin. */
+    bool pause;         /* [wallpaper] pause, for the plugin. */
     bool separate;      /* [wallpaper] displays: each its own, where one is set. */
     char *path;         /* The shared one. */
     struct own {
@@ -348,6 +353,64 @@ static int save(void)
     return error;
 }
 
+/* The text as a JavaScript string. */
+static void js_string(FILE *out, const char *text)
+{
+    fputc('"', out);
+    for (const unsigned char *c = (const unsigned char *)(text ? text : ""); *c; ++c) {
+        if (*c < 0x20 || *c == '"' || *c == '\\')
+            fprintf(out, "\\u%04x", *c);
+        else
+            fputc(*c, out);
+    }
+    fputc('"', out);
+}
+
+/* Have Plasma's desktops, on every display, show what's chosen with the
+   plugin; or, leaving it (back), with Plasma's own again. */
+static int plasma_tell(bool back)
+{
+    char *script = NULL;
+    size_t size;
+    FILE *out = open_memstream(&script, &size);
+    if (!out)
+        return errno;
+    fputs("for (const d of desktops()) {", out);
+    if (back) {
+        fputs("if (d.wallpaperPlugin !== 'org.callia.wallpaper') continue; d.wallpaperPlugin = 'org.kde.image';", out);
+        if (w.path && !video_is(w.path)) {
+            fputs("d.currentConfigGroup = ['Wallpaper', 'org.kde.image', 'General']; d.writeConfig('Image', ", out);
+            js_string(out, w.path);
+            fputs(");", out);
+        }
+    } else {
+        fputs("d.wallpaperPlugin = 'org.callia.wallpaper';"
+              "d.currentConfigGroup = ['Wallpaper', 'org.callia.wallpaper', 'General'];"
+              "d.writeConfig('Own', JSON.stringify({", out);
+        for (int i = 0; w.separate && i < w.own_count; ++i) {
+            js_string(out, w.own[i].display);
+            fputc(':', out);
+            js_string(out, w.own[i].path);
+            fputc(',', out);
+        }
+        fprintf(out, "})); d.writeConfig('Pause', %s); d.writeConfig('Shared', ", w.pause ? "true" : "false");
+        js_string(out, w.path);
+        fputs(");", out);
+    }
+    fputs("d.reloadConfig(); }", out);
+    if (fclose(out) != 0 || !script) {
+        free(script);
+        return ENOMEM;
+    }
+    char *argv[] = {"busctl", "--user", "--quiet", "call", "org.kde.plasmashell", "/PlasmaShell",
+                    "org.kde.PlasmaShell", "evaluateScript", "s", script, NULL};
+    int error = desk_spawn(argv, NULL, NULL);
+    if (error)
+        fprintf(stderr, "callia-picker: can't tell Plasma the wallpaper: busctl: %s\n", strerror(error));
+    free(script);
+    return error;
+}
+
 /* path on one display, or on all of them (NULL), those with their own too. */
 static int apply(const char *path, const char *display)
 {
@@ -370,6 +433,10 @@ static int apply(const char *path, const char *display)
         read_state();
         return error;
     }
+    if (w.plasma) {
+        plasma_tell(false);
+        return 0;
+    }
     /* What draws it, unless it's running: a second one ends at once. */
     app_spawn("wallpaper", NULL);
     const char *desktop = getenv("XDG_CURRENT_DESKTOP");
@@ -381,7 +448,7 @@ static int apply(const char *path, const char *display)
 }
 
 struct config {
-    bool skwd, separate;
+    bool skwd, plasma, pause, separate;
 };
 
 static void config_entry(void *data, const char *section, const char *key, const char *value, int line)
@@ -390,10 +457,14 @@ static void config_entry(void *data, const char *section, const char *key, const
     if (!key || strcmp(section, "wallpaper") != 0)
         return;
     if (strcmp(key, "backend") == 0) {
-        if (strcmp(value, "skwd") == 0 || strcmp(value, "callia") == 0)
+        if (strcmp(value, "skwd") == 0 || strcmp(value, "callia") == 0 || strcmp(value, "plasma") == 0) {
             config->skwd = strcmp(value, "skwd") == 0;
-        else
-            fprintf(stderr, "callia-picker: picker.conf:%d: backend is callia or skwd\n", line);
+            config->plasma = strcmp(value, "plasma") == 0;
+        } else {
+            fprintf(stderr, "callia-picker: picker.conf:%d: backend is callia, plasma or skwd\n", line);
+        }
+    } else if (strcmp(key, "pause") == 0) {
+        config->pause = strcmp(value, "never") != 0;
     } else if (strcmp(key, "displays") == 0) {
         if (strcmp(value, "separate") == 0 || strcmp(value, "same") == 0)
             config->separate = strcmp(value, "separate") == 0;
@@ -404,7 +475,7 @@ static void config_entry(void *data, const char *section, const char *key, const
 
 static struct config config_read(void)
 {
-    struct config config = {0};
+    struct config config = {.pause = true};
     char *conf = NULL;
     if (callia_config_directory && asprintf(&conf, "%s/picker.conf", callia_config_directory) >= 0) {
         desk_ini_load(conf, config_entry, &config);
@@ -426,6 +497,8 @@ static void backend_open(struct config config)
     desk_watch_close(&w.watch);
     free(w.state);
     w.skwd = config.skwd;
+    w.plasma = config.plasma;
+    w.pause = config.pause;
     w.separate = config.separate;
     w.state = w.skwd ? skwd_state() : own_state();
     if (w.state)
@@ -446,12 +519,18 @@ void wallpaper_reload(void)
     if (!w.started)
         return;
     struct config config = config_read();
+    bool was = w.plasma, changed = config.plasma != was || config.pause != w.pause || config.separate != w.separate;
     if (config.skwd != w.skwd) {
         backend_open(config);
-    } else if (config.separate != w.separate) {
+    } else if (changed) {
+        w.plasma = config.plasma;
+        w.pause = config.pause;
         w.separate = config.separate;
         resolve();
     }
+    /* Each app that's open says so: it's the same each time. */
+    if (changed && (was || w.plasma))
+        plasma_tell(!w.plasma);
 }
 
 void wallpaper_stop(void)
@@ -520,6 +599,8 @@ static int wallpaper_unset(lua_State *L)
             int error = save();
             if (error)
                 fprintf(stderr, "callia-picker: can't save the wallpaper: %s\n", strerror(error));
+            if (w.plasma)
+                plasma_tell(false);
         }
         resolve();
     }
@@ -545,7 +626,7 @@ static int picture_index(lua_State *L)
     } else if (strcmp(key, "mode") == 0) {
         value = "fill";
     } else if (strcmp(key, "backend") == 0) {
-        value = w.skwd ? "skwd" : "callia";
+        value = w.skwd ? "skwd" : w.plasma ? "plasma" : "callia";
     } else if (strcmp(key, "separate") == 0) {
         lua_pushboolean(L, w.separate && !w.skwd);
         return 1;

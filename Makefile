@@ -13,6 +13,7 @@ PREFIX ?= $(HOME)/.local
 BINDIR ?= $(PREFIX)/bin
 UNITDIR ?= $(PREFIX)/share/systemd/user
 DESKTOPDIR ?= $(PREFIX)/share/applications
+PLASMADIR ?= $(PREFIX)/share/plasma/wallpapers/org.callia.wallpaper
 FONTDIR ?= $(PREFIX)/share/fonts/callia-picker
 CFLAGS ?= -O2
 
@@ -92,10 +93,13 @@ install: callia-picker
 	sed 's|@BINDIR@|$(BINDIR)|' callia-wallpaper.service.in > "$(DESTDIR)$(UNITDIR)/callia-wallpaper.service"
 	mkdir -p "$(DESTDIR)$(DESKTOPDIR)"
 	sed 's|@BINDIR@|$(BINDIR)|' callia-picker.desktop.in > "$(DESTDIR)$(DESKTOPDIR)/callia-picker.desktop"
+	cd plasma/org.callia.wallpaper && find . -type f | sed 's|^\./||' > "$(CURDIR)/$(B)/plasma-files"
+	while read -r f; do install -Dm644 "plasma/org.callia.wallpaper/$$f" "$(DESTDIR)$(PLASMADIR)/$$f" || exit 1; done < $(B)/plasma-files
 
 uninstall:
 	rm -f "$(DESTDIR)$(BINDIR)/callia-picker" "$(DESTDIR)$(UNITDIR)/callia-wallpaper.service" \
 		"$(DESTDIR)$(FONTDIR)/MaterialSymbolsRounded.ttf" "$(DESTDIR)$(DESKTOPDIR)/callia-picker.desktop"
+	rm -rf "$(DESTDIR)$(PLASMADIR)"
 
 clean:
 	rm -rf callia-picker $(B)
