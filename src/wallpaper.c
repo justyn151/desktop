@@ -4,6 +4,8 @@
      callia  callia-picker itself: apps/wallpaper.lua, under the windows. The
              choice is kept in ~/.local/state/callia-picker/wallpaper. Plasma
              is given the same picture, for when callia isn't running.
+             With displays = separate a display can have its own, kept there
+             too; the others show the shared one.
      skwd    skwd: set with `skwd-helm apply`, and followed in its state,
              ~/.cache/skwd-wall-v2/last-wallpaper.json.
 
@@ -22,62 +24,213 @@
 #include <string.h>
 #include <unistd.h>
 
+/* A decoded wallpaper: itself, its subject's map and it very blurred (for
+   frosted glass), as images. Displays showing the same one share it. */
+struct full {
+    char *path, *image, *map, *soft;
+    int refs;
+};
+
+/* What a display shows; the first, without a name, is the shared one: what
+   every display without its own has. */
+struct picture {
+    char *display;
+    char *path; /* Absolute; NULL for none. */
+    bool wanted; /* Something read the picture itself: decode it, and each after. */
+    struct full *now, *before; /* before is kept for a transition. */
+    char *decoding; /* The path the worker decodes. */
+};
+
+enum { DISPLAYS = 16 };
+
 static struct {
     bool started, skwd; /* skwd: the backend. */
-    char *path; /* Absolute; NULL for none. */
+    bool separate;      /* [wallpaper] displays: each its own, where one is set. */
+    char *path;         /* The shared one. */
+    struct own {
+        char *display, *path;
+    } own[DISPLAYS];
+    int own_count;
     char *state;
     DeskWatch watch;
-    bool wanted; /* Something read the picture itself: decode it, and each after. */
-    /* The decoded wallpaper, its subject's map and it very blurred (for
-       frosted glass), as images; and the ones before, for a transition. */
-    char *image, *previous, *map, *soft, *previous_soft;
-    char *decoding; /* The path the worker decodes. */
-} w = {.watch = {.fd = -1}};
+    struct picture pictures[1 + DISPLAYS];
+    int count;
+} w = {.watch = {.fd = -1}, .count = 1};
 
-static void drop(char **image)
+static bool same(const char *a, const char *b)
 {
-    if (*image)
-        render_image_drop(*image);
-    free(*image);
-    *image = NULL;
+    return strcmp(a ? a : "", b ? b : "") == 0;
 }
 
-static void decode(void)
+static void replace(char **text, const char *with)
 {
-    if (!w.wanted || !w.path || (w.decoding && strcmp(w.decoding, w.path) == 0))
+    char *copy = with ? strdup(with) : NULL;
+    free(*text);
+    *text = copy;
+}
+
+static void full_drop(struct full **slot)
+{
+    struct full *full = *slot;
+    *slot = NULL;
+    if (!full || --full->refs > 0)
         return;
-    free(w.decoding);
-    w.decoding = strdup(w.path);
-    gallery_decode(w.path);
+    char **images[] = {&full->image, &full->map, &full->soft};
+    for (size_t i = 0; i < sizeof images / sizeof *images; ++i) {
+        if (*images[i])
+            render_image_drop(*images[i]);
+        free(*images[i]);
+    }
+    free(full->path);
+    free(full);
+}
+
+static void take(struct picture *p, struct full *full)
+{
+    free(p->decoding);
+    p->decoding = NULL;
+    if (p->now == full)
+        return;
+    ++full->refs;
+    full_drop(&p->before);
+    p->before = p->now;
+    p->now = full;
+}
+
+static void decode(struct picture *p)
+{
+    if (!p->wanted || !p->path || (p->decoding && strcmp(p->decoding, p->path) == 0))
+        return;
+    bool going = false;
+    for (int i = 0; i < w.count; ++i) {
+        struct picture *other = &w.pictures[i];
+        if (other == p)
+            continue;
+        if (other->decoding && strcmp(other->decoding, p->path) == 0) {
+            going = true;
+        } else if (other->now && strcmp(other->now->path, p->path) == 0) {
+            take(p, other->now);
+            return;
+        }
+    }
+    replace(&p->decoding, p->path);
+    if (!going)
+        gallery_decode(p->path);
 }
 
 static void decoded(const char *path, const char *image, const char *map, const char *soft, const char *error)
 {
-    bool current = w.decoding && strcmp(path, w.decoding) == 0;
-    if (!image) {
-        fprintf(stderr, "callia-picker: the wallpaper %s: %s\n", path, error ? error : "can't decode it");
-    } else if (!current) { /* Superseded while it decoded. */
-        render_image_drop(image);
-        if (map)
-            render_image_drop(map);
-        if (soft)
-            render_image_drop(soft);
-    }
-    if (!current)
-        return;
-    free(w.decoding);
-    w.decoding = NULL;
     if (!image)
+        fprintf(stderr, "callia-picker: the wallpaper %s: %s\n", path, error ? error : "can't decode it");
+    struct full *full = image ? calloc(1, sizeof *full) : NULL;
+    if (full) {
+        *full = (struct full){strdup(path), strdup(image), map ? strdup(map) : NULL, soft ? strdup(soft) : NULL, 1};
+        if (!full->path || !full->image)
+            full_drop(&full);
+    }
+    bool changed = false;
+    for (int i = 0; i < w.count; ++i) {
+        struct picture *p = &w.pictures[i];
+        if (!p->decoding || strcmp(path, p->decoding) != 0)
+            continue;
+        if (full) {
+            take(p, full);
+            changed = true;
+        } else {
+            replace(&p->decoding, NULL);
+        }
+    }
+    full_drop(&full); /* Superseded while it decoded, nothing else holds it. */
+    if (changed)
+        services_changed(WATCH_WALLPAPER);
+}
+
+/* A display's own wallpaper, or NULL. */
+static const char *own_path(const char *display)
+{
+    for (int i = 0; display && i < w.own_count; ++i) {
+        if (strcmp(w.own[i].display, display) == 0)
+            return w.own[i].path;
+    }
+    return NULL;
+}
+
+static const char *path_for(const char *display)
+{
+    const char *own = w.separate && !w.skwd ? own_path(display) : NULL;
+    return own ? own : w.path;
+}
+
+static void own_remove(const char *display)
+{
+    for (int i = 0; i < w.own_count; ++i) {
+        if (strcmp(w.own[i].display, display) != 0)
+            continue;
+        free(w.own[i].display);
+        free(w.own[i].path);
+        w.own[i] = w.own[--w.own_count];
         return;
-    drop(&w.previous);
-    drop(&w.previous_soft);
-    drop(&w.map);
-    w.previous = w.image;
-    w.previous_soft = w.soft;
-    w.image = strdup(image);
-    w.soft = soft ? strdup(soft) : NULL;
-    w.map = map ? strdup(map) : NULL;
+    }
+}
+
+static void own_clear(void)
+{
+    while (w.own_count)
+        own_remove(w.own[0].display);
+}
+
+static int own_set(const char *display, const char *path)
+{
+    char *name = strdup(display), *copy = strdup(path);
+    if (!name || !copy) {
+        free(name);
+        free(copy);
+        return ENOMEM;
+    }
+    own_remove(display);
+    if (w.own_count == DISPLAYS) /* Long unplugged, most likely. */
+        own_remove(w.own[0].display);
+    w.own[w.own_count++] = (struct own){name, copy};
+    return 0;
+}
+
+/* Every display's picture again, after a change. */
+static void resolve(void)
+{
+    for (int i = 0; i < w.count; ++i) {
+        struct picture *p = &w.pictures[i];
+        const char *path = path_for(p->display);
+        if (same(path, p->path))
+            continue;
+        replace(&p->path, path);
+        if (p->now && same(p->now->path, path))
+            replace(&p->decoding, NULL); /* Back to the one that's still there. */
+        else
+            decode(p);
+    }
     services_changed(WATCH_WALLPAPER);
+}
+
+/* The picture of a display: a new one starts from what the shared one shows. */
+static int picture_of(const char *display)
+{
+    if (!display || !display[0])
+        return 0;
+    for (int i = 1; i < w.count; ++i) {
+        if (strcmp(w.pictures[i].display, display) == 0)
+            return i;
+    }
+    char *name = w.count <= DISPLAYS ? strdup(display) : NULL;
+    if (!name)
+        return 0;
+    struct picture *p = &w.pictures[w.count];
+    *p = (struct picture){.display = name};
+    replace(&p->path, path_for(display));
+    if (w.pictures[0].now) {
+        p->now = w.pictures[0].now;
+        ++p->now->refs;
+    }
+    return w.count++;
 }
 
 /* Backends */
@@ -135,20 +288,48 @@ static char *read_skwd(const char *state)
     return start[0] == '/' ? strdup(start) : NULL;
 }
 
-static char *read_state(void)
+/* Our own state: the shared wallpaper's path, then for each display with its
+   own its name and that one's path, with a NUL between any two. (A version
+   that knows only the first stops at the NUL.) */
+static bool read_own(void)
 {
-    if (w.skwd)
-        return read_skwd(w.state);
-    char text[PATH_MAX];
-    if (read_file(w.state, text, sizeof text))
-        return text[0] == '/' ? strdup(text) : NULL;
-    /* Never set here: what skwd had, when it was there. */
-    char *state = skwd_state(), *path = read_skwd(state);
-    free(state);
-    return path;
+    static char text[(1 + DISPLAYS) * (PATH_MAX + 64)];
+    FILE *file = w.state ? fopen(w.state, "r") : NULL;
+    if (!file)
+        return false;
+    size_t length = fread(text, 1, sizeof text - 1, file);
+    fclose(file);
+    text[length] = 0;
+    if (text[0] != '/')
+        return true;
+    replace(&w.path, text);
+    own_clear();
+    const char *end = text + length, *at = text + strlen(text) + 1;
+    while (at < end) {
+        const char *display = at, *path = display + strlen(display) + 1;
+        if (path >= end)
+            break;
+        if (display[0] && path[0] == '/')
+            own_set(display, path);
+        at = path + strlen(path) + 1;
+    }
+    return true;
 }
 
-static int save(const char *path)
+static void read_state(void)
+{
+    if (!w.skwd && read_own())
+        return;
+    /* skwd's; or never set here: what skwd had, when it was there. */
+    char *state = skwd_state(), *path = read_skwd(state);
+    free(state);
+    if (path) {
+        free(w.path);
+        w.path = path;
+    }
+}
+
+static int save(void)
 {
     if (!w.state)
         return ENOENT;
@@ -159,73 +340,94 @@ static int save(const char *path)
     DeskAtomic atomic;
     if (error || (error = desk_atomic_open(&atomic, w.state, 0600)) != 0)
         return error;
-    fputs(path, atomic.file); /* No newline: a name may end in one. */
+    fputs(w.path, atomic.file); /* No newline: a name may end in one. */
+    for (int i = 0; i < w.own_count; ++i)
+        fprintf(atomic.file, "%c%s%c%s", 0, w.own[i].display, 0, w.own[i].path);
     error = desk_atomic_commit(&atomic, true);
     desk_atomic_abort(&atomic);
     return error;
 }
 
-static int apply(const char *path)
+/* path on one display, or on all of them (NULL), those with their own too. */
+static int apply(const char *path, const char *display)
 {
     if (w.skwd) {
         char *argv[] = {"skwd-helm", "apply", (char *)path, NULL};
-        return desk_spawn(argv, NULL, NULL);
-    }
-    int error = save(path);
-    if (error)
+        int error = desk_spawn(argv, NULL, NULL);
+        if (!error)
+            replace(&w.path, path);
         return error;
+    }
+    read_state(); /* Another app may have set a display's just now. */
+    int error = 0;
+    if (display)
+        error = own_set(display, path);
+    else
+        own_clear();
+    if (!display || !w.path)
+        replace(&w.path, path);
+    if (error || (error = w.path ? save() : ENOMEM) != 0) {
+        read_state();
+        return error;
+    }
     /* What draws it, unless it's running: a second one ends at once. */
-    app_spawn("wallpaper");
+    app_spawn("wallpaper", NULL);
     const char *desktop = getenv("XDG_CURRENT_DESKTOP");
-    if (desktop && strstr(desktop, "KDE") && !video_is(path)) {
+    if (!display && desktop && strstr(desktop, "KDE") && !video_is(path)) { /* It sets every display's. */
         char *argv[] = {"plasma-apply-wallpaperimage", (char *)path, NULL};
         desk_spawn(argv, NULL, NULL); /* Not there: nothing lost. */
     }
     return 0;
 }
 
+struct config {
+    bool skwd, separate;
+};
+
 static void config_entry(void *data, const char *section, const char *key, const char *value, int line)
 {
-    if (!key || strcmp(section, "wallpaper") != 0 || strcmp(key, "backend") != 0)
+    struct config *config = data;
+    if (!key || strcmp(section, "wallpaper") != 0)
         return;
-    if (strcmp(value, "skwd") == 0 || strcmp(value, "callia") == 0)
-        *(bool *)data = strcmp(value, "skwd") == 0;
-    else
-        fprintf(stderr, "callia-picker: picker.conf:%d: backend is callia or skwd\n", line);
+    if (strcmp(key, "backend") == 0) {
+        if (strcmp(value, "skwd") == 0 || strcmp(value, "callia") == 0)
+            config->skwd = strcmp(value, "skwd") == 0;
+        else
+            fprintf(stderr, "callia-picker: picker.conf:%d: backend is callia or skwd\n", line);
+    } else if (strcmp(key, "displays") == 0) {
+        if (strcmp(value, "separate") == 0 || strcmp(value, "same") == 0)
+            config->separate = strcmp(value, "separate") == 0;
+        else
+            fprintf(stderr, "callia-picker: picker.conf:%d: displays is same or separate\n", line);
+    }
 }
 
-static bool config_skwd(void)
+static struct config config_read(void)
 {
-    bool skwd = false;
+    struct config config = {0};
     char *conf = NULL;
     if (callia_config_directory && asprintf(&conf, "%s/picker.conf", callia_config_directory) >= 0) {
-        desk_ini_load(conf, config_entry, &skwd);
+        desk_ini_load(conf, config_entry, &config);
         free(conf);
     }
-    return skwd;
+    return config;
 }
 
 static void follow(void)
 {
-    char *path = read_state();
-    if (!path || (w.path && strcmp(path, w.path) == 0)) {
-        free(path);
-        return;
-    }
-    free(w.path);
-    w.path = path;
-    decode();
-    services_changed(WATCH_WALLPAPER);
+    read_state();
+    resolve();
 }
 
 /* The service */
 
-static void backend_open(bool skwd)
+static void backend_open(struct config config)
 {
     desk_watch_close(&w.watch);
     free(w.state);
-    w.skwd = skwd;
-    w.state = skwd ? skwd_state() : own_state();
+    w.skwd = config.skwd;
+    w.separate = config.separate;
+    w.state = w.skwd ? skwd_state() : own_state();
     if (w.state)
         desk_watch_open(&w.watch, w.state);
     follow();
@@ -235,7 +437,7 @@ void wallpaper_start(void)
 {
     gallery_start(decoded);
     w.started = true;
-    backend_open(config_skwd());
+    backend_open(config_read());
 }
 
 /* picker.conf changed. */
@@ -243,24 +445,33 @@ void wallpaper_reload(void)
 {
     if (!w.started)
         return;
-    bool skwd = config_skwd();
-    if (skwd != w.skwd)
-        backend_open(skwd);
+    struct config config = config_read();
+    if (config.skwd != w.skwd) {
+        backend_open(config);
+    } else if (config.separate != w.separate) {
+        w.separate = config.separate;
+        resolve();
+    }
 }
 
 void wallpaper_stop(void)
 {
     desk_watch_close(&w.watch);
     gallery_stop();
-    drop(&w.image);
-    drop(&w.previous);
-    drop(&w.map);
-    drop(&w.soft);
-    drop(&w.previous_soft);
+    for (int i = 0; i < w.count; ++i) {
+        struct picture *p = &w.pictures[i];
+        full_drop(&p->now);
+        full_drop(&p->before);
+        free(p->display);
+        free(p->path);
+        free(p->decoding);
+        *p = (struct picture){0};
+    }
+    w.count = 1;
+    own_clear();
     free(w.path);
     free(w.state);
-    free(w.decoding);
-    w.path = w.state = w.decoding = NULL;
+    w.path = w.state = NULL;
 }
 
 void wallpaper_pollfd(struct pollfd *fd)
@@ -276,66 +487,117 @@ void wallpaper_dispatch(short revents)
 
 /* Lua */
 
-/* wallpaper.set(path): true, or false and why. */
+/* wallpaper.set(path [, display]): true, or false and why. On that display
+   alone; without one on all, those with their own too. */
 static int wallpaper_set(lua_State *L)
 {
+    const char *display = luaL_optstring(L, 2, NULL);
+    if (display && (!display[0] || w.skwd || !w.separate))
+        display = NULL;
     char *expanded = desk_expand_home(luaL_checkstring(L, 1));
     char *path = expanded ? realpath(expanded, NULL) : NULL;
-    int error = path ? apply(path) : errno;
+    int error = path ? apply(path, display) : errno;
     free(expanded);
+    free(path);
     if (error) {
-        free(path);
         lua_pushboolean(L, false);
         lua_pushstring(L, error == ENOENT ? w.skwd ? "no such file, or skwd-helm isn't installed" : "no such file" : strerror(error));
         return 2;
     }
-    free(w.path);
-    w.path = path;
-    decode();
-    services_changed(WATCH_WALLPAPER);
+    resolve();
     lua_pushboolean(L, true);
     return 1;
 }
 
-static int wallpaper_index(lua_State *L)
+/* wallpaper.unset(display): the shared one there again. */
+static int wallpaper_unset(lua_State *L)
 {
+    const char *display = luaL_checkstring(L, 1);
+    if (!w.skwd) {
+        read_state();
+        if (own_path(display)) {
+            own_remove(display);
+            int error = save();
+            if (error)
+                fprintf(stderr, "callia-picker: can't save the wallpaper: %s\n", strerror(error));
+        }
+        resolve();
+    }
+    return 0;
+}
+
+/* wallpaper.own(display): its own one's path, or nil. */
+static int wallpaper_own(lua_State *L)
+{
+    const char *display = luaL_optstring(L, 1, NULL);
+    script_reads(L, WATCH_WALLPAPER);
+    lua_pushstring(L, w.separate && !w.skwd ? own_path(display) : NULL);
+    return 1;
+}
+
+static int picture_index(lua_State *L)
+{
+    struct picture *p = &w.pictures[lua_tointeger(L, lua_upvalueindex(1))];
     const char *key = luaL_checkstring(L, 2), *value = NULL;
     script_reads(L, WATCH_WALLPAPER);
     if (strcmp(key, "path") == 0) {
-        value = w.path;
+        value = p->path;
     } else if (strcmp(key, "mode") == 0) {
         value = "fill";
     } else if (strcmp(key, "backend") == 0) {
         value = w.skwd ? "skwd" : "callia";
+    } else if (strcmp(key, "separate") == 0) {
+        lua_pushboolean(L, w.separate && !w.skwd);
+        return 1;
     } else {
-        if (!w.wanted) {
-            w.wanted = true;
-            decode();
+        if (!p->wanted) {
+            p->wanted = true;
+            if (!p->now || !same(p->now->path, p->path))
+                decode(p);
         }
+        const struct full *now = p->now;
         if (strcmp(key, "image") == 0)
-            value = w.image;
+            value = now ? now->image : NULL;
         else if (strcmp(key, "soft") == 0)
-            value = w.soft;
+            value = now ? now->soft : NULL;
         else if (strcmp(key, "map") == 0)
-            value = w.image ? w.map : NULL;
+            value = now ? now->map : NULL;
         else if (strcmp(key, "video") == 0) /* Played over the image, its poster frame. */
-            value = w.path && w.image && video_is(w.path) ? w.path : NULL;
+            value = now && video_is(now->path) ? now->path : NULL;
         else
-            return luaL_error(L, "wallpaper has path, image, video, soft, map, mode and backend, not %s", key);
+            return luaL_error(L, "wallpaper has path, image, video, soft, map, mode, separate and backend, not %s", key);
     }
     lua_pushstring(L, value); /* nil for NULL. */
     return 1;
 }
 
+static void push_picture_index(lua_State *L, int picture)
+{
+    lua_newtable(L);
+    lua_pushinteger(L, picture);
+    lua_pushcclosure(L, picture_index, 1);
+    lua_setfield(L, -2, "__index");
+}
+
+/* wallpaper.on(display): path, image, video, soft, map and mode of what that
+   display shows; the shared one's for nil. */
+static int wallpaper_on(lua_State *L)
+{
+    lua_newtable(L);
+    push_picture_index(L, picture_of(luaL_optstring(L, 1, NULL)));
+    lua_setmetatable(L, -2);
+    return 1;
+}
+
 void wallpaper_lua(lua_State *L)
 {
-    static const luaL_Reg functions[] = {{"set", wallpaper_set}, {NULL, NULL}};
+    static const luaL_Reg functions[] = {{"set", wallpaper_set},     {"unset", wallpaper_unset},
+                                         {"own", wallpaper_own}, {"on", wallpaper_on},
+                                         {NULL, NULL}};
     lua_newtable(L);
     luaL_setfuncs(L, functions, 0);
     gallery_lua(L);
-    lua_newtable(L);
-    lua_pushcfunction(L, wallpaper_index);
-    lua_setfield(L, -2, "__index");
+    push_picture_index(L, 0);
     lua_setmetatable(L, -2);
     lua_setglobal(L, "wallpaper");
 }

@@ -1,9 +1,9 @@
 -- The picker's settings: callia-picker app settings, or the gear in the
--- picker. Five pages (Picker, Wallpaper, Library, Appearance, Motion) in a
+-- picker. Six pages (Picker, Wallpaper, Displays, Library, Appearance, Motion) in a
 -- window with a title bar of its own. Each control writes picker.conf as it's
 -- changed, keeping its comments; an open picker and the wallpaper follow.
 --
---   Tab, Shift+Tab   through the controls      Ctrl+1 to Ctrl+5   the pages
+--   Tab, Shift+Tab   through the controls      Ctrl+1 to Ctrl+6   the pages
 --   Escape           close the font list       Ctrl+W, Ctrl+Q     close
 --
 -- Saving picker.conf runs this file again: what has to last is in callia.keep.
@@ -451,6 +451,119 @@ local function wallpaper_page()
   }
 end
 
+-- Displays: each one's wallpaper, and where the picker opens.
+
+local chosen_display = callia.keep("display", nil) -- Its name; nil for the one this window is on.
+local function separate() return wallpaper.separate end
+
+-- What the compositor calls it, without the connector's name that some put there too.
+local function display_title(display)
+  local said = trim(((display.description or ""):gsub("%s*%(" .. display.name:gsub("%p", "%%%0") .. "%)$", "")))
+  return said ~= "" and said or display.name
+end
+
+local function the_display(displays)
+  local here
+  for _, display in ipairs(displays) do
+    if display.name == chosen_display.value then return display end
+    if display.here then here = display end
+  end
+  return here or displays[1]
+end
+
+local function file_name(path) return path and path:match("[^/]*$") or "None yet" end
+
+-- Them as they stand on the desk, each with its wallpaper.
+local function display_map(displays, on)
+  local left, top, right, bottom = math.huge, math.huge, -math.huge, -math.huge
+  for _, d in ipairs(displays) do
+    left, top = math.min(left, d.x), math.min(top, d.y)
+    right, bottom = math.max(right, d.x + d.width), math.max(bottom, d.y + d.height)
+  end
+  local room_w, room_h = page_width() - 32, 220
+  local scale = math.min(room_w / (right - left), room_h / (bottom - top))
+  local width, height = math.floor((right - left) * scale), math.floor((bottom - top) * scale)
+  local map = { width = width, height = height }
+  for _, d in ipairs(displays) do
+    local chosen = d.name == on.name
+    local w, h = math.floor(d.width * scale) - 6, math.floor(d.height * scale) - 6
+    local path = wallpaper.on(d.name).path
+    local image = path and wallpaper.thumbnail(path)
+    map[#map + 1] = Box {
+      self = "stretch", align = "start",
+      Box {
+        id = "display:" .. d.name, width = w, height = h, radius = style.round(12),
+        translate_x = math.floor((d.x - left) * scale) + 3, translate_y = math.floor((d.y - top) * scale) + 3,
+        background = style.container_high, ring = chosen and #displays > 1 and 2.5 or 0, cursor = "pointer",
+        animate = { ring = style.soft },
+        on_click = function() chosen_display.value = d.name end,
+        Box { self = "stretch", radius = style.round(12), clip = true, justify = "center", align = "center",
+              image and Image { image, self = "stretch", fit = "cover" }
+                or Icon { "image", size = 24, color = style.on_variant } },
+        Column { self = "stretch", padding = 8, justify = "end", align = "start",
+          Row { height = 24, radius = style.round(12), padding = { 0, 10 }, align = "center",
+                background = style.container_high, ui.text(d.name, { size = 12, weight = "semibold" }) } },
+      },
+    }
+  end
+  return Row { justify = "center", Box(map) }
+end
+
+local function displays_page()
+  return {
+    function()
+      local displays = callia.displays()
+      local on = the_display(displays)
+      if not on then return ui.empty { icon = "monitor", title = "No display is known here" } end
+      local own = wallpaper.own(on.name)
+      local facts = on.name .. ", " .. on.width .. " × " .. on.height
+      return Column { gap = 18, align = "stretch",
+        ui.card { id = "displays", background = style.container, display_map(displays, on) },
+        ui.section { display_title(on), icon = "monitor",
+          wide_row({ id = "display-wallpaper", title = file_name(wallpaper.on(on.name).path), icon = "wallpaper",
+                     subtitle = facts .. (separate() and (own and ". Its own wallpaper" or ". The shared wallpaper") or "") },
+                   Row { gap = 8,
+                     own and ui.button { "Use the shared one", id = "display-unset", kind = "text", size = "small",
+                                         on_click = function() wallpaper.unset(on.name) end } or false,
+                     ui.button { "Choose", id = "display-choose", size = "small", icon = "wallpaper",
+                                 on_click = function() callia.app("picker", separate() and on.name or nil) end } },
+                   own and 260 or 120) },
+      }
+    end,
+    ui.section { "Wallpapers", icon = "wallpaper",
+      function()
+        local skwd = wallpaper.backend == "skwd"
+        return wide_row({ id = "separate", title = "On each display", icon = "devices",
+                          subtitle = skwd and "The same on all: skwd draws it. For one each, choose callia under Wallpaper"
+                            or separate() and "Each can have its own; the picker says which it's choosing for"
+                            or "All show the same one" },
+                        ui.segmented { id = "separate:choice", value = separate() and "separate" or "same",
+                                       options = { { "same", "The same" }, { "separate", "Its own" } },
+                                       on_change = function(v)
+                                         if skwd and v == "separate" then return say("skwd sets every display at once") end
+                                         set("wallpaper", "displays", v)
+                                       end }, 220)
+      end },
+    function()
+      local wanted = get("wallpapers", "display", "focused")
+      local rows = { "The picker opens on", icon = "view_carousel" }
+      local function choice(value, title, subtitle, icon)
+        rows[#rows + 1] = ui.row { id = "opens:" .. value, title = title, subtitle = subtitle, leading = icon,
+                                   selected = wanted == value,
+                                   on_click = function() set("wallpapers", "display", value) end }
+      end
+      choice("focused", "The display in use", "Where the compositor puts it: the focused one", "filter_center_focus")
+      local there_now = wanted == "focused"
+      for _, d in ipairs(callia.displays()) do
+        there_now = there_now or d.name == wanted
+        choice(d.name, display_title(d), d.name, "monitor")
+      end
+      if not there_now then choice(wanted, wanted, "Not connected: until it is, the display in use", "monitor") end
+      return ui.section(rows)
+    end,
+  }
+end
+
 -- Library: the folders the picker looks in.
 
 local default_folder = "~/Pictures/Wallpapers"
@@ -690,6 +803,7 @@ local pages = {
   { "wallpaper", "Wallpaper", "wallpaper", wallpaper_page,
     { { "wallpaper", "transition" }, { "wallpaper", "length" }, { "wallpaper", "backend" },
       { "wallpaper", "pause" }, { "wallpaper", "pause_on_battery" } } },
+  { "displays", "Displays", "monitor", displays_page, { { "wallpaper", "displays" }, { "wallpapers", "display" } } },
   { "library", "Library", "photo_library", library_page, { { "browser", "directories" }, { "browser", "recursive" },
     { "browser", "steam" },
     { "online", "steam_user" } } },

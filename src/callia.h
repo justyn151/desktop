@@ -551,6 +551,7 @@ enum {
     WATCH_ROWS = 1 << 18,    /* A Scroll of items scrolled past the rows it built. */
     WATCH_SCREEN = 1 << 20,  /* screen.width or .height: what the bars leave of the output. */
     WATCH_FILES = 1 << 22,   /* fs: a folder an app reads was read again. */
+    WATCH_DISPLAYS = 1 << 21, /* callia.displays(): those connected, and where the app is. */
     WATCH_JOBS = 1 << 23,    /* fs: a copy, move or delete went on, asked or finished. */
 };
 
@@ -616,9 +617,17 @@ bool components_post(int count, char **words);
 bool component_bounds(const Script *script, const char *id, float out[11]);
 /* An app ends after this turn of the loop, its window closed. */
 void app_quit(void);
-/* callia.app: run another of the apps, with this program and directory.
+/* callia.app: run another of the apps, with this program and directory, and
+   argument in its callia.args unless it's NULL.
    Return 0 or an errno. */
-int app_spawn(const char *name);
+int app_spawn(const char *name, const char *argument);
+/* callia.displays: the index-th output with a name; false past the last. */
+struct display {
+    const char *name, *description; /* description: NULL when the compositor gives none. */
+    int x, y, width, height;        /* Logical. */
+    bool here;                      /* The script's surface is on it. */
+};
+bool component_display(const Script *script, int index, struct display *display);
 /* callia.window: "move", "menu", "minimize" or "maximize" (and back) the
    script's Window; false for another word. */
 bool component_window(const Script *script, const char *what);

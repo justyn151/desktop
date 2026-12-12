@@ -16,7 +16,7 @@ The first three buttons (Ctrl+1, 2, 3) are your own wallpapers, Wallhaven and
 the videos on Steam's Workshop.
 
 Arrows move, Enter applies, typing searches, Tab filters by colour, Ctrl+I
-shows the details, Escape closes.
+shows the details, Ctrl+D goes to the next display, Escape closes.
 
 ## Build and install
 
@@ -47,6 +47,8 @@ font, Material Symbols Rounded, is included, and `make install` installs it.
 style = accordion
 # behind the picker: blurred (the selected wallpaper) or wallpaper (nothing: the picker alone, over the desktop and its windows)
 background = blurred
+# the display it opens on: focused, or one's name, such as DP-1
+display = focused
 
 [wallpaper]
 # callia or skwd
@@ -54,6 +56,8 @@ backend = callia
 transition = random
 # seconds, or own for each transition's own
 length = own
+# with several displays: same, or separate (each can have its own)
+displays = same
 # a video stops while a maximized or fullscreen window hides it: covered or never
 pause = covered
 # on battery, a video's still picture instead
@@ -121,6 +125,19 @@ listed in `lua/lib/transitions.lua`. The subject's start from the wallpaper's
 subject and the depth ones go by how near each part of it is, once subject
 detection is installed; without it, from the middle and from the top down.
 
+### Several displays
+
+They all show the same wallpaper until `[wallpaper] displays` is `separate`, or
+"Its own" in Settings, under Displays. Then the picker has a button for the
+display it's choosing for, the one it's on at first; Ctrl+D goes to the next, and
+to all of them. One set on all replaces each one's own. A display without its
+own shows the last one set on all. Settings shows them as they stand: click one
+to choose for it.
+
+The choices are kept by the connector's name (`DP-1`), through unplugging too.
+This needs the `callia` backend: skwd sets every display at once. Plasma is only
+given what's set on all of them.
+
 ### Videos
 
 A video (mp4, webm, mkv, mov, m4v, avi or gif) plays muted, over and over. The
@@ -180,7 +197,7 @@ of the built-in one of that name.
 
 `callia-picker app settings`, or the gear in the picker, opens
 `lua/apps/settings.lua`: the picker's style, the wallpaper's transition (with a
-preview) and who draws it, the folders, the look and the motion. It writes
+preview) and who draws it, the displays, the folders, the look and the motion. It writes
 `picker.conf`, keeping its comments; Reset takes a page's keys out again. To
 change it, edit `~/.config/callia-picker/apps/settings.lua`: it reloads as it's
 saved.

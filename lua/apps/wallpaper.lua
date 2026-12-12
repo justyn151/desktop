@@ -12,6 +12,8 @@
 -- fullscreen window hides it ([wallpaper] pause = covered, the default; or
 -- never), and with pause_on_battery on battery too, its still in its place.
 --
+-- With [wallpaper] displays = separate, each display can have its own.
+--
 -- It takes no clicks, so the desktop under it keeps its right-click menu.
 
 local wallshow = require "wallshow" -- The picture, and the change from the last one.

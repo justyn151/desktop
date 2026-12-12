@@ -342,7 +342,11 @@ function callia.bounds(id) end
 function callia.quit() end
 ---Run another app of callia-picker's: "settings", "picker" or one of your own.
 ---@param name string
-function callia.app(name) end
+---@param argument? string The first of its callia.args; it can't start with -
+function callia.app(name, argument) end
+---The displays connected, from left to right, in logical pixels; here: this app's surface is on it.
+---@return { name: string, description?: string, x: integer, y: integer, width: integer, height: integer, here: boolean }[]
+function callia.displays() end
 ---In an app with its own title bar: move the window with the pointer (from a press or a drag), open the
 ---compositor's window menu, minimize, or maximize and back.
 ---@param what "move"|"menu"|"minimize"|"maximize"
@@ -872,7 +876,19 @@ function polkit.cancel() end
 ---@field mode "fill"|"fit"|"stretch"|"center"|"solid"
 ---@field background callia.Color
 ---@field owned boolean Whether callia draws it
+---@field separate boolean A display can have its own ([wallpaper] displays = separate); the fields here are the shared one's
 wallpaper = {}
+---What a display shows, its own or the shared one: path, image, video, soft, map and mode. nil: the shared one.
+---@param display? string
+---@return callia.Wallpaper
+function wallpaper.on(display) end
+---A display's own wallpaper's path; nil when it shows the shared one.
+---@param display string
+---@return string?
+function wallpaper.own(display) end
+---The shared one there again.
+---@param display string
+function wallpaper.unset(display) end
 ---@return { path: string, name: string, hue?: number, neutral?: boolean, width?: integer, height?: integer }[]
 function wallpaper.list() end
 ---@param path string
@@ -901,9 +917,9 @@ function wallpaper.info(path) end
 ---@return { color: string, luma: number, busy: number }?
 function wallpaper.sample(x, y, w, h, output_w, output_h) end
 ---@param path string
----@param mode? string
+---@param display? string On that display alone; without it, on all, those with their own too
 ---@return boolean ok, string? why
-function wallpaper.set(path, mode) end
+function wallpaper.set(path, display) end
 
 ---@class callia.Brightness
 ---@field present boolean

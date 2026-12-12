@@ -905,13 +905,50 @@ static int callia_quit(lua_State *L)
     return 0;
 }
 
-/* callia.app(name): run another app, such as settings from the picker. */
+/* callia.displays(): the displays connected, from left to right: { name,
+   description, x, y, width, height, here }, in logical pixels; here: this
+   app's surface is on it. */
+static int callia_displays(lua_State *L)
+{
+    const Script *script = script_of(L);
+    script_reads(L, WATCH_DISPLAYS);
+    struct display all[32], one;
+    int count = 0;
+    while (count < 32 && component_display(script, count, &one)) {
+        int at = count++;
+        for (; at > 0 && (all[at - 1].x > one.x || (all[at - 1].x == one.x && all[at - 1].y > one.y)); --at)
+            all[at] = all[at - 1];
+        all[at] = one;
+    }
+    lua_createtable(L, count, 0);
+    for (int i = 0; i < count; ++i) {
+        lua_createtable(L, 0, 7);
+        lua_pushstring(L, all[i].name);
+        lua_setfield(L, -2, "name");
+        lua_pushstring(L, all[i].description);
+        lua_setfield(L, -2, "description");
+        const char *const keys[] = {"x", "y", "width", "height"};
+        const int values[] = {all[i].x, all[i].y, all[i].width, all[i].height};
+        for (int k = 0; k < 4; ++k) {
+            lua_pushinteger(L, values[k]);
+            lua_setfield(L, -2, keys[k]);
+        }
+        lua_pushboolean(L, all[i].here);
+        lua_setfield(L, -2, "here");
+        lua_rawseti(L, -2, i + 1);
+    }
+    return 1;
+}
+
+/* callia.app(name [, argument]): run another app, such as settings from the picker. */
 static int callia_app(lua_State *L)
 {
     not_in_binding(L, "callia.app()");
     const char *name = luaL_checkstring(L, 1);
     luaL_argcheck(L, name[0] && name[0] != '.' && !strchr(name, '/'), 1, "expected an app's name");
-    int error = app_spawn(name);
+    const char *argument = luaL_optstring(L, 2, NULL);
+    luaL_argcheck(L, !argument || argument[0] != '-', 2, "an argument can't start with -");
+    int error = app_spawn(name, argument);
     if (error)
         return luaL_error(L, "can't run %s: %s", name, strerror(error));
     return 0;
@@ -1642,6 +1679,7 @@ static void open_environment(Script *script)
     set_function(L, "quit", callia_quit);
     set_function(L, "window", callia_window);
     set_function(L, "app", callia_app);
+    set_function(L, "displays", callia_displays);
     set_function(L, "focus", callia_focus);
     set_function(L, "show", callia_show);
     set_function(L, "bounds", callia_bounds);

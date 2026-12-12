@@ -548,6 +548,7 @@ struct DeskWindow {
     int bounds_width, bounds_height;   /* configure_bounds, 0 when unknown. */
     uint32_t fraction;                 /* Preferred scale × 120, 0 when unknown. */
     int buffer_scale;                  /* Preferred integer scale. */
+    struct wl_output *output;          /* The one it last came onto, NULL when it left it. */
     bool configured, dirty, activated;
     bool maximized; /* Maximized, fullscreen or tiled: it meets the screen's edges or another window's. */
     char *title;

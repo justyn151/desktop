@@ -64,7 +64,7 @@ struct output {
     struct wl_list link;
     struct wl_output *wl_output;
     uint32_t global;
-    char *name;
+    char *name, *description;
     bool ready; /* Its first done event has come: surfaces may go on it. */
     struct zxdg_output_v1 *xdg;
     int x, y, logical_width, logical_height; /* 0 until xdg-output says. */
@@ -110,6 +110,7 @@ struct surface {
     char *show_wanted;      /* callia.show: scrolled into view once it can be. */
     int show_tries;         /* Frames it has been waited for. */
     int covered;            /* screen.covered: 1, 0, or -1 not known. */
+    struct wl_output *seen_on; /* Where it was when callia.displays was last told. */
     int built_w, built_h;   /* On no output and filling it: the size screen gave its last build. */
     bool built_active, built_maximized; /* A Window's, as screen gave them. */
 };
@@ -812,6 +813,41 @@ bool component_bounds(const Script *script, const char *id, float out[11])
     return false;
 }
 
+bool component_display(const Script *script, int index, struct display *display)
+{
+    struct output *output;
+    wl_list_for_each(output, &callia.outputs, link) {
+        if (!output->name || output->logical_width <= 0 || index-- > 0)
+            continue;
+        *display = (struct display){.name = output->name, .description = output->description, .x = output->x,
+                                    .y = output->y, .width = output->logical_width, .height = output->logical_height};
+        struct component *component;
+        wl_list_for_each(component, &callia.components, link) {
+            struct surface *surface;
+            wl_list_for_each(surface, &component->surfaces, link)
+                display->here |= component->script == script && surface->window.output == output->wl_output;
+        }
+        return true;
+    }
+    return false;
+}
+
+/* A surface came onto another output: callia.displays' here. */
+static void displays_update(void)
+{
+    bool changed = false;
+    struct component *component;
+    wl_list_for_each(component, &callia.components, link) {
+        struct surface *surface;
+        wl_list_for_each(surface, &component->surfaces, link) {
+            changed |= surface->seen_on != surface->window.output;
+            surface->seen_on = surface->window.output;
+        }
+    }
+    if (changed)
+        services_changed(WATCH_DISPLAYS);
+}
+
 /* Handlers are kept by the surface that built them: a popup's are its parent's. */
 static const void *slot_of(const struct surface *surface)
 {
@@ -1376,16 +1412,18 @@ void app_quit(void)
     callia.running = false;
 }
 
-int app_spawn(const char *name)
+int app_spawn(const char *name, const char *argument)
 {
     char self[PATH_MAX];
     ssize_t length = readlink("/proc/self/exe", self, sizeof self - 1);
     if (length <= 0)
         return errno;
     self[length] = 0;
-    char *argv[] = {self, "app", (char *)name, "-d", (char *)callia_config_directory, NULL};
-    if (!callia_config_directory)
-        argv[3] = NULL;
+    char *argv[7] = {self, "app", (char *)name};
+    int count = 3;
+    if (callia_config_directory)
+        argv[count++] = "-d", argv[count++] = (char *)callia_config_directory;
+    argv[count] = (char *)argument;
     return desk_spawn(argv, NULL, NULL);
 }
 
@@ -2895,6 +2933,7 @@ static void output_done(void *data, struct wl_output *wl_output)
 {
     (void)wl_output;
     struct output *output = data;
+    services_changed(WATCH_DISPLAYS);
     if (output->ready)
         return;
     output->ready = true;
@@ -2917,14 +2956,20 @@ static void output_handle_name(void *data, struct wl_output *wl_output, const ch
 
 static void output_description(void *data, struct wl_output *wl_output, const char *description)
 {
-    (void)data, (void)wl_output, (void)description;
+    (void)wl_output;
+    struct output *output = data;
+    free(output->description);
+    output->description = strdup(description);
 }
 
 static void xdg_output_position(void *data, struct zxdg_output_v1 *xdg, int32_t x, int32_t y)
 {
     (void)xdg;
     struct output *output = data;
+    if (x == output->x && y == output->y)
+        return;
     output->x = x, output->y = y;
+    services_changed(WATCH_DISPLAYS);
 }
 
 static void xdg_output_size(void *data, struct zxdg_output_v1 *xdg, int32_t width, int32_t height)
@@ -2940,7 +2985,7 @@ static void xdg_output_size(void *data, struct zxdg_output_v1 *xdg, int32_t widt
     struct component *component;
     wl_list_for_each(component, &callia.components, link) {
         if (component->script)
-            script_touch(component->script, WATCH_SCREEN);
+            script_touch(component->script, WATCH_SCREEN | WATCH_DISPLAYS);
         struct surface *surface;
         wl_list_for_each(surface, &component->surfaces, link) {
             if (surface->output == output)
@@ -2998,6 +3043,8 @@ static void output_destroy(struct output *output)
         wl_list_for_each_safe(surface, next, &component->surfaces, link) {
             if (surface->output == output)
                 surface_destroy(surface);
+            else if (surface->window.output == output->wl_output)
+                surface->window.output = NULL;
         }
     }
     if (output->xdg)
@@ -3008,7 +3055,9 @@ static void output_destroy(struct output *output)
         wl_output_destroy(output->wl_output);
     wl_list_remove(&output->link);
     free(output->name);
+    free(output->description);
     free(output);
+    services_changed(WATCH_DISPLAYS);
 }
 
 /* Which GPU vendor's EGL to load. glvnd loads every vendor it knows (here
@@ -3829,6 +3878,7 @@ static int run(const char *directory, const char *app)
         wallpaper_dispatch(fds[FD_WALLPAPER].revents);
         fs_dispatch(&fds[FD_FS], now);
         gallery_dispatch(fds[FD_GALLERY].revents & POLLIN);
+        displays_update();
         covered_update();
         if ((fds[FD_VIDEO].revents & POLLIN) && video_came()) {
             /* Covered, it isn't drawn, and not drawn it soon stops. */

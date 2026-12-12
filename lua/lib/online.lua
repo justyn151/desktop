@@ -341,14 +341,16 @@ local function is_of(item, path, name)
   return item.video and path:find("/content/" .. app .. "/" .. item.id .. "/", 1, true) ~= nil
     or not item.video and name == item.name
 end
--- Whether it's the wallpaper now.
+-- Whether it's the wallpaper now: the shared one, or what the picker says is
+-- the one it's choosing for.
+function online.shown() return wallpaper.path end
 function online.current(item)
-  local path = wallpaper.path
+  local path = online.shown()
   return path ~= nil and is_of(item, path, path:match("[^/]*$"))
 end
 -- The one in the library already, or just set.
 function online.owned(item)
-  if online.current(item) then return wallpaper.path end
+  if online.current(item) then return online.shown() end
   for _, w in ipairs(wallpaper.list()) do
     if is_of(item, w.path, w.name) then return w.path end
   end

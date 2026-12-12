@@ -2094,16 +2094,16 @@ static const struct wp_fractional_scale_v1_listener window_fractional_listener =
 
 static void surface_enter(void *data, struct wl_surface *surface, struct wl_output *output)
 {
-    (void)data;
     (void)surface;
-    (void)output;
+    ((DeskWindow *)data)->output = output;
 }
 
 static void surface_leave(void *data, struct wl_surface *surface, struct wl_output *output)
 {
-    (void)data;
+    DeskWindow *window = data;
     (void)surface;
-    (void)output;
+    if (window->output == output)
+        window->output = NULL;
 }
 
 static void surface_preferred_buffer_scale(void *data, struct wl_surface *surface, int32_t factor)

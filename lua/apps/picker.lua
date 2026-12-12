@@ -71,7 +71,7 @@ local arrive = ease { duration = 0.25, curve = "out", delay = 0.18 }
 local icons = { search = "search", close = "close", check = "check", image = "image", info = "info",
                 folder = "folder", size = "aspect_ratio", file = "draft", date = "calendar_today",
                 palette = "palette", back = "flip",
-                settings = "settings", library = "photo_library", wallhaven = "public", steam = "smart_display",
+                settings = "settings", display = "monitor", displays = "devices", library = "photo_library", wallhaven = "public", steam = "smart_display",
                 globe = "travel_explore", error = "error", accordion = "view_carousel", wall = "grid_view", sand = "grain",
                 slant = "view_array", pop = "photo_frame" }
 
@@ -168,9 +168,28 @@ local function moving_picture(w, t)
   return Image(t)
 end
 
+-- The display it chooses for: one's name, or nil for all of them. Only with
+-- [wallpaper] displays = separate, and then first the one it was opened for
+-- (its argument, from Settings) or the one it's on.
+local target = callia.keep("target", false) -- false: not chosen; "": all.
+local function choosing() return wallpaper.separate and #callia.displays() > 1 end
+local function target_display()
+  if not choosing() then return nil end
+  local wanted = target.value or callia.args[1]
+  if wanted == "" then return nil end
+  local here
+  for _, display in ipairs(callia.displays()) do
+    if display.name == wanted then return wanted end
+    if display.here then here = display.name end
+  end
+  return here
+end
+local function shown_path() return wallpaper.on(target_display()).path end
+online.shown = shown_path
+
 local function is_current(w)
   if online.is(w.path) then return online.current(w) end
-  return w.path == wallpaper.path
+  return w.path == shown_path()
 end
 
 local function matches()
@@ -204,7 +223,7 @@ local opened_row = 1 -- The chosen one's row when the picker opened: the rows st
 local function show()
   query.value, colour.value, flipped.value, source.value = "", nil, nil, "library"
   local list = matches()
-  selected.value = index_of(list, wallpaper.path) or 1
+  selected.value = index_of(list, shown_path()) or 1
   if picker_style() == "wall" then
     opened_row = wall_layout(list, (wall_size())).where[selected.value] or 1
   end
@@ -256,6 +275,19 @@ end
 if started.value then keep_in_range() end
 callia.on_change(function() return #wallpaper.list() end, keep_in_range)
 
+-- Another display: what's on it is the chosen one.
+callia.on_change(function() return target_display() or "" end, function()
+  if open.value and not web() then selected.value = index_of(matches(), shown_path()) or selected.value end
+end)
+local function next_display()
+  if not choosing() then return end
+  local displays, now = callia.displays(), target_display()
+  local at = 0
+  for i, display in ipairs(displays) do if display.name == now then at = i end end
+  local following = displays[at + 1]
+  target.value = following and following.name or ""
+end
+
 local resting_on
 local function chosen_path()
   local w = open.value and matches()[selected.value]
@@ -278,7 +310,7 @@ local function go_to(name)
   selected.value = 1
   online.stop()
   if name == "library" then
-    selected.value = index_of(matches(), wallpaper.path) or 1
+    selected.value = index_of(matches(), shown_path()) or 1
   else
     look()
   end
@@ -320,14 +352,15 @@ local function apply(w)
     -- One that's downloaded is set with the picker left open, to carry on
     -- looking; one that was here already closes it, as in the library.
     local here = online.way(w) == "have"
+    local display = target_display()
     online.fetch(w.path, function(file)
       if not open.value or not file then return end
-      local ok, why = wallpaper.set(file)
+      local ok, why = wallpaper.set(file, display)
       if not ok then callia.log("can't set " .. file .. ": " .. tostring(why)) elseif here then close() end
     end)
     return
   end
-  local ok, why = wallpaper.set(w.path)
+  local ok, why = wallpaper.set(w.path, target_display())
   if ok then close() else callia.log("can't set " .. w.path .. ": " .. why) end
 end
 
@@ -466,6 +499,7 @@ local function on_key(key, mods, text)
   elseif mods.ctrl and key == "1" then go_to("library")
   elseif mods.ctrl and key == "2" then go_to("wallhaven")
   elseif mods.ctrl and key == "3" then go_to("steam")
+  elseif mods.ctrl and key == "d" then next_display()
   elseif mods.ctrl and key == "i" then flip(matches()[selected.value])
   elseif mods.ctrl and key == "u" then refilter(function() query.value = "" end)
   else return false
@@ -1262,6 +1296,23 @@ local function settings_button()
   }
 end
 
+-- The display it's chosen for, with more than one: a click goes to the next.
+local function display_button()
+  if not choosing() then return nil end
+  local name = target_display()
+  return Box {
+    id = "display", height = 36, radius = style.round(18), padding = { 0, 12 }, justify = "center", align = "center",
+    cursor = "pointer", background = style.secondary_container,
+    hovered = { background = style.hover(style.secondary_container, style.on_secondary_container) },
+    pressed = { scale = 0.95 }, animate = { background = soft, scale = style.quick },
+    on_click = next_display,
+    ui.tooltip { name and "Set on this display; the next (Ctrl+D)" or "Set on every display; the next (Ctrl+D)",
+      Row { gap = 6, align = "center",
+        Icon { name and icons.display or icons.displays, size = 18, color = style.on_secondary_container },
+        Text { name or "All displays", font = font .. ":semibold", size = 13, color = style.on_secondary_container } } },
+  }
+end
+
 local function controls()
   local row = {}
   for _, d in ipairs(dots) do row[#row + 1] = dot(d) end
@@ -1286,7 +1337,7 @@ local function controls()
     Row { gap = 2, style_button("accordion", "Accordion"), style_button("slant", "Slant"),
           style_button("wall", "Wall"), style_button("sand", "Sand"), style_button("pop", "Pop-out") },
     Box { width = 1, height = 22, background = callia.alpha(on_surface, 0.12) },
-    settings_button(),
+    Row { gap = 8, align = "center", display_button, settings_button() },
   }
 end
 
@@ -1334,7 +1385,14 @@ return Layer {
   layer = "overlay",
   anchor = "fill",
   exclusive = -1, -- The whole screen, the bars' part too.
-  output = "focused",
+  -- [wallpapers] display: a display's name, or focused; the focused one while it isn't connected.
+  output = function()
+    local wanted = conf.get("wallpapers", "display", "focused")
+    for _, display in ipairs(callia.displays()) do
+      if display.name == wanted then return wanted end
+    end
+    return "focused"
+  end,
   keyboard = "exclusive",
   namespace = "callia-wallpapers",
   visible = function() return open.value end,
