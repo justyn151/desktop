@@ -66,6 +66,7 @@ struct image_entry {
     double used;
     struct video *video; /* A video's player (video.c), while it's drawn. */
     int texture_width, texture_height; /* A video's texture, as allocated. */
+    bool mipmapped; /* A video's frame has its smaller versions, for a small box. */
 };
 
 static struct {
@@ -1639,6 +1640,25 @@ static bool image_decode(const char *path, DeskImage *image, char *error, size_t
     return ok;
 }
 
+/* A video about to be played: the players of those no longer drawn go first,
+   as each has a decoder's worth of memory (the pointer passing over a wall of
+   them). The only one there is, paused, stays where it was. */
+static struct video *video_start(const char *path)
+{
+    double now = now_seconds();
+    for (size_t i = 0; i < gl.image_count; ++i) {
+        struct image_entry *entry = &gl.images[i];
+        if (!entry->video || now - entry->used < 1)
+            continue;
+        video_close(entry->video);
+        entry->video = NULL;
+        if (entry->texture)
+            glDeleteTextures(1, &entry->texture);
+        entry->texture = 0;
+    }
+    return video_open(path);
+}
+
 /* The image's entry, decoded on first use. Failures are remembered so a
    missing file isn't read on every layout. */
 static struct image_entry *image_get(const char *path)
@@ -1663,7 +1683,7 @@ static struct image_entry *image_get(const char *path)
     if (video_is(path)) {
         /* Played: its frames come from video.c as it's drawn. */
         entry->failed = false;
-        entry->video = video_open(path);
+        entry->video = video_start(path);
         return entry;
     }
     DeskImage image;
@@ -1711,6 +1731,19 @@ bool render_image_size(const char *path, int *width, int *height)
     return true;
 }
 
+struct video *render_video(const char *path)
+{
+    struct image_entry *entry = image_get(path);
+    if (!entry || entry->failed)
+        return NULL;
+    if (!entry->video)
+        entry->video = video_start(path);
+    else if (video_failed(entry->video))
+        return NULL;
+    entry->used = now_seconds();
+    return entry->video;
+}
+
 /* A video's texture, of this size; pixels may be NULL. */
 static void video_texture(struct image_entry *entry, int width, int height, const unsigned char *pixels)
 {
@@ -1718,6 +1751,7 @@ static void video_texture(struct image_entry *entry, int width, int height, cons
         glGenTextures(1, &entry->texture);
         entry->texture_width = entry->texture_height = 0;
     }
+    entry->mipmapped = false;
     glBindTexture(GL_TEXTURE_2D, entry->texture);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
     if (entry->texture_width != width || entry->texture_height != height) {
@@ -1924,7 +1958,7 @@ static GLuint image_texture(struct image_entry *entry)
 {
     entry->used = now_seconds();
     if (video_is(entry->path)) {
-        if (!entry->video && !(entry->video = video_open(entry->path)))
+        if (!entry->video && !(entry->video = video_start(entry->path)))
             return 0;
         if (!video_take(entry->video, &entry->width, &entry->height, video_upload, entry)) {
             if (video_failed(entry->video))
@@ -2647,6 +2681,15 @@ static void draw_image(const Node *node, Rect r, double scale, float opacity)
     float uv[4];
     fit_uv(node->fit, (float)entry->width, (float)entry->height, r, scale, &box, uv);
     glBindTexture(GL_TEXTURE_2D, texture);
+    if (entry->video && gl.es3) {
+        /* Much smaller than it is, as in the picker, it would shimmer. */
+        bool small = box.w * 2 < (float)entry->texture_width * (uv[2] - uv[0]);
+        if (small && !entry->mipmapped) {
+            glGenerateMipmap(GL_TEXTURE_2D);
+            entry->mipmapped = true;
+        }
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, small ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR);
+    }
     glUniform1f(gl.u_mode, 2);
     shape_uniforms(node);
     glUniform4f(gl.u_radius, (float)(node->radius[0] * scale), (float)(node->radius[1] * scale),
@@ -2928,6 +2971,11 @@ static void draw_tree(int width, int height, double scale, const Node *root, boo
     struct draw draw = {.scale = scale, .clip = {0, 0, width, height}, .matrix = identity};
     set_matrix(&identity);
     set_scissor(draw.clip);
+    /* What a video hides isn't drawn under it, once it has a frame. */
+    const Node *only = tree_only_video(root, (float)(width / scale), (float)(height / scale));
+    int w, h;
+    if (only && render_image_size(only->image, &w, &h))
+        root = only;
     if (root)
         draw_node(root, &draw, 1);
     if (outline) {

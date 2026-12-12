@@ -143,9 +143,15 @@ given what's set on all of them.
 A video (mp4, webm, mkv, mov, m4v, avi or gif) plays muted, over and over. The
 graphics card decodes it when it can, through VA-API; otherwise the processor
 does, which costs far more (a 1080p one at 60 fps takes about 4% of a core the
-first way and 40% the second). It stops while a maximized or fullscreen window
+first way and 40% the second). What it decodes goes to the compositor as it is,
+without being drawn here first, where the compositor takes NV12 video (KWin
+does); 10-bit videos are drawn. It stops while a maximized or fullscreen window
 hides it. Plasma tells that only to programs whose `.desktop` file asks, so it
 takes `make install`.
+
+In the picker a video has a play mark, and plays while the pointer is on it: at
+most 30 frames a second, one at a time. On Steam's page everything is a video;
+what plays there is the moving preview, which not all have.
 
 ### Subject detection
 
@@ -182,7 +188,7 @@ thumbnails, in `~/.cache/callia-picker/wallpapers`.
 | `src/modules/` | `require "fs"`: folders and files, for choosing a folder |
 | `reference/callia-settings.lua` | callia's whole Settings app, to take from. Not built and doesn't run here |
 | `src/detect.c` | Subject detection: its download, the models and the background process |
-| `src/video.c`, `src/windows.c` | Playing videos, and whether a window hides them |
+| `src/video.c`, `src/direct.c`, `src/windows.c` | Playing videos, handing them to the compositor, and whether a window hides them |
 | `third_party/plasma-wayland-protocols/` | Plasma's protocol for that (LGPL 2.1 or later) |
 | `third_party/lua/` | Lua 5.4.8 (MIT) |
 | `third_party/material-symbols/` | The icons' font, Material Symbols Rounded (Apache 2.0) |

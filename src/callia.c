@@ -40,6 +40,8 @@
 
 /* How long the error panel stays, and how long it takes to fade at the end. */
 #define ERRORS_SECONDS 5.0
+/* The least time between a preview's frames: 30 a second, and what's slower whole. */
+#define PREVIEW_SECONDS 0.025
 #define ERRORS_FADE 0.25
 
 /* The shipped apps, from lua/apps/. */
@@ -78,6 +80,9 @@ struct surface {
     struct output *output; /* NULL: the compositor's choice. */
     DeskWindow window;
     RenderTarget *target;
+    double video_drawn;           /* When a video's frame last had it drawn. */
+    bool only_video;              /* Nothing but a video shows on it, as last drawn. */
+    struct direct *direct;        /* Its video handed to the compositor: direct.c. */
     int width, height, exclusive; /* What was asked of the compositor. */
     int margin[4];                /* Its margin, as its own build gave it (each output's can differ). */
     int input;                    /* INPUT_*, as last set. */
@@ -1396,6 +1401,16 @@ static void surface_draw(void *data, DeskWindow *window)
     surface_place(surface);
     render_ring_color(role_color("primary"));
     render_draw(surface->target, width, height, scale, root, component->error != NULL, role_color("error"));
+    /* Only a video from here on: its next frames needn't be drawn. */
+    const Node *only = !moving && !component->error && !surface->parent && surface_tree(surface)->layer.input == INPUT_NONE
+                           ? tree_only_video(root, (float)window->width, (float)window->height)
+                           : NULL;
+    if (only)
+        surface->direct = direct_open(surface->direct, window->surface, only->image, only->fit, window->width,
+                                      window->height);
+    else
+        direct_hide(surface->direct);
+    surface->only_video = only != NULL;
     desk_window_present(window);
     if (!render_swap(surface->target))
         fprintf(stderr, "callia-picker: %s: can't show a frame\n", component->name);
@@ -1475,6 +1490,7 @@ static void surface_destroy(struct surface *surface)
     } else
         script_forget(surface->component->script, surface);
     pointer_surface_gone(surface);
+    direct_close(surface->direct);
     render_target_close(surface->target);
     desk_window_close(&surface->window);
     wl_list_remove(&surface->link);
@@ -3146,6 +3162,7 @@ static void registry_global(void *data, struct wl_registry *registry, uint32_t n
                             uint32_t version)
 {
     (void)data;
+    direct_global(registry, name, interface, version); /* Some of them desk's too. */
     if (desk_globals_bind(&callia.globals, registry, name, interface, version))
         return;
     windows_global(registry, name, interface, version);
@@ -3885,8 +3902,15 @@ static int run(const char *directory, const char *app)
             wl_list_for_each(component, &callia.components, link) {
                 struct surface *surface;
                 wl_list_for_each(surface, &component->surfaces, link) {
-                    if (surface->covered != 1 && tree_playing(surface_tree(surface)->root))
-                        desk_window_redraw(&surface->window);
+                    if (surface->covered == 1 || !tree_playing(surface_tree(surface)->root) ||
+                        (surface->only_video && !surface->window.dirty && direct_frame(surface->direct)))
+                        continue;
+                    /* A video among other things has them all drawn again: of 60 a
+                       second, every other frame. */
+                    if (!surface->only_video && now - surface->video_drawn < PREVIEW_SECONDS)
+                        continue;
+                    surface->video_drawn = now;
+                    desk_window_redraw(&surface->window);
                 }
             }
         }
@@ -3925,6 +3949,7 @@ static int run(const char *directory, const char *app)
     wl_list_for_each_safe(output, following, &callia.outputs, link) output_destroy(output);
     wallpaper_stop();
     windows_stop();
+    direct_stop();
     fs_stop();
     pointer_release();
     keyboard_release();

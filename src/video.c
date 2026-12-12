@@ -49,6 +49,8 @@ struct video {
                               surface isn't decoded into again while it may still be read. */
     bool no_card;          /* The renderer can't draw from the card's memory. */
     bool fresh;            /* Not handed to the renderer yet. */
+    bool in_card;          /* The newest is in the card's memory. */
+    uint64_t serial;       /* Counts the frames. */
     double drawn;          /* When the renderer last asked. */
     bool failed;
 };
@@ -188,7 +190,7 @@ static bool source_open(struct source *s, const char *path, bool card, char *err
     if (s->card) {
         s->codec->hw_device_ctx = av_buffer_ref(s->card);
         s->codec->get_format = choose_format;
-        s->codec->extra_hw_frames = 4; /* The renderer's, and the one waiting. */
+        s->codec->extra_hw_frames = 2 + VIDEO_HELD; /* The renderer's, the one waiting, the compositor's. */
     }
     if (avcodec_open2(s->codec, decoder, NULL) < 0) {
         snprintf(error, size, "can't decode %s", decoder->name);
@@ -457,6 +459,8 @@ static void *play(void *data)
             v->height = s.height;
         }
         v->fresh = true;
+        v->in_card = card != NULL;
+        ++v->serial;
         pthread_mutex_unlock(&v->lock);
         wake_loop();
     }
@@ -564,6 +568,37 @@ bool video_take(struct video *v, int *width, int *height, bool (*upload)(void *d
     }
     pthread_mutex_unlock(&v->lock);
     return ok;
+}
+
+/* The newest frame, in the card's memory, kept from being decoded into again
+   until video_let_go; asking keeps it playing. At most VIDEO_HELD at once.
+   NULL with none yet (*serial isn't 0) or for pixels (it is). */
+void *video_hold(struct video *v, struct video_frame *out, uint64_t *serial)
+{
+    pthread_mutex_lock(&v->lock);
+    double now = clock_now();
+    if (now - v->drawn > IDLE_SECONDS)
+        pthread_cond_signal(&v->wake);
+    v->drawn = now;
+    *serial = v->serial && !v->in_card ? 0 : v->serial + !v->serial;
+    const AVFrame *newest = !v->in_card ? NULL : v->card ? v->card : v->shown;
+    AVFrame *held = newest ? av_frame_clone(newest) : NULL;
+    pthread_mutex_unlock(&v->lock);
+    *out = (struct video_frame){0};
+    if (held) {
+        out->width = held->width, out->height = held->height;
+        if (!card_planes(held, out)) {
+            av_frame_free(&held);
+            *serial = 0;
+        }
+    }
+    return held;
+}
+
+void video_let_go(void *frame)
+{
+    AVFrame *held = frame;
+    av_frame_free(&held);
 }
 
 bool video_failed(struct video *v)

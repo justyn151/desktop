@@ -464,6 +464,42 @@ bool tree_playing(const Node *node)
     return false;
 }
 
+/* Draws something of its own, not counting its children. */
+static bool draws(const Node *node)
+{
+    return (node->kind != NODE_BOX && node->kind != NODE_ROW && node->kind != NODE_COLUMN && node->kind != NODE_SPACER) ||
+           node->background.a > 0 || node->has_gradient || node->border > 0 || node->shadow.color.a > 0 ||
+           node->ring_width > 0 || node->ring;
+}
+
+/* In drawing order: *only is the last video seen that hides all before it,
+   NULL once something is drawn after it. plain: shown as it is, uncut. */
+static void find_only(const Node *node, float w, float h, bool plain, const Node **only)
+{
+    if (node->ghost_done || node->opacity <= 0.001f || node->w <= 0 || node->h <= 0 || node->scale <= 0)
+        return;
+    float m[9];
+    plain = plain && node->opacity >= 0.999f && node->reveal >= 1 && !node_matrix(node, 1, m) && node->radius[0] <= 0 &&
+            node->radius[1] <= 0 && node->radius[2] <= 0 && node->radius[3] <= 0;
+    if (draws(node))
+        *only = NULL;
+    if (plain && node->kind == NODE_IMAGE && node->image && video_is(node->image) && !node->previous &&
+        node->shape == 0 && node->shape_from == 0 && node->border <= 0 && node->shadow.color.a <= 0 && node->ring_width <= 0 &&
+        !node->ring && (node->fit == FIT_COVER || node->fit == FIT_FILL) && node->x <= 0.5f && node->y <= 0.5f &&
+        node->x + node->w >= w - 0.5f && node->y + node->h >= h - 0.5f)
+        *only = node;
+    for (int i = 0; i < node->child_count; ++i)
+        find_only(node->children[i], w, h, plain, only);
+}
+
+const Node *tree_only_video(const Node *root, float w, float h)
+{
+    const Node *only = NULL;
+    if (root)
+        find_only(root, w, h, true, &only);
+    return only;
+}
+
 /* The value the build gave: the base size for width and height. */
 void node_prop_get(const Node *node, int prop, float v[4])
 {

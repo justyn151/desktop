@@ -16,6 +16,7 @@
    wallpaper.c  the wallpaper shown and setting it, drawn here or by skwd
    detect.c     what's in front in each, and how near: the models, when installed
    video.c      videos as images
+   direct.c     a video's frames to the compositor as they are, not drawn here
    windows.c    whether a window hides the wallpaper
    modules/     require "fs": folders and files, for apps */
 
@@ -395,6 +396,8 @@ void node_prop_get(const Node *node, int prop, float v[4]);
 /* Builds node->font from font_base, the axes and font_axes, stepped so an
    animation uses a few dozen fonts, not one a frame. */
 bool tree_playing(const Node *node);
+/* The video that's all there is to see in a w × h surface, or NULL. */
+const Node *tree_only_video(const Node *root, float w, float h);
 bool tree_waving(const Node *node);
 void node_font(Node *node);
 void node_prop_write(Node *node, int prop, const float v[4]);
@@ -789,11 +792,28 @@ struct video_frame {
 };
 bool video_take(struct video *video, int *width, int *height, bool (*upload)(void *data, const struct video_frame *frame),
                 void *data);
+#define VIDEO_HELD 4 /* Frames held at once, at most. */
+void *video_hold(struct video *video, struct video_frame *frame, uint64_t *serial);
+void video_let_go(void *frame);
 int video_fd(void);    /* Readable when a playing video has a new frame. */
 bool video_came(void); /* Whether one has; the fd is quiet again. */
 /* The graphics card that draws, as /dev/dri/renderD...; NULL when it doesn't say. */
 const char *render_node(void);
 bool video_failed(struct video *video);
+
+/* path's player, kept as if it were drawn; NULL when it can't play. */
+struct video *render_video(const char *path);
+
+/* direct.c: a video's frames handed to the compositor without drawing them. */
+struct direct;
+struct wl_surface;
+void direct_global(struct wl_registry *registry, uint32_t name, const char *interface, uint32_t version);
+struct direct *direct_open(struct direct *direct, struct wl_surface *parent, const char *path, enum fit fit, int width,
+                           int height);
+bool direct_frame(struct direct *direct);
+void direct_hide(struct direct *direct);
+void direct_close(struct direct *direct);
+void direct_stop(void);
 
 /* An image's size in pixels, or false when it won't load. */
 bool render_image_size(const char *path, int *width, int *height);

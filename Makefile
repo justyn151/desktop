@@ -31,7 +31,7 @@ XML = $(P)/stable/xdg-shell/xdg-shell.xml $(P)/unstable/xdg-decoration/xdg-decor
 	$(P)/stable/viewporter/viewporter.xml $(P)/staging/fractional-scale/fractional-scale-v1.xml \
 	$(WLR_PROTOCOLS_DIR)/unstable/wlr-layer-shell-unstable-v1.xml $(P)/staging/cursor-shape/cursor-shape-v1.xml \
 	$(P)/stable/tablet/tablet-v2.xml $(P)/unstable/xdg-output/xdg-output-unstable-v1.xml \
-	$(P)/stable/linux-dmabuf/linux-dmabuf-v1.xml \
+	$(P)/stable/linux-dmabuf/linux-dmabuf-v1.xml $(P)/staging/color-representation/color-representation-v1.xml \
 	third_party/plasma-wayland-protocols/plasma-window-management.xml
 NAMES = $(basename $(notdir $(XML)))
 HEADERS = $(NAMES:%=$(B)/%-client-protocol.h)

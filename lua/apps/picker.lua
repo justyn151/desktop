@@ -73,7 +73,7 @@ local icons = { search = "search", close = "close", check = "check", image = "im
                 palette = "palette", back = "flip",
                 settings = "settings", display = "monitor", displays = "devices", library = "photo_library", wallhaven = "public", steam = "smart_display",
                 globe = "travel_explore", error = "error", accordion = "view_carousel", wall = "grid_view", sand = "grain",
-                slant = "view_array", pop = "photo_frame" }
+                video = "play_arrow", slant = "view_array", pop = "photo_frame" }
 
 -- Whether the desktop itself is seen behind, rather than the blurred wallpaper.
 local function plain_background() return conf.get("wallpapers", "background", "blurred") == "wallpaper" end
@@ -150,11 +150,29 @@ local function thumbnail(path, kind)
   return full and wallpaper.thumbnail(full, kind) or preview and wallpaper.thumbnail(preview, kind) or nil
 end
 
--- A video moves while it's the chosen one, over its still: w's own, or the
--- moving preview Steam has of one.
+-- A video moves while the pointer is on it, over its still: w's own, or the
+-- moving preview Steam has of one (not of all). In the styles with a large
+-- card the chosen one does too, while the pointer is on no other: one at a time.
 local rested = state(nil) -- The path that's been chosen for a moment.
+local hovering = state(nil) -- The one the pointer has been on for a moment.
+local function is_video(w) return w.video or not online.is(w.path) and online.plays(w.path) end
+local hover_soon
+local function video_hover(w)
+  if not is_video(w) then return nil end
+  return function(inside)
+    if inside then
+      if hover_soon then hover_soon.timer:stop() end
+      hover_soon = { path = w.path, timer = callia.after(0.25, function() hover_soon, hovering.value = nil, w.path end) }
+    else
+      -- The next one's coming may be heard before this one's going.
+      if hover_soon and hover_soon.path == w.path then hover_soon.timer:stop() hover_soon = nil end
+      if hovering.value == w.path then hovering.value = nil end
+    end
+  end
+end
 local function moving_picture(w, t)
-  if rested.value ~= w.path or theme.reduced_motion then return nil end
+  local playing = hovering.value or picker_style() ~= "wall" and rested.value or nil
+  if playing ~= w.path or theme.reduced_motion then return nil end
   local file = w.path
   if online.is(file) then
     file = select(2, online.files(file))
@@ -681,6 +699,22 @@ local function current_badge(calm)
   }
 end
 
+-- The mark on a video, in the corner under its picture (small: without the
+-- word; calm: as the badge's).
+local function video_mark(w, small, calm)
+  if not is_video(w) then return nil end
+  return Column {
+    id = "video-mark", self = "stretch", padding = small and 8 or 14, align = "start", justify = "end",
+    enter = calm and { opacity = 0 } or nil, animate = calm and { opacity = arrive } or nil,
+    Row {
+      height = small and 22 or 26, radius = style.round(13), padding = small and { 0, 4 } or { 0, 10, 0, 6 }, gap = 3,
+      align = "center", background = callia.alpha(style.inverse, 0.85),
+      Icon { icons.video, size = small and 14 or 17, fill = 1, color = style.on_inverse },
+      not small and Text { "Video", font = font .. ":semibold", size = 12, color = style.on_inverse } or nil,
+    },
+  }
+end
+
 -- One wallpaper: the card when selected, a leaning strip otherwise.
 local function item(w, offset, index)
   local chosen = offset == 0
@@ -698,6 +732,7 @@ local function item(w, offset, index)
     translate_x = place(offset, card_w, strip_w, gap),
     opacity = chosen and 1 or distance <= side and faded(math.max(0.25, 1 - distance * 0.12)) or 0,
     cursor = distance <= side and "pointer" or nil,
+    on_hover = distance <= side and video_hover(w) or nil,
     on_click = function(b)
       if chosen and b == "right" then flip(w)
       elseif chosen then apply(w)
@@ -717,7 +752,8 @@ local function item(w, offset, index)
     animate = { radius = glide, ring = glide },
     thumb and Image { thumb, self = "stretch", fit = "cover", enter = { opacity = 0 }, animate = { opacity = soft } }
       or Icon { icons.image, size = chosen and 40 or 18, color = on_variant },
-    chosen and moving_picture(w) or nil,
+    moving_picture(w),
+    video_mark(w, not chosen, chosen),
     -- The one that's on now.
     chosen and current and Column {
       self = "stretch", padding = 14, align = "start", justify = "start",
@@ -786,6 +822,7 @@ local function tile(w, index, width, chosen)
     id = "tile:" .. w.path, width = width, height = wall_height, cursor = "pointer",
     hovered = { scale = 1.02 }, pressed = { scale = 0.95 },
     animate = { scale = style.quick },
+    on_hover = video_hover(w),
     on_click = function(b)
       if chosen and b == "right" then flip(w)
       elseif chosen then apply(w) else selected.value = index end
@@ -795,6 +832,8 @@ local function tile(w, index, width, chosen)
       justify = "center", align = "center",
       thumb and Image { thumb, self = "stretch", fit = "cover", enter = { opacity = 0 }, animate = { opacity = soft } }
         or Icon { icons.image, size = 22, color = on_variant },
+      moving_picture(w),
+      video_mark(w),
       is_current(w) and Column {
         self = "stretch", padding = 8, align = "start", justify = "start",
         Box { width = 26, height = 26, shape = "circle", background = style.inverse, justify = "center", align = "center",
@@ -867,12 +906,15 @@ local function sand_tile(w, index, chosen, tw, th)
     hovered = { scale = 1.02, opacity = 1 }, pressed = { scale = 0.95 },
     enter = { opacity = 0, scale = 0.8 }, exit = { opacity = 0, scale = 0.8 },
     animate = { scale = style.quick, opacity = soft, position = slide },
+    on_hover = not chosen and video_hover(w) or nil, -- The chosen one moves on the card.
     on_click = function() if chosen then apply(w) else selected.value = index end end,
     Box {
       self = "stretch", radius = style.round(12), clip = true, background = container,
       justify = "center", align = "center",
       thumb and Image { thumb, self = "stretch", fit = "cover", enter = { opacity = 0 }, animate = { opacity = soft } }
         or Icon { icons.image, size = 18, color = on_variant },
+      not chosen and moving_picture(w) or nil,
+      video_mark(w, true),
     },
     chosen and Box { travel = "wallpapers:sand-ring", self = "stretch", radius = style.round(12), ring = 2.5,
                      ring_color = primary, ring_gap = snug } or nil,
@@ -920,6 +962,7 @@ local function sand()
       justify = "center", align = "center",
       picture,
       moving_picture(w, { radius = radius }),
+      video_mark(w),
       is_current(w) and Column {
         self = "stretch", padding = 14, align = "start", justify = "start",
         Row {
@@ -999,6 +1042,7 @@ local function slice(w, offset, index, cw, height, each)
     hovered = not chosen and distance <= each and { opacity = 1 } or nil,
     enter = { opacity = 0, translate_x = came_from(index, cw, slice_w, 0) }, exit = { opacity = 0 },
     animate = { width = glide, translate_x = glide, opacity = glide },
+    on_hover = distance <= each and video_hover(w) or nil,
     on_click = function(b)
       if chosen and b == "right" then flip(w)
       elseif chosen then apply(w)
@@ -1016,15 +1060,17 @@ local function slice(w, offset, index, cw, height, each)
         enter = { opacity = 0 }, exit = { opacity = 0 }, animate = { opacity = glide },
         whole(w, thumb, cw - lean_w, height, moving_picture(w)),
       } or nil,
-      chosen and shape_off <= odd and moving_picture(w) or nil,
+      not (chosen and shape_off > odd) and moving_picture(w) or nil,
       -- The others a little darker, so the chosen one stands out.
       Box { self = "stretch", background = callia.alpha(theme.scrim, chosen and 0 or 0.22), animate = { background = glide } },
       chosen and Box {
         id = "over", self = "stretch", padding = { 0, lean_w },
         is_current(w) and Column { self = "stretch", padding = 14, align = "start", justify = "start",
                                               current_badge(true) } or nil,
+        video_mark(w, false, true),
         flip_button(w, false, true),
       } or nil,
+      not chosen and video_mark(w, true) or nil, -- The slice's foot starts at this box's corner.
       on and Box {
         id = "back", self = "stretch", background = container, enter = { opacity = 0 }, exit = { opacity = 0 },
         animate = { opacity = soft },
@@ -1117,6 +1163,7 @@ local function pop_card(w, offset, index, x)
     translate_x = x, scale = chosen and 1 or 0.6 ^ math.abs(offset),
     opacity = chosen and 1 or faded(math.abs(offset) == 1 and 0.75 or 0.35),
     origin_y = 0.62, cursor = "pointer",
+    on_hover = video_hover(w),
     enter = { opacity = 0 }, exit = { opacity = 0 },
     animate = { translate_x = slide, scale = slide, opacity = soft },
     on_click = function(b)
@@ -1141,6 +1188,7 @@ local function pop_card(w, offset, index, x)
             translate_y = function() return front and -(chosen and pointed_y.value or 0) * ch * 0.012 or 0 end,
             enter = { opacity = 0 }, animate = { opacity = soft, translate_x = drift, translate_y = drift, scale = slide },
           },
+          not front and moving_picture(w) or nil, -- With layers apart, the still.
         } or Icon { icons.image, size = 40, color = on_variant },
       },
     },
@@ -1166,6 +1214,7 @@ local function pop_card(w, offset, index, x)
         id = "over", height = frame_h, enter = { opacity = 0 }, animate = { opacity = soft },
         is_current(w) and Column { self = "stretch", padding = 14, align = "start", justify = "start",
                                               current_badge() } or nil,
+        video_mark(w),
         flip_button(w),
         on and Box { id = "back", self = "stretch", radius = radius, clip = true, background = container,
                      enter = { opacity = 0 }, exit = { opacity = 0 }, animate = { opacity = soft },
