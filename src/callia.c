@@ -3702,6 +3702,21 @@ bool components_message(int count, char **words, char *reply, size_t size)
     return false;
 }
 
+/* Whether the palette's file is another since last asked. While its folder
+   isn't there the watch is on the one above, ~/.cache, where anything may
+   write. */
+static bool palette_other(void)
+{
+    static struct stat last;
+    struct stat now;
+    if (stat(callia.palette_path, &now) != 0)
+        memset(&now, 0, sizeof now);
+    bool other = now.st_ino != last.st_ino || now.st_size != last.st_size || now.st_mtim.tv_sec != last.st_mtim.tv_sec ||
+                 now.st_mtim.tv_nsec != last.st_mtim.tv_nsec;
+    last = now;
+    return other;
+}
+
 static int run(const char *directory, const char *app)
 {
     callia.directory = strdup(directory);
@@ -3788,7 +3803,7 @@ static int run(const char *directory, const char *app)
     }
     callia.palette_watch.fd = -1;
     if (callia.palette_path)
-        desk_watch_open(&callia.palette_watch, callia.palette_path);
+        desk_watch_open(&callia.palette_watch, callia.palette_path), palette_other();
 
     sigset_t signals;
     sigemptyset(&signals);
@@ -3917,7 +3932,8 @@ static int run(const char *directory, const char *app)
         }
         if (fds[FD_INOTIFY].revents & POLLIN)
             directory_changed();
-        if (fds[FD_PALETTE].revents && desk_watch_changed(&callia.palette_watch, fds[FD_PALETTE].revents))
+        if (fds[FD_PALETTE].revents && desk_watch_changed(&callia.palette_watch, fds[FD_PALETTE].revents) &&
+            palette_other())
             palette_changed();
         clock_tick();
         deliver_posted();
