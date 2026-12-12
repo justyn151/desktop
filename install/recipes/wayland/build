@@ -1,8 +1,0 @@
-#!/bin/sh -e
-# wayland (pkg 1.1): for page and the other apps, into $PKG_PREFIX on another
-# distro (/usr on the distro)
-p=${PKG_PREFIX:-/usr}
-meson setup build --prefix="$p" --libdir=lib --buildtype=release \
-	-Ddocumentation=false -Dtests=false -Ddtd_validation=false
-meson compile -C build
-DESTDIR="$1" meson install -C build

@@ -1,5 +1,0 @@
-#!/bin/sh -e
-# Which Wi-Fi channels and power each country allows. The kernel loads it as
-# firmware and checks its signature with the key built into it.
-install -Dm644 regulatory.db "$1/usr/lib/firmware/regulatory.db"
-install -Dm644 regulatory.db.p7s "$1/usr/lib/firmware/regulatory.db.p7s"

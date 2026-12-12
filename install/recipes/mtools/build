@@ -1,6 +1,0 @@
-#!/bin/sh -e
-# FAT file systems without mounting them: Limine makes its EFI CD image with
-# them, and the installer (distro 0.9) the EFI system partition
-./configure --prefix=/usr --sysconfdir=/etc --disable-floppyd
-make
-make DESTDIR="$1" install

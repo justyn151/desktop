@@ -1,9 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=Calendar
-Comment=Your events, by the month
-Exec=callia app cal %f
-Icon=x-office-calendar
-Categories=Office;Calendar;
-MimeType=text/calendar;
-Keywords=calendar;events;month;agenda;ics;

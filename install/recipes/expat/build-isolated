@@ -1,6 +1,0 @@
-#!/bin/sh -e
-# On another distro (pkg 1.1): into $PKG_PREFIX, 64-bit only
-./configure --prefix="$PKG_PREFIX" --libdir="$PKG_PREFIX/lib" --disable-static \
-	--without-docbook --without-examples --without-tests
-make
-make DESTDIR="$1" install

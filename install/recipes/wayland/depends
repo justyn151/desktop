@@ -1,5 +1,0 @@
-expat
-libffi
-meson make
-ninja make
-pkgconf make

@@ -1,5 +1,0 @@
-#!/bin/sh -e
-# On another distro (pkg 1.1): into $PKG_PREFIX
-./configure --prefix="$PKG_PREFIX"
-make
-make DESTDIR="$1" install

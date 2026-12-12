@@ -1,6 +1,0 @@
-# Mesa, on the GPU renderer, leaks a few libdbus connections; livia itself
-# uses no D-Bus. LSAN_OPTIONS=suppressions=test/lsan.supp
-# It also leaks 112 bytes from its driver, which is unloaded before the
-# report, so it shows as <unknown module> and has no name to suppress: a
-# livia with no clients on the GPU renderer shows it, and none on pixman.
-leak:libdbus-1.so

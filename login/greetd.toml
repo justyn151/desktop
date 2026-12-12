@@ -1,8 +1,0 @@
-# greetd's config, installed by login: livia and callia draw the login
-# screen, through login-greeter. greetd itself authenticates, through PAM.
-[terminal]
-vt = 1
-
-[default_session]
-command = "@BINDIR@/login-greeter"
-user = "greeter"

@@ -1,5 +1,0 @@
-wayland
-libxkbcommon
-libinput
-wlroots
-wayland-protocols make

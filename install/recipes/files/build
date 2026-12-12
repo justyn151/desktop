@@ -1,5 +1,0 @@
-#!/bin/sh -e
-# files, from this repo's files/ (pkg 1.0): its version is the last commit to it
-cd files
-make
-make PREFIX="${PKG_PREFIX:-/usr}" DESTDIR="$1" install

@@ -1,8 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=Tasks
-Comment=Your to-do lists
-Exec=callia app todo
-Icon=checkbox-checked-symbolic
-Categories=Office;ProjectManagement;
-Keywords=todo;tasks;list;checklist;

@@ -1,7 +1,0 @@
-#!/bin/sh -e
-# On another distro (pkg 1.1): into $PKG_PREFIX, run from its source
-p=$PKG_PREFIX
-mkdir -p "$1$p/lib/meson" "$1$p/bin"
-cp -R mesonbuild meson.py "$1$p/lib/meson/"
-printf '#!/bin/sh\nexec python3 %s/lib/meson/meson.py "$@"\n' "$p" > "$1$p/bin/meson"
-chmod 755 "$1$p/bin/meson"

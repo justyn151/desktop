@@ -1,5 +1,0 @@
-#!/bin/sh -e
-# The x86 assembler: Limine's BIOS and EFI parts are partly assembly
-./configure --prefix=/usr
-make
-make DESTDIR="$1" install

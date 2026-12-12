@@ -1,9 +1,0 @@
-#!/bin/sh -e
-# git, with HTTPS through libcurl. No man pages (they need asciidoc). No
-# Rust (NO_RUST): optional until git 3.0, and there's no Rust on the system
-# yet; it comes with the programming tools in distro 0.7.
-./configure --prefix=/usr                    \
-            --with-gitconfig=/etc/gitconfig  \
-            --with-python=python3
-make NO_RUST=1
-make NO_RUST=1 DESTDIR="$1" perllibdir=/usr/lib/perl5/site_perl install

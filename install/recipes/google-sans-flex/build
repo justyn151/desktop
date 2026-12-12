@@ -1,6 +1,0 @@
-#!/bin/sh -e
-# Google Sans Flex, the shell's typeface: one variable font with weight,
-# width, roundness, optical size and slant axes (callia's Text weight,
-# stretch and round). SIL Open Font License 1.1, from google/fonts.
-install -Dm644 GoogleSansFlex.ttf "$1/usr/share/fonts/google-sans-flex/GoogleSansFlex.ttf"
-install -Dm644 "$PKG_SOURCES/OFL.txt" "$1/usr/share/licenses/google-sans-flex/OFL.txt"

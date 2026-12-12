@@ -1,9 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=page
-GenericName=Document Viewer
-Comment=Read PDF, EPUB, Word, OpenDocument and markdown files
-Exec=page %f
-Terminal=false
-Categories=Office;Viewer;
-MimeType=application/pdf;application/epub+zip;application/vnd.openxmlformats-officedocument.wordprocessingml.document;application/vnd.oasis.opendocument.text;text/markdown;text/x-markdown;

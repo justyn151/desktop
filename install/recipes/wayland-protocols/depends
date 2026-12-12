@@ -1,4 +1,0 @@
-wayland make
-meson make
-ninja make
-pkgconf make

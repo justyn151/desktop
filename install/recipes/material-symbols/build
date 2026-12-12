@@ -1,7 +1,0 @@
-#!/bin/sh -e
-# Material Symbols Rounded, the shell's icons: one variable font with FILL,
-# weight, grade and optical size axes. callia's Icon finds a symbol by
-# name from its own copy of the codepoints (callia/symbols.codepoints, from
-# the same commit). Apache License 2.0, from google/material-design-icons.
-install -Dm644 MaterialSymbolsRounded.ttf "$1/usr/share/fonts/material-symbols/MaterialSymbolsRounded.ttf"
-install -Dm644 "$PKG_SOURCES/LICENSE" "$1/usr/share/licenses/material-symbols/LICENSE"

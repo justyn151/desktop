@@ -1,8 +1,0 @@
-#!/bin/sh -e
-# The kernel's API headers for user space (MLFS chapter 5.4): what glibc and
-# everything else compile against. The same tarball as the kernel itself.
-make mrproper
-make headers
-find usr/include -type f ! -name '*.h' -delete
-mkdir -p "$1/usr"
-cp -rv usr/include "$1/usr"

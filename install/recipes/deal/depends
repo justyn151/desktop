@@ -1,6 +1,0 @@
-wayland
-mesa
-libxkbcommon
-freetype
-fontconfig
-wayland-protocols make

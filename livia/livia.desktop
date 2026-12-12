@@ -1,6 +1,0 @@
-[Desktop Entry]
-Name=livia
-Comment=A floating Wayland compositor, with callia as its shell
-Exec=livia -s callia
-DesktopNames=livia
-Type=Application

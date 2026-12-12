@@ -1,7 +1,0 @@
-#!/bin/bash
-# From MLFS 13.1 chapter 8 (lfsdev/book2recipes), then checked by hand
-set -eo pipefail
-
-./configure --prefix=/usr --localstatedir=/var/lib/locate
-make
-make DESTDIR="$1" install

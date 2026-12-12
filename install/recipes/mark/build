@@ -1,5 +1,0 @@
-#!/bin/sh -e
-# mark, from this repo's mark/ (pkg 1.0): its version is the last commit to it
-cd mark
-make
-make PREFIX="${PKG_PREFIX:-/usr}" DESTDIR="$1" install
