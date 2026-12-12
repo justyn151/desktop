@@ -591,7 +591,10 @@ local function place(offset, wide, narrow, space)
 end
 -- Where a card that's new in the row starts: where it would have been.
 local function came_from(index, wide, narrow, space)
-  return place(index - (last_at or now_at), wide, narrow, space)
+  -- From off the screen is far enough: a jump over hundreds would start it
+  -- past what a widget can be moved by.
+  local far = math.ceil(seen_w / (narrow + space)) + 2
+  return place(math.max(-far, math.min(far, index - (last_at or now_at))), wide, narrow, space)
 end
 
 -- The mark on the one that's on now (calm: it only fades in, with the card).
