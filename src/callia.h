@@ -16,6 +16,7 @@
    wallpaper.c  the wallpaper shown and setting it, drawn here or by skwd
    detect.c     what's in front in each, and how near: the models, when installed
    video.c      videos as images
+   windows.c    whether a window hides the wallpaper
    modules/     require "fs": folders and files, for apps */
 
 #include <stdbool.h>
@@ -330,7 +331,7 @@ typedef struct {
     bool visible;
     int input; /* INPUT_*: where it takes the pointer; elsewhere clicks go through to what's below. */
     int keyboard; /* ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_*. */
-    bool cover;   /* Follow whether windows cover it: screen.covered (livia-mode-v1 version 5). */
+    bool cover;   /* Follow whether windows cover it: screen.covered, and a video on it stops (windows.c). */
     /* A Window instead: an app's xdg toplevel. */
     bool window;
     const char *title, *app_id;
@@ -393,6 +394,7 @@ Node *tree_copy(Tree *tree, const Node *source);
 void node_prop_get(const Node *node, int prop, float v[4]);
 /* Builds node->font from font_base, the axes and font_axes, stepped so an
    animation uses a few dozen fonts, not one a frame. */
+bool tree_playing(const Node *node);
 bool tree_waving(const Node *node);
 void node_font(Node *node);
 void node_prop_write(Node *node, int prop, const float v[4]);
@@ -748,6 +750,14 @@ double fs_deadline(void);
 void fs_dispatch(const struct pollfd *fds, double now);
 void fs_stop(void);
 void fs_synchronous(void);
+/* windows.c: whether a window hides an output. */
+struct wl_registry;
+void windows_global(struct wl_registry *registry, uint32_t name, const char *interface, uint32_t version);
+void windows_follow(void);
+bool windows_changed(void);
+bool windows_hide(int x, int y, int w, int h);
+void windows_stop(void);
+
 /* video.c: videos played as images, and their poster frames. */
 struct video;
 bool video_is(const char *path);
@@ -756,8 +766,24 @@ bool video_poster(const char *path, unsigned char **pixels, int *width, int *hei
                   size_t size);
 struct video *video_open(const char *path);
 void video_close(struct video *video);
-bool video_take(struct video *video, int *width, int *height,
-                void (*upload)(void *data, const unsigned char *pixels, int width, int height), void *data);
+/* A frame: RGBA pixels, or (NULL) two planes in the graphics card's memory. */
+struct video_frame {
+    int width, height;
+    const unsigned char *pixels;
+    struct {
+        int fd, offset, pitch;
+        uint64_t modifier;
+        uint32_t fourcc;
+    } planes[2];
+    bool full_range;
+    int colours; /* 601, 709 or 2020. */
+};
+bool video_take(struct video *video, int *width, int *height, bool (*upload)(void *data, const struct video_frame *frame),
+                void *data);
+int video_fd(void);    /* Readable when a playing video has a new frame. */
+bool video_came(void); /* Whether one has; the fd is quiet again. */
+/* The graphics card that draws, as /dev/dri/renderD...; NULL when it doesn't say. */
+const char *render_node(void);
 bool video_failed(struct video *video);
 
 /* An image's size in pixels, or false when it won't load. */

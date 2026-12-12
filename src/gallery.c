@@ -57,7 +57,8 @@ enum { HUE_UNKNOWN = -1, HUE_NEUTRAL = -2 };
 
 struct entry {
     char *path;
-    const char *name; /* In path. */
+    const char *name; /* In path; or its own, title. */
+    char *title;      /* A Workshop video's. */
     uint64_t key;
     int hue;
     int w, h; /* Its shape (the thumbnail's size), 0 until known. */
@@ -295,7 +296,7 @@ static void scan_dir(const char *dir, bool recursive, int depth, size_t *capacit
 
 struct browser_config {
     char *directories;
-    bool recursive;
+    bool recursive, steam;
 };
 
 static void browser_entry(void *data, const char *section, const char *key, const char *value, int line)
@@ -309,6 +310,8 @@ static void browser_entry(void *data, const char *section, const char *key, cons
         config->directories = strdup(value);
     } else if (strcmp(key, "recursive") == 0) {
         desk_parse_bool(value, &config->recursive);
+    } else if (strcmp(key, "steam") == 0) {
+        desk_parse_bool(value, &config->steam);
     }
 }
 
@@ -352,6 +355,7 @@ static void entries_free(void)
         if (g.entries[i].layers_ready)
             layers_drop(&g.entries[i]);
         free(g.entries[i].path);
+        free(g.entries[i].title);
     }
     free(g.entries);
     g.entries = NULL;
@@ -395,11 +399,144 @@ static void jobs_free(struct job *job)
 
 static void worker_start(void);
 
+/* The text of the first "key": "..." in text, unescaped, into out; false when
+   there's none. */
+static bool json_text(const char *text, const char *key, char *out, size_t size)
+{
+    char quoted[32];
+    snprintf(quoted, sizeof quoted, "\"%s\"", key);
+    const char *at = text;
+    while ((at = strstr(at, quoted))) {
+        at += strlen(quoted);
+        const char *value = at + strspn(at, " \t\r\n");
+        if (*value != ':')
+            continue;
+        value += 1 + strspn(value + 1, " \t\r\n");
+        if (*value != '"')
+            continue;
+        size_t n = 0;
+        for (++value; *value && *value != '"' && n + 5 < size; ++value) {
+            unsigned code;
+            if (*value != '\\') {
+                out[n++] = *value;
+            } else if (value[1] == 'u' && sscanf(value + 2, "%4x", &code) == 1 && strnlen(value, 6) == 6) {
+                unsigned low;
+                value += 5;
+                if (code >= 0xD800 && code < 0xDC00 && value[1] == '\\' && value[2] == 'u' &&
+                    sscanf(value + 3, "%4x", &low) == 1 && low >= 0xDC00 && low < 0xE000 && strnlen(value, 7) == 7) {
+                    code = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00);
+                    value += 6;
+                }
+                if (code < 0x20 || (code >= 0xD800 && code < 0xE000))
+                    code = ' ';
+                if (code < 0x80) {
+                    out[n++] = (char)code;
+                } else if (code < 0x800) {
+                    out[n++] = (char)(0xC0 | code >> 6);
+                    out[n++] = (char)(0x80 | (code & 63));
+                } else if (code < 0x10000) {
+                    out[n++] = (char)(0xE0 | code >> 12);
+                    out[n++] = (char)(0x80 | (code >> 6 & 63));
+                    out[n++] = (char)(0x80 | (code & 63));
+                } else {
+                    out[n++] = (char)(0xF0 | code >> 18);
+                    out[n++] = (char)(0x80 | (code >> 12 & 63));
+                    out[n++] = (char)(0x80 | (code >> 6 & 63));
+                    out[n++] = (char)(0x80 | (code & 63));
+                }
+            } else if (value[1]) {
+                ++value;
+                out[n++] = strchr("bfnrt", *value) ? ' ' : *value;
+            }
+        }
+        out[n] = '\0';
+        return n > 0;
+    }
+    return false;
+}
+
+/* The videos in one folder of Workshop items: each item's project.json has
+   its title and its file. The others (scenes, web pages) aren't for callia. */
+static void scan_workshop(const char *dir, size_t *capacity)
+{
+    DIR *d = opendir(dir);
+    if (!d)
+        return;
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        if (e->d_name[0] < '0' || e->d_name[0] > '9')
+            continue;
+        char path[PATH_MAX], name[512], title[512];
+        if (snprintf(path, sizeof path, "%s/%s/project.json", dir, e->d_name) >= (int)sizeof path)
+            continue;
+        FILE *file = fopen(path, "r");
+        if (!file)
+            continue;
+        enum { PROJECT_BYTES = 256 << 10 };
+        char *text = malloc(PROJECT_BYTES);
+        if (text)
+            text[fread(text, 1, PROJECT_BYTES - 1, file)] = '\0';
+        fclose(file);
+        struct stat st;
+        bool ok = text && json_text(text, "file", name, sizeof name) && video_is(name) && !strstr(name, "..") &&
+                  snprintf(path, sizeof path, "%s/%s/%s", dir, e->d_name, name) < (int)sizeof path &&
+                  stat(path, &st) == 0 && S_ISREG(st.st_mode);
+        size_t before = g.count;
+        if (ok)
+            add_entry(path, &st, capacity);
+        if (g.count > before && json_text(text, "title", title, sizeof title)) {
+            struct entry *entry = &g.entries[before];
+            if (asprintf(&entry->title, "%s%s", title, strrchr(name, '.')) < 0)
+                entry->title = NULL;
+            else
+                entry->name = entry->title;
+        }
+        free(text);
+    }
+    closedir(d);
+}
+
+/* Wallpaper Engine's items, in each of Steam's libraries and where steamcmd
+   puts them: what's subscribed to in Steam is there. */
+static void scan_steam(size_t *capacity)
+{
+    static const char *const places[] = {"~/.local/share/Steam", "~/Steam", "~/.steam/steamcmd"};
+    char seen[16][PATH_MAX];
+    int count = 0;
+    for (size_t i = 0; i < sizeof places / sizeof *places; ++i) {
+        char *place = desk_expand_home(places[i]);
+        if (place)
+            snprintf(seen[count++], PATH_MAX, "%s", place);
+        free(place);
+    }
+    char list[PATH_MAX + 64], line[PATH_MAX + 64];
+    snprintf(list, sizeof list, "%s/steamapps/libraryfolders.vdf", count ? seen[0] : "");
+    FILE *file = fopen(list, "r");
+    while (file && count < 16 && fgets(line, sizeof line, file)) {
+        char *at = strstr(line, "\"path\""), *start = at ? strchr(at + 6, '"') : NULL;
+        char *end = start ? strchr(start + 1, '"') : NULL;
+        if (!end || start[1] != '/')
+            continue;
+        *end = '\0';
+        snprintf(seen[count++], PATH_MAX, "%s", start + 1);
+    }
+    if (file)
+        fclose(file);
+    /* A library named twice gives each twice, which find() leaves once. */
+    for (int i = 0; i < count; ++i) {
+        char *dir;
+        if (asprintf(&dir, "%s/steamapps/workshop/content/431960", seen[i]) < 0)
+            continue;
+        scan_workshop(dir, capacity);
+        free(dir);
+    }
+}
+
 /* The wallpapers in [browser] directories, sorted, into g.entries. */
 static void find(void)
 {
     entries_free();
-    struct browser_config config = {.recursive = true};
+    struct browser_config config = {.recursive = true, .steam = true};
     char *conf = NULL;
     if (callia_config_directory && asprintf(&conf, "%s/picker.conf", callia_config_directory) < 0)
         conf = NULL;
@@ -422,12 +559,15 @@ static void find(void)
     }
     free(copy);
     free(config.directories);
+    if (config.steam)
+        scan_steam(&capacity);
     qsort(g.entries, g.count, sizeof *g.entries, entry_compare);
     /* Two files found twice (a directory listed twice) show once. */
     size_t kept = 0;
     for (size_t i = 0; i < g.count; ++i) {
         if (kept && strcmp(g.entries[kept - 1].path, g.entries[i].path) == 0) {
             free(g.entries[i].path);
+            free(g.entries[i].title);
             continue;
         }
         g.entries[kept++] = g.entries[i];

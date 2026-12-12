@@ -54,10 +54,16 @@ backend = callia
 transition = random
 # seconds, or own for each transition's own
 length = own
+# a video stops while a maximized or fullscreen window hides it: covered or never
+pause = covered
+# on battery, a video's still picture instead
+pause_on_battery = false
 
 [browser]
 directories = ~/Pictures/Wallpapers, ~/Pictures/More
 recursive = true
+# Wallpaper Engine's videos that Steam has downloaded
+steam = true
 
 [style]
 # dark, light or auto (then light = 07:00 and dark = 19:00)
@@ -79,15 +85,18 @@ sans = Inter, Noto Sans
 ## Wallhaven and Steam
 
 Typing searches there, and nothing typed shows what's popular. Enter downloads
-the chosen one into the first folder of `[browser] directories` and sets it.
+the chosen one and sets it, with the picker left open. Pictures go into the
+first folder of `[browser] directories`.
 Both are used without an account or a key, through `curl`; searches and previews
 are kept in `~/.cache/callia-picker/online`.
 
 - Wallhaven: pictures safe for work, 1920 x 1080 or larger. The colours search too.
 - Steam: Wallpaper Engine's videos, without those rated Questionable or Mature.
-  Steam hands them only to an account that has Wallpaper Engine. One you're
-  subscribed to is taken from Steam's folder. Otherwise its page opens in Steam,
-  or `steamcmd` downloads it when that's installed, you've logged in once with
+  Steam hands them only to an account that has Wallpaper Engine. The Steam app
+  downloads them, with the account logged in there; Wallpaper Engine needn't be
+  running. What it has downloaded, and what you're subscribed to, is in the
+  library by itself, played from Steam's folder. Without the Steam app,
+  `steamcmd` does it when that's installed, you've logged in once with
   `steamcmd +login NAME`, and `picker.conf` has the name:
 
   ```ini
@@ -111,6 +120,15 @@ another of it each time) or one by name, such as `pencil`, `ink` or `vortex`; th
 listed in `lua/lib/transitions.lua`. The subject's start from the wallpaper's
 subject and the depth ones go by how near each part of it is, once subject
 detection is installed; without it, from the middle and from the top down.
+
+### Videos
+
+A video (mp4, webm, mkv, mov, m4v, avi or gif) plays muted, over and over. The
+graphics card decodes it when it can, through VA-API; otherwise the processor
+does, which costs far more (a 1080p one at 60 fps takes about 4% of a core the
+first way and 40% the second). It stops while a maximized or fullscreen window
+hides it. Plasma tells that only to programs whose `.desktop` file asks, so it
+takes `make install`.
 
 ### Subject detection
 
@@ -147,6 +165,8 @@ thumbnails, in `~/.cache/callia-picker/wallpapers`.
 | `src/modules/` | `require "fs"`: folders and files, for choosing a folder |
 | `reference/callia-settings.lua` | callia's whole Settings app, to take from. Not built and doesn't run here |
 | `src/detect.c` | Subject detection: its download, the models and the background process |
+| `src/video.c`, `src/windows.c` | Playing videos, and whether a window hides them |
+| `third_party/plasma-wayland-protocols/` | Plasma's protocol for that (LGPL 2.1 or later) |
 | `third_party/lua/` | Lua 5.4.8 (MIT) |
 | `third_party/material-symbols/` | The icons' font, Material Symbols Rounded (Apache 2.0) |
 | `third_party/onnxruntime/` | ONNX Runtime's C header (MIT); the runtime itself is downloaded |

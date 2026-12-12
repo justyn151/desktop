@@ -443,10 +443,22 @@ bool tree_waving(const Node *node)
         return true;
     if (node_marqueeing(node) && node->opacity > 0)
         return true;
-    if (node->kind == NODE_IMAGE && node->opacity > 0 && video_is(node->image)) /* Playing. */
-        return true;
     for (int i = 0; i < node->child_count; ++i) {
         if (tree_waving(node->children[i]))
+            return true;
+    }
+    return false;
+}
+
+/* Whether a video plays under node: its surface draws as frames come. */
+bool tree_playing(const Node *node)
+{
+    if (!node || node->ghost_done || node->opacity <= 0)
+        return false;
+    if (node->kind == NODE_IMAGE && video_is(node->image))
+        return true;
+    for (int i = 0; i < node->child_count; ++i) {
+        if (tree_playing(node->children[i]))
             return true;
     }
     return false;

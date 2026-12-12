@@ -12,6 +12,7 @@ WLR_PROTOCOLS_DIR ?= /usr/share/wlr-protocols
 PREFIX ?= $(HOME)/.local
 BINDIR ?= $(PREFIX)/bin
 UNITDIR ?= $(PREFIX)/share/systemd/user
+DESKTOPDIR ?= $(PREFIX)/share/applications
 FONTDIR ?= $(PREFIX)/share/fonts/callia-picker
 CFLAGS ?= -O2
 
@@ -30,7 +31,8 @@ XML = $(P)/stable/xdg-shell/xdg-shell.xml $(P)/unstable/xdg-decoration/xdg-decor
 	$(P)/stable/viewporter/viewporter.xml $(P)/staging/fractional-scale/fractional-scale-v1.xml \
 	$(WLR_PROTOCOLS_DIR)/unstable/wlr-layer-shell-unstable-v1.xml $(P)/staging/cursor-shape/cursor-shape-v1.xml \
 	$(P)/stable/tablet/tablet-v2.xml $(P)/unstable/xdg-output/xdg-output-unstable-v1.xml \
-	$(P)/stable/linux-dmabuf/linux-dmabuf-v1.xml
+	$(P)/stable/linux-dmabuf/linux-dmabuf-v1.xml \
+	third_party/plasma-wayland-protocols/plasma-window-management.xml
 NAMES = $(basename $(notdir $(XML)))
 HEADERS = $(NAMES:%=$(B)/%-client-protocol.h)
 vpath %.xml $(sort $(dir $(XML)))
@@ -88,10 +90,12 @@ install: callia-picker
 	install -Dm644 third_party/material-symbols/MaterialSymbolsRounded.ttf "$(DESTDIR)$(FONTDIR)/MaterialSymbolsRounded.ttf"
 	mkdir -p "$(DESTDIR)$(UNITDIR)"
 	sed 's|@BINDIR@|$(BINDIR)|' callia-wallpaper.service.in > "$(DESTDIR)$(UNITDIR)/callia-wallpaper.service"
+	mkdir -p "$(DESTDIR)$(DESKTOPDIR)"
+	sed 's|@BINDIR@|$(BINDIR)|' callia-picker.desktop.in > "$(DESTDIR)$(DESKTOPDIR)/callia-picker.desktop"
 
 uninstall:
 	rm -f "$(DESTDIR)$(BINDIR)/callia-picker" "$(DESTDIR)$(UNITDIR)/callia-wallpaper.service" \
-		"$(DESTDIR)$(FONTDIR)/MaterialSymbolsRounded.ttf"
+		"$(DESTDIR)$(FONTDIR)/MaterialSymbolsRounded.ttf" "$(DESTDIR)$(DESKTOPDIR)/callia-picker.desktop"
 
 clean:
 	rm -rf callia-picker $(B)

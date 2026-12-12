@@ -4,7 +4,8 @@
 --
 --   wallshow.layers { fit = "screen" }   the Images, old under new while
 --                                        a change plays (fit: the mode's
---                                        own unless given)
+--                                        own unless given; still: a video
+--                                        as its poster frame)
 --
 -- How a change plays is picker.conf's [wallpaper] transition: one of
 -- lib/transitions.lua's (the subject's: ink, pencil, cutout, focus;
@@ -90,11 +91,12 @@ function wallshow.layers(t)
   end
   -- A video: its poster frame is the still above (the palette, the change,
   -- the frost); once the change is over, the video plays over it.
-  if wallpaper.video and not old then
+  if wallpaper.video and not old and not t.still then
     list[#list + 1] = Image {
       wallpaper.video, id = "video:" .. wallpaper.video, self = "stretch",
       fit = t.fit or fits[wallpaper.mode] or "cover",
-      enter = { opacity = 0 }, animate = { opacity = ease { duration = fade, curve = "out" } },
+      enter = { opacity = 0 }, exit = { opacity = 0 },
+      animate = { opacity = ease { duration = fade, curve = "out" } },
     }
   end
   return list

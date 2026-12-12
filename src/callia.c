@@ -67,7 +67,7 @@ struct output {
     char *name;
     bool ready; /* Its first done event has come: surfaces may go on it. */
     struct zxdg_output_v1 *xdg;
-    int logical_width, logical_height; /* 0 until xdg-output says. */
+    int x, y, logical_width, logical_height; /* 0 until xdg-output says. */
 };
 
 struct component;
@@ -1574,6 +1574,34 @@ static bool same_string(const char *a, const char *b)
     return strcmp(a ? a : "", b ? b : "") == 0;
 }
 
+/* The Layers with cover: whether a window hides them now. */
+static void covered_update(void)
+{
+    bool changed = windows_changed();
+    struct component *component;
+    wl_list_for_each(component, &callia.components, link) {
+        struct surface *surface;
+        wl_list_for_each(surface, &component->surfaces, link) {
+            const LayerConfig *layer = &surface_tree(surface)->layer;
+            if (!layer->cover || !surface->output) {
+                surface->covered = -1;
+                continue;
+            }
+            windows_follow();
+            if (surface->covered >= 0 && !changed)
+                continue;
+            const struct output *output = surface->output;
+            int now = windows_hide(output->x, output->y, output->logical_width, output->logical_height);
+            if (now == surface->covered)
+                continue;
+            surface->covered = now;
+            if (component->script)
+                script_touch(component->script, WATCH_SCREEN);
+            desk_window_redraw(&surface->window);
+        }
+    }
+}
+
 /* A new tree is in: show or hide the component, and keep its surfaces when
    only the size or the content changed, else make them again. Surfaces
    kept are built again for their outputs. */
@@ -2894,7 +2922,9 @@ static void output_description(void *data, struct wl_output *wl_output, const ch
 
 static void xdg_output_position(void *data, struct zxdg_output_v1 *xdg, int32_t x, int32_t y)
 {
-    (void)data, (void)xdg, (void)x, (void)y;
+    (void)xdg;
+    struct output *output = data;
+    output->x = x, output->y = y;
 }
 
 static void xdg_output_size(void *data, struct zxdg_output_v1 *xdg, int32_t width, int32_t height)
@@ -3069,6 +3099,7 @@ static void registry_global(void *data, struct wl_registry *registry, uint32_t n
     (void)data;
     if (desk_globals_bind(&callia.globals, registry, name, interface, version))
         return;
+    windows_global(registry, name, interface, version);
     if (strcmp(interface, wl_seat_interface.name) == 0 && !callia.seat) {
         callia.seat = wl_registry_bind(registry, name, &wl_seat_interface, version < 8 ? version : 8);
         callia.seat_global = name;
@@ -3707,7 +3738,7 @@ static int run(const char *directory, const char *app)
     errors_update();
 
     enum { FD_DISPLAY, FD_INOTIFY, FD_PALETTE, FD_SIGNAL, FD_REPEAT, FD_WALLPAPER, FD_GALLERY,
-           FD_FS, FD_FS_WATCH, FD_FS_MOUNTS, FD_FS_JOBS, FD_FIXED };
+           FD_VIDEO, FD_FS, FD_FS_WATCH, FD_FS_MOUNTS, FD_FS_JOBS, FD_FIXED };
     int status = 0;
     while (callia.running) {
         surfaces_update();
@@ -3734,6 +3765,7 @@ static int run(const char *directory, const char *app)
         wallpaper_pollfd(&fds[FD_WALLPAPER]);
         fs_pollfds(&fds[FD_FS]);
         fds[FD_GALLERY] = (struct pollfd){gallery_fd(), POLLIN, 0};
+        fds[FD_VIDEO] = (struct pollfd){video_fd(), POLLIN, 0};
         /* Each script's commands and files, in component order. */
         size_t used = FD_FIXED;
         struct component *component, *next;
@@ -3797,6 +3829,17 @@ static int run(const char *directory, const char *app)
         wallpaper_dispatch(fds[FD_WALLPAPER].revents);
         fs_dispatch(&fds[FD_FS], now);
         gallery_dispatch(fds[FD_GALLERY].revents & POLLIN);
+        covered_update();
+        if ((fds[FD_VIDEO].revents & POLLIN) && video_came()) {
+            /* Covered, it isn't drawn, and not drawn it soon stops. */
+            wl_list_for_each(component, &callia.components, link) {
+                struct surface *surface;
+                wl_list_for_each(surface, &component->surfaces, link) {
+                    if (surface->covered != 1 && tree_playing(surface_tree(surface)->root))
+                        desk_window_redraw(&surface->window);
+                }
+            }
+        }
         if (fds[FD_INOTIFY].revents & POLLIN)
             directory_changed();
         if (fds[FD_PALETTE].revents && desk_watch_changed(&callia.palette_watch, fds[FD_PALETTE].revents))
@@ -3831,6 +3874,7 @@ static int run(const char *directory, const char *app)
     struct output *output, *following;
     wl_list_for_each_safe(output, following, &callia.outputs, link) output_destroy(output);
     wallpaper_stop();
+    windows_stop();
     fs_stop();
     pointer_release();
     keyboard_release();

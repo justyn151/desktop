@@ -439,6 +439,15 @@ local function wallpaper_page()
                                          if v == "callia" then callia.app("wallpaper") end -- It ended when skwd took over.
                                        end }, 180)
       end },
+    ui.section { "Videos", icon = "smart_display",
+      switch_row { id = "pause", title = "Pause under windows", icon = "pause_circle",
+                   subtitle = "While a maximized or fullscreen window hides it",
+                   on = function() return get("wallpaper", "pause", "covered") ~= "never" end,
+                   set = function(on) set("wallpaper", "pause", on and "covered" or "never") end },
+      switch_row { id = "pause-battery", title = "Pause on battery", icon = "battery_saver",
+                   subtitle = "A still picture until it's plugged in",
+                   on = function() return get("wallpaper", "pause_on_battery", false) end,
+                   set = function(on) set("wallpaper", "pause_on_battery", tostring(on)) end } },
   }
 end
 
@@ -524,10 +533,14 @@ local function library_page()
                    set = function(on) set("browser", "recursive", tostring(on)) end } },
     function()
       return ui.section { "Steam Workshop", icon = "smart_display",
+        switch_row { id = "steam", title = "Videos from Steam", icon = "subscriptions",
+                     subtitle = "Those it has downloaded for Wallpaper Engine",
+                     on = function() return get("browser", "steam", true) end,
+                     set = function(on) set("browser", "steam", tostring(on)) end },
         ui.row {
           id = "steam-user", title = "Steam account for steamcmd", leading = "person",
-          subtitle = "Its login name, to download videos inside the picker. It needs Wallpaper Engine, and one "
-            .. "steamcmd +login NAME in a terminal. Empty: they open in Steam",
+          subtitle = "Only without the Steam app, which downloads them by itself. Log in once with "
+            .. "steamcmd +login NAME in a terminal",
           trailing = ui.field {
             id = "steam-user:field", width = 170, value = get("online", "steam_user", ""), placeholder = "None",
             error = steam_failing.value,
@@ -675,8 +688,10 @@ end
 local pages = {
   { "picker", "Picker", "view_carousel", picker_page, { { "wallpapers", "style" }, { "wallpapers", "background" } } },
   { "wallpaper", "Wallpaper", "wallpaper", wallpaper_page,
-    { { "wallpaper", "transition" }, { "wallpaper", "length" }, { "wallpaper", "backend" } } },
+    { { "wallpaper", "transition" }, { "wallpaper", "length" }, { "wallpaper", "backend" },
+      { "wallpaper", "pause" }, { "wallpaper", "pause_on_battery" } } },
   { "library", "Library", "photo_library", library_page, { { "browser", "directories" }, { "browser", "recursive" },
+    { "browser", "steam" },
     { "online", "steam_user" } } },
   { "appearance", "Appearance", "palette", appearance_page,
     { { "style", "mode" }, { "style", "light" }, { "style", "dark" }, { "style", "roundness" }, { "style", "opacity" },

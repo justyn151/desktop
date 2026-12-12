@@ -11,6 +11,7 @@
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #include <GLES2/gl2.h>
+#include <GLES2/gl2ext.h>
 #include <wayland-client.h>
 #include <wayland-egl.h>
 
@@ -105,6 +106,8 @@ static bool egl_fail(char *error, size_t size, const char *what)
     return false;
 }
 
+static void find_node(void);
+
 bool render_init(struct wl_display *display, char *error, size_t error_size)
 {
     gl.surfaceless = display == NULL;
@@ -132,11 +135,37 @@ bool render_init(struct wl_display *display, char *error, size_t error_size)
         gl.context = eglCreateContext(gl.display, gl.config, EGL_NO_CONTEXT, es2);
     if (gl.context == EGL_NO_CONTEXT)
         return egl_fail(error, error_size, "can't create an OpenGL ES context");
+    find_node();
     return true;
+}
+
+/* Asked by a video's thread too, so render_init finds it out. */
+static char node_path[64];
+
+const char *render_node(void)
+{
+    return node_path[0] ? node_path : NULL;
+}
+
+static void find_node(void)
+{
+    const char *client = eglQueryString(EGL_NO_DISPLAY, EGL_EXTENSIONS);
+    if (!client || !strstr(client, "EGL_EXT_device_query"))
+        return;
+    PFNEGLQUERYDISPLAYATTRIBEXTPROC attribute =
+        (PFNEGLQUERYDISPLAYATTRIBEXTPROC)eglGetProcAddress("eglQueryDisplayAttribEXT");
+    PFNEGLQUERYDEVICESTRINGEXTPROC string = (PFNEGLQUERYDEVICESTRINGEXTPROC)eglGetProcAddress("eglQueryDeviceStringEXT");
+    EGLAttrib device = 0;
+    if (!attribute || !string || !attribute(gl.display, EGL_DEVICE_EXT, &device) || !device)
+        return;
+    const char *path = string((EGLDeviceEXT)device, EGL_DRM_RENDER_NODE_FILE_EXT);
+    if (path)
+        snprintf(node_path, sizeof node_path, "%s", path);
 }
 
 static void texts_clear(void);
 static void images_clear(void);
+static void planar_finish(void);
 
 void render_finish(void)
 {
@@ -145,6 +174,7 @@ void render_finish(void)
     eglMakeCurrent(gl.display, EGL_NO_SURFACE, EGL_NO_SURFACE, gl.context);
     texts_clear();
     images_clear();
+    planar_finish();
     rich_clear();
     for (size_t i = 0; i < gl.font_count; ++i) {
         desk_font_close(gl.fonts[i].font);
@@ -1681,10 +1711,9 @@ bool render_image_size(const char *path, int *width, int *height)
     return true;
 }
 
-/* A video's new frame into its texture: video.c calls it, its lock held. */
-static void video_upload(void *data, const unsigned char *pixels, int width, int height)
+/* A video's texture, of this size; pixels may be NULL. */
+static void video_texture(struct image_entry *entry, int width, int height, const unsigned char *pixels)
 {
-    struct image_entry *entry = data;
     if (!entry->texture) {
         glGenTextures(1, &entry->texture);
         entry->texture_width = entry->texture_height = 0;
@@ -1699,9 +1728,196 @@ static void video_upload(void *data, const unsigned char *pixels, int width, int
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
         entry->texture_width = width;
         entry->texture_height = height;
-    } else {
+    } else if (pixels) {
         glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
     }
+}
+
+/* Frames in the card's memory: lightness and colour are two images of it,
+   drawn as RGBA into the video's texture, so whatever draws an image draws
+   a video too. */
+static struct {
+    bool tried;
+    GLuint program, framebuffer, planes[2];
+    GLint a_corner, u_luma, u_chroma, u_matrix, u_offset;
+    PFNEGLCREATEIMAGEKHRPROC create;
+    PFNEGLDESTROYIMAGEKHRPROC destroy;
+    PFNGLEGLIMAGETARGETTEXTURE2DOESPROC target;
+} planar;
+
+static bool planar_ready(void)
+{
+    if (planar.tried)
+        return planar.program != 0;
+    planar.tried = true;
+    const char *egl = eglQueryString(gl.display, EGL_EXTENSIONS), *es = (const char *)glGetString(GL_EXTENSIONS);
+    if (!egl || !strstr(egl, "EGL_EXT_image_dma_buf_import_modifiers") || !es || !strstr(es, "GL_OES_EGL_image"))
+        return false;
+    planar.create = (PFNEGLCREATEIMAGEKHRPROC)eglGetProcAddress("eglCreateImageKHR");
+    planar.destroy = (PFNEGLDESTROYIMAGEKHRPROC)eglGetProcAddress("eglDestroyImageKHR");
+    planar.target = (PFNGLEGLIMAGETARGETTEXTURE2DOESPROC)eglGetProcAddress("glEGLImageTargetTexture2DOES");
+    if (!planar.create || !planar.destroy || !planar.target)
+        return false;
+    const char *vertex_text = "attribute vec2 a_corner;\n"
+                              "varying vec2 v_uv;\n"
+                              "void main() {\n"
+                              "    v_uv = a_corner;\n"
+                              "    gl_Position = vec4(a_corner * 2.0 - 1.0, 0.0, 1.0);\n"
+                              "}\n";
+    const char *fragment_text = "precision mediump float;\n"
+                                "varying vec2 v_uv;\n"
+                                "uniform sampler2D u_luma, u_chroma;\n"
+                                "uniform mat3 u_matrix;\n"
+                                "uniform vec3 u_offset;\n"
+                                "void main() {\n"
+                                "    vec3 yuv = vec3(texture2D(u_luma, v_uv).r, texture2D(u_chroma, v_uv).rg);\n"
+                                "    gl_FragColor = vec4(clamp(u_matrix * (yuv - u_offset), 0.0, 1.0), 1.0);\n"
+                                "}\n";
+    GLuint vertex = shader(GL_VERTEX_SHADER, &vertex_text, 1), fragment = shader(GL_FRAGMENT_SHADER, &fragment_text, 1);
+    if (!vertex || !fragment)
+        return false;
+    GLuint program = glCreateProgram();
+    glAttachShader(program, vertex);
+    glAttachShader(program, fragment);
+    glLinkProgram(program);
+    glDeleteShader(vertex);
+    glDeleteShader(fragment);
+    GLint ok = 0;
+    glGetProgramiv(program, GL_LINK_STATUS, &ok);
+    if (!ok)
+        return false;
+    planar.a_corner = glGetAttribLocation(program, "a_corner");
+    planar.u_luma = glGetUniformLocation(program, "u_luma");
+    planar.u_chroma = glGetUniformLocation(program, "u_chroma");
+    planar.u_matrix = glGetUniformLocation(program, "u_matrix");
+    planar.u_offset = glGetUniformLocation(program, "u_offset");
+    glGenFramebuffers(1, &planar.framebuffer);
+    glGenTextures(2, planar.planes);
+    planar.program = program;
+    return true;
+}
+
+static void planar_finish(void)
+{
+    if (planar.program) {
+        glDeleteProgram(planar.program);
+        glDeleteFramebuffers(1, &planar.framebuffer);
+        glDeleteTextures(2, planar.planes);
+    }
+    memset(&planar, 0, sizeof planar);
+}
+
+/* YUV to RGB, by columns, for samples as 0 to 1. */
+static void planar_colours(const struct video_frame *frame)
+{
+    float kr = frame->colours == 709 ? 0.2126f : frame->colours == 2020 ? 0.2627f : 0.299f;
+    float kb = frame->colours == 709 ? 0.0722f : frame->colours == 2020 ? 0.0593f : 0.114f, kg = 1 - kr - kb;
+    float y = frame->full_range ? 1 : 255.0f / 219, c = frame->full_range ? 1 : 255.0f / 224;
+    const GLfloat matrix[9] = {y, y, y,
+                               0, -2 * (1 - kb) * kb / kg * c, 2 * (1 - kb) * c,
+                               2 * (1 - kr) * c, -2 * (1 - kr) * kr / kg * c, 0};
+    glUniformMatrix3fv(planar.u_matrix, 1, GL_FALSE, matrix);
+    glUniform3f(planar.u_offset, frame->full_range ? 0 : 16.0f / 255, 128.0f / 255, 128.0f / 255);
+}
+
+static bool video_planes(struct image_entry *entry, const struct video_frame *frame)
+{
+    if (!planar_ready())
+        return false;
+    EGLImageKHR images[2] = {EGL_NO_IMAGE_KHR, EGL_NO_IMAGE_KHR};
+    for (int i = 0; i < 2; ++i) {
+        const EGLint attributes[] = {
+            EGL_WIDTH, i ? (frame->width + 1) / 2 : frame->width,
+            EGL_HEIGHT, i ? (frame->height + 1) / 2 : frame->height,
+            EGL_LINUX_DRM_FOURCC_EXT, (EGLint)frame->planes[i].fourcc,
+            EGL_DMA_BUF_PLANE0_FD_EXT, frame->planes[i].fd,
+            EGL_DMA_BUF_PLANE0_OFFSET_EXT, frame->planes[i].offset,
+            EGL_DMA_BUF_PLANE0_PITCH_EXT, frame->planes[i].pitch,
+            EGL_DMA_BUF_PLANE0_MODIFIER_LO_EXT, (EGLint)(frame->planes[i].modifier & 0xffffffff),
+            EGL_DMA_BUF_PLANE0_MODIFIER_HI_EXT, (EGLint)(frame->planes[i].modifier >> 32),
+            EGL_NONE,
+        };
+        images[i] = planar.create(gl.display, EGL_NO_CONTEXT, EGL_LINUX_DMA_BUF_EXT, NULL, attributes);
+        if (images[i] == EGL_NO_IMAGE_KHR) {
+            if (images[0] != EGL_NO_IMAGE_KHR)
+                planar.destroy(gl.display, images[0]);
+            return false;
+        }
+    }
+    /* This runs in the middle of drawing: all it changes is put back. */
+    GLint framebuffer, viewport[4], program, unit;
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &framebuffer);
+    glGetIntegerv(GL_VIEWPORT, viewport);
+    glGetIntegerv(GL_CURRENT_PROGRAM, &program);
+    glGetIntegerv(GL_ACTIVE_TEXTURE, &unit);
+    GLboolean blend = glIsEnabled(GL_BLEND), scissor = glIsEnabled(GL_SCISSOR_TEST);
+
+    /* No larger than the surface it's drawn on needs: 4K on a 1080p screen
+       is halved here, once. */
+    int width = frame->width, height = frame->height;
+    int most = gl.view_width > gl.view_height ? gl.view_width : gl.view_height;
+    if (most < 1920)
+        most = 1920;
+    while (width / 2 >= most && height > 2)
+        width /= 2, height /= 2;
+    glActiveTexture(GL_TEXTURE0);
+    video_texture(entry, width, height, NULL);
+    glBindFramebuffer(GL_FRAMEBUFFER, planar.framebuffer);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, entry->texture, 0);
+    while (glGetError() != GL_NO_ERROR)
+        ;
+    for (int i = 1; i >= 0; --i) {
+        glActiveTexture((GLenum)(GL_TEXTURE0 + i));
+        glBindTexture(GL_TEXTURE_2D, planar.planes[i]);
+        planar.target(GL_TEXTURE_2D, images[i]);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    }
+    bool ok = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE && glGetError() == GL_NO_ERROR;
+    if (ok) {
+        glViewport(0, 0, width, height);
+        glDisable(GL_BLEND);
+        glDisable(GL_SCISSOR_TEST);
+        glUseProgram(planar.program);
+        glUniform1i(planar.u_luma, 0);
+        glUniform1i(planar.u_chroma, 1);
+        planar_colours(frame);
+        glBindBuffer(GL_ARRAY_BUFFER, gl.quad);
+        glEnableVertexAttribArray((GLuint)planar.a_corner);
+        glVertexAttribPointer((GLuint)planar.a_corner, 2, GL_FLOAT, GL_FALSE, 0, NULL);
+        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        ok = glGetError() == GL_NO_ERROR;
+        if (planar.a_corner != gl.a_corner)
+            glDisableVertexAttribArray((GLuint)planar.a_corner);
+        glEnableVertexAttribArray((GLuint)gl.a_corner);
+        glVertexAttribPointer((GLuint)gl.a_corner, 2, GL_FLOAT, GL_FALSE, 0, NULL);
+    }
+    for (int i = 1; i >= 0; --i) {
+        glActiveTexture((GLenum)(GL_TEXTURE0 + i));
+        glBindTexture(GL_TEXTURE_2D, 0);
+        planar.destroy(gl.display, images[i]);
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)framebuffer);
+    glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
+    glUseProgram((GLuint)program);
+    if (blend)
+        glEnable(GL_BLEND);
+    if (scissor)
+        glEnable(GL_SCISSOR_TEST);
+    glActiveTexture((GLenum)unit);
+    return ok;
+}
+
+/* A video's new frame into its texture: video.c calls it, its lock held. */
+static bool video_upload(void *data, const struct video_frame *frame)
+{
+    struct image_entry *entry = data;
+    if (!frame->pixels)
+        return video_planes(entry, frame);
+    video_texture(entry, frame->width, frame->height, frame->pixels);
+    return true;
 }
 
 static GLuint image_texture(struct image_entry *entry)

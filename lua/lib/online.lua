@@ -17,10 +17,12 @@
 -- Engine's Workshop, from the page a browser would show: its answer is in it as
 -- JSON, and reading it needs no key either. Those rated for adults are left out.
 --
--- Steam hands a Workshop item only to an account that has Wallpaper Engine. One
--- subscribed to in Steam is taken from Steam's own folder; otherwise steamcmd
--- downloads it, when that's installed and picker.conf's [online] steam_user
--- names the account it's logged in to; otherwise its page is opened in Steam.
+-- Steam hands a Workshop item only to an account that has Wallpaper Engine. The
+-- Steam app downloads it, told to by its command line: it uses the account
+-- that's logged in there, and starts if it isn't running. Without the app,
+-- steamcmd does, when picker.conf's [online] steam_user names the account it's
+-- logged in to. Either puts it in Steam's folder, which the library has in it
+-- (gallery.c). With neither, its page is opened.
 --
 -- Everything is fetched by curl. Answers are kept for an hour and previews for
 -- a week, in ~/.cache/callia-picker/online.
@@ -66,6 +68,10 @@ local note = state(nil)
 local asked            -- { source, text, colour }
 local page, last = 0, false
 local serial = 0       -- Of the search: what an older one brings is dropped.
+
+-- Whether a file is a video, by its name (as video.c has it).
+local videos = { mp4 = true, webm = true, mkv = true, mov = true, m4v = true, avi = true, gif = true }
+function online.plays(path) return videos[(path:match("%.(%w+)$") or ""):lower()] == true end
 
 function online.is(path) return path ~= nil and path:sub(1, 7) == "online:" end
 function online.list() return items.value end
@@ -330,31 +336,28 @@ function online.folder()
   return (first:gsub("^~", function() return home end):gsub("(.)/+$", "%1"))
 end
 
--- The one in the library already, by the number both sites give theirs.
-local function marker(item) return item.video and "workshop-" .. item.id or item.name end
+-- Whether a file is an item's: by its name, or a Workshop item's folder.
+local function is_of(item, path, name)
+  return item.video and path:find("/content/" .. app .. "/" .. item.id .. "/", 1, true) ~= nil
+    or not item.video and name == item.name
+end
+-- Whether it's the wallpaper now.
+function online.current(item)
+  local path = wallpaper.path
+  return path ~= nil and is_of(item, path, path:match("[^/]*$"))
+end
+-- The one in the library already, or just set.
 function online.owned(item)
-  local mark = marker(item)
+  if online.current(item) then return wallpaper.path end
   for _, w in ipairs(wallpaper.list()) do
-    if w.name == mark or (item.video and w.name:find(mark .. ".", 1, true)) then return w.path end
+    if is_of(item, w.path, w.name) then return w.path end
   end
 end
 
-local steam = state({ have = {}, steamcmd = false })
--- Where Steam and steamcmd keep Workshop items: each Steam library's folder.
-local roots = [=[{ sed -n 's/.*"path"[[:space:]]*"\(.*\)".*/\1/p' "$HOME/.local/share/Steam/steamapps/libraryfolders.vdf" 2>/dev/null; ]=]
-  .. [[printf '%s\n' "$HOME/.local/share/Steam" "$HOME/Steam" "$HOME/.steam/steamcmd"; }]]
-  .. [[ | sort -u | while IFS= read -r r; do r="$r/steamapps/workshop/content/]] .. app .. [["; [ -d "$r" ] && printf '%s\n' "$r"; done]]
-
--- What's there already, and whether steamcmd is.
+local steam, steamcmd = state(false), state(false)
 function online.look()
-  exec.run("command -v steamcmd >/dev/null && echo steamcmd; " .. roots
-           .. " | while IFS= read -r r; do ls \"$r\"; done 2>/dev/null", function(output)
-    local now = { have = {}, steamcmd = false }
-    for line in output:gmatch("[^\n]+") do
-      if line == "steamcmd" then now.steamcmd = true else now.have[line] = true end
-    end
-    steam.value = now
-  end)
+  exec.run("command -v steam >/dev/null", function(_, status) steam.value = status == 0 end)
+  exec.run("command -v steamcmd >/dev/null", function(_, status) steamcmd.value = status == 0 end)
 end
 
 local function steam_user()
@@ -362,21 +365,15 @@ local function steam_user()
   return user:match("^[%w_.@-]+$") and user:sub(1, 1) ~= "-" and user or nil
 end
 
--- What choosing it does: "have", "download" or "steam" (its page opens there).
+-- What choosing it does: "have", "download" or "page" (its page opens).
 function online.way(item)
   if online.owned(item) then return "have" end
-  if not item.video or steam.value.have[item.id] or (steam.value.steamcmd and steam_user()) then return "download" end
-  return "steam"
+  if not item.video or steam.value or (steamcmd.value and steam_user()) then return "download" end
+  return "page"
 end
 
 local busy = false
 function online.busy() return busy end
-
-local function name_of(item, extension)
-  local title = item.name:gsub("[%c/\\,:*?\"<>|]", " "):gsub("%s+", " "):gsub("^[%s.]+", ""):gsub("%s+$", "")
-  while #title > 80 do title = title:gsub("[%z\1-\127\194-\244][\128-\191]*$", "") end
-  return (title ~= "" and title .. " " or "") .. "workshop-" .. item.id .. "." .. extension
-end
 
 -- Copied to a hidden name first, so the library never has half a file.
 local function copied(file, name, done)
@@ -385,6 +382,7 @@ local function copied(file, name, done)
   exec.run("mkdir -p " .. quote(folder) .. " && cp --reflink=auto -- " .. quote(file) .. " " .. part .. " && mv -f -- " .. part .. " "
            .. quote(to) .. " || { rm -f -- " .. part .. "; exit 1; }", function(_, status)
     if status ~= 0 then return done(nil, "Can't write to " .. folder) end
+    wallpaper.rescan()
     done(to)
   end)
 end
@@ -398,35 +396,81 @@ local function percent(file, bytes, label)
   end)
 end
 
--- The video of an item in Steam's folders: the largest, as a few have more.
-local function steam_file(item, f)
-  exec.run(roots .. " | while IFS= read -r r; do find \"$r/" .. item.id .. "\" -type f \\( -iname '*.mp4' -o -iname '*.webm' "
-           .. "-o -iname '*.mkv' -o -iname '*.mov' -o -iname '*.m4v' -o -iname '*.avi' \\) -printf '%s\\t%p\\n' 2>/dev/null; done | sort -rn | head -n 1",
-           function(output) f(output:match("^%d+\t(/.+)$")) end)
+-- Tells the Steam app to download $2 of $1, and waits: how it went is in its
+-- log, and how far it is in what's on the disk (the files have their whole size
+-- from the start). Progress goes to the file $3. Prints Steam's word for the
+-- outcome, then the item's folder.
+local steam_script = [=[
+root="$HOME/.local/share/Steam"; log="$root/logs/workshop_log.txt"
+from=$(wc -c 2>/dev/null <"$log" || echo 0)
+setsid steam -silent +workshop_download_item "$1" "$2" </dev/null >/dev/null 2>&1 &
+places() { { echo "$root"; sed -n 's/.*"path"[^"]*"\(.*\)".*/\1/p' "$root/steamapps/libraryfolders.vdf" 2>/dev/null; } | sort -u; }
+still=0; before=
+while [ $still -lt 240 ]; do
+  sleep 0.5
+  [ "$(wc -c 2>/dev/null <"$log" || echo 0)" -ge "$from" ] || from=0
+  said=$(tail -c +$((from + 1)) "$log" 2>/dev/null | sed -n "s/.*Download item $2 result : *//p" | tail -n 1)
+  if [ -n "$said" ]; then
+    echo "$said"
+    places | while IFS= read -r place; do
+      [ -f "$place/steamapps/workshop/content/$1/$2/project.json" ] && echo "$place/steamapps/workshop/content/$1/$2"
+    done | head -n 1
+    exit 0
+  fi
+  now=$(places | while IFS= read -r place; do du -skx "$place/steamapps/workshop/downloads/$1/$2" 2>/dev/null; done | cut -f 1 | head -n 1)
+  echo "$now" >"$3"
+  if [ "$now" = "$before" ]; then still=$((still + 1)); else still=0; before=$now; fi
+done
+exit 1
+]=]
+
+local function steam_app(item, done)
+  local progress = cache .. "/steam-" .. item.id .. ".progress"
+  os.remove(progress)
+  note.value = "Asking Steam for it"
+  local timer = callia.every(0.25, function()
+    local kib = tonumber(read(progress) or "")
+    if kib and kib > 0 and item.bytes and item.bytes > 0 then
+      note.value = "Downloading " .. math.min(99, math.floor(kib * 1024 / item.bytes * 100)) .. "%"
+    end
+  end)
+  exec.run("sh -c " .. quote(steam_script) .. " sh " .. app .. " " .. item.id .. " " .. quote(progress), function(output, status)
+    timer:stop()
+    os.remove(progress)
+    local said, folder = output:match("^([^\n]*)\n?([^\n]*)")
+    if status ~= 0 then return done(nil, "Steam didn't answer: is it logged in?") end
+    if not said:find("^OK") then
+      callia.log("Steam, for " .. item.id .. ": " .. said)
+      return done(nil, said:find("Denied") and "Steam refused: the account needs Wallpaper Engine" or "Steam says: " .. said)
+    end
+    local project = folder ~= "" and json.decode(read(folder .. "/project.json") or "")
+    local file = type(project) == "table" and project.file
+    if type(file) ~= "string" or file:find("..", 1, true) or not online.plays(file) or not there(folder .. "/" .. file) then
+      return done(nil, "What Steam downloaded isn't a video")
+    end
+    wallpaper.rescan()
+    done(folder .. "/" .. file)
+  end)
 end
 
 local function steam_fetch(item, done)
-  local function take(file) copied(file, name_of(item, file:match("%.(%w+)$"):lower()), done) end
-  note.value = "Looking in Steam's folder"
-  steam_file(item, function(file)
-    if file then return take(file) end
-    local user = steam.value.steamcmd and steam_user()
-    if not user then
-      exec.run("xdg-open steam://url/CommunityFilePage/" .. item.id .. " >/dev/null 2>&1")
-      return done(nil, nil)
+  if steam.value then return steam_app(item, done) end
+  local user = steamcmd.value and steam_user()
+  if not user then
+    exec.run("xdg-open " .. quote(item.page) .. " >/dev/null 2>&1")
+    return done(nil, "Downloading it takes Steam, which isn't installed")
+  end
+  note.value = "Downloading with steamcmd, " .. (item.bytes and math.ceil(item.bytes / 1e6) .. " MB" or "a moment")
+  exec.run("steamcmd +@ShutdownOnFailedCommand 1 +@NoPromptForPassword 1 +login " .. quote(user)
+           .. " +workshop_download_item " .. app .. " " .. item.id .. " +quit 2>&1 | tail -c 8000", function(output)
+    wallpaper.rescan()
+    local file = online.owned(item)
+    if file then return done(file) end
+    callia.log("steamcmd: " .. output)
+    if output:find("[Pp]assword") or output:find("Login Failure") or output:find("Not logged on") then
+      return done(nil, "Log in once in a terminal first: steamcmd +login " .. user)
     end
-    note.value = "Downloading with steamcmd, " .. (item.bytes and math.ceil(item.bytes / 1e6) .. " MB" or "a moment")
-    exec.run("steamcmd +@ShutdownOnFailedCommand 1 +@NoPromptForPassword 1 +login " .. quote(user)
-             .. " +workshop_download_item " .. app .. " " .. item.id .. " +quit 2>&1 | tail -c 8000", function(output)
-      steam_file(item, function(got)
-        if got then return take(got) end
-        callia.log("steamcmd: " .. output)
-        if output:find("[Pp]assword") or output:find("Login Failure") or output:find("Not logged on") then
-          return done(nil, "Log in once in a terminal first: steamcmd +login " .. user)
-        end
-        done(nil, "Steam didn't give it: the account needs Wallpaper Engine")
-      end)
-    end)
+    done(nil, "Steam didn't give it: the account needs Wallpaper Engine")
   end)
 end
 

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Wallpapers
+Comment=Choose a wallpaper
+Exec=@BINDIR@/callia-picker
+Icon=preferences-desktop-wallpaper
+Categories=Utility;DesktopSettings;
+Keywords=wallpaper;background;video;
+StartupNotify=false
+# Where the windows are, so a video wallpaper stops when one hides it.
+X-KDE-Wayland-Interfaces=org_kde_plasma_window_management

@@ -150,6 +150,29 @@ local function thumbnail(path, kind)
   return full and wallpaper.thumbnail(full, kind) or preview and wallpaper.thumbnail(preview, kind) or nil
 end
 
+-- A video moves while it's the chosen one, over its still: w's own, or the
+-- moving preview Steam has of one.
+local rested = state(nil) -- The path that's been chosen for a moment.
+local function moving_picture(w, t)
+  if rested.value ~= w.path or theme.reduced_motion then return nil end
+  local file = w.path
+  if online.is(file) then
+    file = select(2, online.files(file))
+    if not file or not file:find("%.gif$") then return nil end
+  elseif not online.plays(file) then
+    return nil
+  end
+  t = t or {}
+  t[1], t.id, t.self, t.fit = file, "moving:" .. file, "stretch", "cover"
+  t.enter, t.exit, t.animate = { opacity = 0 }, { opacity = 0 }, { opacity = soft }
+  return Image(t)
+end
+
+local function is_current(w)
+  if online.is(w.path) then return online.current(w) end
+  return w.path == wallpaper.path
+end
+
 local function matches()
   if web() then
     local list = online.list()
@@ -233,6 +256,19 @@ end
 if started.value then keep_in_range() end
 callia.on_change(function() return #wallpaper.list() end, keep_in_range)
 
+local resting_on
+local function chosen_path()
+  local w = open.value and matches()[selected.value]
+  return w and w.path
+end
+local function rest(path)
+  if resting_on then resting_on:stop() end
+  rested.value = nil
+  resting_on = callia.after(0.6, function() resting_on, rested.value = nil, path end)
+end
+callia.on_change(chosen_path, rest)
+rest(chosen_path()) -- Run again while open (its settings changed), nothing changes.
+
 -- Moving on turns the card back: the next one shows its picture.
 callia.on_change(function() return selected.value end, function() flipped.value = nil end)
 
@@ -281,11 +317,13 @@ local function apply(w)
   if not open.value then return end
   if online.is(w.path) then
     if online.busy() then return end
-    local leaves = online.way(w) == "steam"
+    -- One that's downloaded is set with the picker left open, to carry on
+    -- looking; one that was here already closes it, as in the library.
+    local here = online.way(w) == "have"
     online.fetch(w.path, function(file)
-      if not open.value then return end
-      local ok, why = file and wallpaper.set(file)
-      if ok or leaves then close() elseif file then callia.log("can't set " .. file .. ": " .. tostring(why)) end
+      if not open.value or not file then return end
+      local ok, why = wallpaper.set(file)
+      if not ok then callia.log("can't set " .. file .. ": " .. tostring(why)) elseif here then close() end
     end)
     return
   end
@@ -614,7 +652,7 @@ local function item(w, offset, index)
   local chosen = offset == 0
   local distance = math.abs(offset)
   local thumb = thumbnail(w.path)
-  local current = w.path == wallpaper.path
+  local current = is_current(w)
   local on = chosen and flipped.value == w.path
   local radius = style.round(chosen and 26 or 16)
   return Box {
@@ -645,6 +683,7 @@ local function item(w, offset, index)
     animate = { radius = glide, ring = glide },
     thumb and Image { thumb, self = "stretch", fit = "cover", enter = { opacity = 0 }, animate = { opacity = soft } }
       or Icon { icons.image, size = chosen and 40 or 18, color = on_variant },
+    chosen and moving_picture(w) or nil,
     -- The one that's on now.
     chosen and current and Column {
       self = "stretch", padding = 14, align = "start", justify = "start",
@@ -722,7 +761,7 @@ local function tile(w, index, width, chosen)
       justify = "center", align = "center",
       thumb and Image { thumb, self = "stretch", fit = "cover", enter = { opacity = 0 }, animate = { opacity = soft } }
         or Icon { icons.image, size = 22, color = on_variant },
-      w.path == wallpaper.path and Column {
+      is_current(w) and Column {
         self = "stretch", padding = 8, align = "start", justify = "start",
         Box { width = 26, height = 26, shape = "circle", background = style.inverse, justify = "center", align = "center",
               Icon { icons.check, size = 16, weight = 600, color = style.on_inverse } },
@@ -846,7 +885,8 @@ local function sand()
       ring = 2.5, ring_color = primary, ring_gap = snug, shadow = style.shadow_high,
       justify = "center", align = "center",
       picture,
-      w.path == wallpaper.path and Column {
+      moving_picture(w, { radius = radius }),
+      is_current(w) and Column {
         self = "stretch", padding = 14, align = "start", justify = "start",
         Row {
           height = 30, radius = style.round(15), padding = { 0, 12 }, gap = 6, align = "center",
@@ -896,7 +936,7 @@ local function slant_size()
 end
 
 -- A picture of another shape, whole over itself blurred.
-local function whole(w, thumb, width, height)
+local function whole(w, thumb, width, height, over)
   local a = w.width and w.height and w.height > 0 and w.width / w.height or 16 / 9
   local pw = math.min(width * 0.94, height * 0.94 * a)
   local soft_image = thumbnail(w.path, true)
@@ -904,7 +944,7 @@ local function whole(w, thumb, width, height)
     soft_image and Image { soft_image, self = "stretch", fit = "cover" } or nil,
     Box { self = "stretch", background = callia.alpha(style.scrim, 0.25) },
     Box { width = math.floor(pw), height = math.floor(pw / a), radius = style.round(6), clip = true,
-          shadow = style.shadow_high, Image { thumb, self = "stretch", fit = "cover" } },
+          shadow = style.shadow_high, Image { thumb, self = "stretch", fit = "cover" }, over },
   }
 end
 
@@ -940,13 +980,14 @@ local function slice(w, offset, index, cw, height, each)
       thumb and chosen and shape_off > odd and Box {
         id = "whole", self = "stretch", justify = "center", align = "center",
         enter = { opacity = 0 }, exit = { opacity = 0 }, animate = { opacity = glide },
-        whole(w, thumb, cw - lean_w, height),
+        whole(w, thumb, cw - lean_w, height, moving_picture(w)),
       } or nil,
+      chosen and shape_off <= odd and moving_picture(w) or nil,
       -- The others a little darker, so the chosen one stands out.
       Box { self = "stretch", background = callia.alpha(theme.scrim, chosen and 0 or 0.22), animate = { background = glide } },
       chosen and Box {
         id = "over", self = "stretch", padding = { 0, lean_w },
-        w.path == wallpaper.path and Column { self = "stretch", padding = 14, align = "start", justify = "start",
+        is_current(w) and Column { self = "stretch", padding = 14, align = "start", justify = "start",
                                               current_badge(true) } or nil,
         flip_button(w, false, true),
       } or nil,
@@ -1089,7 +1130,7 @@ local function pop_card(w, offset, index, x)
       self = "stretch", justify = "end", align = "stretch",
       Box {
         id = "over", height = frame_h, enter = { opacity = 0 }, animate = { opacity = soft },
-        w.path == wallpaper.path and Column { self = "stretch", padding = 14, align = "start", justify = "start",
+        is_current(w) and Column { self = "stretch", padding = 14, align = "start", justify = "start",
                                               current_badge() } or nil,
         flip_button(w),
         on and Box { id = "back", self = "stretch", radius = radius, clip = true, background = container,
@@ -1257,8 +1298,8 @@ local function caption()
   if web() then
     local way = online.way(w)
     count = online.note() or count .. (online.has_more() and "+" or "") .. "  ·  "
-      .. (way == "have" and "In your library: Enter sets it" or way == "download" and "Enter downloads and sets it"
-          or "Enter opens it in Steam; getting it needs Wallpaper Engine")
+      .. (online.current(w) and "On your desktop: Enter closes" or way == "have" and "In your library: Enter sets it" or way == "download" and "Enter downloads and sets it"
+          or "Enter opens its page: downloading it takes Steam")
   end
   return Row {
     id = "caption", gap = 10, align = "center", height = 40, padding = { 0, 18 }, radius = style.round(20),
