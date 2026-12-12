@@ -34,8 +34,8 @@ sudo dnf install gcc make pkgconf wayland-devel wayland-protocols-devel wlr-prot
   librsvg2-devel cairo-devel libxkbcommon-devel libwebp-devel
 ```
 
-(`ffmpeg-free-devel` in place of `ffmpeg-devel` without RPM Fusion.) The icons
-need the Material Symbols Rounded font.
+(`ffmpeg-free-devel` in place of `ffmpeg-devel` without RPM Fusion.) The icons'
+font, Material Symbols Rounded, is included, and `make install` installs it.
 
 ## Settings
 
@@ -148,6 +148,7 @@ thumbnails, in `~/.cache/callia-picker/wallpapers`.
 | `reference/callia-settings.lua` | callia's whole Settings app, to take from. Not built and doesn't run here |
 | `src/detect.c` | Subject detection: its download, the models and the background process |
 | `third_party/lua/` | Lua 5.4.8 (MIT) |
+| `third_party/material-symbols/` | The icons' font, Material Symbols Rounded (Apache 2.0) |
 | `third_party/onnxruntime/` | ONNX Runtime's C header (MIT); the runtime itself is downloaded |
 
 The Lua files are built into the program. The picker is written to

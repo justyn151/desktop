@@ -12,6 +12,7 @@ WLR_PROTOCOLS_DIR ?= /usr/share/wlr-protocols
 PREFIX ?= $(HOME)/.local
 BINDIR ?= $(PREFIX)/bin
 UNITDIR ?= $(PREFIX)/share/systemd/user
+FONTDIR ?= $(PREFIX)/share/fonts/callia-picker
 CFLAGS ?= -O2
 
 PACKAGES = wayland-client wayland-egl egl glesv2 libavformat libavcodec libavutil libswscale freetype2 fontconfig \
@@ -84,11 +85,13 @@ $(B)/symbols.h: src/symbols.codepoints | $(B)
 
 install: callia-picker
 	install -Dm755 callia-picker "$(DESTDIR)$(BINDIR)/callia-picker"
+	install -Dm644 third_party/material-symbols/MaterialSymbolsRounded.ttf "$(DESTDIR)$(FONTDIR)/MaterialSymbolsRounded.ttf"
 	mkdir -p "$(DESTDIR)$(UNITDIR)"
 	sed 's|@BINDIR@|$(BINDIR)|' callia-wallpaper.service.in > "$(DESTDIR)$(UNITDIR)/callia-wallpaper.service"
 
 uninstall:
-	rm -f "$(DESTDIR)$(BINDIR)/callia-picker" "$(DESTDIR)$(UNITDIR)/callia-wallpaper.service"
+	rm -f "$(DESTDIR)$(BINDIR)/callia-picker" "$(DESTDIR)$(UNITDIR)/callia-wallpaper.service" \
+		"$(DESTDIR)$(FONTDIR)/MaterialSymbolsRounded.ttf"
 
 clean:
 	rm -rf callia-picker $(B)
